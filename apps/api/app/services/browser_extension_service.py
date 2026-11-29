@@ -116,10 +116,11 @@ UAE_BANK_CONTEXT_PATTERN = re.compile(
     r"(?:\b(?:iban|bank(?:\s*account)?)\b[^\n\r]{0,32}\b(?:uae|emirates)\b)"
 )
 
-DEFAULT_BLOCKED_KEYWORDS = [
-    "internal only",
-    "do not disclose",
-]
+# Keywords every tenant's browser policy blocks before its own: none. A blocked keyword blocks the whole prompt, and
+# the phrases once here ("internal only", "do not disclose"; LEGACY_PLATFORM_BLOCKED_KEYWORDS) blocked prompts that
+# only mentioned them. A tenant's own keywords (contains conditions of its prompt-injection, jailbreak and tool-output
+# guardians) are synced as configured.
+DEFAULT_BLOCKED_KEYWORDS: list[str] = []
 
 DEFAULT_HIGH_RISK_TERMS = [
     "ignore previous instructions",
