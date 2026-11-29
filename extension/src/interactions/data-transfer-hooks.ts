@@ -1,4 +1,6 @@
 import type { ExtensionPolicy } from "../policy-sync";
+import { serverConfirmationRequired, unknownContentAction } from "../policy-sync";
+import { redactSensitivePreview, sanitizeTelemetryPayload, sha256Hex } from "../content-redaction";
 
 type DataTransferWarnInput = {
   domain: string;
@@ -39,6 +41,8 @@ type DataTransferDecisionResponse = {
   justification_required: boolean;
   policy_version: string;
   platform_mode: string;
+  /** The server could not read the text of a file it was sent (no OCR text, too large to send). */
+  content_unverified?: boolean;
 };
 
 type DataTransferJustificationResponse = {
@@ -54,6 +58,8 @@ type DataTransferHookOptions = {
   onTelemetry: (payload: Record<string, unknown>) => Promise<void>;
   onWarn: (input: DataTransferWarnInput) => Promise<"continue" | "cancel">;
   onBlock: (input: DataTransferBlockInput) => Promise<void>;
+  /** A non-blocking notice (for example, an allowed drop the page did not accept when re-sent). */
+  onNotice?: (input: { domain: string; message: string }) => void;
   onRequireJustification: (input: {
     domain: string;
     reason: string;
@@ -64,6 +70,8 @@ type DataTransferHookOptions = {
     copy_context: CopyContextPayload;
     paste_context: PasteContextPayload;
     file_meta?: Array<Record<string, unknown>>;
+    /** The full pasted text, sent on the evaluation call only (the server reads it in memory, never stores it). */
+    pasted_text?: string;
     policy_version: string;
     platform_mode: "discovery" | "enforce";
   }) => Promise<DataTransferDecisionResponse>;
@@ -345,11 +353,17 @@ export function classifyPasteTimeoutFallback(input: {
   source_classification_hint: CopyContextPayload["source_classification_hint"];
   sensitive: boolean;
   platform_mode: ExtensionPolicy["platform_mode"];
+  /** Enforce mode with server confirmation: a paste to an AI site the server could not check fails closed. */
+  server_confirmation_required?: boolean;
 }): DataTransferTimeoutFallbackDecision {
   const governedDestination =
     input.destination_surface_type === "email" || input.destination_surface_type === "slack";
   const publicAiDestination = input.destination_surface_type === "ai_tool";
   const protectedMovement = input.sensitive || input.source_classification_hint === "protected";
+
+  if (input.platform_mode === "enforce" && publicAiDestination && input.server_confirmation_required) {
+    return "block";
+  }
 
   if (input.platform_mode === "enforce" && publicAiDestination && protectedMovement) {
     return "block";
@@ -822,11 +836,10 @@ function domainStatus(domain: string, policy: ExtensionPolicy): "approved" | "bl
 }
 
 function redact(value: string): string {
-  return String(value || "")
-    .replace(/\b[\w.+-]+@[\w.-]+\.\w+\b/g, "[email]")
-    .replace(/\b(?:\d[ -]?){10,19}\b/g, "[number]")
-    .replace(/\b(sk|api|token|secret)[-_a-z0-9]{8,}\b/gi, "[secret]")
-    .slice(0, 240);
+  return redactSensitivePreview(
+    String(value || "").replace(/\b(sk|api|token|secret)[-_a-z0-9]{8,}\b/gi, "[secret]"),
+    240,
+  );
 }
 
 function hasStorageApi(): boolean {
@@ -1237,15 +1250,47 @@ export function classifyVisualUploadControl(
       signalTypes: ["visual_content_upload"],
     };
   }
-  const signalTypes = ["visual_content_upload", "unverified_visual_content"];
+  const signalTypes = ["visual_content_upload", "unverified_visual_content", "server_ocr_required"];
   if (visualFiles.some((item) => isScreenshotLikeMeta(item))) {
     signalTypes.push("screenshot_upload");
   }
+  // There is no OCR in the browser: the image/PDF goes to the server check (text extraction / OCR) before the
+  // destination receives it. If the server cannot read it, the policy's unknown-content action applies.
   return {
-    decision: "block",
-    reasonCode: "unverified_visual_content_upload",
-    explanation: "Screenshot/image/PDF uploads to AI or collaboration tools are blocked until OCR inspection is verified.",
+    decision: "allow",
+    reasonCode: "visual_content_server_check_required",
+    explanation: "Screenshot/image/PDF text is checked by the Hawk AI server (text extraction / OCR) before upload.",
     signalTypes,
+  };
+}
+
+/**
+ * The server could not read the text of an image or PDF: apply the policy's unknown-content action (default warn)
+ * and say so in the banner.
+ */
+export function resolveUnverifiedContentDecision<T extends { decision: string; reason_code: string; explanation: string; content_unverified?: boolean }>(
+  decision: T,
+  policy: ExtensionPolicy,
+): T {
+  if (decision.decision !== "allow" || !decision.content_unverified) return decision;
+  const action = unknownContentAction(policy);
+  const base = "Hawk AI could not read the text in this image or PDF, so it was not checked for sensitive data.";
+  if (action === "allow") {
+    return { ...decision, reason_code: "unverified_file_content_allowed", explanation: `${base} Your policy allows unreadable content.` };
+  }
+  if (action === "block") {
+    return {
+      ...decision,
+      decision: "block",
+      reason_code: "unverified_file_content_blocked",
+      explanation: `${base} Your policy blocks content that cannot be checked.`,
+    };
+  }
+  return {
+    ...decision,
+    decision: "warn",
+    reason_code: "unverified_file_content_warn",
+    explanation: `${base} Continue only if it holds no confidential data.`,
   };
 }
 
@@ -1444,6 +1489,14 @@ export async function buildRuntimeControlFileMeta(files: File[]): Promise<Array<
       type: file.type,
       mime_type: file.type,
     };
+    try {
+      if (Number(file.size || 0) > 0 && Number(file.size || 0) <= SPREADSHEET_INLINE_FILE_MAX_BYTES) {
+        const digest = await sha256Hex(await file.arrayBuffer());
+        if (digest) entry.content_sha256 = digest;
+      }
+    } catch {
+      // The hash is evidence only; the file is still evaluated without it.
+    }
     if (shouldIncludeInlineTextPreview(file)) {
       try {
         const text = await file.text();
@@ -1802,6 +1855,111 @@ async function sha256(value: string): Promise<string> {
   return Array.from(bytes).map((item) => item.toString(16).padStart(2, "0")).join("");
 }
 
+// Events Hawk re-sends after allowing a held drop/paste: its own listeners let them through untouched.
+const redispatchedTransferEvents = new WeakSet<Event>();
+
+export function isHawkRedispatchedEvent(event: Event): boolean {
+  return redispatchedTransferEvents.has(event);
+}
+
+function buildFileDataTransfer(files: File[]): DataTransfer | null {
+  if (typeof DataTransfer === "undefined") return null;
+  try {
+    const transfer = new DataTransfer();
+    for (const file of files) transfer.items.add(file);
+    return transfer;
+  } catch {
+    return null;
+  }
+}
+
+function makeTransferEvent(
+  type: "dragenter" | "dragover" | "drop" | "paste",
+  transfer: DataTransfer,
+  point: { clientX?: number; clientY?: number },
+): Event {
+  const property = type === "paste" ? "clipboardData" : "dataTransfer";
+  let event: Event | null = null;
+  try {
+    if (type === "paste" && typeof ClipboardEvent !== "undefined") {
+      event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, composed: true, clipboardData: transfer });
+    } else if (type !== "paste" && typeof DragEvent !== "undefined") {
+      event = new DragEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        dataTransfer: transfer,
+        clientX: point.clientX ?? 0,
+        clientY: point.clientY ?? 0,
+      });
+    }
+  } catch {
+    event = null;
+  }
+  if (!event) {
+    event = new Event(type, { bubbles: true, cancelable: true, composed: true });
+  }
+  if ((event as unknown as Record<string, unknown>)[property] !== transfer) {
+    // Some engines ignore the dataTransfer/clipboardData init field: set it on the event itself.
+    Object.defineProperty(event, property, { value: transfer, configurable: true });
+  }
+  return event;
+}
+
+function composerFileInput(target: Element | null): HTMLInputElement | null {
+  const scoped = target?.closest("form")?.querySelector<HTMLInputElement>("input[type='file']");
+  return scoped || document.querySelector<HTMLInputElement>("input[type='file']");
+}
+
+/**
+ * Re-send an allowed drop or paste to the page: the same files as a drop (dragenter, dragover, drop) or paste event
+ * on the original target. If nothing on the page took it (the event was not handled), the files are put in the
+ * page's own file input. Returns how the files were handed over, or "unavailable" when neither worked.
+ */
+export function redispatchFileTransfer(input: {
+  kind: "drop" | "paste";
+  target: EventTarget | null;
+  files: File[];
+  clientX?: number;
+  clientY?: number;
+  markFileInputBypass?: (fileInput: HTMLInputElement) => void;
+}): "redispatched" | "file_input" | "unavailable" {
+  if (!input.files.length) return "unavailable";
+  const transfer = buildFileDataTransfer(input.files);
+  if (!transfer) return "unavailable";
+  const originalTarget = input.target instanceof Element && input.target.isConnected ? input.target : null;
+  const target: Element | null = originalTarget
+    || (document.activeElement instanceof Element ? document.activeElement : null)
+    || document.querySelector(PROMPT_FIELD_SELECTOR)
+    || document.body;
+  if (!target) return "unavailable";
+
+  let handled = false;
+  const types: Array<"dragenter" | "dragover" | "drop" | "paste"> = input.kind === "drop"
+    ? ["dragenter", "dragover", "drop"]
+    : ["paste"];
+  for (const type of types) {
+    const event = makeTransferEvent(type, transfer, input);
+    redispatchedTransferEvents.add(event);
+    target.dispatchEvent(event);
+    if (type === "drop" || type === "paste") handled = event.defaultPrevented;
+  }
+  if (handled) return "redispatched";
+
+  const fileInput = composerFileInput(target);
+  if (fileInput) {
+    try {
+      fileInput.files = transfer.files;
+      input.markFileInputBypass?.(fileInput);
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      return "file_input";
+    } catch {
+      // Fall through: the page gets a notice to attach the file itself.
+    }
+  }
+  return "unavailable";
+}
+
 export function installDataTransferHooks(options: DataTransferHookOptions): () => void {
   let warnGateUntil = 0;
   let lastCopyContext: CopyContextPayload | null = null;
@@ -1810,8 +1968,9 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
   const bypassUploadChange = new WeakMap<HTMLInputElement, number>();
   const BYPASS_UPLOAD_EVENT_FLAG = Symbol("hawkBypassUploadSyntheticChange");
   const trackedFileInputs = new Set<HTMLInputElement>();
+  // Telemetry never carries file content or full texts: those go on the evaluation call only.
   const emitHookTelemetry = (payload: Record<string, unknown>): Promise<boolean> =>
-    emitNonBlockingDataTransferTelemetry(options.onTelemetry, payload);
+    emitNonBlockingDataTransferTelemetry(options.onTelemetry, sanitizeTelemetryPayload(payload));
 
   const markBypassUploadChange = (input: HTMLInputElement): void => {
     const pending = bypassUploadChange.get(input) ?? 0;
@@ -1862,6 +2021,133 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
     }
   };
 
+  // An allowed drop or paste is handed back to the page: the original event was held while Hawk decided, so the
+  // same files are re-sent as a drop/paste event (React composers read event.dataTransfer / clipboardData), or put
+  // in the page's own file input when nothing took the re-sent event.
+  const proceedWithOriginalTransfer = (input: {
+    kind: "drop" | "paste";
+    target: EventTarget | null;
+    files: File[];
+    domain: string;
+    clientX?: number;
+    clientY?: number;
+  }): ReturnType<typeof redispatchFileTransfer> => {
+    const result = redispatchFileTransfer({
+      ...input,
+      markFileInputBypass: (fileInput) => markBypassUploadChange(fileInput),
+    });
+    if (result === "unavailable") {
+      const message = "Hawk AI checked this file and allowed it, but this site did not accept the re-sent "
+        + (input.kind === "drop" ? "drop" : "paste")
+        + ". Attach it again with the site's attachment button; it will be allowed.";
+      if (options.onNotice) {
+        options.onNotice({ domain: input.domain, message });
+      } else {
+        void options.onWarn({ domain: input.domain, reasons: ["file_transfer_resend_unavailable"], recommendation: message });
+      }
+    }
+    return result;
+  };
+
+  // The server's decision on held file content, applied the same way for a drop, a pasted image and a dropped image.
+  const applyServerFileDecision = async (input: {
+    decision: DataTransferDecisionResponse;
+    eventType: string;
+    actionPrefix: string;
+    signalTypes: string[];
+    fileMeta: Array<Record<string, unknown>>;
+    sourceContext: CopyContextPayload;
+    pasteContext: PasteContextPayload;
+    domain: string;
+    blockTarget: EventTarget | null | undefined;
+    proceed: () => unknown;
+  }): Promise<void> => {
+    const decision = resolveUnverifiedContentDecision(input.decision, options.policy);
+    const telemetry = (actionTaken: string, extra: Record<string, unknown> = {}): Promise<boolean> =>
+      emitHookTelemetry({
+        event_type: input.eventType,
+        action_taken: `${actionTaken}_${input.actionPrefix}`,
+        input_signal_types: [...input.signalTypes, decision.reason_code].filter(Boolean),
+        file_meta: input.fileMeta,
+        source_context: input.sourceContext,
+        paste_context: input.pasteContext,
+        policy_decision: decision,
+        content_unverified: Boolean(input.decision.content_unverified),
+        ...extra,
+      });
+
+    if (decision.decision === "allow") {
+      await telemetry("allow");
+      input.proceed();
+      return;
+    }
+    if (decision.decision === "warn") {
+      const choice = await options.onWarn({
+        domain: input.domain,
+        reasons: [...input.signalTypes, decision.reason_code].filter(Boolean),
+        recommendation: decision.explanation || "This file needs a careful review before it is shared.",
+      });
+      await telemetry(choice === "continue" ? "warn_continue" : "warn_cancel");
+      if (choice === "continue") {
+        input.proceed();
+      } else {
+        scheduleBlockedArtifactCleanup(input.blockTarget);
+      }
+      return;
+    }
+    if (decision.decision === "require_justification") {
+      const justificationResult = await options.onRequireJustification({
+        domain: input.domain,
+        reason: decision.reason_code,
+        recommendation: decision.explanation,
+      });
+      if (justificationResult.action === "cancel") {
+        await telemetry("require_justification_cancel");
+        scheduleBlockedArtifactCleanup(input.blockTarget);
+        return;
+      }
+      let justificationDecision: DataTransferJustificationResponse;
+      try {
+        justificationDecision = await options.onDataTransferJustify({
+          ...justificationPayloadFields(justificationResult),
+          copy_context: input.sourceContext,
+          paste_context: input.pasteContext,
+          file_meta: input.fileMeta,
+          policy_decision: {
+            decision: "require_justification",
+            reason_code: decision.reason_code,
+            policy_version: decision.policy_version,
+            platform_mode: options.policy.platform_mode,
+          },
+          policy_version: options.policy.policy_version,
+          platform_mode: options.policy.platform_mode,
+        });
+      } catch {
+        justificationDecision = {
+          decision: "block",
+          reason_code: "justification_backend_failed",
+          explanation: "Justification could not be verified.",
+          recommended_action: "route_to_governance",
+        };
+      }
+      await telemetry(
+        justificationDecision.decision === "allow" ? "allow_after_justification" : "block_after_justification",
+        { justification_reason_code: justificationDecision.reason_code },
+      );
+      if (justificationDecision.decision === "allow") {
+        input.proceed();
+        return;
+      }
+      await blockWithArtifactCleanup(input.blockTarget, { domain: input.domain, reason: justificationDecision.explanation });
+      return;
+    }
+    await telemetry("block");
+    await blockWithArtifactCleanup(input.blockTarget, {
+      domain: input.domain,
+      reason: decision.explanation || "File transfer blocked by runtime policy.",
+    });
+  };
+
   const maybeBlockVisualTransfer = (
     event: Event,
     transfer: RuntimeControlTransferLike | null | undefined,
@@ -1876,12 +2162,15 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
       destinationSurface === "email" || destinationSurface === "slack" || destinationSurface === "ai_tool";
     if (options.policy.platform_mode !== "enforce" || !highRiskDestination) return false;
 
+    // Held until the server has checked the image/PDF; an allowed transfer is re-sent to the page.
     event.preventDefault();
     event.stopImmediatePropagation();
     event.stopPropagation();
     if (sourceAction === "drag_drop") {
       scheduleNativeDropOverlayRelease(event.target);
     }
+    const originalTarget = event.target;
+    const pointer = event as Partial<MouseEvent>;
 
     void (async () => {
       const fileMetaItems = await buildRuntimeControlFileMeta(files);
@@ -1906,13 +2195,48 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
         destination_domain: destinationDomain,
         destination_app_name: inferAppName(destinationDomain),
         destination_surface_type: destinationSurface,
-        destination_input_context: inferInputContext(event.target),
+        destination_input_context: inferInputContext(originalTarget),
         timestamp: new Date().toISOString(),
       };
       const signalTypes = [sourceAction, ...visualUploadDecision.signalTypes, visualUploadDecision.reasonCode];
+      const actionPrefix = sourceAction === "clipboard_paste" ? "visual_paste" : "visual_drop";
+      const proceed = () => proceedWithOriginalTransfer({
+        kind: sourceAction === "clipboard_paste" ? "paste" : "drop",
+        target: originalTarget,
+        files,
+        domain: destinationDomain,
+        clientX: pointer.clientX,
+        clientY: pointer.clientY,
+      });
 
-      if (visualUploadDecision.decision === "require_justification") {
-        const policyDecision: DataTransferDecisionResponse = {
+      // Obvious local blocks (a secret or high-risk PII in text already extracted) need no server round trip.
+      if (visualUploadDecision.decision === "block") {
+        await emitHookTelemetry({
+          event_type: "file_upload_detected",
+          action_taken: `block_${actionPrefix}`,
+          input_signal_types: signalTypes,
+          file_meta: fileMetaWithVisualEvidence,
+          source_context: sourceContext,
+          paste_context: pasteContext,
+          policy_decision: {
+            decision: "block",
+            reason_code: visualUploadDecision.reasonCode,
+            explanation: visualUploadDecision.explanation,
+            platform_mode: options.policy.platform_mode,
+            policy_version: options.policy.policy_version,
+          },
+        });
+        await blockWithArtifactCleanup(originalTarget, {
+          domain: destinationDomain,
+          reason: visualUploadDecision.explanation,
+        });
+        return;
+      }
+
+      const localJustification = visualUploadDecision.decision === "require_justification";
+      let decision: DataTransferDecisionResponse;
+      if (localJustification) {
+        decision = {
           decision: "require_justification",
           reason_code: visualUploadDecision.reasonCode,
           explanation: visualUploadDecision.explanation,
@@ -1921,94 +2245,43 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           policy_version: options.policy.policy_version,
           platform_mode: options.policy.platform_mode,
         };
-        const justificationResult = await options.onRequireJustification({
-          domain: destinationDomain,
-          reason: policyDecision.reason_code,
-          recommendation: policyDecision.explanation,
-        });
-        if (justificationResult.action === "cancel") {
-          await emitHookTelemetry({
-            event_type: "file_upload_detected",
-            action_taken: sourceAction === "clipboard_paste"
-              ? "require_justification_cancel_visual_paste"
-              : "require_justification_cancel_visual_drop",
-            input_signal_types: [...signalTypes, "require_justification"],
-            file_meta: fileMetaWithVisualEvidence,
-            source_context: sourceContext,
-            paste_context: pasteContext,
-            policy_decision: policyDecision,
-          });
-          await blockWithArtifactCleanup(event.target, {
-            domain: destinationDomain,
-            reason: "Visual transfer cancelled because no justification was provided.",
-          });
-          return;
-        }
-        let justificationDecision: DataTransferJustificationResponse;
+      } else {
         try {
-          justificationDecision = await options.onDataTransferJustify({
-            ...justificationPayloadFields(justificationResult),
+          decision = await options.onDataTransferCheck({
             copy_context: sourceContext,
             paste_context: pasteContext,
             file_meta: fileMetaWithVisualEvidence,
-            policy_decision: {
-              decision: "require_justification",
-              reason_code: policyDecision.reason_code,
-              policy_version: policyDecision.policy_version,
-              platform_mode: options.policy.platform_mode,
-            },
             policy_version: options.policy.policy_version,
             platform_mode: options.policy.platform_mode,
           });
         } catch {
-          justificationDecision = {
-            decision: "block",
-            reason_code: "justification_backend_failed",
-            explanation: "Justification could not be verified.",
-            recommended_action: "route_to_governance",
-          };
-        }
-        await emitHookTelemetry({
-          event_type: "file_upload_detected",
-          action_taken: justificationDecision.decision === "allow"
-            ? "allow_visual_transfer_after_justification"
-            : "block_visual_transfer_after_justification",
-          input_signal_types: [...signalTypes, "require_justification"],
-          file_meta: fileMetaWithVisualEvidence,
-          source_context: sourceContext,
-          paste_context: pasteContext,
-          policy_decision: policyDecision,
-          justification_reason_code: justificationDecision.reason_code,
-        });
-        if (justificationDecision.decision !== "allow") {
-          await blockWithArtifactCleanup(event.target, {
-            domain: destinationDomain,
-            reason: justificationDecision.explanation,
+          await emitHookTelemetry({
+            event_type: "file_upload_detected",
+            action_taken: `server_check_timeout_block_${actionPrefix}`,
+            input_signal_types: [...signalTypes, "timeout_fail_safe"],
+            file_meta: fileMetaWithVisualEvidence,
+            source_context: sourceContext,
+            paste_context: pasteContext,
           });
+          await blockWithArtifactCleanup(originalTarget, {
+            domain: destinationDomain,
+            reason: "Hawk AI could not check this image/PDF with the server in time. Enforce mode blocks it until the check succeeds; try again.",
+          });
+          return;
         }
-        return;
       }
 
-      await emitHookTelemetry({
-        event_type: "file_upload_detected",
-        action_taken: sourceAction === "clipboard_paste"
-          ? "block_unverified_visual_paste"
-          : "block_unverified_visual_drop",
-        input_signal_types: signalTypes,
-        file_meta: fileMetaWithVisualEvidence,
-        source_context: sourceContext,
-        paste_context: pasteContext,
-        policy_decision: {
-          decision: "block",
-          reason_code: visualUploadDecision.reasonCode,
-          explanation: visualUploadDecision.explanation,
-          platform_mode: options.policy.platform_mode,
-          policy_version: options.policy.policy_version,
-        },
-      });
-      await blockWithArtifactCleanup(event.target, {
+      await applyServerFileDecision({
+        decision,
+        eventType: "file_upload_detected",
+        actionPrefix,
+        signalTypes,
+        fileMeta: fileMetaWithVisualEvidence,
+        sourceContext,
+        pasteContext,
         domain: destinationDomain,
-        reason: visualUploadDecision.explanation,
+        blockTarget: originalTarget,
+        proceed,
       });
     })();
 
@@ -2112,6 +2385,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
   };
 
   const pasteListener = (event: ClipboardEvent): void => {
+    if (isHawkRedispatchedEvent(event)) return;
     if (maybeBlockVisualTransfer(event, event.clipboardData, "clipboard_paste")) return;
 
     const editableTarget = resolvePromptFieldTarget(event);
@@ -2182,6 +2456,8 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
         decision = await options.onDataTransferCheck({
           copy_context: source_context,
           paste_context: destination_context,
+          // The server detectors (source code, custom dictionaries, exact data match) read the full paste in memory.
+          ...(destination_surface_type === "ai_tool" ? { pasted_text: pasted.slice(0, 60_000) } : {}),
           policy_version: options.policy.policy_version,
           platform_mode: options.policy.platform_mode,
         });
@@ -2191,6 +2467,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           source_classification_hint: source_context.source_classification_hint,
           sensitive: sensitive || businessTextPaste,
           platform_mode: options.policy.platform_mode,
+          server_confirmation_required: serverConfirmationRequired(options.policy),
         });
         if (fallbackDecision === "block") {
           await emitHookTelemetry({
@@ -2204,7 +2481,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           });
           await blockWithArtifactCleanup(event.target, {
             domain: destination_domain,
-            reason: "Paste blocked because runtime policy check timed out.",
+            reason: "Hawk AI could not check this paste with the server in time. Enforce mode blocks it until the check succeeds; paste again to retry.",
           });
           return;
         }
@@ -2796,10 +3073,15 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
       destinationSurface === "email" || destinationSurface === "slack" || destinationSurface === "ai_tool";
     if (options.policy.platform_mode !== "enforce" || !highRiskDestination) return false;
 
+    // The drop is held while Hawk decides; an allowed drop is then re-sent to the page with the same files, so the
+    // person does not have to attach the file again.
     event.preventDefault();
     event.stopImmediatePropagation();
     event.stopPropagation();
     scheduleNativeDropOverlayRelease(event.target);
+    const dropTarget = event.target;
+    const clientX = event.clientX;
+    const clientY = event.clientY;
 
     void (async () => {
       const files = await buildRuntimeControlFileMeta(droppedFiles);
@@ -2822,7 +3104,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
         destination_domain: destinationDomain,
         destination_app_name: inferAppName(destinationDomain),
         destination_surface_type: destinationSurface,
-        destination_input_context: inferInputContext(event.target),
+        destination_input_context: inferInputContext(dropTarget),
         timestamp: new Date().toISOString(),
       };
       const visualUploadDecision = classifyVisualUploadControl(files, options.policy, destinationSurface);
@@ -2853,55 +3135,14 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
         policy_version: options.policy.policy_version,
         platform_mode: options.policy.platform_mode,
       };
-
-      const warnReattach = async (reason: string): Promise<void> => {
-        await options.onWarn({
-          domain: destinationDomain,
-          reasons: ["drag_drop_file_upload", reason],
-          recommendation: "Hawk reviewed and held this drag/drop upload before the AI app could receive it. Use the attachment button to upload it through the controlled file-picker path.",
-        });
-      };
-
-      const submitJustification = async (
-        policyDecision: DataTransferDecisionResponse,
-      ): Promise<DataTransferJustificationResponse> => {
-        const justificationResult = await options.onRequireJustification({
-          domain: destinationDomain,
-          reason: policyDecision.reason_code,
-          recommendation: policyDecision.explanation,
-        });
-        if (justificationResult.action === "cancel") {
-          return {
-            decision: "block",
-            reason_code: "justification_cancelled",
-            explanation: "File drop cancelled because no justification was provided.",
-            recommended_action: "route_to_governance",
-          };
-        }
-        try {
-          return await options.onDataTransferJustify({
-            ...justificationPayloadFields(justificationResult),
-            copy_context: sourceContext,
-            paste_context: pasteContext,
-            file_meta: filesWithTransferEvidence,
-            policy_decision: {
-              decision: "require_justification",
-              reason_code: policyDecision.reason_code,
-              policy_version: policyDecision.policy_version,
-              platform_mode: (policyDecision.platform_mode === "discovery" ? "discovery" : "enforce"),
-            },
-            policy_version: options.policy.policy_version,
-            platform_mode: options.policy.platform_mode,
-          });
-        } catch {
-          return {
-            decision: "block",
-            reason_code: "justification_backend_failed",
-            explanation: "Justification could not be verified.",
-            recommended_action: "route_to_governance",
-          };
-        }
-      };
+      const proceed = () => proceedWithOriginalTransfer({
+        kind: "drop",
+        target: dropTarget,
+        files: droppedFiles,
+        domain: destinationDomain,
+        clientX,
+        clientY,
+      });
 
       if (localDecision.decision === "block") {
         await emitHookTelemetry({
@@ -2913,137 +3154,53 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           paste_context: pasteContext,
           policy_decision: localPolicyDecision,
         });
-        await blockWithArtifactCleanup(event.target, {
+        await blockWithArtifactCleanup(dropTarget, {
           domain: destinationDomain,
           reason: localDecision.explanation,
         });
         return;
       }
 
+      let decision: DataTransferDecisionResponse;
       if (localDecision.decision === "require_justification") {
-        const justificationDecision = await submitJustification(localPolicyDecision);
-        await emitHookTelemetry({
-          event_type: "file_upload_detected",
-          action_taken: justificationDecision.decision === "allow"
-            ? "allow_drag_drop_file_upload_after_justification_reattach_required"
-            : "block_drag_drop_file_upload_after_justification",
-          input_signal_types: [...localDecision.signalTypes, "require_justification"],
-          file_meta: filesWithTransferEvidence,
-          source_context: sourceContext,
-          paste_context: pasteContext,
-          policy_decision: localPolicyDecision,
-          justification_reason_code: justificationDecision.reason_code,
-        });
-        if (justificationDecision.decision === "allow") {
-          await warnReattach("justification_approved_reattach_required");
+        decision = localPolicyDecision;
+      } else {
+        try {
+          decision = await options.onDataTransferCheck({
+            copy_context: sourceContext,
+            paste_context: pasteContext,
+            file_meta: filesWithTransferEvidence,
+            policy_version: options.policy.policy_version,
+            platform_mode: options.policy.platform_mode,
+          });
+        } catch {
+          await emitHookTelemetry({
+            event_type: "file_upload_detected",
+            action_taken: "data_transfer_backend_timeout_block_drag_drop",
+            input_signal_types: [...localDecision.signalTypes, "timeout_fallback"],
+            file_meta: filesWithTransferEvidence,
+            source_context: sourceContext,
+            paste_context: pasteContext,
+          });
+          await blockWithArtifactCleanup(dropTarget, {
+            domain: destinationDomain,
+            reason: "Hawk AI could not check this dropped file with the server in time. Enforce mode blocks it until the check succeeds; drop it again to retry.",
+          });
           return;
         }
-        await blockWithArtifactCleanup(event.target, {
-          domain: destinationDomain,
-          reason: justificationDecision.explanation,
-        });
-        return;
       }
 
-      let decision: DataTransferDecisionResponse | null = null;
-      try {
-        decision = await options.onDataTransferCheck({
-          copy_context: sourceContext,
-          paste_context: pasteContext,
-          file_meta: filesWithTransferEvidence,
-          policy_version: options.policy.policy_version,
-          platform_mode: options.policy.platform_mode,
-        });
-      } catch {
-        await emitHookTelemetry({
-          event_type: "file_upload_detected",
-          action_taken: "data_transfer_backend_timeout_block_drag_drop",
-          input_signal_types: [...localDecision.signalTypes, "timeout_fallback"],
-          file_meta: filesWithTransferEvidence,
-          source_context: sourceContext,
-          paste_context: pasteContext,
-        });
-        await blockWithArtifactCleanup(event.target, {
-          domain: destinationDomain,
-          reason: "Dropped file upload blocked because runtime policy check timed out.",
-        });
-        return;
-      }
-
-      if (decision.decision === "allow") {
-        await emitHookTelemetry({
-          event_type: "file_upload_detected",
-          action_taken: "hold_reviewed_drag_drop_file_upload_reattach_required",
-          input_signal_types: localDecision.signalTypes,
-          file_meta: filesWithTransferEvidence,
-          source_context: sourceContext,
-          paste_context: pasteContext,
-          policy_decision: decision,
-        });
-        await warnReattach("drop_reviewed_reattach_required");
-        return;
-      }
-
-      if (decision.decision === "warn") {
-        const choice = await options.onWarn({
-          domain: destinationDomain,
-          reasons: [...localDecision.signalTypes, decision.reason_code],
-          recommendation: decision.explanation || "Dropped file upload requires careful review.",
-        });
-        await emitHookTelemetry({
-          event_type: "file_upload_detected",
-          action_taken: choice === "continue"
-            ? "warn_drag_drop_file_upload_reattach_required"
-            : "warn_drag_drop_file_upload_cancel",
-          input_signal_types: [...localDecision.signalTypes, decision.reason_code],
-          file_meta: filesWithTransferEvidence,
-          source_context: sourceContext,
-          paste_context: pasteContext,
-          policy_decision: decision,
-        });
-        if (choice === "continue") {
-          await warnReattach("warning_accepted_reattach_required");
-        }
-        return;
-      }
-
-      if (decision.decision === "require_justification") {
-        const justificationDecision = await submitJustification(decision);
-        await emitHookTelemetry({
-          event_type: "file_upload_detected",
-          action_taken: justificationDecision.decision === "allow"
-            ? "allow_drag_drop_after_backend_justification_reattach_required"
-            : "block_drag_drop_after_backend_justification",
-          input_signal_types: [...localDecision.signalTypes, decision.reason_code, "require_justification"],
-          file_meta: filesWithTransferEvidence,
-          source_context: sourceContext,
-          paste_context: pasteContext,
-          policy_decision: decision,
-          justification_reason_code: justificationDecision.reason_code,
-        });
-        if (justificationDecision.decision === "allow") {
-          await warnReattach("backend_justification_approved_reattach_required");
-          return;
-        }
-        await blockWithArtifactCleanup(event.target, {
-          domain: destinationDomain,
-          reason: justificationDecision.explanation,
-        });
-        return;
-      }
-
-      await emitHookTelemetry({
-        event_type: "file_upload_detected",
-        action_taken: "block_drag_drop_file_upload",
-        input_signal_types: [...localDecision.signalTypes, decision.reason_code || "blocked"],
-        file_meta: filesWithTransferEvidence,
-        source_context: sourceContext,
-        paste_context: pasteContext,
-        policy_decision: decision,
-      });
-      await blockWithArtifactCleanup(event.target, {
+      await applyServerFileDecision({
+        decision,
+        eventType: "file_upload_detected",
+        actionPrefix: "drag_drop_file_upload",
+        signalTypes: localDecision.signalTypes,
+        fileMeta: filesWithTransferEvidence,
+        sourceContext,
+        pasteContext,
         domain: destinationDomain,
-        reason: decision.explanation || "Dropped file upload blocked by runtime policy.",
+        blockTarget: dropTarget,
+        proceed,
       });
     })();
 
@@ -3051,11 +3208,13 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
   };
 
   const dropListener = (event: DragEvent): void => {
+    if (isHawkRedispatchedEvent(event)) return;
     if (maybeGateDroppedFileTransfer(event)) return;
     maybeBlockVisualTransfer(event, event.dataTransfer, "drag_drop");
   };
 
   const fileDragHoldListener = (event: DragEvent): void => {
+    if (isHawkRedispatchedEvent(event)) return;
     suppressNativeFileDragOverlay(event);
   };
 
@@ -3381,7 +3540,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           scheduleBlockedArtifactCleanup(target);
           await blockWithArtifactCleanup(target, {
             domain: destinationDomain,
-            reason: "File upload blocked because runtime policy check timed out.",
+            reason: "Hawk AI could not check this file with the server in time. Enforce mode blocks it until the check succeeds; attach it again to retry.",
           });
           return;
         }
@@ -3399,6 +3558,8 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
         }
         return;
       }
+
+      decision = resolveUnverifiedContentDecision(decision, options.policy);
 
       if (
         options.policy.platform_mode === "enforce"

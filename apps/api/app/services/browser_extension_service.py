@@ -935,6 +935,16 @@ def _backend_confirmation_timeout_ms() -> int:
     return max(200, min(5000, value))
 
 
+def _file_confirmation_timeout_ms() -> int:
+    """The extension's budget for the server check of file content (text extraction / OCR), 200 ms to 10 s."""
+
+    try:
+        value = int(settings.extension_file_confirmation_timeout_ms)
+    except (TypeError, ValueError):
+        value = 2500
+    return max(_backend_confirmation_timeout_ms(), min(10_000, value))
+
+
 def _unknown_content_action() -> str:
     """What the extension does with an image or PDF whose text the server could not read (default warn)."""
 
@@ -1063,6 +1073,7 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
             "hold_for_backend_on_ambiguous": True,
             "backend_allow_confirmation_enabled": bool(settings.extension_backend_allow_confirmation_enabled),
             "backend_confirmation_timeout_ms": _backend_confirmation_timeout_ms(),
+            "file_confirmation_timeout_ms": _file_confirmation_timeout_ms(),
             "unknown_content_action": _unknown_content_action(),
         },
         browser_automation_control=browser_automation_control,
