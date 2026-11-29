@@ -469,3 +469,14 @@ def test_erasure_counts_the_owners_under_the_people_lock(monkeypatch):
     with pytest.raises(RuntimeError, match="stop after the lock"):
         dsr.erase(object(), Row(), actor=Actor())
     assert seen == [("tenant-people", "t-1")]
+
+
+def test_pseudonym_with_a_digit_run_is_never_taken_for_a_phone_number():
+    """A pseudonym's hex can end in digits ("erased-a6f1ac945668 (3 records)"); masking must keep it whole."""
+
+    from app.services.activity_audit_service import _redact_prompt as audit_sanitize  # noqa: PLC0415
+    from app.services.privacy_sanitizer import redact_sensitive_text as sanitize_text  # noqa: PLC0415
+
+    reason = "personal fields pseudonymised as erased-a6f1ac945668 (3 records); 2 audit entries kept unchanged."
+    for sanitize in (audit_sanitize, sanitize_text):
+        assert "erased-a6f1ac945668" in sanitize(reason)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 from typing import Any
 from urllib.parse import urlparse
@@ -77,7 +78,11 @@ def _create_edge_if_missing(
     relationship_type: str,
     evidence_node_id: str | None,
     payload: dict[str, Any] | None = None,
+    known: dict[tuple[Any, ...], RuntimeBehaviorEdge] | None = None,
 ) -> RuntimeBehaviorEdge:
+    """The edge, added unless it exists. With ``known`` (the event's edges from _known_edges), it is looked up there,
+    and a new edge is added to it and left for the caller to flush."""
+
     source_compact, source_meta = _compact_node_value(source_node_type, source_node_id)
     target_compact, target_meta = _compact_node_value(target_node_type, target_node_id)
     edge_payload = dict(payload or {})
@@ -94,17 +99,21 @@ def _create_edge_if_missing(
     source_label = _display_label(source_node_label or source_node_id)
     target_label = _display_label(target_node_label or target_node_id)
 
-    existing = db.scalar(
-        select(RuntimeBehaviorEdge).where(
-            RuntimeBehaviorEdge.tenant_id == tenant_id,
-            RuntimeBehaviorEdge.event_id == event_id,
-            RuntimeBehaviorEdge.source_node_type == source_node_type,
-            RuntimeBehaviorEdge.source_node_id == source_compact,
-            RuntimeBehaviorEdge.target_node_type == target_node_type,
-            RuntimeBehaviorEdge.target_node_id == target_compact,
-            RuntimeBehaviorEdge.relationship_type == relationship_type,
+    key = (event_id, source_node_type, source_compact, target_node_type, target_compact, relationship_type)
+    if known is not None:
+        existing = known.get(key)
+    else:
+        existing = db.scalar(
+            select(RuntimeBehaviorEdge).where(
+                RuntimeBehaviorEdge.tenant_id == tenant_id,
+                RuntimeBehaviorEdge.event_id == event_id,
+                RuntimeBehaviorEdge.source_node_type == source_node_type,
+                RuntimeBehaviorEdge.source_node_id == source_compact,
+                RuntimeBehaviorEdge.target_node_type == target_node_type,
+                RuntimeBehaviorEdge.target_node_id == target_compact,
+                RuntimeBehaviorEdge.relationship_type == relationship_type,
+            )
         )
-    )
     if existing:
         return existing
 
@@ -123,8 +132,36 @@ def _create_edge_if_missing(
         payload=edge_payload,
     )
     db.add(row)
+    if known is not None:
+        known[key] = row
+        return row
     db.flush()
     return row
+
+
+def _known_edges(db: Session, *, tenant_id: str, event_id: str | None) -> dict[tuple[Any, ...], RuntimeBehaviorEdge]:
+    """The event's edges already written, read once (not once per edge), by the key _create_edge_if_missing matches."""
+
+    if not event_id:
+        return {}
+    known: dict[tuple[Any, ...], RuntimeBehaviorEdge] = {}
+    rows = db.scalars(
+        select(RuntimeBehaviorEdge).where(
+            RuntimeBehaviorEdge.tenant_id == tenant_id,
+            RuntimeBehaviorEdge.event_id == event_id,
+        )
+    ).all()
+    for edge in rows:
+        key = (
+            edge.event_id,
+            edge.source_node_type,
+            edge.source_node_id,
+            edge.target_node_type,
+            edge.target_node_id,
+            edge.relationship_type,
+        )
+        known.setdefault(key, edge)
+    return known
 
 
 def build_behavior_graph_for_event(
@@ -154,6 +191,8 @@ def build_behavior_graph_for_event(
     user_node_id = str(event.user_id or metadata.get("source_user_ref") or "").strip()
 
     created: list[RuntimeBehaviorEdge] = []
+    known = _known_edges(db, tenant_id=event.tenant_id, event_id=event.event_id)
+    create_edge = functools.partial(_create_edge_if_missing, known=known)
     event_node_id = event.event_id
     ai_action = dict(metadata.get("ai_action") or {}) if isinstance(metadata.get("ai_action"), dict) else {}
     ai_action_node_id = str(ai_action.get("action_id") or event.event_id).strip()
@@ -180,7 +219,7 @@ def build_behavior_graph_for_event(
                 actor_node_type = "human_user"
                 actor_node_id = actor_user_id or actor_email or actor_agent_id
             created.append(
-                _create_edge_if_missing(
+                create_edge(
                     db,
                     tenant_id=event.tenant_id,
                     event_id=event.event_id,
@@ -207,7 +246,7 @@ def build_behavior_graph_for_event(
         authority_owner = str(authority.get("authority_owner") or event.user_id or event.agent_id or "unknown").strip() or "unknown"
         authority_node_id = f"{authority_type}:{authority_owner}"
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -249,7 +288,7 @@ def build_behavior_graph_for_event(
         )
         if surface_node_id:
             created.append(
-                _create_edge_if_missing(
+                create_edge(
                     db,
                     tenant_id=event.tenant_id,
                     event_id=event.event_id,
@@ -286,7 +325,7 @@ def build_behavior_graph_for_event(
         ).strip()
         if policy_snapshot_id:
             created.append(
-                _create_edge_if_missing(
+                create_edge(
                     db,
                     tenant_id=event.tenant_id,
                     event_id=event.event_id,
@@ -312,7 +351,7 @@ def build_behavior_graph_for_event(
         evidence_bundle_id = str(evidence_bundle.get("evidence_bundle_id") or "").strip()
         if evidence_bundle_id:
             created.append(
-                _create_edge_if_missing(
+                create_edge(
                     db,
                     tenant_id=event.tenant_id,
                     event_id=event.event_id,
@@ -335,7 +374,7 @@ def build_behavior_graph_for_event(
 
     if event.user_id and endpoint_id:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -358,7 +397,7 @@ def build_behavior_graph_for_event(
 
     if endpoint_id and browser_type:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -381,7 +420,7 @@ def build_behavior_graph_for_event(
 
     if user_node_id and app_node_id:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -400,7 +439,7 @@ def build_behavior_graph_for_event(
 
     if user_node_id and app_node_id:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -418,7 +457,7 @@ def build_behavior_graph_for_event(
 
     if event.app_id and event.ai_system_id:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -437,7 +476,7 @@ def build_behavior_graph_for_event(
     model_node_id = ":".join(part for part in [model_provider, model_name] if part) or (model_name or model_provider)
     if event.agent_id and model_node_id:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -456,7 +495,7 @@ def build_behavior_graph_for_event(
 
     if app_node_id and model_node_id:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -475,7 +514,7 @@ def build_behavior_graph_for_event(
 
     if event.ai_system_id and model_node_id:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -494,7 +533,7 @@ def build_behavior_graph_for_event(
 
     if event.ai_system_id and tool_name:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -513,7 +552,7 @@ def build_behavior_graph_for_event(
 
     if model_node_id and tool_name:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -532,7 +571,7 @@ def build_behavior_graph_for_event(
 
     if event.agent_id and tool_name:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -551,7 +590,7 @@ def build_behavior_graph_for_event(
 
     if tool_name and api_endpoint:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -570,7 +609,7 @@ def build_behavior_graph_for_event(
 
     if event.agent_id and api_endpoint:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -589,7 +628,7 @@ def build_behavior_graph_for_event(
 
     if api_endpoint and data_source:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -619,7 +658,7 @@ def build_behavior_graph_for_event(
     for data_object_id in action_data_entities:
         if event.agent_id:
             created.append(
-                _create_edge_if_missing(
+                create_edge(
                     db,
                     tenant_id=event.tenant_id,
                     event_id=event.event_id,
@@ -642,7 +681,7 @@ def build_behavior_graph_for_event(
             )
 
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -666,7 +705,7 @@ def build_behavior_graph_for_event(
 
     if parent_agent_id and event.agent_id:
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -702,7 +741,7 @@ def build_behavior_graph_for_event(
     for finding_id in sorted(graph_finding_ids):
         if ai_action_node_id:
             created.append(
-                _create_edge_if_missing(
+                create_edge(
                     db,
                     tenant_id=event.tenant_id,
                     event_id=event.event_id,
@@ -718,7 +757,7 @@ def build_behavior_graph_for_event(
                 )
             )
         created.append(
-            _create_edge_if_missing(
+            create_edge(
                 db,
                 tenant_id=event.tenant_id,
                 event_id=event.event_id,
@@ -738,7 +777,7 @@ def build_behavior_graph_for_event(
     for finding_id in sorted(graph_finding_ids):
         for control_id in controls:
             created.append(
-                _create_edge_if_missing(
+                create_edge(
                     db,
                     tenant_id=event.tenant_id,
                     event_id=event.event_id,
@@ -754,4 +793,5 @@ def build_behavior_graph_for_event(
                 )
             )
 
+    db.flush()
     return created

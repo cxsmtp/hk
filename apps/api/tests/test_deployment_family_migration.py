@@ -671,8 +671,9 @@ def test_current_revision_is_the_sole_short_migration_head() -> None:
     scripts = ScriptDirectory.from_config(config)
     heads = scripts.get_heads()
 
-    assert heads == ["0112_quickscan_fix_previews"]
+    assert heads == ["0113_prompt_check_enrichment_indexes"]
     assert [revision.revision for revision in scripts.iterate_revisions(heads[0], "0089_provider_signal_lifecycle")] == [
+        "0113_prompt_check_enrichment_indexes",
         "0112_quickscan_fix_previews",
         "0111_account_identity",
         "0110_google_zoho_agent_access",

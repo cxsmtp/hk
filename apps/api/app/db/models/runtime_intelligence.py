@@ -16,6 +16,7 @@ class RuntimeEvent(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "event_id", name="uq_runtime_events_tenant_event_id"),
         Index("idx_runtime_events_tenant_created", "tenant_id", "created_at"),
+        Index("idx_runtime_events_tenant_user_created", "tenant_id", "user_id", "created_at"),
         Index("idx_runtime_events_tenant_source", "tenant_id", "source_surface"),
         Index("idx_runtime_events_tenant_type", "tenant_id", "event_type"),
         Index("idx_runtime_events_tenant_decision", "tenant_id", "decision"),

@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Text, and_, bindparam, func, or_, select, true, type_coerce
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -702,13 +703,101 @@ def _is_agent_session_anomaly_signal(event: RuntimeEventRow) -> bool:
     )
 
 
+# Metadata the correlation checks below never read: the event's explanation, receipts and projections, most of a
+# browser event's tens of kilobytes. The window's events are loaded without them
+# (tests/test_prompt_check_enrichment_queries.py checks that this module reads none of these keys).
+CORRELATION_UNREAD_METADATA_KEYS = (
+    "ai_action",
+    "decision_explanation",
+    "crq",
+    "control_decision",
+    "runtime_receipt",
+    "business_purpose_decision",
+    "provider_catalog",
+    "normalized_enforcement_event",
+    "input_content_context",
+    "semantic_drift",
+    "intent_aware_decision",
+    "canonical_action",
+    "intent_context",
+    "original_intent",
+    "action_alignment_result",
+    "output_context",
+    "risk_phase_hints",
+    "provenance",
+    "policy_evaluation",
+    "risk_components",
+    "missed_controls",
+    "triggered_controls",
+    "desktop_guard",
+)
+
+
+def _correlation_metadata_column(dialect_name: str) -> Any:
+    column = RuntimeEventRow.metadata_json
+    if dialect_name == "postgresql":
+        keys = bindparam("correlation_unread_keys", list(CORRELATION_UNREAD_METADATA_KEYS), type_=ARRAY(Text))
+        return type_coerce(column.op("-")(keys), column.type).label("metadata_json")
+    if dialect_name == "sqlite":
+        paths = [f'$."{key}"' for key in CORRELATION_UNREAD_METADATA_KEYS]
+        return type_coerce(func.json_remove(column, *paths), column.type).label("metadata_json")
+    return column
+
+
+def _is_unset(column: Any) -> Any:
+    return or_(column.is_(None), column == "")
+
+
+def _scope_match_clause(event: RuntimeEventRow) -> Any:
+    """_scope_match(row, event) in SQL: never narrower than it (rows are still checked with it here)."""
+
+    clause: Any = true()
+    for column, value in (
+        (RuntimeEventRow.app_id, event.app_id),
+        (RuntimeEventRow.user_id, event.user_id),
+        (RuntimeEventRow.ai_system_id, event.ai_system_id),
+    ):
+        if value:
+            clause = or_(column == value, and_(_is_unset(column), clause))
+    return clause
+
+
+def _event_needs_window(event: RuntimeEventRow) -> tuple[bool, bool]:
+    """Whether any check below can raise a candidate for this event (each one requires the event itself to show its
+    signal), and whether one of them counts events outside the event's scope (unknown AI, OAuth app)."""
+
+    unscoped = _is_unknown_ai_signal(event) or bool(_oauth_app_id(event))
+    scoped = (
+        _is_prompt_block_like(event)
+        or _is_tool_denial(event)
+        or bool(_tool_fingerprint(event))
+        or _is_asymmetry_signal(event)
+        or _is_sensitive_transfer_signal(event)
+        or _is_abnormal_agent_chain(event)
+        or _is_agent_over_scope_signal(event)
+        or _is_agent_session_anomaly_signal(event)
+        or _is_sensitive_justification_signal(event)
+    )
+    return scoped or unscoped, unscoped
+
+
+def _recent_window_events(db: Session, *, event: RuntimeEventRow, unscoped: bool) -> list[Any]:
+    """The tenant's events of the correlation window, as light rows (every column; the metadata without
+    CORRELATION_UNREAD_METADATA_KEYS); only those within the event's scope unless a check needs the others."""
+
+    metadata_column = _correlation_metadata_column(db.get_bind().dialect.name)
+    columns = [column for column in RuntimeEventRow.__table__.columns if column.key != "metadata_json"]
+    where = [RuntimeEventRow.tenant_id == event.tenant_id, RuntimeEventRow.created_at >= _window_start()]
+    if not unscoped:
+        where.append(_scope_match_clause(event))
+    return list(db.execute(select(*columns, metadata_column).where(*where)).all())
+
+
 def correlate_runtime_event(db: Session, *, event: RuntimeEventRow) -> list[CorrelatedFindingCandidate]:
-    recent_events = db.scalars(
-        select(RuntimeEventRow).where(
-            RuntimeEventRow.tenant_id == event.tenant_id,
-            RuntimeEventRow.created_at >= _window_start(),
-        )
-    ).all()
+    needs_window, unscoped = _event_needs_window(event)
+    if not needs_window:
+        return []
+    recent_events = _recent_window_events(db, event=event, unscoped=unscoped)
 
     threshold = _repeat_threshold()
     candidates: list[CorrelatedFindingCandidate] = []
