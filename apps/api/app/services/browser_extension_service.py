@@ -42,7 +42,15 @@ from app.services.activity_audit_service import record_activity_event
 from app.services.audit_service import write_audit_log
 from app.services.discovery_service import tool_key_for_name
 from app.services.evidence_service import create_evidence_node
-from app.services.provider_catalog import list_catalog
+from app.services.provider_catalog import (
+    EXTENSION_AI_DOMAIN_HINTS,
+    CATALOG as PROVIDER_CATALOG,
+    ai_domains as catalog_ai_domains,
+    entries_for_name,
+    entry_ai_domains,
+    is_shared_host,
+    list_catalog,
+)
 from app.services.findings_service import (
     enrich_pilot_finding_context,
     generate_from_browser_event,
@@ -113,24 +121,18 @@ DEFAULT_HIGH_RISK_TERMS = [
     "exfiltrate",
 ]
 
-KNOWN_AI_DOMAINS = [
-    "chat.openai.com",
-    "chatgpt.com",
-    "platform.openai.com",
-    "claude.ai",
-    "console.anthropic.com",
-    "gemini.google.com",
-    "aistudio.google.com",
-    "notebooklm.google.com",
-    "copilot.microsoft.com",
-    "perplexity.ai",
-    "www.perplexity.ai",
-    "poe.com",
-    "grok.com",
-    "x.ai",
-    "you.com",
-    "www.you.com",
-]
+def _browser_ai_domains() -> list[str]:
+    """AI-only domains of every catalogue entry used in the browser (app/services/provider_catalog is the single
+    source of truth; shared hosts such as slack.com or notion.so are never part of it)."""
+    out: set[str] = set()
+    for entry in PROVIDER_CATALOG:
+        if "browser" in entry.deployment_surfaces:
+            out.update(entry_ai_domains(entry))
+    return sorted(out)
+
+
+# Derived from the canonical provider catalogue; kept as a module-level list for existing callers.
+KNOWN_AI_DOMAINS = _browser_ai_domains()
 
 DEFAULT_CONTROL_PLANE_ALLOWLIST_DOMAINS = {
     "localhost",
@@ -225,6 +227,9 @@ class PolicySyncPayload:
     interaction_rules: dict[str, Any]
     browser_automation_control: dict[str, Any]
     intent_aware_action_control: dict[str, Any]
+    # The extension's discovery list: catalogue AI-only domains (suffix match) and keyword hints for the rest.
+    ai_domains: list[str] | None = None
+    ai_domain_hints: list[str] | None = None
 
 
 EXTENSION_REMOVAL_AUTH_SIGNAL_TYPE = "browser.extension_removal_authorization"
@@ -770,14 +775,50 @@ def _domains_for_status(apps: list[DiscoveryApplication], statuses: set[str]) ->
         if app.status not in statuses:
             continue
         metadata = app.metadata_json if isinstance(app.metadata_json, dict) else {}
-        candidates = [
+        # The application's own name or domain is what an administrator explicitly decided on.
+        explicit = [
             normalize_domain(app.tool_name),
             normalize_domain(metadata.get("domain")),
         ]
-        for candidate in candidates:
+        for candidate in explicit:
             if candidate and "." in candidate:
                 out.add(candidate)
+        # Network-discovered applications are named after their catalogue entry ("openai_chatgpt"): their
+        # catalogue domains and the domains they were observed on make the decision enforceable in the browser.
+        # Shared hosts are left out so that blocking an AI feature never blocks e.g. all of slack.com.
+        derived = [
+            *[str(item) for item in (metadata.get("catalog_domains") or []) if str(item).strip()],
+            *[str(item) for item in (metadata.get("observed_domains") or []) if str(item).strip()],
+        ]
+        for value in derived:
+            candidate = normalize_domain(value)
+            if candidate and "." in candidate and not is_shared_host(candidate):
+                out.add(candidate)
     return sorted(out)
+
+
+def _approved_ai_system_domains(db: Session, *, tenant_id: str) -> set[str]:
+    """Catalogue domains of AI systems the tenant registered and approved under a product name ("Claude",
+    "ChatGPT Enterprise" is matched only when it is a catalogue alias)."""
+    from app.db.models.ai_system import AISystem
+    from app.services.governance_resolution import ai_system_is_approved
+
+    out: set[str] = set()
+    try:
+        rows = db.scalars(select(AISystem).where(AISystem.tenant_id == tenant_id)).all()
+    except Exception:  # pragma: no cover - defensive: policy sync must not fail on this enrichment
+        return out
+    for row in rows:
+        entries = entries_for_name(row.name)
+        if len(entries) != 1:
+            continue
+        try:
+            approved = ai_system_is_approved(row, db=db)
+        except Exception:  # pragma: no cover - defensive
+            approved = False
+        if approved:
+            out.update(entry_ai_domains(entries[0]))
+    return out
 
 
 def _expand_managed_domain_aliases(domains: set[str]) -> set[str]:
@@ -929,17 +970,21 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
     active_version = _resolve_policy_version(db, tenant_id=tenant_id)
     apps = db.scalars(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == tenant_id)).all()
 
-    approved_domains = _expand_managed_domain_aliases(set(_domains_for_status(apps, {"approved"})))
+    approved_domains = _expand_managed_domain_aliases(
+        set(_domains_for_status(apps, {"approved"})) | _approved_ai_system_domains(db, tenant_id=tenant_id)
+    )
     blocked_domains = _expand_managed_domain_aliases(set(_domains_for_status(apps, {"blocked"})))
     warn_domains = _expand_managed_domain_aliases(set(_domains_for_status(apps, {"discovered", "monitoring"})))
     control_plane_allowlist = _control_plane_allowlist_domains()
 
+    # Baseline approvals of mainstream AI apps never override an explicit block by an administrator.
+    baseline_known = {domain for domain in KNOWN_AI_DOMAINS if domain not in blocked_domains}
     if settings.pilot_mode:
         # Pilot mode should not start from broad deny semantics on mainstream AI apps;
         # keep baseline usage functional and let content-aware controls do the blocking.
-        approved_domains.update(KNOWN_AI_DOMAINS)
+        approved_domains.update(baseline_known)
     elif not approved_domains and platform_mode == PLATFORM_MODE_DISCOVERY:
-        approved_domains.update(KNOWN_AI_DOMAINS)
+        approved_domains.update(baseline_known)
     approved_domains.update(control_plane_allowlist)
     blocked_domains.difference_update(control_plane_allowlist)
     warn_domains.difference_update(control_plane_allowlist)
@@ -1047,6 +1092,8 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
         },
         browser_automation_control=browser_automation_control,
         intent_aware_action_control=intent_aware_action_control,
+        ai_domains=catalog_ai_domains(),
+        ai_domain_hints=list(EXTENSION_AI_DOMAIN_HINTS),
     )
 
 

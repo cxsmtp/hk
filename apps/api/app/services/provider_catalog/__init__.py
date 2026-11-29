@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+import re
+from dataclasses import asdict
 from functools import lru_cache
 from typing import Any
 from urllib.parse import urlparse
@@ -23,420 +24,8 @@ MONITORING_ONLY_SURFACES = ("connector", "endpoint", "dns", "proxy", "monitoring
 PROVIDER_TYPES = ("saas_ai", "model_api", "local_model", "agent_framework", "embedded_copilot", "agentic_platform")
 
 
-@dataclass(frozen=True)
-class ProviderCatalogObject:
-    provider_id: str
-    canonical_name: str
-    provider_type: str
-    deployment_surfaces: tuple[str, ...]
-    known_domains: tuple[str, ...]
-    known_api_endpoints: tuple[str, ...]
-    known_process_names: tuple[str, ...]
-    known_model_names: tuple[str, ...]
-    known_tool_names: tuple[str, ...]
-    aliases: tuple[str, ...]
-    trust_level: str
-    default_risk_hint: str
-
-
-CATALOG: tuple[ProviderCatalogObject, ...] = (
-    # Browser / SaaS AI
-    ProviderCatalogObject(
-        provider_id="openai_chatgpt",
-        canonical_name="OpenAI ChatGPT",
-        provider_type="saas_ai",
-        deployment_surfaces=("browser", "connector", "proxy", "dns"),
-        known_domains=("chat.openai.com", "*.chatgpt.com"),
-        known_api_endpoints=("/backend-api/",),
-        known_process_names=(),
-        known_model_names=("gpt-4o", "gpt-4.1", "gpt-4", "gpt-3.5"),
-        known_tool_names=("chatgpt", "openai chat"),
-        aliases=("openai", "chatgpt"),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="anthropic_claude",
-        canonical_name="Anthropic Claude",
-        provider_type="saas_ai",
-        deployment_surfaces=("browser", "connector", "proxy", "dns"),
-        known_domains=("claude.ai",),
-        known_api_endpoints=("/api/organizations/",),
-        known_process_names=(),
-        known_model_names=("claude-3", "claude-3.5", "claude-3.7", "claude-4"),
-        known_tool_names=("claude",),
-        aliases=("anthropic",),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="google_gemini",
-        canonical_name="Google Gemini",
-        provider_type="saas_ai",
-        deployment_surfaces=("browser", "connector", "proxy", "dns"),
-        known_domains=("gemini.google.com",),
-        known_api_endpoints=("/app",),
-        known_process_names=(),
-        known_model_names=("gemini-pro", "gemini-1.5", "gemini-2.0"),
-        known_tool_names=("gemini",),
-        aliases=("google gemini",),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="microsoft_copilot",
-        canonical_name="Microsoft Copilot",
-        provider_type="embedded_copilot",
-        deployment_surfaces=("browser", "connector", "proxy", "dns", "endpoint", "copilot"),
-        known_domains=("copilot.microsoft.com", "m365.cloud.microsoft"),
-        known_api_endpoints=("/copilot/", "/m365copilot/"),
-        known_process_names=("copilot",),
-        known_model_names=(),
-        known_tool_names=("copilot", "m365 copilot", "microsoft 365 copilot"),
-        aliases=("microsoft copilot", "copilot", "m365 copilot", "office copilot"),
-        trust_level="unknown",
-        default_risk_hint="MEDIUM",
-    ),
-    ProviderCatalogObject(
-        provider_id="microsoft_copilot_studio",
-        canonical_name="Microsoft Copilot Studio",
-        provider_type="agentic_platform",
-        deployment_surfaces=("copilot", "connector", "browser", "proxy", "dns"),
-        known_domains=("copilotstudio.microsoft.com", "powerva.microsoft.com", "make.powerapps.com", "powerplatform.microsoft.com"),
-        known_api_endpoints=("/copilotstudio/", "/bots/", "/agents/"),
-        known_process_names=("copilot-studio", "power-virtual-agents"),
-        known_model_names=(),
-        known_tool_names=("copilot studio", "copilot studio agent", "power virtual agents"),
-        aliases=("copilot studio", "microsoft copilot studio", "power virtual agents"),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="slack_ai",
-        canonical_name="Slack AI",
-        provider_type="embedded_copilot",
-        deployment_surfaces=("browser", "connector", "proxy", "dns"),
-        known_domains=("slack.com", "*.slack-msgs.com"),
-        known_api_endpoints=("/api/ai.",),
-        known_process_names=(),
-        known_model_names=(),
-        known_tool_names=("slack ai",),
-        aliases=("slack",),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="notion_ai",
-        canonical_name="Notion AI",
-        provider_type="embedded_copilot",
-        deployment_surfaces=("browser", "connector", "proxy", "dns", "endpoint"),
-        known_domains=("notion.so", "*.notion.so"),
-        known_api_endpoints=("/api/v3/",),
-        known_process_names=("notion",),
-        known_model_names=(),
-        known_tool_names=("notion ai",),
-        aliases=("notion",),
-        trust_level="unknown",
-        default_risk_hint="MEDIUM",
-    ),
-    ProviderCatalogObject(
-        provider_id="salesforce_einstein",
-        canonical_name="Salesforce Einstein",
-        provider_type="embedded_copilot",
-        deployment_surfaces=("browser", "connector", "proxy", "dns"),
-        known_domains=("salesforce.com", "*.my.salesforce.com"),
-        known_api_endpoints=("/einstein/",),
-        known_process_names=(),
-        known_model_names=(),
-        known_tool_names=("einstein", "einstein copilot"),
-        aliases=("salesforce einstein", "einstein"),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="perplexity",
-        canonical_name="Perplexity",
-        provider_type="saas_ai",
-        deployment_surfaces=("browser", "proxy", "dns"),
-        known_domains=("perplexity.ai",),
-        known_api_endpoints=(),
-        known_process_names=(),
-        known_model_names=(),
-        known_tool_names=("perplexity",),
-        aliases=("perplexity ai",),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    # API / model providers
-    ProviderCatalogObject(
-        provider_id="openai_api",
-        canonical_name="OpenAI API",
-        provider_type="model_api",
-        deployment_surfaces=("gateway", "proxy", "dns", "endpoint", "connector"),
-        known_domains=("api.openai.com",),
-        known_api_endpoints=("/v1/chat/completions", "/v1/responses", "/v1/embeddings"),
-        known_process_names=("openai",),
-        known_model_names=("gpt-4o", "gpt-4.1", "o1", "o3"),
-        known_tool_names=("openai api",),
-        aliases=("openai",),
-        trust_level="trusted",
-        default_risk_hint="MEDIUM",
-    ),
-    ProviderCatalogObject(
-        provider_id="anthropic_api",
-        canonical_name="Anthropic API",
-        provider_type="model_api",
-        deployment_surfaces=("gateway", "proxy", "dns", "endpoint", "connector"),
-        known_domains=("api.anthropic.com",),
-        known_api_endpoints=("/v1/messages",),
-        known_process_names=("anthropic",),
-        known_model_names=("claude-3", "claude-4"),
-        known_tool_names=("anthropic api",),
-        aliases=("anthropic",),
-        trust_level="trusted",
-        default_risk_hint="MEDIUM",
-    ),
-    ProviderCatalogObject(
-        provider_id="google_gemini_api",
-        canonical_name="Google Gemini API",
-        provider_type="model_api",
-        deployment_surfaces=("gateway", "proxy", "dns", "endpoint", "connector"),
-        known_domains=("generativelanguage.googleapis.com", "aiplatform.googleapis.com"),
-        known_api_endpoints=("/v1beta/models/", "/v1/models/"),
-        known_process_names=("gemini",),
-        known_model_names=("gemini-1.5", "gemini-2.0"),
-        known_tool_names=("gemini api",),
-        aliases=("gemini api", "google ai studio"),
-        trust_level="trusted",
-        default_risk_hint="MEDIUM",
-    ),
-    ProviderCatalogObject(
-        provider_id="azure_openai_api",
-        canonical_name="Azure OpenAI",
-        provider_type="model_api",
-        deployment_surfaces=("gateway", "proxy", "dns", "endpoint", "connector"),
-        known_domains=("*.openai.azure.com",),
-        known_api_endpoints=("/openai/deployments/",),
-        known_process_names=("azure-openai", "azure openai"),
-        known_model_names=("gpt-4o", "gpt-4.1"),
-        known_tool_names=("azure openai",),
-        aliases=("azure openai",),
-        trust_level="trusted",
-        default_risk_hint="MEDIUM",
-    ),
-    ProviderCatalogObject(
-        provider_id="microsoft_foundry",
-        canonical_name="Microsoft Foundry",
-        provider_type="agentic_platform",
-        deployment_surfaces=("gateway", "foundry", "connector", "proxy", "dns"),
-        known_domains=("ai.azure.com", "*.services.ai.azure.com", "*.cognitiveservices.azure.com"),
-        known_api_endpoints=("/projects/", "/agents/", "/assistants/", "/threads/", "/runs/", "/foundry/"),
-        known_process_names=("azure-ai-foundry", "microsoft-foundry"),
-        known_model_names=("gpt-4o", "gpt-4.1"),
-        known_tool_names=("azure ai foundry", "microsoft foundry", "foundry agent", "azure ai agent"),
-        aliases=("microsoft foundry", "azure ai foundry", "azure foundry", "foundry"),
-        trust_level="trusted",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="mistral_api",
-        canonical_name="Mistral API",
-        provider_type="model_api",
-        deployment_surfaces=("gateway", "proxy", "dns", "endpoint", "connector"),
-        known_domains=("api.mistral.ai",),
-        known_api_endpoints=("/v1/chat/completions", "/v1/embeddings"),
-        known_process_names=("mistral",),
-        known_model_names=("mistral-large", "mixtral", "codestral"),
-        known_tool_names=("mistral api",),
-        aliases=("mistral",),
-        trust_level="unknown",
-        default_risk_hint="MEDIUM",
-    ),
-    # OSS / local inference
-    ProviderCatalogObject(
-        provider_id="mistral_self_hosted",
-        canonical_name="Mistral (Self-hosted)",
-        provider_type="local_model",
-        deployment_surfaces=("endpoint", "proxy", "dns", "gateway"),
-        known_domains=("localhost", "127.0.0.1"),
-        known_api_endpoints=("/mistral/",),
-        known_process_names=("mistral-server", "mistral"),
-        known_model_names=("mistral", "mixtral"),
-        known_tool_names=("self-hosted mistral",),
-        aliases=("mistral self hosted",),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="huggingface_inference",
-        canonical_name="Hugging Face Inference Endpoints",
-        provider_type="model_api",
-        deployment_surfaces=("gateway", "proxy", "dns", "endpoint"),
-        known_domains=("api-inference.huggingface.co", "*.hf.space", "huggingface.co"),
-        known_api_endpoints=("/models/", "/pipeline/"),
-        known_process_names=("huggingface",),
-        known_model_names=("llama", "mistral", "mixtral"),
-        known_tool_names=("huggingface inference",),
-        aliases=("hf inference", "huggingface"),
-        trust_level="unknown",
-        default_risk_hint="MEDIUM",
-    ),
-    ProviderCatalogObject(
-        provider_id="ollama",
-        canonical_name="Ollama",
-        provider_type="local_model",
-        deployment_surfaces=("endpoint", "proxy", "dns", "gateway"),
-        known_domains=("localhost", "127.0.0.1"),
-        known_api_endpoints=(":11434", "/api/generate", "/api/chat"),
-        known_process_names=("ollama",),
-        known_model_names=("llama3", "mistral", "qwen"),
-        known_tool_names=("ollama",),
-        aliases=("ollama runtime",),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="vllm",
-        canonical_name="vLLM",
-        provider_type="local_model",
-        deployment_surfaces=("endpoint", "proxy", "gateway"),
-        known_domains=("localhost", "127.0.0.1"),
-        known_api_endpoints=("/v1/completions", "/v1/chat/completions"),
-        known_process_names=("vllm",),
-        known_model_names=("llama", "mistral", "qwen"),
-        known_tool_names=("vllm",),
-        aliases=("vllm server",),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="llama_cpp",
-        canonical_name="llama.cpp",
-        provider_type="local_model",
-        deployment_surfaces=("endpoint", "proxy"),
-        known_domains=("localhost", "127.0.0.1"),
-        known_api_endpoints=("/completion", "/v1/chat/completions"),
-        known_process_names=("llama.cpp", "llama-server"),
-        known_model_names=("llama", "gguf"),
-        known_tool_names=("llama.cpp",),
-        aliases=("llama cpp",),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="tgi",
-        canonical_name="Text Generation Inference (TGI)",
-        provider_type="local_model",
-        deployment_surfaces=("endpoint", "proxy", "gateway"),
-        known_domains=("localhost", "127.0.0.1"),
-        known_api_endpoints=("/generate", "/generate_stream"),
-        known_process_names=("text-generation-launcher", "tgi"),
-        known_model_names=("llama", "mistral"),
-        known_tool_names=("tgi", "text generation inference"),
-        aliases=("hf tgi",),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="litellm",
-        canonical_name="LiteLLM",
-        provider_type="local_model",
-        deployment_surfaces=("endpoint", "proxy", "gateway"),
-        known_domains=("localhost", "127.0.0.1"),
-        known_api_endpoints=("/chat/completions", "/v1/chat/completions"),
-        known_process_names=("litellm",),
-        known_model_names=(),
-        known_tool_names=("litellm", "litellm proxy"),
-        aliases=("litellm proxy",),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="local_inference_generic",
-        canonical_name="Generic Local Inference",
-        provider_type="local_model",
-        deployment_surfaces=("endpoint", "proxy", "gateway", "dns"),
-        known_domains=("localhost", "127.0.0.1"),
-        known_api_endpoints=("/v1/", "/generate", "/completions"),
-        known_process_names=("python", "node", "uvicorn"),
-        known_model_names=("llama", "mistral", "qwen", "gemma"),
-        known_tool_names=("local inference",),
-        aliases=("self hosted llm", "oss model"),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    # Agent / framework surfaces
-    ProviderCatalogObject(
-        provider_id="mcp_tools",
-        canonical_name="MCP Tools/Servers",
-        provider_type="agent_framework",
-        deployment_surfaces=("gateway", "aiiam", "endpoint"),
-        known_domains=(),
-        known_api_endpoints=("/gateway/mcp/authorize",),
-        known_process_names=("mcp",),
-        known_model_names=(),
-        known_tool_names=("mcp", "mcp server"),
-        aliases=("model context protocol",),
-        trust_level="trusted",
-        default_risk_hint="MEDIUM",
-    ),
-    ProviderCatalogObject(
-        provider_id="internal_agents",
-        canonical_name="Internal Agent Framework",
-        provider_type="agent_framework",
-        deployment_surfaces=("aiiam", "gateway", "endpoint"),
-        known_domains=(),
-        known_api_endpoints=("/runtime-control/agent-action-intercept",),
-        known_process_names=("agent", "worker"),
-        known_model_names=(),
-        known_tool_names=("internal agent",),
-        aliases=("workflow agent",),
-        trust_level="trusted",
-        default_risk_hint="MEDIUM",
-    ),
-    ProviderCatalogObject(
-        provider_id="langchain_agents",
-        canonical_name="LangChain-style Agents",
-        provider_type="agent_framework",
-        deployment_surfaces=("endpoint", "gateway", "aiiam"),
-        known_domains=(),
-        known_api_endpoints=(),
-        known_process_names=("langchain",),
-        known_model_names=(),
-        known_tool_names=("langchain",),
-        aliases=("langchain agent",),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="crewai_agents",
-        canonical_name="CrewAI-style Workflows",
-        provider_type="agent_framework",
-        deployment_surfaces=("endpoint", "gateway", "aiiam"),
-        known_domains=(),
-        known_api_endpoints=(),
-        known_process_names=("crewai",),
-        known_model_names=(),
-        known_tool_names=("crewai",),
-        aliases=("crew ai",),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-    ProviderCatalogObject(
-        provider_id="autogpt_agents",
-        canonical_name="AutoGPT-style Workflows",
-        provider_type="agent_framework",
-        deployment_surfaces=("endpoint", "gateway", "aiiam"),
-        known_domains=(),
-        known_api_endpoints=(),
-        known_process_names=("autogpt",),
-        known_model_names=(),
-        known_tool_names=("autogpt",),
-        aliases=("auto gpt",),
-        trust_level="unknown",
-        default_risk_hint="HIGH",
-    ),
-)
+from app.services.provider_catalog.catalog_data import CATALOG  # noqa: E402
+from app.services.provider_catalog.model import ProviderCatalogObject  # noqa: E402,F401
 
 
 def _norm(value: Any) -> str:
@@ -459,14 +48,47 @@ def _extract_domain(value: Any) -> str | None:
         return None
 
 
+@lru_cache(maxsize=2048)
+def _pattern_regex(pattern: str) -> re.Pattern[str] | None:
+    # A "*" inside a pattern stands for exactly one DNS label (bedrock-runtime.*.amazonaws.com).
+    if "*" not in pattern:
+        return None
+    parts = [re.escape(part) for part in pattern.split("*")]
+    return re.compile("^" + "[a-z0-9-]+".join(parts) + "$")
+
+
 def _domain_matches(pattern: str, domain: str) -> bool:
+    """Catalogue domain matching. ``*.x.com`` matches ``x.com`` itself and any subdomain of it;
+    ``*-x.com`` matches any host ending in ``-x.com``; any other ``*`` matches a single label."""
     p = _norm(pattern)
-    d = _norm(domain)
+    d = _norm(domain).strip(".")
     if not p or not d:
         return False
     if p.startswith("*."):
-        return d.endswith(p[1:])
+        apex = p[2:]
+        return d == apex or d.endswith("." + apex)
+    if p.startswith("*-") and "*" not in p[1:]:
+        return d.endswith(p[1:]) and len(d) > len(p) - 1
+    regex = _pattern_regex(p)
+    if regex is not None:
+        return bool(regex.match(d))
     return d == p
+
+
+def _path_text(value: Any) -> str:
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return ""
+    if "://" in raw:
+        try:
+            parsed = urlparse(raw)
+            return (parsed.path or "") + (("?" + parsed.query) if parsed.query else "")
+        except ValueError:
+            return ""
+    if raw.startswith("/") or raw.startswith(":"):
+        return raw
+    # host/path without a scheme
+    return "/" + raw.split("/", 1)[1] if "/" in raw else ""
 
 
 def _contains_any(haystack: str, needles: tuple[str, ...]) -> bool:
@@ -511,12 +133,24 @@ def _candidate_score(
     model_name: str | None,
     tool_name: str | None,
     provider_raw: str | None,
+    source_surface: str | None = None,
 ) -> tuple[int, list[str]]:
     score = 0
     reasons: list[str] = []
     if domain and any(_domain_matches(pattern, domain) for pattern in entry.known_domains):
         score += 60
         reasons.append("domain_match")
+    elif domain and entry.shared_domains and any(_domain_matches(pattern, domain) for pattern in entry.shared_domains):
+        # A shared host (slack.com, notion.so, m365.cloud.microsoft ...) identifies the AI feature only with an
+        # AI-specific path, or on the browser surface where the extension observed the AI interaction itself.
+        path = _path_text(api_endpoint)
+        if path and entry.ai_paths and _contains_any(path, entry.ai_paths):
+            score += 60
+            reasons.append("domain_match")
+            reasons.append("shared_host_ai_path_match")
+        elif _norm(source_surface) == "browser":
+            score += 40
+            reasons.append("shared_host_browser_match")
     endpoint_text = f"{api_endpoint or ''} {domain or ''}"
     if entry.known_api_endpoints and _contains_any(endpoint_text, entry.known_api_endpoints):
         score += 30
@@ -538,9 +172,20 @@ def _candidate_score(
     return score, reasons
 
 
+def _entry_dict(entry: ProviderCatalogObject) -> dict[str, Any]:
+    row = asdict(entry)
+    row["shared_host"] = entry.shared_host
+    row["ai_only"] = entry.ai_only
+    return row
+
+
 @lru_cache(maxsize=1)
+def _catalog_rows() -> tuple[dict[str, Any], ...]:
+    return tuple(_entry_dict(entry) for entry in CATALOG)
+
+
 def list_catalog_entries() -> list[dict[str, Any]]:
-    return [asdict(entry) for entry in CATALOG]
+    return [dict(row) for row in _catalog_rows()]
 
 
 def list_catalog() -> list[dict[str, Any]]:
@@ -667,6 +312,7 @@ def resolve_provider(signal: dict[str, Any], *, source_surface: str | None = Non
             model_name=model_name,
             tool_name=tool_name,
             provider_raw=provider_raw,
+            source_surface=surface,
         )
         if score > best_score:
             best = row
@@ -722,3 +368,293 @@ def resolve_provider(signal: dict[str, Any], *, source_surface: str | None = Non
         "behavior_profile": capability.get("behavior_profile"),
         "provider_capability": capability,
     }
+
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Network classification and catalogue lookups: the single server-side source of truth for "is this host AI?".
+# ---------------------------------------------------------------------------------------------------------------
+
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
+
+# Request paths that are specific to LLM / generative-AI APIs (OpenAI-compatible, Anthropic, Gemini, Azure OpenAI).
+AI_API_PATH_MARKERS: tuple[str, ...] = (
+    "/v1/chat/completions",
+    "/chat/completions",
+    "/v1/completions",
+    "/v1/messages",
+    "/v1/responses",
+    "/v1/embeddings",
+    "/v1/images/generations",
+    "/v1/audio/transcriptions",
+    "/v1/audio/speech",
+    ":generatecontent",
+    ":streamgeneratecontent",
+    "/openai/deployments/",
+    "/backend-api/conversation",
+)
+# Hostname fragments that are explicit AI indicators on their own (substring of a label).
+AI_HOST_STRONG_FRAGMENTS: tuple[str, ...] = ("llm", "gpt", "openai", "anthropic", "genai", "chatbot")
+# Whole hostname labels (split on "." and "-") that make a host look AI-related, without being conclusive.
+AI_HOST_WEAK_TOKENS = frozenset(
+    {"ai", "copilot", "assistant", "inference", "agent", "agents", "gemini", "claude", "mistral", "llama", "bot"}
+)
+# Secure-web-gateway / proxy URL categories that vendors use for generative AI.
+AI_PROXY_CATEGORIES = frozenset(
+    {
+        "generative ai",
+        "generative_ai",
+        "generative-ai",
+        "genai",
+        "gen_ai",
+        "ai_chat",
+        "ai chat",
+        "ai chatbot",
+        "ai_ml_apps",
+        "artificial intelligence",
+        "artificial_intelligence",
+        "chatbot",
+        "llm",
+        "model_api",
+    }
+)
+# Keyword hints the browser extension may use for domains outside the catalogue (sent through policy sync).
+EXTENSION_AI_DOMAIN_HINTS: tuple[str, ...] = (
+    "openai",
+    "chatgpt",
+    "anthropic",
+    "claude",
+    "gemini",
+    "copilot",
+    "perplexity",
+    "mistral",
+    "huggingface",
+    "deepseek",
+    "llm",
+    "gpt",
+    "genai",
+)
+
+
+def _is_browser_matchable(pattern: str) -> bool:
+    p = _norm(pattern)
+    if not p or p in LOCAL_HOSTS:
+        return False
+    body = p[2:] if p.startswith("*.") else p
+    return "*" not in body
+
+
+def _apex(pattern: str) -> str:
+    p = _norm(pattern)
+    return p[2:] if p.startswith("*.") else p
+
+
+def catalog_entry(provider_id: str | None) -> ProviderCatalogObject | None:
+    wanted = _norm(provider_id)
+    if not wanted:
+        return None
+    return next((entry for entry in CATALOG if entry.provider_id == wanted), None)
+
+
+def entry_ai_domains(entry: ProviderCatalogObject) -> list[str]:
+    """The AI-only domains of one entry in the suffix-match form the browser extension uses
+    (``*.chatgpt.com`` -> ``chatgpt.com``). Shared hosts, local hosts and label wildcards are left out."""
+    out: list[str] = []
+    for pattern in entry.known_domains:
+        if _is_browser_matchable(pattern):
+            domain = _apex(pattern)
+            if domain not in out:
+                out.append(domain)
+    return out
+
+
+@lru_cache(maxsize=1)
+def _all_ai_domains() -> tuple[str, ...]:
+    out: set[str] = set()
+    for entry in CATALOG:
+        out.update(entry_ai_domains(entry))
+    return tuple(sorted(out))
+
+
+def ai_domains() -> list[str]:
+    """Every AI-only domain in the catalogue (suffix-match form); the extension's discovery list."""
+    return list(_all_ai_domains())
+
+
+@lru_cache(maxsize=1)
+def _all_shared_domains() -> tuple[str, ...]:
+    out: set[str] = set()
+    for entry in CATALOG:
+        out.update(_apex(pattern) for pattern in entry.shared_domains if _is_browser_matchable(pattern))
+    return tuple(sorted(out))
+
+
+def shared_host_domains() -> list[str]:
+    """Hosts that carry AI features but also non-AI traffic; never AI evidence on their own."""
+    return list(_all_shared_domains())
+
+
+def _best_known_match(domain: str) -> tuple[ProviderCatalogObject, str] | None:
+    best: tuple[ProviderCatalogObject, str] | None = None
+    best_rank = (-1, -1)
+    for entry in CATALOG:
+        for pattern in entry.known_domains:
+            if _norm(pattern) in LOCAL_HOSTS:
+                continue
+            if _domain_matches(pattern, domain):
+                # Exact hosts beat wildcards; longer patterns beat shorter ones.
+                rank = (0 if "*" in pattern else 1, len(pattern))
+                if rank > best_rank:
+                    best, best_rank = (entry, pattern), rank
+    return best
+
+
+def _shared_match(domain: str) -> tuple[ProviderCatalogObject, str] | None:
+    for entry in CATALOG:
+        for pattern in entry.shared_domains:
+            if _domain_matches(pattern, domain):
+                return entry, pattern
+    return None
+
+
+def is_shared_host(domain: str | None) -> bool:
+    host = _extract_domain(domain)
+    if not host:
+        return False
+    return _best_known_match(host) is None and _shared_match(host) is not None
+
+
+def _host_tokens(host: str) -> list[str]:
+    return [token for token in re.split(r"[.\-_]", host) if token]
+
+
+def ai_host_heuristic(host: str | None) -> str | None:
+    """'strong' / 'weak' / None for a host outside the catalogue."""
+    h = _norm(host)
+    if not h or h in LOCAL_HOSTS:
+        return None
+    labels = h.split(".")
+    registrable = labels[:-1] if len(labels) > 1 else labels
+    if any(fragment in label for label in registrable for fragment in AI_HOST_STRONG_FRAGMENTS):
+        return "strong"
+    # api.<something with "ai">.<tld>: e.g. api.someai.com, api.models.ai
+    if len(labels) >= 3 and labels[0] == "api" and ("ai" in labels[1] or labels[-1] == "ai"):
+        return "strong"
+    if labels[-1] == "ai" and len(labels) >= 2:
+        return "weak"
+    if any(token in AI_HOST_WEAK_TOKENS for token in _host_tokens(".".join(registrable))):
+        return "weak"
+    return None
+
+
+def ai_path_heuristic(url_or_path: str | None) -> bool:
+    path = _path_text(url_or_path)
+    return bool(path) and any(marker in path for marker in AI_API_PATH_MARKERS)
+
+
+def classify_destination(
+    domain: str | None,
+    url_or_path: str | None = None,
+    *,
+    category_hint: str | None = None,
+) -> dict[str, Any]:
+    """Classify one network destination (DNS query, proxy request, exported connection).
+
+    verdict:
+      ``catalog_ai``   - an AI-only catalogue domain, or a shared host with an AI-specific path: promote.
+      ``ai_heuristic`` - not in the catalogue, but explicit AI evidence (LLM API path, llm/gpt host, AI proxy
+                         category): promote as an unknown AI application.
+      ``ai_candidate`` - AI-looking but inconclusive (.ai TLD, "assistant"/"ai" labels): review queue, low severity.
+      ``shared_host``  - slack.com, notion.so, salesforce.com, m365.cloud.microsoft ... without AI evidence: ignore.
+      ``non_ai``       - nothing AI about it: ignore.
+    """
+    host = _extract_domain(domain) or _extract_domain(url_or_path)
+    path = _path_text(url_or_path)
+    result: dict[str, Any] = {
+        "domain": host,
+        "verdict": "non_ai",
+        "provider_id": None,
+        "provider_name": None,
+        "vendor": None,
+        "category": None,
+        "matched_pattern": None,
+        "shared_host": False,
+        "reasons": [],
+    }
+    if not host:
+        return result
+
+    def _with_entry(entry: ProviderCatalogObject, pattern: str, verdict: str, reason: str) -> dict[str, Any]:
+        result.update(
+            verdict=verdict,
+            provider_id=entry.provider_id,
+            provider_name=entry.canonical_name,
+            vendor=entry.vendor,
+            category=entry.category,
+            matched_pattern=pattern,
+        )
+        result["reasons"].append(reason)
+        return result
+
+    known = _best_known_match(host)
+    if known is not None:
+        return _with_entry(known[0], known[1], "catalog_ai", "catalog_ai_domain")
+
+    shared = _shared_match(host)
+    if shared is not None:
+        entry, pattern = shared
+        result["shared_host"] = True
+        if path and entry.ai_paths and _contains_any(path, entry.ai_paths):
+            return _with_entry(entry, pattern, "catalog_ai", "shared_host_ai_path")
+        result.update(verdict="shared_host", matched_pattern=pattern, vendor=entry.vendor)
+        result["reasons"].append("shared_host_without_ai_evidence")
+        return result
+
+    if ai_path_heuristic(path):
+        result.update(verdict="ai_heuristic")
+        result["reasons"].append("ai_api_path")
+        return result
+    if host in LOCAL_HOSTS:
+        return result
+    host_signal = ai_host_heuristic(host)
+    if host_signal == "strong":
+        result.update(verdict="ai_heuristic")
+        result["reasons"].append("ai_hostname")
+        return result
+    if _norm(category_hint) in AI_PROXY_CATEGORIES:
+        result.update(verdict="ai_heuristic")
+        result["reasons"].append("ai_proxy_category")
+        return result
+    if host_signal == "weak":
+        result.update(verdict="ai_candidate")
+        result["reasons"].append("ai_looking_hostname")
+    return result
+
+
+def name_key(value: Any) -> str:
+    """Normalized product-name key ("Anthropic Claude" -> "anthropic_claude")."""
+    return re.sub(r"[^a-z0-9]+", "_", _norm(value)).strip("_")
+
+
+@lru_cache(maxsize=1)
+def _name_index() -> dict[str, tuple[str, ...]]:
+    index: dict[str, list[str]] = {}
+    for entry in CATALOG:
+        for key in sorted(names_for_entry(entry)):
+            if entry.provider_id not in index.setdefault(key, []):
+                index[key].append(entry.provider_id)
+    return {key: tuple(values) for key, values in index.items()}
+
+
+def names_for_entry(entry: ProviderCatalogObject) -> set[str]:
+    """Normalized names (provider id, canonical name, aliases, tool names) a registered AI system may use."""
+    names = (entry.provider_id, entry.canonical_name, *entry.aliases, *entry.known_tool_names)
+    return {key for key in (name_key(name) for name in names) if key}
+
+
+def entries_for_name(name: str | None) -> list[ProviderCatalogObject]:
+    """Catalogue entries a free-text product name refers to ("Claude", "ChatGPT", "Microsoft Copilot")."""
+    key = name_key(name)
+    if not key:
+        return []
+    return [entry for entry in (catalog_entry(pid) for pid in _name_index().get(key, ())) if entry is not None]
