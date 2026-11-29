@@ -77,6 +77,7 @@ celery_app.conf.update(
 )
 
 celery_app.conf.task_routes = {
+    "app.jobs.quickscan_jobs.run_quickscan": {"queue": "default"},
     "app.jobs.monitoring_jobs.run_all_connectors": {"queue": "monitoring"},
     "app.jobs.monitoring_jobs.run_scheduled_monitoring_checks": {"queue": "monitoring"},
     "app.jobs.monitoring_jobs.run_monitoring_15m_checks": {"queue": "monitoring"},
@@ -301,6 +302,7 @@ from app.jobs import (  # noqa: E402,F401
     maturity_curve_jobs,
     provider_signal_jobs,
     monitoring_jobs,
+    quickscan_jobs,
     native_control_jobs,
     risk_jobs,
     terms_jobs,

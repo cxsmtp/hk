@@ -64,6 +64,7 @@ from app.db.models.access import ComplianceAttestation, CompliancePolicy, FirstR
 from app.db.models.activation import ActivationState
 from app.db.models.data_subject import DataSubjectRequest, DataSubjectRequestEvent, DataSubjectRequestSettings
 from app.db.models.account_identity import AIAccountObservation, TenantAccountPolicy
+from app.db.models.quickscan import QuickScanFix, QuickScanRun
 from app.db.models.audit import AuditChainHead, AuditLog
 from app.db.models.platform_records import ConnectorCall, SupportCounter, SupportSettings, SupportTicket, UserActivity
 from app.db.models.detection import DetectionSettings
@@ -327,6 +328,8 @@ __all__ = [
     "DataSubjectRequestSettings",
     "AIAccountObservation",
     "TenantAccountPolicy",
+    "QuickScanRun",
+    "QuickScanFix",
     "CompliancePolicy",
     "TermsAcceptance",
     "TermsCopyEmail",
