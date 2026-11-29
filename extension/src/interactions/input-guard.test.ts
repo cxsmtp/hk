@@ -358,7 +358,9 @@ describe("generic data-type words are not sensitive values", () => {
         "(?i)\\b(?:emirates\\s*id|uae\\s*(?:id|national\\s*id)|eid)\\b[^\\n\\r]{0,24}\\b\\d{12,18}\\b",
         "(?i)\\bAE\\d{2}(?:[ -]?\\d){19}\\b",
       ],
-      blocked_keywords: ["do not disclose", "internal only"],
+      // No platform keywords: "internal only" and "do not disclose" were synced by default until they blocked prompts
+      // that only mentioned them.
+      blocked_keywords: [],
     },
   };
   const questions = [
@@ -366,6 +368,8 @@ describe("generic data-type words are not sensitive values", () => {
     "how do I keep a secret API key safe?",
     "is this confidential?",
     "What does SSN stand for, and where is my private key stored?",
+    "Is this slide deck marked internal only?",
+    "What does a 'do not disclose' clause in an NDA usually cover?",
   ];
 
   it.each(questions)("sends %s unchanged: no block, no redaction", (question) => {
@@ -431,5 +435,15 @@ describe("generic data-type words are not sensitive values", () => {
     const keyword = runLightweightInputChecks({ promptText: "what is codename orion?", domain: "chat.openai.com", policy: tenantPolicy, fileMeta: [] });
     expect(keyword.decision).toBe("block");
     expect(keyword.reasonCodes).toContain("blocked_keyword_match");
+  });
+
+  it("still blocks 'internal only' when the tenant configured it", () => {
+    const tenantPolicy: ExtensionPolicy = {
+      ...defaultPolicy,
+      interaction_rules: { ...defaultPolicy.interaction_rules, blocked_keywords: ["internal only"] },
+    };
+    const result = runLightweightInputChecks({ promptText: "Is this deck internal only?", domain: "chat.openai.com", policy: tenantPolicy, fileMeta: [] });
+    expect(result.decision).toBe("block");
+    expect(result.reasonCodes).toContain("blocked_keyword_match");
   });
 });

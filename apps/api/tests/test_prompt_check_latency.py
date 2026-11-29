@@ -26,7 +26,7 @@ from app.db.models.audit import AuditLog
 from app.db.models.evidence import EvidenceEdge
 from app.db.models.finding import Finding
 from app.db.models.remediation import RemediationAction
-from app.db.models.runtime_intelligence import RuntimeEvent
+from app.db.models.runtime_intelligence import RuntimeBehaviorEdge, RuntimeEvent
 from app.db.session import Base, get_db
 from app.main import app
 from app.services import browser_extension_service
@@ -194,6 +194,57 @@ def test_deferred_step_retries_a_busy_database_and_never_loses_the_decision(env,
     with env["SessionLocal"]() as db:
         assert db.get(AuditLog, again["audit_log_id"]) is not None
         assert db.get(RuntimeEvent, again["runtime_event_id"]) is not None  # the steps before it were committed
+
+
+def test_runtime_event_is_recorded_then_analysed_in_steps_of_their_own(env, monkeypatch) -> None:
+    """Recorded, shadow-AI discovery, that finding's follow-up, then the rest of the analysis: each its own transaction
+    (shorter holds of the tenant's audit chain). A busy database in the analysis retries the analysis alone: the event
+    is recorded once, and analysed."""
+
+    from app.services.runtime_intelligence import runtime_event_normalizer
+
+    owner = env["owner"]
+    with env["SessionLocal"]() as db:
+        result = evaluate_browser_interaction_and_record(
+            db, tenant_id=owner["tenant_id"], actor_user_id=owner["user_id"], payload=_payload("latency-analysis"),
+            persist_allow_decisions=False, defer_enrichment=True,
+        )
+        db.commit()
+    enrichment = result.pop(DEFERRED_ENRICHMENT_KEY)
+    assert [name for name, _step in enrichment.steps()] == [
+        "finding_follow_up",
+        "runtime_event",
+        "runtime_shadow_ai",
+        "shadow_ai_finding_follow_up",
+        "runtime_analysis",
+        "finding_context",
+        "activity_event",
+    ]
+    calls = {"n": 0}
+    real_analysis = runtime_event_normalizer.analyze_discovered_runtime_event
+
+    def flaky_analysis(db, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OperationalError("UPDATE", {}, Exception("database is locked"))
+        return real_analysis(db, **kwargs)
+
+    monkeypatch.setattr(runtime_event_normalizer, "analyze_discovered_runtime_event", flaky_analysis)
+    monkeypatch.setattr(browser_extension_service.time, "sleep", lambda _s: None)
+    assert run_deferred_interaction_enrichment(enrichment, bind=env["engine"]) is True
+    assert calls["n"] == 2
+
+    with env["SessionLocal"]() as db:
+        events = db.scalars(select(RuntimeEvent).where(RuntimeEvent.correlation_id == "latency-analysis")).all()
+        assert [event.event_id for event in events] == [result["runtime_event_id"]]
+        metadata = events[0].metadata_json or {}
+        assert metadata.get("finding_id") == result["finding_id"]  # the finding's context, after the analysis
+        shadow_finding_id = metadata.get("shadow_ai_finding_id")
+        assert shadow_finding_id and enrichment.shadow_ai_finding_ids == [shadow_finding_id]
+        # The shadow-AI finding's follow-up ran in its own step: its remediation proposal.
+        assert db.get(Finding, shadow_finding_id).remediation_action_ids
+        # The rest of the analysis: the behaviour graph.
+        assert db.scalars(select(RuntimeBehaviorEdge).where(RuntimeBehaviorEdge.event_id == result["runtime_event_id"])).all()
 
 
 def test_repeated_finding_links_each_trigger_to_its_remediation_once(env) -> None:

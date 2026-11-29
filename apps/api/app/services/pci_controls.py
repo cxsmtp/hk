@@ -561,20 +561,33 @@ def scrub_pan_value(value: Any, *, boundary: str | None = None, _depth: int = 0)
 _guard_installed = False
 
 
-def _scrub_instance(obj: Any) -> None:
+def _scrub_instance(obj: Any, *, changed_only: bool = False) -> None:
+    """Mask card numbers in ``obj``'s column values: all of them for a new row, only those set since the row was loaded
+    or last flushed for a row being updated (an UPDATE writes those alone; a row's other values, often tens of
+    kilobytes of JSON, were masked when they were written and are not written again)."""
+
     from sqlalchemy import inspect as sa_inspect
     from sqlalchemy.orm import ColumnProperty
 
     try:
-        mapper = sa_inspect(obj).mapper
+        state = sa_inspect(obj)
+        mapper = state.mapper
     except Exception:  # noqa: BLE001 - not a mapped object
         return
+    changed: Any = None
+    if changed_only:
+        try:
+            changed = set(state.committed_state)
+        except Exception:  # noqa: BLE001 - every value, as for a new row
+            changed = None
     table = getattr(mapper, "local_table", None)
     boundary = f"db:{getattr(table, 'name', mapper.class_.__name__)}"
     for prop in mapper.iterate_properties:
         if not isinstance(prop, ColumnProperty):
             continue
         key = prop.key
+        if changed is not None and key not in changed:
+            continue
         try:
             current = obj.__dict__.get(key)
         except Exception:  # noqa: BLE001
@@ -589,8 +602,10 @@ def _scrub_instance(obj: Any) -> None:
 
 
 def _before_flush(session: Any, flush_context: Any, instances: Any) -> None:
-    for obj in list(session.new) + list(session.dirty):
+    for obj in list(session.new):
         _scrub_instance(obj)
+    for obj in list(session.dirty):
+        _scrub_instance(obj, changed_only=True)
 
 
 def _scrub_inline_values(statement: Any) -> Any:
