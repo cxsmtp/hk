@@ -462,6 +462,9 @@ class Settings(BaseSettings):
     # Latency budget for that server confirmation. On timeout enforce mode blocks with a clear message; discovery
     # mode allows under monitoring.
     extension_backend_confirmation_timeout_ms: int = 800
+    # Budget for the server check of file content (text extraction, OCR of images and PDFs), which takes longer than
+    # a prompt check. Same timeout behaviour.
+    extension_file_confirmation_timeout_ms: int = 2500
     # What the extension does when the server cannot read the text of an image or PDF (no OCR text, too large to
     # send): "warn" (default, the person may continue), "block" or "allow".
     extension_unknown_content_action: str = "warn"

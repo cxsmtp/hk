@@ -4,6 +4,7 @@ const JUSTIFICATION_ID = "ai-control-plane-justification-modal";
 const BLOCK_NOTICE_ID = "ai-control-plane-block-action-banner";
 const MONITORING_NOTICE_ID = "ai-control-plane-monitoring-banner";
 const MEETING_NOTETAKER_ID = "ai-control-plane-meeting-notetaker-banner";
+const PROTECTION_INACTIVE_ID = "ai-control-plane-protection-inactive-banner";
 
 function removeNode(id: string): void {
   const existing = document.getElementById(id);
@@ -32,6 +33,67 @@ export function clearMonitoringBanner(): void {
 
 export function clearMeetingNotetakerBanner(): void {
   removeNode(MEETING_NOTETAKER_ID);
+}
+
+export function clearProtectionInactiveBanner(): void {
+  removeNode(PROTECTION_INACTIVE_ID);
+}
+
+/** Persistent: stays until the person signs in (the next page load with a policy no longer shows it). */
+export function showProtectionInactiveBanner(input: {
+  domain: string;
+  reason: "not_signed_in" | "no_policy";
+  onSignIn?: () => void;
+}): void {
+  clearProtectionInactiveBanner();
+  const root = document.createElement("div");
+  root.id = PROTECTION_INACTIVE_ID;
+  root.setAttribute("role", "alert");
+  root.style.position = "fixed";
+  root.style.left = "16px";
+  root.style.bottom = "16px";
+  root.style.zIndex = "2147483647";
+  root.style.maxWidth = "440px";
+  root.style.display = "flex";
+  root.style.flexDirection = "column";
+  root.style.gap = "8px";
+  root.style.padding = "12px 14px";
+  root.style.background = "#fff7ed";
+  root.style.border = "1px solid #fb923c";
+  root.style.borderRadius = "12px";
+  root.style.boxShadow = "0 14px 30px rgba(124, 45, 18, 0.2)";
+  root.style.fontFamily = "system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+  root.style.color = "#7c2d12";
+
+  const title = document.createElement("div");
+  title.style.fontWeight = "700";
+  title.textContent = input.reason === "not_signed_in"
+    ? "Hawk AI protection is not active \u2014 sign in"
+    : "Hawk AI protection is not active \u2014 no policy loaded";
+
+  const details = document.createElement("div");
+  details.style.fontSize = "13px";
+  details.textContent = input.reason === "not_signed_in"
+    ? `Prompts, pastes and uploads on ${input.domain} are not being checked. Sign in to the Hawk AI extension to turn protection on.`
+    : `Prompts, pastes and uploads on ${input.domain} are not being checked because the Hawk AI policy could not be loaded. Sign in again or contact your administrator.`;
+
+  root.appendChild(title);
+  root.appendChild(details);
+  if (input.onSignIn) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Sign in";
+    button.style.alignSelf = "flex-start";
+    button.style.padding = "6px 12px";
+    button.style.borderRadius = "8px";
+    button.style.border = "1px solid #ea580c";
+    button.style.background = "#ea580c";
+    button.style.color = "#ffffff";
+    button.style.cursor = "pointer";
+    button.addEventListener("click", () => input.onSignIn?.());
+    root.appendChild(button);
+  }
+  document.documentElement.appendChild(root);
 }
 
 export function showHoldBanner(message: string): void {

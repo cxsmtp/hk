@@ -137,6 +137,7 @@ class ExtensionInteractionRulesResponse(BaseModel):
     hold_for_backend_on_ambiguous: bool
     backend_allow_confirmation_enabled: bool
     backend_confirmation_timeout_ms: int = 800
+    file_confirmation_timeout_ms: int = 2500
     unknown_content_action: Literal["allow", "warn", "block"] = "warn"
 
 

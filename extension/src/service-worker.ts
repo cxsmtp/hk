@@ -317,6 +317,9 @@ async function resolvePolicy(forceSync = false): Promise<{ policy: Awaited<Retur
   }
 }
 
+// Set by a content script that could not install its guards (no sign-in / no policy); null while protecting.
+let protectionInactiveReason: string | null = null;
+
 async function reportExtensionStatus(trigger: string): Promise<void> {
   const settings = await getSettings();
   if (!settings.tenantId || !settings.backendUrl) return;
@@ -343,8 +346,9 @@ async function reportExtensionStatus(trigger: string): Promise<void> {
   const extensionBuildHash = getExtensionBuildHash();
   const endpoint = await getEndpointContext();
   const identity = await getPilotIdentityContext(settings);
-  const healthy = !!policy && !!lastSyncAt && !lastExtensionError;
-  const statusValue = healthy ? "ok" : "degraded";
+  const inactive = protectionInactiveReason !== null || !policy;
+  const healthy = !!policy && !!lastSyncAt && !lastExtensionError && !inactive;
+  const statusValue = inactive ? "protection_inactive" : healthy ? "ok" : "degraded";
   const correlationId = createCorrelationId();
 
   try {
@@ -374,6 +378,9 @@ async function reportExtensionStatus(trigger: string): Promise<void> {
         healthy,
         status: statusValue,
         status_trigger: trigger,
+        // Installed but not protecting (no policy): the console does not count this browser as covered.
+        protection_active: !inactive,
+        protection_inactive_reason: inactive ? (protectionInactiveReason || "no_policy") : null,
         last_sync_at: lastSyncAt,
         telemetry_queue_depth: queueDepth,
         policy_version: policy?.policy_version,
@@ -789,6 +796,26 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
       }
     })();
     return true;
+  }
+
+  if (type === "PROTECTION_STATE") {
+    const active = Boolean(message.active);
+    const nextReason = active ? null : String(message.reason || "no_policy").slice(0, 64);
+    const changed = nextReason !== protectionInactiveReason;
+    protectionInactiveReason = nextReason;
+    sendResponse({ ok: true });
+    if (changed) scheduleHealthReport("protection_state", true);
+    return false;
+  }
+
+  if (type === "OPEN_OPTIONS") {
+    try {
+      void chrome.runtime.openOptionsPage();
+      sendResponse({ ok: true });
+    } catch (error) {
+      sendResponse({ ok: false, error: String(error) });
+    }
+    return false;
   }
 
   if (type === "REPORT_EXTENSION_HEALTH") {

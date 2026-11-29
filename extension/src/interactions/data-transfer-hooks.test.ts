@@ -641,15 +641,18 @@ describe("runtime control file metadata", () => {
     expect(meta.inline_text_preview).toBeUndefined();
   });
 
-  it("blocks unverified screenshot uploads to AI tools in enforce mode", async () => {
+  it("routes unverified screenshot uploads to the server OCR check instead of blocking them", async () => {
     const file = new File(["fake image"], "Screenshot 2026-06-03 at 10.00.00.png", { type: "image/png" });
     const [meta] = await buildRuntimeControlFileMeta([file]);
 
     const decision = classifyVisualUploadControl([meta], policy, "ai_tool");
 
     expect(meta.inline_ocr_payload).toBe(true);
-    expect(decision.decision).toBe("block");
-    expect(decision.reasonCode).toBe("unverified_visual_content_upload");
+    expect(meta.content_b64).toBeTruthy();
+    expect(meta.content_sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(decision.decision).toBe("allow");
+    expect(decision.reasonCode).toBe("visual_content_server_check_required");
+    expect(decision.signalTypes).toContain("server_ocr_required");
     expect(decision.signalTypes).toContain("visual_content_upload");
     expect(decision.signalTypes).toContain("screenshot_upload");
   });
@@ -735,7 +738,7 @@ describe("runtime control file metadata", () => {
     });
   });
 
-  it("blocks pasted screenshot image transfer metadata to AI tools in enforce mode", async () => {
+  it("routes pasted screenshot images to the server check in enforce mode", async () => {
     const file = new File(["fake image"], "image.png", { type: "image/png" });
     const meta = await buildRuntimeControlTransferFileMeta({
       files: { 0: file, length: 1 },
@@ -753,8 +756,8 @@ describe("runtime control file metadata", () => {
 
     expect(meta).toHaveLength(1);
     expect(meta[0]?.inline_ocr_payload).toBe(true);
-    expect(decision.decision).toBe("block");
-    expect(decision.reasonCode).toBe("unverified_visual_content_upload");
+    expect(decision.decision).toBe("allow");
+    expect(decision.reasonCode).toBe("visual_content_server_check_required");
     expect(decision.signalTypes).toContain("visual_content_upload");
   });
 
