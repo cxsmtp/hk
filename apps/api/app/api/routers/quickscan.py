@@ -6,9 +6,10 @@
 - GET /quickscan/runs/{id}: one run with every check (quickscan.read).
 - GET /quickscan/runs/{id}/compare: before/after against the run before it, and the fixes applied in between.
 - GET /quickscan/runs/{id}/report?format=json|html: the report; html is a download, ready to print to PDF.
-- POST /quickscan/runs/{id}/fixes/preview: what a "Fix now" would change (quickscan.run; nothing changes).
-- POST /quickscan/runs/{id}/fixes: apply it, with {"confirm": true} (quickscan.run and the permission of what it
-  changes); recorded in the audit log (quickscan.fix.applied) with the run and the finding it came from.
+- POST /quickscan/runs/{id}/fixes/preview: the dry run of a "Fix now": what it would change, in plain language
+  (quickscan.run; nothing changes). A fix that changes something answers a previewId, good for 15 minutes and one use.
+- POST /quickscan/runs/{id}/fixes: apply it, with {"confirm": true, "previewId": …} (quickscan.run and the permission
+  of what it changes); recorded in the audit log (quickscan.fix.applied) with the run, the finding and the preview.
 - GET /quickscan/fixes?run=…: the fixes applied (quickscan.read).
 """
 
@@ -140,14 +141,21 @@ def _fix_body(body: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _preview_id(body: dict[str, Any] | None) -> str:
+    body = body if isinstance(body, dict) else {}
+    return str(body.get("previewId") or body.get("preview_id") or "")[:36]
+
+
 @router.post("/runs/{run_id}/fixes/preview")
 def preview_fix(run_id: str, body: Annotated[dict[str, Any] | None, Body()] = None, ctx: TenantContext = Depends(require_permission(RUN)), db: Session = Depends(get_db)):
     args = _fix_body(body)
     try:
         run = qs.get_run(db, ctx.tenant.id, run_id)
-        preview = qs.preview_fix(db, ctx.tenant.id, run, **args)
+        preview = qs.preview_fix(db, ctx.tenant.id, run, actor=ctx.user, **args)
     except qs.QuickScanError as error:
+        db.rollback()
         return _refused(error)
+    db.commit()
     permission = preview.get("permission")
     preview["mayApply"] = bool(preview["mutates"]) and (permission is None or holds(ctx, permission))
     return JSONResponse(preview, headers=NO_STORE)
@@ -161,7 +169,9 @@ def apply_fix(run_id: str, body: Annotated[dict[str, Any] | None, Body()] = None
         return JSONResponse(status_code=403, content={"error": REFUSED, "detail": REFUSED}, headers=NO_STORE)
     try:
         run = qs.get_run(db, ctx.tenant.id, run_id)
-        fix = qs.apply_fix(db, ctx.tenant.id, run, confirm=bool((body or {}).get("confirm") is True), actor=ctx.user, **args)
+        fix = qs.apply_fix(
+            db, ctx.tenant.id, run, confirm=bool((body or {}).get("confirm") is True), preview_id=_preview_id(body), actor=ctx.user, **args
+        )
     except qs.QuickScanError as error:
         db.rollback()
         return _refused(error)

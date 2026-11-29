@@ -437,6 +437,14 @@ export default function DiscoveryApplicationsPage() {
               </div>
             </div>
 
+            {selected.hosts?.length ? (
+              <div className="rounded-lg border border-[#1e2433] bg-[#13161f] p-3" data-ui="discovery-app-hosts">
+                <p className="text-xs text-slate-500">Seen on</p>
+                <p className="text-sm text-slate-100 break-all">{selected.hosts.join(", ")}</p>
+                <p className="mt-1 text-xs text-slate-500">One app, one decision: approving, monitoring or blocking it applies to every site above.</p>
+              </div>
+            ) : null}
+
             <PageSection title="Governance Actions" description="Move this application from discovered to governed and enforced.">
               <div className="grid gap-2 md:grid-cols-2">
                 <Button onClick={() => runAction(selected, "approve")} disabled={busyAction === `${selected.id}:approve`}>

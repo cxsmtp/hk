@@ -7,6 +7,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.db.models.policy import GuardianContractBindingV2, GuardianContractV2
+from app.services.detection.default_patterns import match_platform_default_pattern
 from app.services.guardian_policy_engine import canonical_policy_from_v2_binding
 from app.services.guardians.confidence_tiering import (
     CONFIDENCE_TIER_AMBIGUOUS,
@@ -60,6 +61,9 @@ def _match_condition(payload: dict[str, Any], condition: dict[str, Any]) -> bool
 
     if operator == "regex":
         actual_s = _as_text(actual)
+        platform_default = match_platform_default_pattern(expected, actual_s)
+        if platform_default is not None:
+            return platform_default
         flags = 0 if case_sensitive else re.IGNORECASE
         try:
             return re.search(str(expected), actual_s, flags=flags) is not None

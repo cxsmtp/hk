@@ -8,12 +8,11 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.db.models.ai_iam import AgentIdentity
-from app.db.models.discovery import DiscoveryApplication
 from app.db.models.monitoring import MonitoringSignal
 from app.db.models.runtime_intelligence import RuntimeEvent, RuntimeGovernanceRecommendation
 from app.services.ai_iam_service import track_behavior_anomaly
 from app.services.audit_service import write_audit_log
-from app.services.discovery_service import tool_key_for_name
+from app.services.discovery_service import find_discovery_application
 from app.services.evidence_service import create_evidence_node
 from app.services.runtime_intelligence.simulation_trigger_service import create_runtime_simulation_trigger
 from app.services.runtime_intelligence.streaming import publish_runtime_update
@@ -386,13 +385,7 @@ def _auto_block_discovery_app_if_needed(
     severity = _severity(anomaly.get("severity") or "low")
     if severity != "critical":
         return None
-    tool_key = tool_key_for_name(app_name)
-    row = db.scalar(
-        select(DiscoveryApplication).where(
-            DiscoveryApplication.tenant_id == tenant_id,
-            DiscoveryApplication.tool_key == tool_key,
-        )
-    )
+    row = find_discovery_application(db, tenant_id=tenant_id, name=app_name)
     if row is None:
         return None
     if str(row.status or "").strip().lower() in {"blocked", "approved"}:
@@ -416,7 +409,7 @@ def _auto_block_discovery_app_if_needed(
             "runtime_event_id": event.event_id,
             "reason": anomaly.get("reason"),
             "severity": severity,
-            "tool_key": tool_key,
+            "tool_key": row.tool_key,
         },
         correlation_id=event.correlation_id,
     )

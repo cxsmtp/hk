@@ -17,11 +17,14 @@ from app.db.models.finding import Finding
 from app.db.models.user import User
 from app.db.session import get_db
 from app.services.discovery_service import (
+    DiscoveryAppGroup,
     assign_discovery_application_owner,
     block_discovery_application,
-    get_discovery_application,
+    discovery_application_group,
+    discovery_key_for_name,
+    group_discovery_applications,
     promote_discovery_application,
-    tool_key_for_name,
+    resolve_discovery_application,
 )
 
 
@@ -47,6 +50,10 @@ class DiscoveryApplicationResponse(BaseModel):
     findings_open: int
     recommended_action: str
     metadata_json: dict
+    # The hosts the app was seen on (chat.deepseek.com ...): attributes of its one record.
+    hosts: list[str] = []
+    # Records older releases kept beside this one for the same app (merged when read; folded in on a decision).
+    merged_application_ids: list[str] = []
     created_at: datetime
     updated_at: datetime
 
@@ -79,7 +86,7 @@ def _severity_weight(value: str) -> int:
 def _build_finding_map(findings: list[Finding]) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for finding in findings:
-        key = tool_key_for_name(finding.ai_tool or "unknown")
+        key = discovery_key_for_name(finding.ai_tool or "unknown")
         bucket = out.setdefault(
             key,
             {
@@ -102,8 +109,9 @@ def _build_finding_map(findings: list[Finding]) -> dict[str, dict]:
     return out
 
 
-def _to_response(row: DiscoveryApplication, finding_map: dict[str, dict]) -> DiscoveryApplicationResponse:
-    metrics = finding_map.get(row.tool_key, {})
+def _to_response(row: DiscoveryApplication, finding_map: dict[str, dict], group: DiscoveryAppGroup | None = None) -> DiscoveryApplicationResponse:
+    group = group or DiscoveryAppGroup(key=row.tool_key, primary=row, members=[row])
+    metrics = finding_map.get(group.key, {})
     owner_label = row.owner_department or row.owner_user_id
     recommended = metrics.get("latest_recommended_action") or "Continue monitoring until governance decision is finalized."
     risk_score = min(100, int(metrics.get("risk_score", 0)))
@@ -113,22 +121,34 @@ def _to_response(row: DiscoveryApplication, finding_map: dict[str, dict]) -> Dis
         tool_key=row.tool_key,
         tool_name=row.tool_name,
         vendor=row.vendor,
-        status=row.status,
+        status=group.status,
         owner_user_id=row.owner_user_id,
         owner_department=row.owner_department,
         owner_label=owner_label,
         provisional_risk_tier=row.provisional_risk_tier,
         ai_system_id=row.ai_system_id,
         first_seen_at=row.first_seen_at,
-        last_seen_at=row.last_seen_at,
+        last_seen_at=group.last_seen_at,
         risk_score=risk_score,
         findings_total=int(metrics.get("total", 0)),
         findings_open=int(metrics.get("open", 0)),
         recommended_action=recommended,
         metadata_json=row.metadata_json or {},
+        hosts=group.hosts,
+        merged_application_ids=[twin.id for twin in group.twins],
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
+
+
+def _response_for(db: Session, tenant_id: str, row: DiscoveryApplication) -> DiscoveryApplicationResponse:
+    """One app's response: its record merged with any host record of the same app, and the findings that name it
+    under any of its names."""
+
+    group = discovery_application_group(db, tenant_id=tenant_id, application=row)
+    findings = db.scalars(select(Finding).where(Finding.tenant_id == tenant_id)).all()
+    finding_map = _build_finding_map([f for f in findings if discovery_key_for_name(f.ai_tool or "unknown") == group.key])
+    return _to_response(group.primary, finding_map, group)
 
 
 @router.get("/applications", response_model=ListEnvelope[DiscoveryApplicationResponse])
@@ -139,13 +159,16 @@ def list_discovery_applications(
     ctx: TenantContext = Depends(require_permission("discovery.view")),
     db: Session = Depends(get_db),
 ):
-    query = select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == ctx.tenant.id)
+    # One row per app: the host records older releases stored beside an app's catalogue record are merged here, and
+    # Hawk AI's own plumbing (monitoring_signal_ingest ...) is left out.
+    rows = db.scalars(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == ctx.tenant.id)).all()
+    groups = group_discovery_applications(rows)
     if status_filter:
-        query = query.where(DiscoveryApplication.status == status_filter)
-    rows = db.scalars(query.order_by(DiscoveryApplication.last_seen_at.desc())).all()
+        groups = [group for group in groups if group.status == status_filter]
+    groups.sort(key=lambda group: group.last_seen_at, reverse=True)
     finding_rows = db.scalars(select(Finding).where(Finding.tenant_id == ctx.tenant.id)).all()
     finding_map = _build_finding_map(finding_rows)
-    dto_rows = [_to_response(row, finding_map) for row in rows]
+    dto_rows = [_to_response(group.primary, finding_map, group) for group in groups]
     page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
     return ListEnvelope[DiscoveryApplicationResponse](
         items=page_items,
@@ -161,16 +184,10 @@ def get_discovery_application_by_id(
     ctx: TenantContext = Depends(require_permission("discovery.view")),
     db: Session = Depends(get_db),
 ):
-    row = get_discovery_application(db, tenant_id=ctx.tenant.id, application_id=application_id)
+    row = resolve_discovery_application(db, tenant_id=ctx.tenant.id, application_id=application_id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Discovery application not found")
-    finding_rows = db.scalars(
-        select(Finding).where(
-            Finding.tenant_id == ctx.tenant.id,
-            Finding.ai_tool == row.tool_name,
-        )
-    ).all()
-    return _to_response(row, _build_finding_map(finding_rows))
+    return _response_for(db, ctx.tenant.id, row)
 
 
 @router.post("/applications/{application_id}/promote", response_model=DiscoveryApplicationResponse)
@@ -181,11 +198,11 @@ def promote_discovery_application_endpoint(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    row = get_discovery_application(db, tenant_id=ctx.tenant.id, application_id=application_id)
+    row = resolve_discovery_application(db, tenant_id=ctx.tenant.id, application_id=application_id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Discovery application not found")
     try:
-        promote_discovery_application(
+        row = promote_discovery_application(
             db,
             tenant_id=ctx.tenant.id,
             application=row,
@@ -197,8 +214,7 @@ def promote_discovery_application_endpoint(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     db.commit()
     db.refresh(row)
-    findings = db.scalars(select(Finding).where(Finding.tenant_id == ctx.tenant.id, Finding.ai_tool == row.tool_name)).all()
-    return _to_response(row, _build_finding_map(findings))
+    return _response_for(db, ctx.tenant.id, row)
 
 
 @router.post("/applications/{application_id}/block", response_model=DiscoveryApplicationResponse)
@@ -209,10 +225,10 @@ def block_discovery_application_endpoint(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    row = get_discovery_application(db, tenant_id=ctx.tenant.id, application_id=application_id)
+    row = resolve_discovery_application(db, tenant_id=ctx.tenant.id, application_id=application_id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Discovery application not found")
-    block_discovery_application(
+    row = block_discovery_application(
         db,
         tenant_id=ctx.tenant.id,
         application=row,
@@ -221,8 +237,7 @@ def block_discovery_application_endpoint(
     )
     db.commit()
     db.refresh(row)
-    findings = db.scalars(select(Finding).where(Finding.tenant_id == ctx.tenant.id, Finding.ai_tool == row.tool_name)).all()
-    return _to_response(row, _build_finding_map(findings))
+    return _response_for(db, ctx.tenant.id, row)
 
 
 @router.post("/applications/{application_id}/assign-owner", response_model=DiscoveryApplicationResponse)
@@ -239,12 +254,12 @@ def assign_discovery_application_owner_endpoint(
             detail="Provide owner_user_id or owner_department",
         )
 
-    row = get_discovery_application(db, tenant_id=ctx.tenant.id, application_id=application_id)
+    row = resolve_discovery_application(db, tenant_id=ctx.tenant.id, application_id=application_id)
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Discovery application not found")
 
     try:
-        assign_discovery_application_owner(
+        row = assign_discovery_application_owner(
             db,
             tenant_id=ctx.tenant.id,
             application=row,
@@ -257,5 +272,4 @@ def assign_discovery_application_owner_endpoint(
 
     db.commit()
     db.refresh(row)
-    findings = db.scalars(select(Finding).where(Finding.tenant_id == ctx.tenant.id, Finding.ai_tool == row.tool_name)).all()
-    return _to_response(row, _build_finding_map(findings))
+    return _response_for(db, ctx.tenant.id, row)
