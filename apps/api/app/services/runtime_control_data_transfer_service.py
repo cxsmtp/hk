@@ -915,7 +915,7 @@ def evaluate_data_transfer_and_record(
                 }
             )
 
-    copied_preview = str(copy_context.get("copied_text_preview_redacted") or "")
+    copied_preview = str(content_copy_context.get("copied_text_preview_redacted") or "")
     transfer_action_type = (
         str(payload.get("action_type") or ("file_upload" if file_meta else "paste_output_to_external_site")).strip()
         or ("file_upload" if file_meta else "paste_output_to_external_site")
@@ -934,7 +934,7 @@ def evaluate_data_transfer_and_record(
         action_type=transfer_action_type,
         business_context=str(payload.get("business_context") or "").strip() or None,
     )
-    input_content_context = classify_input_content_context(copied_preview, file_meta=file_meta)
+    input_content_context = classify_input_content_context(copied_preview, file_meta=content_file_meta)
     output_context = classify_output_context(
         output_text=copied_preview,
         output_ref=str(copy_context.get("copied_text_hash") or "").strip() or correlation_id,
@@ -1041,7 +1041,7 @@ def evaluate_data_transfer_and_record(
             endpoint_id=str(payload.get("endpoint_id") or "").strip() or None,
             ai_app=destination_app_name or destination_domain,
             model=str(payload.get("ai_model") or "").strip() or None,
-            prompt=str(copy_context.get("copied_text_preview_redacted") or ""),
+            prompt=str(content_copy_context.get("copied_text_preview_redacted") or ""),
             file={"file_meta": file_meta} if file_meta else None,
             metadata={
                 "source_surface": "browser",
