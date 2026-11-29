@@ -307,7 +307,7 @@ const TELEMETRY_URGENT_EVENT_TYPES = new Set<BrowserEventType>([
 const queue: QueuedTelemetryEvent[] = [];
 let queueHydrated = false;
 // The server serves interaction-eval; the newer route is not deployed, so go straight to it
-// instead of paying an extra round trip (and the 800 ms budget) after every worker restart.
+// instead of paying an extra round trip (and the confirmation budget) after every worker restart.
 let interactionEvaluateRouteState: "unknown" | "available" | "missing" = "missing";
 
 type EndpointContext = {
