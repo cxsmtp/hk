@@ -65,6 +65,7 @@ from app.services.hmair.hypothesis_service import HypothesisConflict, create_hyp
 from app.services.platform_mode_service import PLATFORM_MODE_DISCOVERY, get_tenant_platform_mode
 from app.services.policy_scope_service import resolve_scoped_policy_decision
 from app.services.policy_service import build_intent_aware_action_control_policy, evaluate_business_purpose_boundary
+from app.services.transient_content import storage_safe_file_meta, storage_safe_payload, storage_safe_text
 from app.services.sensitive_data_detection_service import (
     classify_data,
     detect_sensitive_data,
@@ -924,6 +925,33 @@ def _resolve_policy_version(db: Session, *, tenant_id: str) -> PolicyVersion | N
     return rows[0]
 
 
+def _backend_confirmation_timeout_ms() -> int:
+    """The extension's budget for a server confirmation, kept between 200 ms and 5 s."""
+
+    try:
+        value = int(settings.extension_backend_confirmation_timeout_ms)
+    except (TypeError, ValueError):
+        value = 800
+    return max(200, min(5000, value))
+
+
+def _file_confirmation_timeout_ms() -> int:
+    """The extension's budget for the server check of file content (text extraction / OCR), 200 ms to 10 s."""
+
+    try:
+        value = int(settings.extension_file_confirmation_timeout_ms)
+    except (TypeError, ValueError):
+        value = 2500
+    return max(_backend_confirmation_timeout_ms(), min(10_000, value))
+
+
+def _unknown_content_action() -> str:
+    """What the extension does with an image or PDF whose text the server could not read (default warn)."""
+
+    value = str(settings.extension_unknown_content_action or "").strip().lower()
+    return value if value in {"allow", "warn", "block"} else "warn"
+
+
 def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPayload:
     platform_mode = get_tenant_platform_mode(db, tenant_id=tenant_id)
     active_version = _resolve_policy_version(db, tenant_id=tenant_id)
@@ -1044,6 +1072,9 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
             "high_risk_terms": high_risk_terms,
             "hold_for_backend_on_ambiguous": True,
             "backend_allow_confirmation_enabled": bool(settings.extension_backend_allow_confirmation_enabled),
+            "backend_confirmation_timeout_ms": _backend_confirmation_timeout_ms(),
+            "file_confirmation_timeout_ms": _file_confirmation_timeout_ms(),
+            "unknown_content_action": _unknown_content_action(),
         },
         browser_automation_control=browser_automation_control,
         intent_aware_action_control=intent_aware_action_control,
@@ -1368,6 +1399,12 @@ def process_browser_telemetry_event(
     if not domain:
         raise ValueError("domain or url is required")
 
+    # File content, raw prompts and pasted text are used for evaluation only: everything stored below is built from
+    # the storage-safe payload (structural file fields, a content hash and redacted previews).
+    content_payload = payload
+    content_file_meta = [item for item in (content_payload.get("file_meta") or []) if isinstance(item, dict)]
+    payload = storage_safe_payload(content_payload)
+
     policy_sync = build_extension_policy_sync(db, tenant_id=tenant_id)
     lifecycle_context_reason = _browser_context_lifecycle_reason(payload)
     if lifecycle_context_reason and not _browser_context_has_real_decision(payload):
@@ -1534,9 +1571,9 @@ def process_browser_telemetry_event(
         ""
         if is_browser_automation_event
         else str(
-            payload.get("raw_prompt")
-            or payload.get("prompt_text")
-            or payload.get("prompt_preview_redacted")
+            content_payload.get("raw_prompt")
+            or content_payload.get("prompt_text")
+            or content_payload.get("prompt_preview_redacted")
             or payload.get("page_title")
             or ""
         )
@@ -1556,7 +1593,7 @@ def process_browser_telemetry_event(
     )
     input_content_context = classify_input_content_context(
         input_text_for_intent,
-        file_meta=[item for item in (payload.get("file_meta") or []) if isinstance(item, dict)],
+        file_meta=content_file_meta,
     )
     output_context = (
         classify_output_context(
@@ -1592,7 +1629,7 @@ def process_browser_telemetry_event(
     )
     has_intent_or_content_evidence = bool(
         _payload_text(payload, "declared_intent", "intent")
-        or ("" if is_browser_automation_event else str(payload.get("raw_prompt") or payload.get("prompt_text") or payload.get("prompt_preview_redacted") or "").strip())
+        or ("" if is_browser_automation_event else str(content_payload.get("raw_prompt") or content_payload.get("prompt_text") or content_payload.get("prompt_preview_redacted") or "").strip())
         or output_text_for_intent.strip()
         or input_content_context.get("contains_secrets")
         or input_content_context.get("contains_business_emails")
@@ -1625,14 +1662,16 @@ def process_browser_telemetry_event(
         },
     )
     detection_result = detect_sensitive_data(
-        text_inputs=[str(payload.get("prompt_preview_redacted") or "")],
-        file_meta=[item for item in (payload.get("file_meta") or []) if isinstance(item, dict)],
+        text_inputs=[str(content_payload.get("prompt_preview_redacted") or "")],
+        file_meta=content_file_meta,
         source="browser",
         destination=domain,
         ai_system_id=ai_system_id,
         user_id=actor_user_id,
         correlation_id=str(payload.get("correlation_id") or "").strip() or None,
     )
+    if content_file_meta:
+        payload["file_meta"] = storage_safe_file_meta(content_file_meta, detection_result=detection_result)
     severity = str(payload.get("severity") or BROWSER_EVENT_SEVERITY.get(event_type, "low")).strip().lower()
     signal_type = (
         "shadow_ai.browser_unknown_domain"
@@ -2725,6 +2764,9 @@ def process_extension_status_report(
         "source_surface": "browser_extension",
         "operational_telemetry": True,
         "extension_removal_control": extension_removal_control,
+        # Installed but not protecting (not signed in, no policy): reported so coverage is not claimed for it.
+        "protection_active": payload.get("protection_active") if isinstance(payload.get("protection_active"), bool) else None,
+        "protection_inactive_reason": _safe_trimmed_text(payload.get("protection_inactive_reason"), max_len=64),
         "suppress_shadow_ai": True,
         "suppress_ai_discovery": True,
         "suppress_anomaly_detection": True,
@@ -3191,6 +3233,10 @@ def evaluate_browser_interaction_and_record(
         correlation_id=str(payload.get("correlation_id") or "").strip() or None,
     )
     detection_result = _with_endpoint_redacted_entities(detection_result, payload.get("redacted_entity_types"))
+    # The prompt and file content were needed for the detectors only. What is stored from here on: a redacted
+    # preview and the structural fields of each file (name, size, type, content hash, detector results).
+    stored_prompt_preview = storage_safe_text(prompt_preview_redacted or raw_prompt)
+    stored_file_meta = storage_safe_file_meta(file_meta, detection_result=detection_result)
     source_classification = classify_data(
         detection_result=detection_result,
         classification_hint=str(payload.get("source_classification_hint") or ""),
@@ -3705,9 +3751,9 @@ def evaluate_browser_interaction_and_record(
             policy_version_id=policy_version,
             platform_mode=platform_mode,
             action_taken=decision,
-            prompt_preview_redacted=prompt_preview_redacted,
+            prompt_preview_redacted=stored_prompt_preview,
             input_signal_types=input_signal_types,
-            file_meta=file_meta,
+            file_meta=stored_file_meta,
             evidence_node_id=evidence.id,
             intent_aware_decision=intent_aware_decision,
             source_surface=source_surface,
@@ -3745,7 +3791,7 @@ def evaluate_browser_interaction_and_record(
                 "application": application,
                 "url": str(payload.get("url") or "").strip() or None,
                 "page_title": str(payload.get("page_title") or "").strip() or None,
-                "prompt_preview_redacted": prompt_preview_redacted,
+                "prompt_preview_redacted": stored_prompt_preview,
                 "contains_sensitive": bool(detection_result.get("contains_sensitive")),
                 "sensitive_confidence_score": float(detection_result.get("confidence_score") or 0.0),
                 "sensitive_entities": list(detection_result.get("entities") or []),
@@ -3865,7 +3911,7 @@ def evaluate_browser_interaction_and_record(
                 "evidence_node_id": evidence.id,
                 "finding_id": finding.finding_id if finding else None,
                 "prompt_raw": payload.get("raw_prompt") or payload.get("prompt_text"),
-                "prompt_preview_redacted": prompt_preview_redacted,
+                "prompt_preview_redacted": stored_prompt_preview,
                 "prompt_storage_mode": payload.get("prompt_storage_mode"),
                 "sensitivity_score": float(detection_result.get("confidence_score") or 0.0),
                 "sensitive_detection": detection_result,
