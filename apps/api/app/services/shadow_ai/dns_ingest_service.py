@@ -16,17 +16,24 @@ from app.services.evidence_service import create_evidence_node
 from app.services.runtime_intelligence.runtime_event_normalizer import ingest_runtime_event
 from app.services.runtime_intelligence.schemas import RuntimeEventIngestPayload
 from app.services.shadow_ai.confidence_scoring import score_shadow_confidence
-from app.services.shadow_ai.provider_catalog import infer_from_signal
+from app.services.shadow_ai.provider_catalog import classify_destination, infer_from_signal
 
 
 @dataclass
 class DNSIngestResult:
-    source_signal_id: str
+    source_signal_id: str | None
     runtime_event_id: str | None
     shadow_ai_entity_id: str | None
     finding_id: str | None
     confidence_level: str
     promoted_to_runtime: bool
+    classification: str = "non_ai"
+    review_queue: bool = False
+
+
+# Verdicts of classify_destination that are never shadow AI on their own.
+IGNORED_VERDICTS = {"non_ai", "shared_host"}
+PROMOTABLE_VERDICTS = {"catalog_ai", "ai_heuristic"}
 
 
 def _parse_ts(value: Any) -> datetime:
@@ -60,6 +67,31 @@ def ingest_dns_signal(
     correlation_id = str(payload.get("correlation_id") or "").strip() or str(uuid4())
     source_event_id = str(payload.get("source_event_id") or f"dns:{uuid4()}").strip()
     query_count = max(1, _to_int(payload.get("query_count"), 1))
+    classification = classify_destination(
+        payload.get("queried_domain"),
+        payload.get("full_url") or payload.get("api_endpoint"),
+    )
+    verdict = str(classification.get("verdict") or "non_ai")
+    if verdict in IGNORED_VERDICTS:
+        # Ordinary traffic (and shared hosts such as slack.com or notion.so without AI-specific evidence) is not
+        # shadow AI: nothing is stored, so it never reaches the entity list or the review queue.
+        log_structured(
+            "shadow_ai_dns_signal_ignored",
+            tenant_id=tenant_id,
+            correlation_id=correlation_id,
+            domain=classification.get("domain"),
+            classification=verdict,
+        )
+        return DNSIngestResult(
+            source_signal_id=None,
+            runtime_event_id=None,
+            shadow_ai_entity_id=None,
+            finding_id=None,
+            confidence_level="none",
+            promoted_to_runtime=False,
+            classification=verdict,
+            review_queue=False,
+        )
 
     inferred = infer_from_signal(
         {
@@ -86,9 +118,13 @@ def ingest_dns_signal(
         agent_id=str(payload.get("agent_id") or "").strip() or None,
         confidence_signal={
             "source_surface": "dns",
-            "catalog_match": bool(inferred.get("catalog_match")),
+            "catalog_match": verdict == "catalog_ai",
             "confidence_hint": inferred.get("confidence_hint"),
             "query_count": query_count,
+            "classification": verdict,
+            "classification_reasons": list(classification.get("reasons") or []),
+            "provider_id": classification.get("provider_id"),
+            **({"review_queue": True, "severity": "low"} if verdict == "ai_candidate" else {}),
         },
         raw_fingerprint={
             "queried_domain": payload.get("queried_domain"),
@@ -130,12 +166,20 @@ def ingest_dns_signal(
         ).all()
     )
 
-    catalog_match = bool(inferred.get("catalog_match"))
-    strong_catalog = catalog_match and str(inferred.get("confidence_hint") or "").lower() in {"high", "medium"}
+    # Promotion needs AI evidence: an AI-only catalogue domain (or a shared host with an AI-specific path), or an
+    # explicit AI heuristic (LLM API path, llm/gpt hostname). AI-looking but inconclusive hosts stay in the review
+    # queue however often they are queried; an administrator can still force them through.
+    catalog_match = verdict == "catalog_ai"
     has_attribution = bool(str(payload.get("user_id") or "").strip() or str(payload.get("host_id") or "").strip())
-    promote_to_runtime = bool(payload.get("force_runtime")) or same_domain_count >= 3 or (strong_catalog and query_count >= 2) or (
-        strong_catalog and has_attribution and query_count >= 1
-    )
+    if verdict in PROMOTABLE_VERDICTS:
+        promote_to_runtime = (
+            bool(payload.get("force_runtime"))
+            or same_domain_count >= 3
+            or query_count >= 2
+            or has_attribution
+        )
+    else:
+        promote_to_runtime = bool(payload.get("force_runtime"))
 
     runtime_event_id: str | None = None
     shadow_ai_entity_id: str | None = None
@@ -157,7 +201,7 @@ def ingest_dns_signal(
                     risk_tier=None,
                     policy_version_id=None,
                     governance_version=None,
-                    severity=str(payload.get("severity") or "med"),
+                    severity=str(payload.get("severity") or "med") if catalog_match else "low",
                     confidence_tier=None,
                     evidence_node_ids=[source_node.id],
                     correlation_id=correlation_id,
@@ -182,6 +226,7 @@ def ingest_dns_signal(
                         "host_id": payload.get("host_id"),
                         "query_count": query_count,
                         "catalog_match": catalog_match,
+                        "network_classification": verdict,
                         "confidence_hint": inferred.get("confidence_hint"),
                         "timestamp": observed_at.isoformat(),
                     },
@@ -249,6 +294,7 @@ def ingest_dns_signal(
             "finding_id": finding_id,
             "promoted_to_runtime": promote_to_runtime,
             "same_domain_count": same_domain_count,
+            "classification": verdict,
         },
         correlation_id=correlation_id,
     )
@@ -260,4 +306,6 @@ def ingest_dns_signal(
         finding_id=finding_id,
         confidence_level=confidence_level,
         promoted_to_runtime=promote_to_runtime,
+        classification=verdict,
+        review_queue=not promote_to_runtime,
     )
