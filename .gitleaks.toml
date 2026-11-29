@@ -23,6 +23,7 @@ paths = [
   '''apps/api/tests/test_pci_masking_precision\.py$''',
   '''apps/api/tests/test_dashboard_command_center\.py$''',
   '''extension/src/interactions/data-transfer-hooks\.test\.ts$''',
+  '''extension/src/interactions/input-guard\.test\.ts$''',  # fake keys in the lightweight-check fixtures
   '''apps/api/tests/test_simulation_catalog_runners\.py$''',
   '''apps/api/tests/test_llm_gateway_integration\.py$''',
   '''apps/api/app/services/simulation_catalog_runners\.py$''',

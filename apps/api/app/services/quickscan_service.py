@@ -151,6 +151,10 @@ CATEGORY_LABELS = {
     "passport": "Passport numbers", "emirates_id": "Emirates IDs", "date_of_birth": "Dates of birth", "organization": "Organisation names",
     "ip_address": "IP addresses", "exact_data_match": "Exact data match (your records)", "source_code": "Source code",
 }
+#: Discovery records named after Hawk AI's own plumbing, not an AI app: a drift alert on a monitoring signal files a
+#: finding with ai_tool "monitoring_signal_ingest", which discovery then records like an app (the executive report
+#: leaves the same labels out). They are never counted or offered as shadow AI.
+SYSTEM_TOOL_KEYS = frozenset({"monitoring_signal_ingest", "unknown_ai_system", "unknown_tool", "unknown", "browser_extension", "hawk_extension", "extension_local", "localhost"})
 #: Identity connectors that report OAuth grants (agent.oauth).
 IDENTITY_PROVIDERS = frozenset({"entra_id", "azure_ad", "microsoft_365", "microsoft_graph", "office365", "o365", "google_workspace", "okta"})
 #: Connectors that see network, DNS, proxy or endpoint traffic (shadow.apis).
@@ -552,6 +556,25 @@ def check_browser_heartbeat(ctx: ScanContext) -> dict[str, Any]:
     )
 
 
+#: Markers the browser extension's local checks put in ``input_signal_types`` for a sensitive-data hit, besides the
+#: ``sensitive_entity:<category>`` / ``sensitive_category:<category>`` form: ``pii:<kind>`` and the secret marker.
+_PII_MARKER_CATEGORIES = {"phone": "phone", "email": "email", "card": "credit_card", "credit_card": "credit_card", "iban": "iban", "ssn": "us_ssn"}
+
+
+def _marker_category(text: str) -> str:
+    """The sensitive-data category a telemetry marker names, or "" (markers are categories only, never values)."""
+
+    for prefix in ("sensitive_entity:", "sensitive_category:"):
+        if text.startswith(prefix):
+            return text[len(prefix):]
+    if text.startswith("pii:"):
+        kind = text[len("pii:"):].strip().lower()
+        return _PII_MARKER_CATEGORIES.get(kind, kind)
+    if text == "secret_or_credential_detected":
+        return "credential"
+    return ""
+
+
 def _sensitive_hits(ctx: ScanContext) -> tuple[bool, dict[str, dict[str, int]]]:
     """Whether a data-check source has reported, and per category {hits, blocked}. Reads only the category markers."""
 
@@ -574,11 +597,12 @@ def _sensitive_hits(ctx: ScanContext) -> tuple[bool, dict[str, dict[str, int]]]:
             continue
         decision = str(payload.get("action_taken") or "").strip().lower().split(":", 1)[0]
         blocked = decision in {"block", "redact"} or _type in {"browser.prompt_blocked", "browser.policy_blocked"}
+        seen_here: set[str] = set()
         for marker in markers:
-            text = str(marker or "")
-            for prefix in ("sensitive_entity:", "sensitive_category:"):
-                if text.startswith(prefix):
-                    note(text[len(prefix):], blocked)
+            category = _marker_category(str(marker or ""))
+            if category and category not in seen_here:
+                seen_here.add(category)
+                note(category, blocked)
     actions = ctx.db.execute(
         select(PromptPayload.sensitive_entities, AIAction.enforcement_action)
         .join(AIAction, AIAction.action_id == PromptPayload.action_id)
@@ -598,6 +622,10 @@ def _sensitive_hits(ctx: ScanContext) -> tuple[bool, dict[str, dict[str, int]]]:
     return bool(telemetry) or any_actions, hits
 
 
+def _detections(total: int) -> str:
+    return f"{total} sensitive-data detection{'' if total == 1 else 's'}"
+
+
 def check_sensitive_data(ctx: ScanContext) -> dict[str, Any]:
     connected, hits = _sensitive_hits(ctx)
     if not connected:
@@ -608,26 +636,36 @@ def check_sensitive_data(ctx: ScanContext) -> dict[str, Any]:
     for category, row in sorted(hits.items(), key=lambda kv: (-kv[1]["hits"], kv[0])):
         enabled = True if profile is None else bool(profile.enabled(category))
         policy = covered.get(category)
-        controlled = enabled and (policy is not None or row["blocked"] >= row["hits"])
+        by_policy = enabled and policy is not None
+        # Stopped every time, but only by the extension's built-in check: no policy makes it the tenant's rule.
+        built_in_only = not by_policy and row["blocked"] >= row["hits"]
         items.append({
             "key": category, "category": category, "label": CATEGORY_LABELS.get(category, category.replace("_", " ").capitalize()),
-            "hits": row["hits"], "blocked": row["blocked"], "detectionOn": enabled, "policy": policy, "controlled": controlled,
-            "highRisk": category in HIGH_RISK_CATEGORIES,
+            "hits": row["hits"], "blocked": row["blocked"], "detectionOn": enabled, "policy": policy, "controlled": by_policy,
+            "blockedWithoutPolicy": built_in_only, "highRisk": category in HIGH_RISK_CATEGORIES,
         })
-    open_items = [i for i in items if not i["controlled"]]
+    open_items = [i for i in items if not i["controlled"] and not i["blockedWithoutPolicy"]]
+    unenforced = [i for i in items if i["blockedWithoutPolicy"]]
     total = sum(i["hits"] for i in items)
     if not items:
         status, summary = "pass", "No sensitive data was detected in AI prompts, files or tool calls in the last 30 days."
-    elif not open_items:
-        status, summary = "pass", f"{total} sensitive-data detections in {len(items)} categories in 30 days; every category is now blocked or redacted by policy."
-    else:
+    elif open_items:
         status = "fail" if any(i["highRisk"] for i in open_items) else "warn"
         names = ", ".join(i["label"] for i in open_items[:5])
-        summary = f"{total} sensitive-data detections in 30 days; {len(open_items)} categor{'y' if len(open_items) == 1 else 'ies'} reached AI without a block or redact policy: {names}."
-    fixes = [{"action": "enforce_dlp", "target": i["category"], "label": f"Enforce on {i['label']}", "modes": list(DLP_MODES)} for i in open_items]
+        summary = f"{_detections(total)} in 30 days; {len(open_items)} categor{'y' if len(open_items) == 1 else 'ies'} reached AI without a block or redact policy: {names}."
+    elif unenforced:
+        status = "warn"
+        names = ", ".join(i["label"] for i in unenforced[:5])
+        summary = (
+            f"{_detections(total)} in 30 days, each stopped by the browser extension's built-in check; "
+            f"no policy blocks or redacts {names} yet, so it is not enforced as your rule."
+        )
+    else:
+        status, summary = "pass", f"{_detections(total)} in {len(items)} categor{'y' if len(items) == 1 else 'ies'} in 30 days; every category is now blocked or redacted by policy."
+    fixes = [{"action": "enforce_dlp", "target": i["category"], "label": f"Enforce on {i['label']}", "modes": list(DLP_MODES)} for i in [*open_items, *unenforced]]
     return _check(
         "data.sensitive", status, "critical" if status == "fail" else "high", summary,
-        evidence={"detections": total, "categories": len(items), "uncontrolled": len(open_items), "byCategory": {i["category"]: i["hits"] for i in items}},
+        evidence={"detections": total, "categories": len(items), "uncontrolled": len(open_items), "blockedWithoutPolicy": len(unenforced), "byCategory": {i["category"]: i["hits"] for i in items}},
         items=items,
         remediation={"text": "Block or redact each category in policy so it never reaches an AI service; content is never stored by this scan.", "href": "/policies", "label": "Policies"},
         fixes=fixes,
@@ -701,9 +739,13 @@ def app_domains(name: str, metadata: dict[str, Any] | None = None, extra: Iterab
         add(value)
     add(name)
     if not found:
-        wanted = name.strip().lower()
+        def norm(value: str) -> str:
+            # "DeepSeek Chat", "deepseek-chat" and the discovery key "deepseek_chat" are the same name.
+            return re.sub(r"[^a-z0-9]+", "_", value.strip().lower()).strip("_")
+
+        wanted = norm(name)
         for entry in CATALOG:
-            names = {entry.canonical_name.lower(), *(a.lower() for a in entry.aliases), *(t.lower() for t in entry.known_tool_names)}
+            names = {norm(entry.canonical_name), *(norm(a) for a in entry.aliases), *(norm(t) for t in entry.known_tool_names)}
             if wanted in names and entry.provider_type == "saas_ai":
                 for domain in entry.known_domains:
                     add(domain.lstrip("*."))
@@ -717,15 +759,19 @@ def _shadow_apps(ctx: ScanContext) -> dict[str, dict[str, Any]]:
 
     apps: dict[str, dict[str, Any]] = {}
     for row in ctx.db.scalars(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == ctx.tenant_id, DiscoveryApplication.last_seen_at >= ctx.since)).all():
+        if row.tool_key in SYSTEM_TOOL_KEYS:
+            continue
         metadata = _payload(row.metadata_json)
         apps[row.tool_key] = {
-            "key": row.tool_key, "name": _name(row.tool_name), "vendor": _name(row.vendor, 64), "riskTier": (row.provisional_risk_tier or "").upper() or None,
+            "key": row.tool_key, "name": _name(row.tool_name), "label": _name(metadata.get("display_name") or row.tool_name), "vendor": _name(row.vendor, 64), "riskTier": (row.provisional_risk_tier or "").upper() or None,
             "decision": str(row.status or "discovered"), "users": 0, "accountType": _account_type(metadata), "surfaces": [],
             "lastSeen": _iso(row.last_seen_at), "applicationId": row.id, "domains": app_domains(row.tool_name, metadata),
         }
     entities = ctx.db.scalars(select(ShadowAIEntity).where(ShadowAIEntity.tenant_id == ctx.tenant_id, ShadowAIEntity.last_seen >= ctx.since)).all()
     for entity in entities:
         key = tool_key_for_name(entity.canonical_name)
+        if key in SYSTEM_TOOL_KEYS:
+            continue
         metadata = _payload(entity.metadata_json)
         signal_domains = [d for (d,) in ctx.db.execute(
             select(ShadowAISignal.domain).where(ShadowAISignal.tenant_id == ctx.tenant_id, ShadowAISignal.shadow_ai_entity_id == entity.id, ShadowAISignal.domain.is_not(None)).limit(5)
@@ -734,7 +780,7 @@ def _shadow_apps(ctx: ScanContext) -> dict[str, dict[str, Any]]:
         if app is None:
             decision = str(entity.approved_status or "unknown").lower()
             app = apps[key] = {
-                "key": key, "name": _name(entity.canonical_name), "vendor": _name(entity.vendor, 64) or None, "riskTier": (entity.provisional_risk_tier or "").upper() or None,
+                "key": key, "name": _name(entity.canonical_name), "label": _name(entity.vendor or entity.canonical_name), "vendor": _name(entity.vendor, 64) or None, "riskTier": (entity.provisional_risk_tier or "").upper() or None,
                 "decision": "approved" if decision in {"approved", "sanctioned"} else "blocked" if decision == "blocked" else "discovered",
                 "users": 0, "accountType": "unknown", "surfaces": [], "lastSeen": _iso(entity.last_seen), "applicationId": None,
                 "domains": app_domains(entity.canonical_name, metadata, signal_domains),
@@ -748,6 +794,56 @@ def _shadow_apps(ctx: ScanContext) -> dict[str, dict[str, Any]]:
         if app["accountType"] == "unknown":
             app["accountType"] = _account_type(metadata)
         app["surfaces"] = sorted({*app["surfaces"], *[_token(s, 16) for s in (entity.source_surfaces or []) if _token(s, 16)]})
+    return _merge_domain_records(apps)
+
+
+def _merge_domain_records(apps: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """One row per AI app. Discovery keeps a record named after the host it saw (``chat.deepseek.com``) next to the
+    provider's record (``deepseek_chat``) for the same app; counted apart, every app is listed twice and blocking one
+    leaves the other. A host-named record whose host belongs to a provider-named record is folded into it: its domains
+    and surfaces are added, its discovery record is kept in ``alsoApplicationIds`` so a decision applies to both, and
+    the stricter decision of the two shows."""
+
+    def host_named(app: dict[str, Any]) -> bool:
+        name = str(app.get("name") or "")
+        return "." in name and " " not in name
+
+    providers = [a for a in apps.values() if not host_named(a)]
+    rank = {"blocked": 3, "monitoring": 2, "approved": 1}
+    for key, app in list(apps.items()):
+        if not host_named(app):
+            continue
+        hosts = set(app.get("domains") or []) | {_host(app.get("name"))}
+        def closeness(provider: dict[str, Any]) -> int:
+            # chat.deepseek.com belongs to an app whose catalogue domain is deepseek.com (from *.deepseek.com); the
+            # closest match wins, so api.openai.com goes to the OpenAI API record, not to ChatGPT's *.openai.com.
+            best = 0
+            for h in hosts:
+                for d in provider.get("domains") or []:
+                    if h and h == d:
+                        best = max(best, 1000)
+                    elif h and h.endswith("." + d):
+                        best = max(best, len(d))
+            return best
+
+        scored = sorted((-closeness(p), i) for i, p in enumerate(providers))
+        owner = providers[scored[0][1]] if scored and scored[0][0] < 0 else None
+        if owner is None:
+            continue
+        for domain in app.get("domains") or []:
+            if domain not in owner["domains"]:
+                owner["domains"].append(domain)
+        owner["surfaces"] = sorted({*owner["surfaces"], *app.get("surfaces", [])})
+        owner["users"] = max(owner["users"], app.get("users", 0))
+        if owner.get("vendor") in (None, "", "Unknown", "unknown") and app.get("vendor") not in (None, "", "Unknown", "unknown"):
+            owner["vendor"] = app["vendor"]
+        if app.get("applicationId"):
+            owner.setdefault("alsoApplicationIds", []).append(app["applicationId"])
+        if rank.get(app.get("decision"), 0) > rank.get(owner.get("decision"), 0):
+            owner["decision"] = app["decision"]
+        if owner.get("accountType") == "unknown":
+            owner["accountType"] = app.get("accountType", "unknown")
+        del apps[key]
     return apps
 
 
@@ -777,12 +873,12 @@ def check_shadow_apps(ctx: ScanContext) -> dict[str, Any]:
         status, summary = "pass", f"{len(items)} AI apps seen in 30 days; each is approved, blocked or warned on."
     else:
         status = "fail" if any(a["highRisk"] for a in uncontrolled) else "warn"
-        top = ", ".join(a["name"] for a in uncontrolled[:5])
+        top = ", ".join(a.get("label") or a["name"] for a in uncontrolled[:5])
         summary = f"{len(items)} AI apps seen in 30 days; {len(uncontrolled)} with no decision (not approved, blocked or warned): {top}."
     fixes = []
     for a in uncontrolled:
-        fixes.append({"action": "block_app", "target": a["key"], "label": f"Block {a['name']}"})
-        fixes.append({"action": "warn_app", "target": a["key"], "label": f"Warn on {a['name']}"})
+        fixes.append({"action": "block_app", "target": a["key"], "label": f"Block {a.get('label') or a['name']}"})
+        fixes.append({"action": "warn_app", "target": a["key"], "label": f"Warn on {a.get('label') or a['name']}"})
     return _check(
         "shadow.apps", status, "high", summary,
         evidence={"apps": len(items), "uncontrolled": len(uncontrolled), "personalAccounts": personal, "corporateAccounts": corporate, "byRiskTier": tiers, "topApps": [a["name"] for a in items[:10]]},
@@ -930,7 +1026,7 @@ def check_agent_mcp(ctx: ScanContext) -> dict[str, Any]:
         "agent.mcp", status, "high" if changed else "medium", summary,
         evidence={"servers": len(items), "tools": len(rows), "changed": changed, "unreviewed": unreviewed},
         items=items,
-        remediation={"text": "Review each MCP tool: approve the ones you trust and block or remove the rest (POST /gateway/mcp/tools/fingerprints/{id}/decision).", "href": "/ai-tools-usage", "label": "AI Tools & Usage"},
+        remediation={"text": "Review each MCP tool: approve the ones you trust and block or remove the rest under AI Tools & Usage.", "href": "/ai-tools-usage", "label": "AI Tools & Usage"},
         fixes=[{"action": "open_revoke", "target": "mcp", "label": "Review MCP tools"}] if status != "pass" else [],
     )
 
@@ -1050,8 +1146,8 @@ def check_compliance_mapping(ctx: ScanContext, results: list[dict[str, Any]]) ->
     featured = [i for i in items if i["featured"]]
     status = "warn" if items else "pass"
     summary = (
-        f"Open findings touch {sum(i['count'] for i in items)} requirements in {len(items)} frameworks"
-        + (": " + ", ".join(f"{i['framework']} ({i['count']})" for i in featured) if featured else "") + "."
+        f"Open findings touch {sum(i['count'] for i in items)} requirements across {len(items)} framework packs"
+        + ("; featured packs: " + ", ".join(f"{i['framework']} ({i['count']})" for i in featured) if featured else "") + "."
         if items else "No open finding touches a framework requirement."
     )
     return _check(
@@ -1321,10 +1417,10 @@ def preview_fix(db: Session, tenant_id: str, run: QuickScanRun, *, check_id: str
         domains = item.get("domains") or []
         verb = "blocked" if action == "block_app" else "warned on"
         out["changes"] = [
-            f"Set the discovery decision for {item['name']} to {'blocked' if action == 'block_app' else 'monitoring (warn)'}"
+            f"Set the discovery decision for {item.get('label') or item['name']} to {'blocked' if action == 'block_app' else 'monitoring (warn)'}"
             + (" (creates its discovery record first)" if not item.get("applicationId") else "") + ".",
             (f"The browser extension's next policy sync lists {', '.join(domains)} as {verb} ({'blocked_domains' if action == 'block_app' else 'warn_domains'})."
-             if domains else f"No browser domain is known for {item['name']}: the decision is recorded, but the extension can only enforce it once a domain is seen."),
+             if domains else f"No browser domain is known for {item.get('label') or item['name']}: the decision is recorded, but the extension can only enforce it once a domain is seen."),
         ]
         if action == "block_app":
             out["changes"].append("A linked AI system, if any, becomes prohibited.")
@@ -1434,14 +1530,25 @@ def _apply_app_decision(db: Session, tenant_id: str, item: dict[str, Any], actio
         metadata["domain"] = domains[0]
     metadata["quickscan"] = {"run_id": run_id, "fix_id": fix_id, "decision": action}
     app.metadata_json = metadata
-    if action == "block_app":
-        block_discovery_application(db, tenant_id=tenant_id, application=app, reason=f"QuickScan fix {fix_id} (run {run_id})", actor_user_id=actor_id)
-    else:
-        before = app.status
-        app.status = "monitoring"
-        write_audit_log(db, tenant_id=tenant_id, actor_user_id=actor_id, actor_type="human", action="discovery.application.warn", resource_type="discovery_application", resource_id=app.id, payload={"reason": f"QuickScan fix {fix_id} (run {run_id})", "from": before, "to": "monitoring"})
+    # The same app's host-named discovery record (folded into this row by _merge_domain_records) gets the same decision,
+    # so Discovery and the extension's sync never show one record blocked and its twin still open.
+    targets = [app]
+    for extra_id in item.get("alsoApplicationIds") or []:
+        extra = get_discovery_application(db, tenant_id=tenant_id, application_id=extra_id)
+        if extra is not None and extra.id != app.id:
+            extra_meta = dict(extra.metadata_json or {})
+            extra_meta["quickscan"] = {"run_id": run_id, "fix_id": fix_id, "decision": action}
+            extra.metadata_json = extra_meta
+            targets.append(extra)
+    for target in targets:
+        if action == "block_app":
+            block_discovery_application(db, tenant_id=tenant_id, application=target, reason=f"QuickScan fix {fix_id} (run {run_id})", actor_user_id=actor_id)
+        else:
+            before = target.status
+            target.status = "monitoring"
+            write_audit_log(db, tenant_id=tenant_id, actor_user_id=actor_id, actor_type="human", action="discovery.application.warn", resource_type="discovery_application", resource_id=target.id, payload={"reason": f"QuickScan fix {fix_id} (run {run_id})", "from": before, "to": "monitoring"})
     db.flush()
-    return {"applicationId": app.id, "status": app.status, "domain": metadata.get("domain"), "createdApplication": created}
+    return {"applicationId": app.id, "status": app.status, "domain": metadata.get("domain"), "createdApplication": created, "alsoApplied": [t.id for t in targets[1:]]}
 
 
 def _new_version(db: Session, tenant_id: str, *, guardian: dict[str, Any] | None = None, run_id: str, fix_id: str) -> dict[str, Any]:

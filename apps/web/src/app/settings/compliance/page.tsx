@@ -161,7 +161,7 @@ export default function CompliancePage() {
             Framework packs
           </button>
           <button type="button" role="tab" aria-selected={tab === "desc"} className={tab === "desc" ? "primary" : ""} onClick={() => setTab("desc")}>
-            DESC / UAE IA / CERT-In<span className="seg-long">, clock and records</span>
+            <span>DESC / UAE IA / CERT-In<span className="seg-long">, clock and records</span></span>
           </button>
           <button type="button" role="tab" aria-selected={tab === "requests"} className={tab === "requests" ? "primary" : ""} onClick={() => setTab("requests")} data-ui="compliance-tab-requests">
             Data requests

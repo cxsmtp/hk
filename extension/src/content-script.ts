@@ -2248,6 +2248,9 @@ function toUserFacingPolicyMessage(reason: string): string {
   ) {
     return "This looks like a secret or credential. Company policy blocks sharing secrets with public AI tools.";
   }
+  if (normalized.includes("payment_card") || normalized.includes("credit_card") || normalized.includes("card number")) {
+    return "This looks like a payment card number. Company policy blocks sharing card numbers with AI tools.";
+  }
   if (normalized.includes("prompt_injection") || normalized.includes("jailbreak") || normalized.includes("ignore")) {
     return "This prompt looks like a policy bypass/jailbreak attempt and is blocked.";
   }
@@ -2533,6 +2536,7 @@ function installBootstrapGuard(): () => void {
 // Local block reasons that redaction can cure (a value it can find and replace); anything else stays a block.
 const REDACTABLE_LOCAL_REASONS = new Set([
   "high_confidence_secret_pattern",
+  "payment_card_number",
   "pii_phone_number",
   "uae_sensitive_identifier",
   "sensitive_data_pattern",
@@ -3698,6 +3702,7 @@ export const __contentScriptTestHooks = {
   handleDecision,
   shouldEmitAgentRuntimeDiscovery,
   applyAccountVerdict,
+  toUserFacingPolicyMessage,
   resetAccountState: () => {
     personalAccountBlock = { active: false, message: "" };
     lastAccountFingerprint = "";

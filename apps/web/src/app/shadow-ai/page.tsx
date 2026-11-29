@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";
 import { DiscoveryEvidenceSummary } from "@/components/discovery/discovery-evidence-summary";
+import { shadowEntityDisplayName } from "@/lib/shadow-entity-name.mjs";
 import { AccountIdentityPanel } from "@/components/shadow-ai/account-identity-panel";
 import { KpiStrip } from "@/components/kpi-strip";
 import { PageHeader } from "@/components/page-header";
@@ -422,7 +423,7 @@ export default function ShadowAIPage() {
                         }`}
                       >
                         <div className="mb-1 flex items-center justify-between gap-2">
-                          <p className="truncate text-sm font-semibold text-slate-100">{entity.canonical_name}</p>
+                          <p className="truncate text-sm font-semibold text-slate-100" title={entity.canonical_name}>{shadowEntityDisplayName(entity)}</p>
                           <Badge>{entity.discovery_status}</Badge>
                         </div>
                         <p className="text-xs text-slate-400">
