@@ -15,6 +15,7 @@ describe("policy version in notices shown to employees", () => {
     expect(displayPolicyVersion("unknown")).toBe("");
     expect(displayPolicyVersion(" None ")).toBe("");
     expect(displayPolicyVersion(undefined)).toBe("");
+    expect(displayPolicyVersion("bd81faf8-b71b-4cb1-978f-c10b118554b9")).toBe("bd81faf8");
   });
 
   it("the block notice does not say (Policy: none) before a policy is active", () => {
