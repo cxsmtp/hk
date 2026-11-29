@@ -211,12 +211,20 @@ def test_domains_for_status_tolerates_non_dict_metadata() -> None:
     apps = [
         SimpleNamespace(
             status="approved",
+            id="app-1",
+            tool_key="chatgpt.com",
             tool_name="chatgpt.com",
+            vendor=None,
+            last_seen_at=None,
             metadata_json=["unexpected", "list"],
         ),
         SimpleNamespace(
             status="approved",
+            id="app-2",
+            tool_key="claude.ai",
             tool_name="claude.ai",
+            vendor=None,
+            last_seen_at=None,
             metadata_json={"domain": "claude.ai"},
         ),
     ]
