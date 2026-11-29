@@ -1,5 +1,6 @@
 import { normalizeAccountPolicy, type AccountPolicy } from "./account-identity";
 import type { BrowserRedactionPolicy } from "./redaction";
+import { buildBlockedSiteRules, managedRuleIds } from "./blocked-site-rules";
 export type PlatformMode = "discovery" | "enforce";
 export type UnknownDomainBehavior = "discover" | "warn" | "block";
 export type BrowserType = "chrome" | "edge" | "brave";
@@ -878,18 +879,9 @@ async function updateDynamicBlockRules(policy: ExtensionPolicy): Promise<void> {
   const previous = await chrome.storage.local.get([STORAGE_KEYS.dynamicRuleIds]);
   const previousIds = Array.isArray(previous[STORAGE_KEYS.dynamicRuleIds]) ? previous[STORAGE_KEYS.dynamicRuleIds] as number[] : [];
   // Always clear our managed DNR id range to prevent stale domain blocks from older/corrupted local state.
-  const managedRangeIds = Array.from({ length: 1000 }, (_value, idx) => 10000 + idx);
-  const removeRuleIds = Array.from(new Set([...previousIds, ...managedRangeIds]));
-
-  const addRules: chrome.declarativeNetRequest.Rule[] = normalizedBlocked.map((domain, index) => ({
-    id: 10000 + index,
-    priority: 1,
-    action: { type: chrome.declarativeNetRequest.RuleActionType.BLOCK },
-    condition: {
-      urlFilter: `||${domain}^`,
-      resourceTypes: [chrome.declarativeNetRequest.ResourceType.MAIN_FRAME],
-    },
-  }));
+  const removeRuleIds = Array.from(new Set([...previousIds, ...managedRuleIds()]));
+  // Main frame and embedded frames are blocked; the service worker then shows the Hawk AI blocked page in the tab.
+  const addRules = buildBlockedSiteRules(normalizedBlocked);
 
   await chrome.declarativeNetRequest.updateDynamicRules({
     removeRuleIds,

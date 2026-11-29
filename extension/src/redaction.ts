@@ -56,7 +56,8 @@ export const CATEGORY_LABELS: Record<RedactionCategory, string> = {
 
 type Detector = { category: RedactionCategory; pattern: RegExp; group?: number; validate?: (value: string) => boolean };
 
-function luhnValid(value: string): boolean {
+/** 13 to 19 digits (separators ignored) that pass the Luhn check. */
+export function luhnValid(value: string): boolean {
   const digits = value.replace(/\D/g, "");
   if (digits.length < 13 || digits.length > 19) return false;
   let sum = 0;
@@ -69,6 +70,35 @@ function luhnValid(value: string): boolean {
     sum += digit;
   }
   return sum % 10 === 0;
+}
+
+/** The card network a number's prefix and length belong to (mirrors card_brand in apps/api/app/services/detection/structured.py). */
+export function cardBrand(digits: string): string | null {
+  const n = digits.length;
+  if (n < 12) return null;
+  if (digits.startsWith("4") && (n === 13 || n === 16 || n === 19)) return "visa";
+  const two = Number(digits.slice(0, 2));
+  const three = Number(digits.slice(0, 3));
+  const four = Number(digits.slice(0, 4));
+  const six = Number(digits.slice(0, 6));
+  if (n === 16 && ((two >= 51 && two <= 55) || (six >= 222100 && six <= 272099))) return "mastercard";
+  if (n === 15 && (two === 34 || two === 37)) return "amex";
+  if ((n === 16 || n === 19) && (four === 6011 || two === 65 || (three >= 644 && three <= 649))) return "discover";
+  if (n >= 16 && n <= 19 && four >= 3528 && four <= 3589) return "jcb";
+  if ((n === 14 || n === 16) && ((three >= 300 && three <= 305) || two === 36 || two === 38 || two === 39)) return "diners";
+  if (n >= 16 && n <= 19 && two === 62) return "unionpay";
+  if (n >= 12 && n <= 19 && (two === 50 || (two >= 56 && two <= 69))) return "maestro";
+  if (n === 16 && (two === 81 || two === 82 || three === 353 || three === 356 || three === 508)) return "rupay";
+  return null;
+}
+
+/**
+ * A payment card number: Luhn-valid, not one repeated digit, and with a known card network prefix. A Luhn-valid
+ * epoch-ms timestamp ("1732881600123") or reference number has no network prefix and is not a card.
+ */
+export function isPaymentCardNumber(value: string): boolean {
+  const digits = value.replace(/\D/g, "");
+  return luhnValid(digits) && new Set(digits).size > 1 && cardBrand(digits) !== null;
 }
 
 function ibanValid(value: string): boolean {
@@ -103,7 +133,7 @@ const DETECTORS: Detector[] = [
   },
   { category: "EMIRATES_ID", pattern: /(?<!\d)784-?\d{4}-?\d{7}-?\d(?!\d)/g },
   { category: "IBAN", pattern: /\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b/g, validate: ibanValid },
-  { category: "CARD", pattern: /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g, validate: luhnValid },
+  { category: "CARD", pattern: /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g, validate: isPaymentCardNumber },
   { category: "SSN", pattern: /(?<!\d)(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?!\d)/g },
   { category: "EMAIL", pattern: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g },
   {
@@ -111,6 +141,9 @@ const DETECTORS: Detector[] = [
     pattern: /(?<![\w\d])\+?\d[\d\s().-]{8,}\d(?![\w\d])/g,
     validate: (value) => {
       if (/^\d{4}-\d{2}-\d{2}/.test(value.trim())) return false; // an ISO date or timestamp, not a phone number
+      // A bare Luhn-valid 13+ digit run that is not a card (an epoch-ms timestamp, a reference) is not a phone number
+      // either, as in input-guard's phone check.
+      if (/^\d+$/.test(value.trim()) && luhnValid(value)) return false;
       const digits = value.replace(/\D/g, "");
       return digits.length >= 10 && digits.length <= 15;
     },

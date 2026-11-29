@@ -68,7 +68,7 @@ type LaunchResult = {
   extensionState: ExtensionState;
   healthCall: CapturedBackendCall;
   harPath: string;
-  navigationBlockedByClient: boolean;
+  blockedSitePageShown: boolean;
 };
 
 const E2E_WAIT_TIMEOUT_MS = Number(process.env.EXT_E2E_TIMEOUT_MS || 30_000);
@@ -575,7 +575,7 @@ async function launchConfiguredPage(
   testInfo: TestInfo,
   targetOrigin: string,
   session: TenantSession,
-  options: { allowNavigationBlockedByClient?: boolean; disableDynamicRules?: boolean } = {}
+  options: { allowBlockedSitePage?: boolean; disableDynamicRules?: boolean } = {}
 ): Promise<LaunchResult> {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "aicp-ext-live-"));
   const harPath = testInfo.outputPath("extension-session.har");
@@ -598,16 +598,15 @@ async function launchConfiguredPage(
     "extension status report"
   );
   const page = await context.newPage();
-  let navigationBlockedByClient = false;
+  let blockedSitePageShown = false;
   try {
     await page.goto(`${targetOrigin}/`);
   } catch (error) {
-    const message = String(error || "");
-    if (options.allowNavigationBlockedByClient && message.includes("ERR_BLOCKED_BY_CLIENT")) {
-      navigationBlockedByClient = true;
-    } else {
-      throw error;
-    }
+    // A policy-blocked site's request is blocked by the extension's rules, then the tab moves to the Hawk AI
+    // blocked page; Chrome's own "blocked by an extension" error page must not be what the employee is left with.
+    if (!options.allowBlockedSitePage) throw error;
+    await page.waitForURL(/^chrome-extension:\/\/[a-p]{32}\/blocked\.html\?domain=/, { timeout: E2E_WAIT_TIMEOUT_MS });
+    blockedSitePageShown = true;
   }
 
   return {
@@ -618,7 +617,7 @@ async function launchConfiguredPage(
     extensionState,
     healthCall,
     harPath,
-    navigationBlockedByClient,
+    blockedSitePageShown,
   };
 }
 
@@ -825,11 +824,15 @@ test.describe("browser extension e2e live backend", () => {
 
   test("blocked AI domain shows interstitial and backend telemetry chain", async ({}, testInfo) => {
     const launch = await launchConfiguredPage(testInfo, blockedOrigin, requireSuiteSession(), {
-      allowNavigationBlockedByClient: true,
+      allowBlockedSitePage: true,
       disableDynamicRules: true,
     });
     try {
-      if (!launch.navigationBlockedByClient) {
+      if (launch.blockedSitePageShown) {
+        await expect(launch.page.getByTestId("hawk-blocked-domain")).toHaveText(blockedDomain, { timeout: E2E_WAIT_TIMEOUT_MS });
+        await expect(launch.page.getByTestId("hawk-blocked-page")).toContainText("blocked by your company's AI usage policy");
+        await expect(launch.page.getByTestId("hawk-blocked-page")).not.toContainText(/disabl/i);
+      } else {
         await expect(launch.page.locator("#ai-control-plane-block-interstitial")).toBeVisible({ timeout: E2E_WAIT_TIMEOUT_MS });
       }
 

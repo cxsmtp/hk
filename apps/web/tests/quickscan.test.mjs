@@ -79,6 +79,23 @@ test("fix bodies: data policies carry a valid mode, apply carries confirm", () =
   assert.equal(qs.mutatingFix("open_revoke"), false);
 });
 
+test("Approve is a fix that changes something, and applying carries the preview's id", () => {
+  const app = check("shadow.apps", "fail", "high", {
+    fixes: [
+      { action: "approve_app", target: "openai_chatgpt", label: "Approve OpenAI ChatGPT" },
+      { action: "warn_app", target: "openai_chatgpt", label: "Warn on OpenAI ChatGPT" },
+      { action: "block_app", target: "openai_chatgpt", label: "Block OpenAI ChatGPT" },
+    ],
+  });
+  assert.equal(qs.mutatingFix("approve_app"), true);
+  assert.deepEqual(qs.fixBody(app, app.fixes[0]), { checkId: "shadow.apps", action: "approve_app", target: "openai_chatgpt" });
+  assert.deepEqual(qs.fixBody(app, app.fixes[0], undefined, true, "p-1"), { checkId: "shadow.apps", action: "approve_app", target: "openai_chatgpt", confirm: true, previewId: "p-1" });
+  // A preview call never carries a preview id.
+  assert.equal(qs.fixBody(app, app.fixes[0], undefined, false, "p-1").previewId, undefined);
+  assert.deepEqual(app.fixes.map((f) => qs.fixTone(f.action)), ["primary", "", "danger"]);
+  assert.equal(qs.fixTone("show_deploy"), "ghost");
+});
+
 test("before/after lines and the report file name", () => {
   assert.deepEqual(qs.changeLine({ id: "a", title: "a", before: "fail", after: "pass", change: "improved" }), { text: "Fail → Pass", tone: "ok" });
   assert.deepEqual(qs.changeLine({ id: "a", title: "a", before: "pass", after: "warn", change: "regressed" }), { text: "Pass → Warn", tone: "bad" });
@@ -129,7 +146,11 @@ test("the QuickScan page: run, progress, dial, pillars, findings, not-checked CT
   assert.match(page, /<AppShell>/);
   assert.match(page, /import "\.\.\/settings\/ftr-settings\.css"/);
   // The apply button only exists for fixes that change something, and only enables for those allowed to.
-  assert.match(page, /preview\.data\.mutates \? \(\s*<button className="btn primary" type="button" disabled=\{busy \|\| !preview\.data\.mayApply\}/);
+  assert.match(page, /preview\.data\.mutates \? \(\s*<button className="btn primary" type="button" disabled=\{busy \|\| !preview\.data\.mayApply \|\| !preview\.data\.previewId\}/);
+  // Confirming sends the id of the dry run the person read.
+  assert.match(page, /api\.applyQuickScanFix\(run\.id, fixBody\(preview\.check, preview\.offer, mode\), preview\.data\.previewId\)/);
+  // No permission key or other internal name in what the person reads.
+  assert.ok(!page.includes("{preview.data.permission} is needed"));
   const css = source("app/quickscan/quickscan.css");
   assert.match(css, /@media \(max-width: 760px\)/);
   assert.match(css, /\.qs-findings thead \{ display: none; \}/);
@@ -137,7 +158,7 @@ test("the QuickScan page: run, progress, dial, pillars, findings, not-checked CT
 
 test("the API client, the menu entry and the route ledger", () => {
   const api = source("lib/api.ts");
-  for (const needle of ['"/quickscan/run"', '"/quickscan/runs"', "/fixes/preview", "/compare", "/report?format=${format}", "confirm: true"]) {
+  for (const needle of ['"/quickscan/run"', '"/quickscan/runs"', "/fixes/preview", "/compare", "/report?format=${format}", "confirm: true, previewId"]) {
     assert.ok(api.includes(needle), needle);
   }
   const navigation = source("lib/navigation.ts");

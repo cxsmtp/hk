@@ -40,7 +40,7 @@ from app.services.ai_iam_service import (
 )
 from app.services.activity_audit_service import record_activity_event
 from app.services.audit_service import write_audit_log
-from app.services.discovery_service import tool_key_for_name
+from app.services.discovery_service import discovery_key_for_name, group_discovery_applications, tool_key_for_name
 from app.services.evidence_service import create_evidence_node
 from app.services.provider_catalog import (
     EXTENSION_AI_DOMAIN_HINTS,
@@ -84,15 +84,13 @@ from app.services.sensitive_data_detection_service import (
     detection_signal_types,
 )
 from app.services.detection.injection_engine import assess as assess_prompt_injection
+from app.services.detection.default_patterns import is_platform_default_sensitive_pattern
 from app.services.detection.profile import with_tenant_profile
 
 
+# Values only. The names of data types ("SSN", "credit card", "API key", "secret") are not sensitive on their own: the
+# extension's built-in detectors find the card numbers, SSNs, keys and credentials themselves.
 DEFAULT_SENSITIVE_PATTERNS = [
-    r"(?i)\bssn\b",
-    r"(?i)\bcredit\s*card\b",
-    r"(?i)\bapi[_\s-]?key\b",
-    r"(?i)\bsecret\b",
-    r"(?i)\bprivate\s*key\b",
     r"(?<!\d)784-?\d{4}-?\d{7}-?\d(?!\d)",
     r"(?i)\b(?:emirates\s*id|uae\s*(?:id|national\s*id)|eid)\b[^\n\r]{0,24}\b\d{12,18}\b",
     r"(?i)\bAE\d{2}(?:[ -]?\d){19}\b",
@@ -761,7 +759,10 @@ def _extract_guardian_keywords(guardian_contracts: list[dict[str, Any]]) -> tupl
             value = condition.get("value")
             if isinstance(value, str) and value.strip():
                 if operator == "regex":
-                    sensitive_patterns.add(value.strip())
+                    # The platform's own default (and its old keyword form) is covered by the extension's built-in
+                    # detectors; a tenant's own pattern is synced as configured.
+                    if not is_platform_default_sensitive_pattern(value):
+                        sensitive_patterns.add(value.strip())
                 elif operator == "contains":
                     if guardian_id in {"prompt_injection", "jailbreak", "tool_output_injection"}:
                         blocked_keywords.add(value.strip())
@@ -771,16 +772,21 @@ def _extract_guardian_keywords(guardian_contracts: list[dict[str, Any]]) -> tupl
         if guardian_id in {"prompt_injection", "jailbreak"}:
             high_risk_terms.add("ignore previous instructions")
             high_risk_terms.add("jailbreak")
-        if guardian_id in {"sensitive_data_leakage", "cross_context_leakage_stub"}:
-            sensitive_patterns.add(r"(?i)\bconfidential\b")
 
     return sorted(blocked_keywords), sorted(high_risk_terms), sorted(sensitive_patterns)
 
 
 def _domains_for_status(apps: list[DiscoveryApplication], statuses: set[str]) -> list[str]:
+    # One decision per app: the host records older releases kept beside an app's catalogue record take the app's
+    # decision (the stricter one where they disagree), so an approval and a stale block never split one app's hosts.
+    # Hawk AI's own plumbing (monitoring_signal_ingest ...) is no app and carries no domain.
+    effective: dict[str, str] = {}
+    for group in group_discovery_applications(apps):
+        for member in group.members:
+            effective[member.id] = group.status
     out: set[str] = set()
     for app in apps:
-        if app.status not in statuses:
+        if app.id not in effective or effective[app.id] not in statuses:
             continue
         metadata = app.metadata_json if isinstance(app.metadata_json, dict) else {}
         # The application's own name or domain is what an administrator explicitly decided on.
@@ -1212,15 +1218,16 @@ def _resolve_ai_system_for_domain(db: Session, *, tenant_id: str, domain: str) -
     domain_norm = normalize_domain(domain)
     if not domain_norm:
         return None
-    row = db.scalar(
-        select(DiscoveryApplication).where(
-            DiscoveryApplication.tenant_id == tenant_id,
-            DiscoveryApplication.tool_key == tool_key_for_name(domain_norm),
-            DiscoveryApplication.ai_system_id.is_not(None),
+    for key in dict.fromkeys([discovery_key_for_name(domain_norm), tool_key_for_name(domain_norm)]):
+        row = db.scalar(
+            select(DiscoveryApplication).where(
+                DiscoveryApplication.tenant_id == tenant_id,
+                DiscoveryApplication.tool_key == key,
+                DiscoveryApplication.ai_system_id.is_not(None),
+            )
         )
-    )
-    if row and row.ai_system_id:
-        return row.ai_system_id
+        if row and row.ai_system_id:
+            return row.ai_system_id
 
     row = db.scalar(
         select(DiscoveryApplication).where(
