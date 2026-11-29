@@ -33,3 +33,12 @@ export function workspaceFromAddress(search: string): string {
   const value = new URLSearchParams(search).get("workspace") || "";
   return /^[a-z0-9][a-z0-9-]{0,99}$/i.test(value) ? value : "";
 }
+
+/**
+ * What the top bar calls the open workspace: its name, else its short name (slug), else "" (not known yet: the caller
+ * shows nothing rather than a raw id).
+ */
+export function workspaceLabel(tenants: Array<{ id: string; name?: string | null; slug?: string | null }> | undefined, tenantId: string): string {
+  const tenant = tenants?.find((t) => t.id === tenantId);
+  return (tenant?.name || "").trim() || (tenant?.slug || "").trim();
+}

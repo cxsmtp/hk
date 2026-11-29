@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { toast } from "sonner";
 
@@ -124,6 +124,17 @@ function RequestDetail({ detail, onChanged, onClose }: { detail: DataRequestDeta
   const [busy, setBusy] = useState(false);
   const due = dueWords(request);
   const next = mayManage ? nextStatuses(request.status) : [];
+  const panel = useRef<HTMLDivElement>(null);
+
+  // Opening a request (it shows above the list) brings it into view, clear of the sticky top bar (its
+  // scroll-margin-top, ftr-settings.css), with the keyboard's focus on its heading.
+  useEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    element.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+    element.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
+  }, [request.id]);
 
   async function act(work: () => Promise<DataRequestDetail>, done: string) {
     setBusy(true);
@@ -163,8 +174,8 @@ function RequestDetail({ detail, onChanged, onClose }: { detail: DataRequestDeta
   }
 
   return (
-    <div className="panel mt" data-ui="dsr-detail" data-request={request.id}>
-      <h2>
+    <div className="panel mt" data-ui="dsr-detail" data-request={request.id} ref={panel}>
+      <h2 tabIndex={-1}>
         {DSR_KIND_LABELS[request.kind]}
         <span className={`chip ${DSR_STATUS_CHIP[request.status]}`}>
           <i />
