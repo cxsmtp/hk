@@ -149,7 +149,7 @@ export type ExtensionPolicy = {
   account_policy?: AccountPolicy;
 };
 
-export const DEFAULT_CONFIRMATION_BUDGET_MS = 800;
+export const DEFAULT_CONFIRMATION_BUDGET_MS = 1500;
 export const DEFAULT_FILE_CONFIRMATION_BUDGET_MS = 2500;
 
 function clampBudgetMs(value: unknown, fallback: number): number {
