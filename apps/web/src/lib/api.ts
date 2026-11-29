@@ -1,5 +1,6 @@
 import { clearSession, getSession, sessionHeaders } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/api-url";
+import type { AccountObservationList, AccountPolicyResponse } from "@/lib/account-identity";
 import type { AcmeStatus, HttpsCertificateReport, HttpsMode, HttpsStatus, UploadFile } from "@/lib/https-settings";
 import type { BackupEncryption, BackupFile, BackupInfo, BackupKeyShown, BackupNotice, BackupsStatus, Readiness } from "@/lib/backups-settings";
 import type { Integrity, IntegrityState, UpdateSettings, UpdatesStatus } from "@/lib/updates-settings";
@@ -7,6 +8,7 @@ import type { HandsOffSettings, HandsOffView, LinkAnswer, SelfCheckHealth } from
 import type { ApprovalDecision, ApprovalGrantView, ApprovalPolicy, ApprovalPolicyView, ApprovalRequestView, ApprovalScope } from "@/lib/ai-system-approvals";
 import type { DiagnosticsView } from "@/lib/self-recovery";
 import type { AboutView, BrandingPatch, BrandingView, GeneralView, SettingsMe, SmtpSettings, SmtpView } from "@/lib/settings-console";
+import type { ActionPreview, ActionRecord, AgentAccessAction, GrantList, M365Connection, M365SyncResult, M365TestResult, SetupGuide } from "@/lib/m365-agent-access";
 import type { ComplianceSettings, ComplianceView, DataRequestDetail, DataRequestKind, DataRequestLaw, DataRequestList, DataRequestSettings, DataRequestStatus, PacksOverview, PackView } from "@/lib/compliance";
 import type { AuditPage, AuditVerify, ConnectorActivity, EvidenceSigning, Emailed, NetworkCheck, NetworkInfo, SupportChannel, SupportKind, SupportList, SupportRequest, TrustDiagnosis, TrustedCertificate } from "@/lib/records";
 import { approvalStatusFilters, mergeApprovalStatusResults } from "@/lib/approval-workflow";
@@ -17,6 +19,7 @@ import type { TermsAcceptPayload, TermsAcceptance, TermsAcceptances, TermsState,
 import type { SignInPerson, SignInSettings, TwoStepChallenge, TwoStepSetup, TwoStepState } from "@/lib/sign-in";
 import type { IamJoinSettings, IamRole, IamView, JoinLink } from "@/lib/iam";
 import type { AdminLicence, LicenceImported, LicenceStatus, LicenceView } from "@/lib/licence";
+import type { QuickScanComparison, QuickScanFix, QuickScanFixPreview, QuickScanRun, QuickScanRunList } from "@/lib/quickscan";
 import type {
   AIDiscoveryAnomalyEvent,
   ActionIntegrityDetail,
@@ -405,7 +408,7 @@ async function probeApiHealth(): Promise<boolean> {
   }
 }
 
-async function request<T>(
+export async function request<T>(
   path: string,
   init?: RequestInit,
   useAuth = true,
@@ -941,6 +944,17 @@ export const api = {
     request<DataRequestDetail>(`/compliance/data-requests/${encodeURIComponent(id)}/erase`, { method: "POST", body: JSON.stringify({ confirm: true }) }),
   saveDataRequestSettings: (body: { dueDays?: number; grievanceContact?: string }) =>
     request<{ settings: DataRequestSettings; mayManage: boolean }>("/compliance/data-requests/settings", { method: "PUT", body: JSON.stringify(body) }),
+  // Console → QuickScan (apps/api/app/api/routers/quickscan.py): run, poll, compare, export, and "Fix now".
+  runQuickScan: () => request<QuickScanRun>("/quickscan/run", { method: "POST" }),
+  listQuickScans: () => request<QuickScanRunList>("/quickscan/runs"),
+  getQuickScan: (id: string) => request<QuickScanRun>(`/quickscan/runs/${encodeURIComponent(id)}`),
+  compareQuickScan: (id: string) => request<QuickScanComparison>(`/quickscan/runs/${encodeURIComponent(id)}/compare`),
+  /** The report as a file: html (print it to PDF from the browser) or json. */
+  quickScanReport: (id: string, format: "html" | "json") => requestBlob(`/quickscan/runs/${encodeURIComponent(id)}/report?format=${format}`),
+  previewQuickScanFix: (id: string, body: Record<string, unknown>) =>
+    request<QuickScanFixPreview>(`/quickscan/runs/${encodeURIComponent(id)}/fixes/preview`, { method: "POST", body: JSON.stringify(body) }),
+  applyQuickScanFix: (id: string, body: Record<string, unknown>) =>
+    request<QuickScanFix>(`/quickscan/runs/${encodeURIComponent(id)}/fixes`, { method: "POST", body: JSON.stringify({ ...body, confirm: true }) }),
   // Settings → Hands-off and the self-check (app/api/routers/hands_off.py); the emailed links need no sign-in.
   getHandsOff: () => request<HandsOffView>("/hands-off"),
   saveHandsOff: (body: { handsOff: Partial<Omit<HandsOffSettings, "statusTo">> & { statusTo?: string | string[] } }) =>
@@ -1980,6 +1994,11 @@ export const api = {
     request("/shadow-ai/ingest/proxy", { method: "POST", body: JSON.stringify(payload) }),
   shadowAIProviderCatalog: () => request<Array<Record<string, unknown>>>("/shadow-ai/provider-catalog"),
   shadowAICoverage: () => request<Record<string, unknown>>("/shadow-ai/coverage"),
+  getAccountIdentityPolicy: () => request<AccountPolicyResponse>("/account-identity/policy"),
+  saveAccountIdentityPolicy: (body: Record<string, unknown>) =>
+    request<AccountPolicyResponse>("/account-identity/policy", { method: "PUT", body: JSON.stringify(body) }),
+  listAccountObservations: (query = "") =>
+    request<AccountObservationList>(`/account-identity/observations${query ? `?${query}` : ""}`),
   listSimulationDefinitions: () => request<ListEnvelope<SimulationDefinition>>("/simulations/definitions"),
   listSimulationPolicies: () => request<ListEnvelope<SimulationPolicy>>("/simulation-policies"),
   getActiveSimulationPolicy: () => request<SimulationPolicy>("/simulation-policies/active"),
@@ -2597,4 +2616,28 @@ export const api = {
     body: JSON.stringify(payload),
   }),
   pullConnectorNow: (connectorId: string) => request(`/monitoring/connectors/${connectorId}/pull`, { method: "POST" }),
+  // Integrations → Microsoft 365 agent access (apps/api/app/api/routers/integrations_m365.py).
+  getM365Setup: () => request<SetupGuide>("/integrations/m365/setup"),
+  listM365Connections: () => request<{ items: M365Connection[] }>("/integrations/m365/connections"),
+  saveM365Connection: (payload: Record<string, unknown>, connectionId?: string) =>
+    request<M365Connection>(connectionId ? `/integrations/m365/connections/${encodeURIComponent(connectionId)}` : "/integrations/m365/connections", {
+      method: connectionId ? "PUT" : "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteM365Connection: (connectionId: string) =>
+    request<{ deleted: boolean }>(`/integrations/m365/connections/${encodeURIComponent(connectionId)}`, { method: "DELETE" }),
+  testM365Connection: (connectionId: string) =>
+    request<M365TestResult>(`/integrations/m365/connections/${encodeURIComponent(connectionId)}/test`, { method: "POST" }, true, true, { timeoutMs: 60_000 }),
+  syncM365Connection: (connectionId: string) =>
+    request<M365SyncResult>(`/integrations/m365/connections/${encodeURIComponent(connectionId)}/sync`, { method: "POST" }, true, true, { timeoutMs: 300_000 }),
+  listM365Grants: (query = "") => request<GrantList>(`/integrations/m365/grants${query}`),
+  listM365Actions: (grantId?: string) =>
+    request<{ items: ActionRecord[] }>(grantId ? `/integrations/m365/grants/${encodeURIComponent(grantId)}/actions` : "/integrations/m365/actions"),
+  previewM365Action: (grantId: string, action: AgentAccessAction) =>
+    request<ActionPreview>(`/integrations/m365/grants/${encodeURIComponent(grantId)}/actions/preview`, { method: "POST", body: JSON.stringify({ action }) }),
+  executeM365Action: (grantId: string, action: AgentAccessAction, previewId: string) =>
+    request<{ action: ActionRecord }>(`/integrations/m365/grants/${encodeURIComponent(grantId)}/actions/execute`, {
+      method: "POST",
+      body: JSON.stringify({ action, preview_id: previewId, confirm: true }),
+    }),
 };

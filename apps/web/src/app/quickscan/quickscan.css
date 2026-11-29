@@ -1,0 +1,46 @@
+/* Console → QuickScan (app/quickscan/page.tsx): the score dial, pillar cards and findings, on top of ftr-settings. */
+
+.ftr-settings .qs-top { display: grid; grid-template-columns: minmax(180px, 220px) 1fr; gap: 16px; align-items: stretch; }
+.ftr-settings .qs-dial { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.ftr-settings .qs-dial svg { width: 150px; height: 150px; }
+.ftr-settings .qs-dial .track { stroke: var(--line); }
+.ftr-settings .qs-dial .arc { transition: stroke-dasharray .4s ease; }
+.ftr-settings .qs-dial .num { font-size: 34px; font-weight: 700; fill: var(--text); }
+.ftr-settings .qs-dial .of { font-size: 11px; fill: var(--muted); }
+.ftr-settings .band-good { stroke: var(--green); color: var(--green); }
+.ftr-settings .band-fair { stroke: var(--amber); color: var(--amber); }
+.ftr-settings .band-poor { stroke: #d9480f; color: #d9480f; }
+.ftr-settings .band-critical { stroke: var(--red); color: var(--red); }
+.ftr-settings .band-none { stroke: var(--line-hi); color: var(--muted); }
+.ftr-settings .qs-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ftr-settings .qs-pillar { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; background: var(--panel); min-width: 0; }
+.ftr-settings .qs-pillar .v { font-size: 26px; font-weight: 700; }
+.ftr-settings .qs-pillar .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 6px; }
+.ftr-settings .qs-pillar .bar > span { display: block; height: 100%; background: currentColor; }
+.ftr-settings .qs-progress { display: flex; gap: 8px; align-items: center; color: var(--muted); margin-top: 8px; }
+.ftr-settings .qs-spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-hi); border-top-color: var(--brand); animation: qs-spin .8s linear infinite; }
+@keyframes qs-spin { to { transform: rotate(360deg); } }
+.ftr-settings .qs-findings { width: 100%; border-collapse: collapse; }
+.ftr-settings .qs-findings th, .ftr-settings .qs-findings td { text-align: left; vertical-align: top; padding: 10px 8px; border-bottom: 1px solid var(--line); }
+.ftr-settings .qs-findings td.status { width: 110px; }
+.ftr-settings .qs-findings .src { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.ftr-settings .qs-findings details { margin-top: 6px; }
+.ftr-settings .qs-findings summary { cursor: pointer; color: var(--brand); font-size: 13px; }
+.ftr-settings .qs-items { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 6px; }
+.ftr-settings .qs-items li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; overflow-wrap: anywhere; }
+.ftr-settings .qs-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ftr-settings .qs-cta { display: inline-block; margin-top: 6px; font-weight: 600; }
+.ftr-settings .qs-change .chip { white-space: nowrap; }
+.ftr-settings .qs-preview ul { margin: 6px 0 0 18px; padding: 0; }
+.ftr-settings .qs-preview li { margin: 2px 0; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .ftr-settings .qs-top { grid-template-columns: 1fr; }
+  .ftr-settings .qs-pillars { grid-template-columns: 1fr; }
+  /* Findings as cards on phones: no horizontal scroll. */
+  .ftr-settings .qs-findings thead { display: none; }
+  .ftr-settings .qs-findings, .ftr-settings .qs-findings tbody, .ftr-settings .qs-findings tr, .ftr-settings .qs-findings td { display: block; width: 100%; }
+  .ftr-settings .qs-findings tr { border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 10px; padding: 4px 0; }
+  .ftr-settings .qs-findings td { border-bottom: 0; padding: 6px 12px; }
+  .ftr-settings .qs-findings td.status { width: auto; }
+}

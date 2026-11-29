@@ -77,6 +77,7 @@ celery_app.conf.update(
 )
 
 celery_app.conf.task_routes = {
+    "app.jobs.quickscan_jobs.run_quickscan": {"queue": "default"},
     "app.jobs.monitoring_jobs.run_all_connectors": {"queue": "monitoring"},
     "app.jobs.monitoring_jobs.run_scheduled_monitoring_checks": {"queue": "monitoring"},
     "app.jobs.monitoring_jobs.run_monitoring_15m_checks": {"queue": "monitoring"},
@@ -298,9 +299,11 @@ from app.jobs import (  # noqa: E402,F401
     discovery_verification_jobs,
     enforcement_jobs,
     hmair_discovery_jobs,
+    m365_agent_access_jobs,
     maturity_curve_jobs,
     provider_signal_jobs,
     monitoring_jobs,
+    quickscan_jobs,
     native_control_jobs,
     risk_jobs,
     terms_jobs,
@@ -320,9 +323,26 @@ celery_app.conf.beat_schedule.update(update_schedule.beat_entries())
 # INBOX_EVERY_SECONDS (120), the weekly status's turn every 5 minutes.
 celery_app.conf.beat_schedule.update(watchdog_schedule.beat_entries())
 
+# Microsoft 365 agent access grants (app/jobs/m365_agent_access_jobs.py): every 15 minutes, each connection on its own interval.
+celery_app.conf.beat_schedule["m365-agent-access-sync"] = {
+    "task": m365_agent_access_jobs.SYNC_DUE_TASK,
+    "schedule": m365_agent_access_jobs.SYNC_DUE_EVERY_SECONDS,
+    "options": {"queue": "monitoring"},
+}
+
 # The emailed copies of the accepted licence agreement (app/jobs/terms_jobs.py): every five minutes.
 celery_app.conf.beat_schedule["terms-copy-emails"] = {
     "task": terms_jobs.TERMS_COPY_TASK,
     "schedule": terms_jobs.TERMS_COPY_EVERY_SECONDS,
     "options": {"queue": "default"},
+}
+
+# Drive agent access (Google Drive, Zoho WorkDrive; app/jobs/agent_access_jobs.py): hourly, each connection on its own
+# interval.
+from app.jobs import agent_access_jobs  # noqa: E402
+
+celery_app.conf.beat_schedule["drive-agent-access-sync"] = {
+    "task": agent_access_jobs.ENQUEUE_TASK,
+    "schedule": agent_access_jobs.ENQUEUE_EVERY_SECONDS,
+    "options": {"queue": "monitoring"},
 }
