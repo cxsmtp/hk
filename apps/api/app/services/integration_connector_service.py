@@ -541,7 +541,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 list_key="value",
             ),
             SignalMapping(
-                signal_key="m365_delegated_grants",
+                signal_key="m365_delegated_grants",  # gitleaks:allow - a signal name, not a secret
                 signal_type="saas.microsoft365.delegated_grants",
                 control_id="CTRL-RAG-001",
                 severity="med",
