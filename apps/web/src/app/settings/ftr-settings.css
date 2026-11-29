@@ -298,6 +298,23 @@
 .ftr-settings table.people tr.picked td { background: color-mix(in srgb, var(--cyan) 7%, transparent); }
 .ftr-settings .inline-sel { padding: 4px 8px; font-size: 12.5px; min-width: 132px; max-width: 190px; border-radius: 8px; background: transparent; border: 1px solid transparent; cursor: pointer; }
 .ftr-settings .inline-sel:hover, .ftr-settings .inline-sel:focus { border-color: var(--line-hi); background: var(--panel); }
+/* People's table fits a laptop's and a tablet's column (cards only on a phone): the email and title wrap under the
+   name, the role and team pickers are no wider than they need, and every role reads the same, a picker one can change
+   or a box of the same size one cannot. A row one cannot manage (you, a role beyond yours) shows its tick box and
+   Manage switched off, with the reason as their tooltip. */
+.ftr-settings table.people .person-cell { flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; }
+.ftr-settings table.people .person-cell > div { min-width: 0; }
+.ftr-settings table.people .person-cell .sub { overflow-wrap: break-word; }
+.ftr-settings table.people :is(th, td) { padding-left: 7px; padding-right: 7px; vertical-align: middle; }
+.ftr-settings table.people .inline-sel { min-width: 0; width: auto; max-width: 9rem; min-height: 30px; padding: 4px 26px 4px 9px; border-color: var(--line-hi); background-color: var(--panel); background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 14px) 55%, calc(100% - 9px) 55%; background-size: 5px 5px; background-repeat: no-repeat; color: var(--text); font-weight: 500; text-overflow: ellipsis; }
+.ftr-settings table.people .inline-sel:hover, .ftr-settings table.people .inline-sel:focus { border-color: var(--brand); }
+.ftr-settings table.people .chip.role { min-height: 30px; padding: 4px 9px; border-radius: 8px; font-size: 12.5px; font-weight: 500; background: var(--panel-hi); }
+.ftr-settings table.people :is(th, td).sel input { width: auto; margin: 0; vertical-align: middle; }
+.ftr-settings table.people .sel-off { display: inline-flex; cursor: not-allowed; }
+.ftr-settings table.people .sel-off input { cursor: not-allowed; }
+.ftr-settings table.people .btn.manage-off { opacity: .5; cursor: not-allowed; }
+.ftr-settings table.people .btn.manage-off:hover { border-color: var(--line-hi); background: var(--panel); }
+.ftr-settings table.people[data-cards="stack"] td.sel { text-align: left; width: auto; }
 .ftr-settings .avatar { width: 32px; height: 32px; border-radius: 50%; display: inline-grid; place-items: center; flex: none; background: var(--panel-hi); border: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--muted); }
 .ftr-settings .person-head .avatar { width: 48px; height: 48px; font-size: 16px; }
 .ftr-settings .drawer-wrap { position: fixed; inset: 0; z-index: 40; }
@@ -475,7 +492,16 @@
   .ftr-settings .seg[data-ui="pack-picker"] { display: none; }
   .ftr-settings .seg { display: flex; }
   .ftr-settings td.actions { text-align: left; white-space: normal; }
+  /* Compliance's three views: one row of three equal segments, each label wrapping inside its own segment (the
+     DESC view by its short name), never three lines down the left. */
+  .ftr-settings .seg[data-ui="compliance-tabs"] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .ftr-settings .seg[data-ui="compliance-tabs"] button { justify-content: center; min-width: 0; min-height: 44px; padding: 6px 8px; white-space: normal; text-align: center; line-height: 1.25; overflow-wrap: anywhere; }
+  .ftr-settings .seg[data-ui="compliance-tabs"] .seg-long { display: none; }
 }
+/* What is scrolled to (an opened data request, the Compliance views) stops below the sticky top bar. */
+.ftr-settings [data-ui="dsr-detail"], .ftr-settings [data-ui="compliance-tabs"] { scroll-margin-top: 96px; }
+.ftr-settings [data-ui="dsr-detail"] h2:focus { outline: none; }
+.ftr-settings [data-ui="dsr-detail"] h2:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 4px; }
 @media (max-width: 640px) {
   /* A picker's list opens across the width of the form rather than off its right-hand side. */
   .ftr-settings .filters .mpick { position: static; }
