@@ -142,7 +142,7 @@ export type DataTransferCheckPayload = {
 };
 
 export type DataTransferCheckResponse = {
-  decision: "allow" | "warn" | "block" | "require_justification";
+  decision: "allow" | "warn" | "block" | "require_justification" | "redact";
   reason_code: string;
   explanation: string;
   recommended_action: string;
@@ -242,7 +242,7 @@ export type InteractionEvalPayload = {
 };
 
 export type InteractionEvalResponse = {
-  decision: "allow" | "warn" | "block";
+  decision: "allow" | "warn" | "block" | "redact";
   tier: "clear_negative" | "ambiguous" | "clear_positive";
   reason_codes: string[];
   policy_version: string;
@@ -252,6 +252,8 @@ export type InteractionEvalResponse = {
   audit_log_id: string;
   evidence_node_id: string;
   finding_id?: string | null;
+  /** With decision "redact": the server entity types found (categories only). */
+  redact_entity_types?: string[];
 };
 
 export type InteractionEvaluatePayload = {
@@ -264,7 +266,7 @@ export type InteractionEvaluatePayload = {
 };
 
 export type InteractionEvaluateResponse = {
-  decision: "allow" | "warn" | "block" | "step_up";
+  decision: "allow" | "warn" | "block" | "step_up" | "redact";
   reason: string;
   policy_id: string;
   control_ids: string[];
@@ -273,6 +275,7 @@ export type InteractionEvaluateResponse = {
   evidence_required: boolean;
   input_signal_types: string[];
   reason_codes: string[];
+  redact_entity_types?: string[];
 };
 
 type QueuedTelemetryEvent = BrowserTelemetryEvent & {
@@ -730,7 +733,7 @@ export async function evaluateInteractionV2(payload: InteractionEvaluatePayload)
     }
     const fallback = await evaluateInteraction(legacyPayload);
     return {
-      decision: fallback.decision === "block" ? "block" : fallback.decision === "allow" ? "allow" : "warn",
+      decision: fallback.decision === "block" ? "block" : fallback.decision === "allow" ? "allow" : fallback.decision === "redact" ? "redact" : "warn",
       reason: (fallback.reason_codes || []).join(", ") || `${fallback.decision}_by_policy`,
       policy_id: fallback.policy_version || "unknown",
       control_ids: [],
@@ -739,6 +742,7 @@ export async function evaluateInteractionV2(payload: InteractionEvaluatePayload)
       evidence_required: fallback.decision !== "allow",
       input_signal_types: Array.isArray(fallback.input_signal_types) ? fallback.input_signal_types : [],
       reason_codes: Array.isArray(fallback.reason_codes) ? fallback.reason_codes : [],
+      redact_entity_types: Array.isArray(fallback.redact_entity_types) ? fallback.redact_entity_types : [],
     };
   }
 
@@ -796,7 +800,9 @@ export async function evaluateInteractionV2(payload: InteractionEvaluatePayload)
     ? "allow"
     : legacyResult.decision === "block"
       ? "block"
-      : "warn";
+      : legacyResult.decision === "redact"
+        ? "redact"
+        : "warn";
   const reasonCodes = Array.isArray(legacyResult.reason_codes) ? legacyResult.reason_codes : [];
   const reason = reasonCodes.join(", ") || `${decision}_by_policy`;
   return {
@@ -809,6 +815,7 @@ export async function evaluateInteractionV2(payload: InteractionEvaluatePayload)
     evidence_required: decision !== "allow",
     input_signal_types: Array.isArray(legacyResult.input_signal_types) ? legacyResult.input_signal_types : [],
     reason_codes: reasonCodes,
+    redact_entity_types: Array.isArray(legacyResult.redact_entity_types) ? legacyResult.redact_entity_types : [],
   };
 }
 

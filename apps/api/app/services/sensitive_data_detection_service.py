@@ -788,3 +788,27 @@ def file_content_unverified(detection_result: dict[str, Any]) -> bool:
 
     ocr = (detection_result or {}).get("ocr") or {}
     return int(ocr.get("files_processed") or 0) > int(ocr.get("files_with_text") or 0)
+
+
+#: Entity types a client can find and replace deterministically. Contextual types (person, organization, address,
+#: date of birth) neither trigger redaction nor block it: a name or company in a prompt is not redacted.
+REDACTABLE_ENTITY_TYPES = frozenset({
+    "email", "phone", "credit_card", "api_key", "credential", "private_key", "iban", "bank_account", "emirates_id",
+    "us_ssn", "uk_nino", "passport", "exact_data_match",
+})
+
+
+def redactable_entity_types(detection_result: dict[str, Any]) -> list[str]:
+    """The redactable entity types and sensitive categories (custom dictionaries, exact data match) found."""
+    found = {
+        str(row.get("entity_type") or "").lower()
+        for row in (detection_result.get("entities") or [])
+        if isinstance(row, dict)
+    }
+    types = {item for item in found if item in REDACTABLE_ENTITY_TYPES}
+    types.update(
+        str(name).lower()
+        for name in (detection_result.get("sensitive_categories") or [])
+        if str(name).lower().startswith(("custom:", "edm:"))
+    )
+    return sorted(types)

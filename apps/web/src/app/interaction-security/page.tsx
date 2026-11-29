@@ -248,10 +248,10 @@ function InteractionSecurityContent() {
   );
 
   const blockCount = useMemo(() => events.filter((item) => item.final_decision === "block").length, [events]);
-  const warnOrRedactCount = useMemo(
-    () => events.filter((item) => item.final_decision === "warn" || item.final_decision === "redact").length,
-    [events]
-  );
+  const warnCount = useMemo(() => events.filter((item) => item.final_decision === "warn").length, [events]);
+  // Redactions the gateway applied (masked before the model saw it). Browser redact-and-send outcomes are reported by
+  // the extension as prompt_redacted / clipboard_paste_redacted activity, not as gateway enforcement events.
+  const redactCount = useMemo(() => events.filter((item) => item.final_decision === "redact").length, [events]);
   const holdCount = useMemo(() => events.filter((item) => item.final_decision === "hold_for_approval").length, [events]);
   const tracedCount = useMemo(
     () =>
@@ -312,7 +312,8 @@ function InteractionSecurityContent() {
           items={[
             { label: "Enforcement Events", value: events.length, tone: "info" },
             { label: "Blocked", value: blockCount, tone: "critical" },
-            { label: "Warn / Redact", value: warnOrRedactCount, tone: "warning" },
+            { label: "Warned", value: warnCount, tone: "warning" },
+            { label: "Redacted (gateway)", value: redactCount, tone: "warning" },
             { label: "Pending Approvals", value: pendingApprovals, tone: "warning" },
           ]}
         />
@@ -336,9 +337,15 @@ function InteractionSecurityContent() {
                   tone: blockCount ? "critical" : "success",
                 },
                 {
-                  label: "Warn/Redact Rate",
-                  value: `${events.length ? Math.round((warnOrRedactCount / events.length) * 100) : 0}%`,
+                  label: "Warn Rate",
+                  value: `${events.length ? Math.round((warnCount / events.length) * 100) : 0}%`,
                   tone: "warning",
+                },
+                {
+                  label: "Redact Rate",
+                  value: `${events.length ? Math.round((redactCount / events.length) * 100) : 0}%`,
+                  tone: "warning",
+                  hint: "Gateway redactions. Browser redact-and-send needs a scoped policy rule with decision redact.",
                 },
                 { label: "Hold for Approval", value: holdCount, tone: holdCount ? "warning" : "success" },
                 { label: "Decision Classes", value: decisionOptions.length, tone: "info", hint: "Unique final_decision values observed" },

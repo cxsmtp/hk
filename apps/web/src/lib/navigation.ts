@@ -18,6 +18,7 @@ export const LIFECYCLE_NAV_ITEMS = [
     description: "What needs attention now",
     children: [
       { href: "/dashboard/command-center", label: "Command center", description: "Recommendations and executive posture" },
+      { href: "/quickscan", label: "QuickScan", description: "Scored AI risk report in minutes" },
     ],
   },
   {
