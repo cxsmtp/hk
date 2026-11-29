@@ -12,7 +12,10 @@ from app.db.models.discovery_canonical import DiscoveryScan
 from app.db.models.discovery_intelligence import DiscoveryShadowClassification
 from app.db.models.scan import ScanResult
 from app.db.models.shadow_ai import ShadowAIEntity
-from app.services.discovery_service import tool_key_for_name
+from app.services.discovery_service import (
+    group_discovery_applications,
+    tool_key_for_name,
+)
 from app.services.hmair.contracts import StrictContract
 
 
@@ -111,13 +114,21 @@ def _domain(
 def _application_summary(
     db: Session, *, tenant_id: str
 ) -> CompatibilityDomainSummary:
-    legacy_count = int(
-        db.scalar(
-            select(func.count(DiscoveryApplication.id)).where(
-                DiscoveryApplication.tenant_id == tenant_id
-            )
+    # Legacy applications are counted as the Discovery list and QuickScan show them: one per AI app
+    # (discovery_service.group_discovery_applications), so a host record an older release kept beside the app's
+    # catalogue record is not a second app, and Hawk AI's own plumbing (monitoring_signal_ingest) is none.
+    legacy_count = len(
+        group_discovery_applications(
+            db.execute(
+                select(
+                    DiscoveryApplication.id,
+                    DiscoveryApplication.tool_key,
+                    DiscoveryApplication.tool_name,
+                    DiscoveryApplication.last_seen_at,
+                    DiscoveryApplication.metadata_json,
+                ).where(DiscoveryApplication.tenant_id == tenant_id)
+            ).all()
         )
-        or 0
     )
     canonical_count = int(
         db.scalar(
@@ -151,19 +162,33 @@ def _application_summary(
         len(legacy_rows) > _MAX_SOURCE_ROWS
         or len(canonical_rows) > _MAX_SOURCE_ROWS
     )
-    legacy = legacy_rows[:_MAX_SOURCE_ROWS]
+    legacy = group_discovery_applications(legacy_rows[:_MAX_SOURCE_ROWS])
     canonical = canonical_rows[:_MAX_SOURCE_ROWS]
     assets_by_key: dict[str, list[DiscoveryAIAsset]] = defaultdict(list)
     for row in canonical:
         assets_by_key[tool_key_for_name(row.canonical_name)].append(row)
     links: list[CompatibilityLink] = []
-    for row in legacy:
-        candidates = assets_by_key.get(row.tool_key, [])
+    for group in legacy:
+        # An app matches an asset under any of its names: its catalogue key or the key of any of its records.
+        keys = dict.fromkeys(
+            [
+                group.key,
+                *(row.tool_key for row in group.members),
+                *(tool_key_for_name(row.tool_name) for row in group.members),
+            ]
+        )
+        candidates = list(
+            {
+                asset.asset_id: asset
+                for key in keys
+                for asset in assets_by_key.get(key, [])
+            }.values()
+        )
         if len(candidates) != 1:
             continue
         links.append(
             CompatibilityLink(
-                legacy_record_id=row.id,
+                legacy_record_id=group.primary.id,
                 canonical_record_id=candidates[0].asset_id,
                 match_basis="exact_normalized_display_name",
                 relationship_confidence="correlated",
