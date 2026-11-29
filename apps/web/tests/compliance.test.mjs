@@ -145,3 +145,16 @@ test("the Data requests tab: list, record, detail with its trail, export, erasur
   const guide = source("lib/guide/topics/compliance.ts");
   assert.ok(guide.includes('id: "data-requests"') && guide.includes("pseudonymisation"));
 });
+
+test("on a phone the Compliance views are one row of three segments, and an opened request scrolls into view below the top bar", () => {
+  const page = source("app/settings/compliance/page.tsx");
+  assert.match(page, /DESC \/ UAE IA \/ CERT-In<span className="seg-long">, clock and records<\/span>/);
+  const css = source("app/settings/ftr-settings.css");
+  assert.match(css, /\.seg\[data-ui="compliance-tabs"\] \{ display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
+  assert.match(css, /\.seg\[data-ui="compliance-tabs"\] \.seg-long \{ display: none; \}/);
+  assert.match(css, /\[data-ui="dsr-detail"\], \.ftr-settings \[data-ui="compliance-tabs"\] \{ scroll-margin-top: 96px; \}/);
+  const requests = source("components/compliance/data-requests.tsx");
+  assert.match(requests, /element\.scrollIntoView\(\{ block: "start", behavior: reduced \? "auto" : "smooth" \}\)/);
+  assert.match(requests, /\}, \[request\.id\]\);/);
+  assert.match(requests, /<h2 tabIndex=\{-1\}>/);
+});

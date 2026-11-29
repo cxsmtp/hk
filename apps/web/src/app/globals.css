@@ -343,6 +343,90 @@ table[data-cards="stack"] > tbody > tr > :is(td, th)[data-label]:not([data-label
   padding-bottom: max(2.5rem, env(safe-area-inset-bottom));
 }
 
+/* A file to upload (Settings → Backups & health's restore, Settings → Licence and the deactivation page): a field
+   with a real button in it, readable in both looks, with a focus ring for the keyboard. The browser's own picker
+   button (::file-selector-button; ::-webkit-file-upload-button for older Safari, in a rule of its own so a browser
+   that does not know one selector keeps the other). */
+input[type="file"].hawk-file {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  color: #e6ecef;
+  background: #161e24;
+  border: 1px solid #36454f;
+  border-radius: 8px;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+input[type="file"].hawk-file:hover {
+  border-color: #fb923c;
+}
+input[type="file"].hawk-file:focus-visible {
+  border-color: #fb923c;
+  box-shadow: 0 0 0 3px rgba(251, 146, 60, 0.35);
+  outline: 2px solid transparent;
+}
+input[type="file"].hawk-file::file-selector-button {
+  min-height: 34px;
+  margin: 0 10px 0 0;
+  padding: 4px 14px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #e6ecef;
+  background: #1e2932;
+  border: 1px solid #4b5b67;
+  border-radius: 7px;
+  cursor: pointer;
+}
+input[type="file"].hawk-file::-webkit-file-upload-button {
+  min-height: 34px;
+  margin: 0 10px 0 0;
+  padding: 4px 14px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #e6ecef;
+  background: #1e2932;
+  border: 1px solid #4b5b67;
+  border-radius: 7px;
+  cursor: pointer;
+}
+input[type="file"].hawk-file:hover::file-selector-button {
+  border-color: #fb923c;
+}
+:root[data-theme="light"] input[type="file"].hawk-file {
+  color: #17212a;
+  background: #ffffff;
+  border-color: #ccd4da;
+}
+:root[data-theme="light"] input[type="file"].hawk-file:hover,
+:root[data-theme="light"] input[type="file"].hawk-file:focus-visible {
+  border-color: #c2410c;
+}
+:root[data-theme="light"] input[type="file"].hawk-file:focus-visible {
+  box-shadow: 0 0 0 3px rgba(194, 65, 12, 0.22);
+}
+:root[data-theme="light"] input[type="file"].hawk-file::file-selector-button {
+  color: #17212a;
+  background: #f1f4f6;
+  border-color: #aab6bf;
+}
+:root[data-theme="light"] input[type="file"].hawk-file::-webkit-file-upload-button {
+  color: #17212a;
+  background: #f1f4f6;
+  border-color: #aab6bf;
+}
+:root[data-theme="light"] input[type="file"].hawk-file:hover::file-selector-button {
+  border-color: #c2410c;
+}
+
 /* ---- The light look (the default; lib/theme.ts). The pages' own colour classes are turned light by
    ../styles/light-theme.generated.css; what follows is the frame around them. ---------------------------------- */
 :root[data-theme="light"] {
