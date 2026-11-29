@@ -1,15 +1,19 @@
 import { installInputGuard, type InputGuardAction } from "./interactions/input-guard";
 import { installDataTransferHooks } from "./interactions/data-transfer-hooks";
 import { installOutputGuard } from "./interactions/output-guard";
-import { classifyDiscoveryEligibility } from "./discovery-heuristics";
+import { classifyDiscoveryEligibility, discoveryOptionsFromPolicy } from "./discovery-heuristics";
 import {
   classifyDomainStatus,
+  fileConfirmationBudgetMs,
   getSettings,
+  serverConfirmationBudgetMs,
+  serverConfirmationRequired,
   SUPPORTED_AI_DOMAINS,
   type BrowserAutomationAction,
   type BrowserAutomationPolicy,
   type ExtensionPolicy,
 } from "./policy-sync";
+import { sanitizeTelemetryPayload } from "./content-redaction";
 import { detectAgentRuntimeProfile, type AgentRuntimeProfile } from "./agent-runtime-discovery";
 import { detectMeetingAiNotetaker, detectMeetingSurface, type MeetingNotetakerDetection } from "./meeting-notetaker";
 import { createAppAdapter } from "./app-adapters";
@@ -32,6 +36,7 @@ import {
   showJustificationModal,
   showMeetingNotetakerBanner,
   showMonitoringBanner,
+  showProtectionInactiveBanner,
   showWarnBanner,
 } from "./ui/banner";
 import { clearBlockInterstitial, showBlockInterstitial } from "./ui/interstitial";
@@ -197,6 +202,7 @@ const BEST_EFFORT_MESSAGE_TYPES = new Set([
   "GET_POLICY",
   "DATA_TRANSFER_CHECK",
   "DATA_TRANSFER_JUSTIFY",
+  "PROTECTION_STATE",
 ]);
 
 type BrowserAutomationContext = {
@@ -1133,6 +1139,37 @@ function postRuntimeMessage<T = any>(
   });
 }
 
+export class ServerConfirmationTimeoutError extends Error {
+  constructor(readonly budgetMs: number) {
+    super(`Server confirmation exceeded the ${budgetMs} ms budget`);
+    this.name = "ServerConfirmationTimeoutError";
+  }
+}
+
+/** Resolve with the server's answer, or reject once the latency budget is spent. */
+function withLatencyBudget<T>(promise: Promise<T>, budgetMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new ServerConfirmationTimeoutError(budgetMs)), budgetMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+function serverConfirmationFailureMessage(error: unknown, budgetMs: number): string {
+  if (error instanceof ServerConfirmationTimeoutError) {
+    return `Hawk AI could not confirm this prompt with the server within ${budgetMs} ms. Enforce mode holds it back until the check succeeds; press Send to try again.`;
+  }
+  return "Hawk AI could not reach the server to check this prompt. Enforce mode holds it back until the check succeeds; press Send to try again.";
+}
+
 async function sha256(value: string): Promise<string> {
   const input = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest("SHA-256", input);
@@ -1144,7 +1181,8 @@ async function emitTelemetry(payload: Record<string, unknown>): Promise<void> {
   try {
     await postRuntimeMessage({
       type: "TELEMETRY_EVENT",
-      payload: buildPilotTelemetryPayload(payload),
+      // Telemetry never carries file content, full prompts or pasted text: only the evaluation call does.
+      payload: sanitizeTelemetryPayload(buildPilotTelemetryPayload(payload)),
     }, { bestEffortNoAck: true });
   } catch (error) {
     if (isExtensionContextInvalidatedError(error)) {
@@ -2306,6 +2344,19 @@ function showNonBlockingPromptBlockNotice(policy: ExtensionPolicy, domain: strin
   });
 }
 
+// The prompt was not judged risky, only not confirmed in time: it stays in the composer so the person can resend.
+function showServerConfirmationFailedNotice(policy: ExtensionPolicy, domain: string, message: string): void {
+  clearBlockInterstitial();
+  showBlockActionBanner({
+    domain,
+    reason: message,
+    policyVersion: policy.policy_version,
+    onRequestReview: () => {
+      void postRuntimeMessage({ type: "GET_EXTENSION_STATE" }).catch(() => undefined);
+    },
+  });
+}
+
 function isVerificationFailureOnlyBlock(reasons: string[]): boolean {
   const normalized = reasons
     .map((item) => String(item || "").trim().toLowerCase())
@@ -2463,11 +2514,11 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
   }
 
   if (action.decision === "allow") {
-    const backendAllowConfirmationEnabled =
-      policy.platform_mode === "enforce"
-      && Boolean(policy.interaction_rules.backend_allow_confirmation_enabled);
-    if (backendAllowConfirmationEnabled) {
+    // Enforce mode: the local checks passed, but only the server runs the full detectors (source code, custom
+    // dictionaries, exact data match), so the prompt is confirmed there within the latency budget first.
+    if (serverConfirmationRequired(policy)) {
       const backendCorrelationId = createCorrelationId();
+      const budgetMs = serverConfirmationBudgetMs(policy);
       const promptHash = await sha256(action.promptText);
       const inputMethod = resolveInputMethodFromPromptNode(document.activeElement as HTMLElement | null);
       try {
@@ -2476,7 +2527,7 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
           action_type: "prompt_submitted",
           input_method: inputMethod,
         });
-        const evaluation = await evaluateContextAwarePolicyDecision({
+        const evaluation = await withLatencyBudget(evaluateContextAwarePolicyDecision({
           policy,
           promptText: action.promptText,
           promptHash,
@@ -2485,8 +2536,8 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
           inputSignalTypes: action.inputSignalTypes,
           actionType: "prompt_submitted",
           inputMethod,
-          timeoutMs: 2500,
-        });
+          timeoutMs: budgetMs,
+        }), budgetMs);
 
         if (evaluation.decision === "allow") {
           await emitTelemetry({
@@ -2599,12 +2650,16 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
           evaluation.userMessage || evaluation.reasonCodes.join(", ") || "Backend policy denied request"
         );
         return;
-      } catch {
-        void emitHealthTelemetry("backend_unreachable", "interaction_evaluate_failed").catch(() => undefined);
+      } catch (error) {
+        const timedOut = error instanceof ServerConfirmationTimeoutError;
+        void emitHealthTelemetry(
+          "backend_unreachable",
+          timedOut ? "interaction_evaluate_budget_exceeded" : "interaction_evaluate_failed",
+        ).catch(() => undefined);
         if (shouldFailClosedOnBackendVerificationFailure(policy)) {
           await emitTelemetry({
             event_type: "prompt_blocked",
-            action_taken: "backend_confirmation_failed_block",
+            action_taken: timedOut ? "backend_confirmation_timeout_block" : "backend_confirmation_failed_block",
             input_signal_types: action.inputSignalTypes,
             prompt_preview_redacted: action.redactedPreview,
             file_meta: action.fileMeta,
@@ -2618,11 +2673,7 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
             file_meta: action.fileMeta,
             correlation_id: backendCorrelationId,
           });
-          showNonBlockingPromptBlockNotice(
-            policy,
-            domain,
-            "Realtime verification is unavailable. Enforce mode blocks submission until controls recover."
-          );
+          showServerConfirmationFailedNotice(policy, domain, serverConfirmationFailureMessage(error, budgetMs));
           return;
         }
         await emitTelemetry({
@@ -2733,7 +2784,7 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
 
   const holdCorrelationId = createCorrelationId();
   showHoldBanner("Security review in progress.");
-  const holdTimeoutMs = 2500;
+  const holdTimeoutMs = serverConfirmationBudgetMs(policy);
   const inputMethod = resolveInputMethodFromPromptNode(document.activeElement as HTMLElement | null);
   const promptHash = await sha256(action.promptText);
 
@@ -2875,10 +2926,10 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
         file_meta: action.fileMeta,
         correlation_id: holdCorrelationId,
       });
-      showNonBlockingPromptBlockNotice(
+      showServerConfirmationFailedNotice(
         policy,
         domain,
-        "Realtime verification timed out. Enforce mode blocks submission until controls recover."
+        `Hawk AI could not confirm this prompt with the server within ${holdTimeoutMs} ms. Enforce mode holds it back until the check succeeds; press Send to try again.`,
       );
       return;
     }
@@ -2904,6 +2955,32 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
       });
     }
   }
+}
+
+// Installed but not protecting (not signed in, or no policy could be loaded): a persistent banner on AI sites, and
+// the state is reported so the console does not count this browser as covered.
+async function reportProtectionInactive(domain: string, isTopFrame: boolean): Promise<void> {
+  let reason: "not_signed_in" | "no_policy" = "no_policy";
+  try {
+    const settings = await getSettings();
+    const signedIn = Boolean(settings.tenantId) && Boolean(settings.accessToken || settings.refreshToken);
+    reason = signedIn ? "no_policy" : "not_signed_in";
+  } catch {
+    reason = "not_signed_in";
+  }
+  contextStateMachine.markDisabled("protection_inactive", { reason });
+  void postRuntimeMessage(
+    { type: "PROTECTION_STATE", active: false, reason, domain },
+    { bestEffortNoAck: true },
+  ).catch(() => undefined);
+  if (!isTopFrame || !_isKnownAiDomain(domain)) return;
+  showProtectionInactiveBanner({
+    domain,
+    reason,
+    onSignIn: () => {
+      void postRuntimeMessage({ type: "OPEN_OPTIONS" }).catch(() => undefined);
+    },
+  });
 }
 
 async function bootstrap(): Promise<void> {
@@ -2973,10 +3050,14 @@ async function bootstrap(): Promise<void> {
       });
     } catch {
       await emitHealthTelemetry("policy_sync_failed", "policy_sync_unavailable").catch(() => undefined);
-      if (!policy) return;
     }
 
-    if (!policy) return;
+    if (!policy) {
+      // No sign-in or no policy: no guard can run. Say so on AI sites instead of silently looking covered.
+      await reportProtectionInactive(domain, isTopFrame);
+      return;
+    }
+    void postRuntimeMessage({ type: "PROTECTION_STATE", active: true, domain }, { bestEffortNoAck: true }).catch(() => undefined);
 
     const discoveryEligibility = classifyDiscoveryEligibility(
       {
@@ -2987,6 +3068,7 @@ async function bootstrap(): Promise<void> {
       {
         policyManagedDomains: POLICY_MANAGED_DOMAINS,
         scopedDomains: CONTENT_SCRIPT_SCOPED_DOMAINS,
+        ...discoveryOptionsFromPolicy(policy),
       }
     );
     const bootstrapAutomationContext = detectBrowserAutomationContext({
@@ -3133,8 +3215,17 @@ async function bootstrap(): Promise<void> {
           defaultDepartment: settings.actorDepartment,
         });
       },
+      onNotice: ({ domain: noticeDomain, message }) => {
+        showMonitoringBanner({ domain: noticeDomain, message });
+      },
       onDataTransferCheck: async (transferPayload) => {
-        const response = await postRuntimeMessage<{
+        // Pastes and file content are checked by the server detectors within the latency budget (a longer one for
+        // file text extraction / OCR); a timeout rejects, and the hooks then fail closed in enforce mode.
+        const confirm = serverConfirmationRequired(policy);
+        const budgetMs = transferPayload.file_meta?.length
+          ? fileConfirmationBudgetMs(policy)
+          : serverConfirmationBudgetMs(policy);
+        const request = postRuntimeMessage<{
           ok?: boolean;
           result: {
             decision: "allow" | "warn" | "block" | "require_justification";
@@ -3153,7 +3244,11 @@ async function bootstrap(): Promise<void> {
             correlation_id: transferPayload.correlation_id || createCorrelationId(),
           },
         });
+        const response = confirm ? await withLatencyBudget(request, budgetMs) : await request;
         if (!response || response.ok === false || !response.result) {
+          if (confirm) {
+            throw new Error("data_transfer_check_unavailable");
+          }
           return {
             decision: "allow",
             reason_code: "extension_context_unavailable",
@@ -3208,6 +3303,7 @@ async function bootstrap(): Promise<void> {
       installInputGuard({
         domain,
         policy,
+        requireServerConfirmation: serverConfirmationRequired(policy),
         onDecision: (action) => handleDecision(policy, domain, action),
       });
       contextStateMachine.markInputBound({
@@ -3219,12 +3315,16 @@ async function bootstrap(): Promise<void> {
       installOutputGuard({
         domain,
         policy,
-        onFlag: async ({ reason, preview, inputSignalTypes }) => {
+        // One event and one banner per answer, once it has finished streaming; the answer text never leaves the page.
+        onFlag: async ({ reason, messageKey, inputSignalTypes, matchedKeywordCount, textLength }) => {
           await emitTelemetry({
             event_type: "output_flagged",
             action_taken: "flagged",
             input_signal_types: inputSignalTypes,
-            prompt_preview_redacted: preview,
+            prompt_preview_redacted: "",
+            output_message_key: messageKey,
+            output_matched_keyword_count: matchedKeywordCount,
+            output_text_length: textLength,
             policy_version: policy.policy_version,
             platform_mode: policy.platform_mode,
           });
@@ -3244,6 +3344,8 @@ async function bootstrap(): Promise<void> {
 }
 
 export const __contentScriptTestHooks = {
+  reportProtectionInactive,
+  withLatencyBudget,
   evaluateBrowserAutomationPolicyDecision: _evaluateBrowserAutomationPolicyDecision,
   isTrustedControlPlaneSurface: _isTrustedControlPlaneSurface,
   shouldFailClosedOnBackendVerificationFailure,

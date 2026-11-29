@@ -17,6 +17,8 @@ export type DiscoveryEligibility = {
   hint: DiscoveryHint | null;
 };
 
+// Offline fallback only: the server sends the authoritative list (EXTENSION_AI_DOMAIN_HINTS in
+// apps/api/app/services/provider_catalog) together with the catalogue's AI domains through policy sync.
 const DEFAULT_AI_DOMAIN_HINTS = [
   "openai",
   "chatgpt",
@@ -25,14 +27,12 @@ const DEFAULT_AI_DOMAIN_HINTS = [
   "gemini",
   "copilot",
   "perplexity",
-  "poe",
   "mistral",
-  "cohere",
   "huggingface",
-  "grok",
   "deepseek",
-  "you.com",
-  "phind",
+  "llm",
+  "gpt",
+  "genai",
 ];
 
 const AGENTIC_KEYWORD_HINTS = [
@@ -118,13 +118,34 @@ export function isPolicyManagedDomain(domain: string, managedDomains: string[]):
 export function isLikelyAiDomain(
   domain: string,
   scopedDomains: Set<string>,
-  aiHints: string[] = DEFAULT_AI_DOMAIN_HINTS
+  aiHints: string[] = DEFAULT_AI_DOMAIN_HINTS,
+  aiDomains: string[] = []
 ): boolean {
   const normalized = normalizeDomain(domain);
   if (!normalized) return false;
   if (scopedDomains.has(normalized)) return true;
+  if (aiDomains.some((value) => domainMatches(normalized, value))) return true;
   if (normalized.endsWith(".ai")) return true;
   return aiHints.some((hint) => normalized.includes(String(hint || "").toLowerCase()));
+}
+
+export type PolicyDiscoveryLists = {
+  ai_domains?: string[] | null;
+  ai_domain_hints?: string[] | null;
+};
+
+/**
+ * The AI-domain list and keyword hints synced from the server's canonical catalogue. Until a policy has been
+ * synced, the built-in keyword hints are the only fallback; manifest-scoped domains stay matched as before.
+ */
+export function discoveryOptionsFromPolicy(
+  policy: PolicyDiscoveryLists | null | undefined
+): { aiDomains: string[]; aiHints?: string[] } {
+  const rawDomains = Array.isArray(policy?.ai_domains) ? policy?.ai_domains ?? [] : [];
+  const rawHints = Array.isArray(policy?.ai_domain_hints) ? policy?.ai_domain_hints ?? [] : [];
+  const aiDomains = rawDomains.map((value) => normalizeDomain(String(value || ""))).filter(Boolean);
+  const hints = rawHints.map((value) => String(value || "").trim().toLowerCase()).filter(Boolean);
+  return hints.length ? { aiDomains, aiHints: hints } : { aiDomains };
 }
 
 function isLocalLikeDomain(domain: string): boolean {
@@ -175,11 +196,13 @@ export function classifyDiscoveryEligibility(
     policyManagedDomains: string[];
     scopedDomains: Set<string>;
     aiHints?: string[];
+    aiDomains?: string[];
   }
 ): DiscoveryEligibility {
   const policyManagedDomains = options.policyManagedDomains;
   const scopedDomains = options.scopedDomains;
   const aiHints = options.aiHints ?? DEFAULT_AI_DOMAIN_HINTS;
+  const aiDomains = options.aiDomains ?? [];
   const domain = normalizeDomain(target.domain);
   if (!domain) return { eligible: false, hint: null };
   if (isHawkControlPlaneSurface(target)) return { eligible: false, hint: null };
@@ -188,7 +211,7 @@ export function classifyDiscoveryEligibility(
     return { eligible: true, hint: "policy_managed_domain" };
   }
 
-  if (isLikelyAiDomain(domain, scopedDomains, aiHints)) {
+  if (isLikelyAiDomain(domain, scopedDomains, aiHints, aiDomains)) {
     return { eligible: true, hint: "known_ai_domain" };
   }
 

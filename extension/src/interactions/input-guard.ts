@@ -1,4 +1,5 @@
 import type { ExtensionPolicy } from "../policy-sync";
+import { redactSensitivePreview } from "../content-redaction";
 
 export type ConfidenceTier = "clear_negative" | "ambiguous" | "clear_positive";
 export type GuardDecision = "allow" | "warn" | "block" | "hold_for_backend";
@@ -21,6 +22,11 @@ type InstallInputGuardOptions = {
   domain: string;
   policy: ExtensionPolicy;
   onDecision: (action: InputGuardAction) => Promise<void>;
+  /**
+   * Enforce mode: a prompt that passes the local checks is still held until the server detectors confirm it, so
+   * the submission is never let through natively. The local checks stay a fast pre-filter for obvious blocks.
+   */
+  requireServerConfirmation?: boolean;
 };
 
 const PROMPT_FIELD_SELECTOR = [
@@ -71,10 +77,7 @@ function toLower(value: string): string {
 }
 
 function redactPrompt(value: string): string {
-  return String(value || "")
-    .replace(/\b[\w.+-]+@[\w.-]+\.\w+\b/g, "[email]")
-    .replace(/\b\d{9,16}\b/g, "[number]")
-    .slice(0, 400);
+  return redactSensitivePreview(value, 400);
 }
 
 export type PromptDraftCache = {
@@ -108,7 +111,8 @@ export function createPromptDraftCache(maxAgeMs = PROMPT_DRAFT_CACHE_MAX_AGE_MS)
   };
 }
 
-function shouldUseNaturalSubmission(evaluation: InputGuardEvaluation): boolean {
+function shouldUseNaturalSubmission(evaluation: InputGuardEvaluation, requireServerConfirmation = false): boolean {
+  if (requireServerConfirmation) return false;
   return evaluation.decision === "allow" && evaluation.fileMeta.length === 0;
 }
 
@@ -529,7 +533,7 @@ export function installInputGuard(options: InstallInputGuardOptions): () => void
       policy: options.policy,
       fileMeta,
     });
-    if (shouldUseNaturalSubmission(evaluation)) {
+    if (shouldUseNaturalSubmission(evaluation, Boolean(options.requireServerConfirmation))) {
       notifyNaturalSubmission(evaluation);
       return;
     }
@@ -555,7 +559,7 @@ export function installInputGuard(options: InstallInputGuardOptions): () => void
       policy: options.policy,
       fileMeta,
     });
-    if (shouldUseNaturalSubmission(evaluation)) {
+    if (shouldUseNaturalSubmission(evaluation, Boolean(options.requireServerConfirmation))) {
       notifyNaturalSubmission(evaluation);
       return;
     }
@@ -577,7 +581,7 @@ export function installInputGuard(options: InstallInputGuardOptions): () => void
       policy: options.policy,
       fileMeta,
     });
-    if (shouldUseNaturalSubmission(evaluation)) {
+    if (shouldUseNaturalSubmission(evaluation, Boolean(options.requireServerConfirmation))) {
       notifyNaturalSubmission(evaluation);
       return;
     }

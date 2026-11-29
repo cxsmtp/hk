@@ -398,6 +398,8 @@ def test_shadow_usage_preserves_unresolved_endpoint_without_fk_binding(test_env)
 
 
 def test_dns_weak_signal_stays_unresolved_then_repeated_dns_promotes_runtime(test_env) -> None:
+    """An AI-looking but unknown host stays in the review queue however often it is queried; a host with an
+    explicit AI heuristic (an LLM gateway) is promoted once repeated."""
     client: TestClient = test_env["client"]
     owner = _register_owner(client, email="shadow-dns-weak-repeat@example.com")
     headers = _headers(owner["access_token"], owner["tenant_id"])
@@ -416,12 +418,10 @@ def test_dns_weak_signal_stays_unresolved_then_repeated_dns_promotes_runtime(tes
     weak_body = weak.json()
     assert weak_body["promoted_to_runtime"] is False
     assert weak_body["runtime_event_id"] is None
+    assert weak_body["classification"] == "ai_candidate"
+    assert weak_body["review_queue"] is True
 
-    unresolved = client.get("/shadow-ai/unresolved-signals?page_size=200", headers=headers)
-    assert unresolved.status_code == 200, unresolved.text
-    assert any(row["source_surface"] == "dns" for row in unresolved.json()["items"])
-
-    for _ in range(2):
+    for _ in range(3):
         follow = client.post(
             "/shadow-ai/ingest/dns",
             headers=headers,
@@ -433,13 +433,31 @@ def test_dns_weak_signal_stays_unresolved_then_repeated_dns_promotes_runtime(tes
             },
         )
         assert follow.status_code == 200, follow.text
+        assert follow.json()["promoted_to_runtime"] is False
+
+    unresolved = client.get("/shadow-ai/unresolved-signals?page_size=200", headers=headers)
+    assert unresolved.status_code == 200, unresolved.text
+    queued = [row for row in unresolved.json()["items"] if row["domain"] == "unknown-ai-domain.example"]
+    assert len(queued) == 4
+    assert all(row["confidence_signal"].get("severity") == "low" for row in queued)
+    entities = client.get("/shadow-ai/entities?page_size=200", headers=headers)
+    assert entities.status_code == 200, entities.text
+    assert entities.json()["items"] == []
+
+    for _ in range(2):
+        strong = client.post(
+            "/shadow-ai/ingest/dns",
+            headers=headers,
+            json={"queried_domain": "llm-gateway.example.net", "query_count": 3, "source_system": "dns_sensor_1"},
+        )
+        assert strong.status_code == 200, strong.text
+        assert strong.json()["classification"] == "ai_heuristic"
+        assert strong.json()["promoted_to_runtime"] is True
 
     entities = client.get("/shadow-ai/entities?page_size=200", headers=headers)
     assert entities.status_code == 200, entities.text
-    assert len(entities.json()["items"]) >= 1
-    dns_entity = next(
-        row for row in entities.json()["items"] if "dns" in row["source_surfaces"]
-    )
+    dns_entity = next(row for row in entities.json()["items"] if "dns" in row["source_surfaces"])
+    assert dns_entity["canonical_name"] == "llm-gateway.example.net"
     assert float(dns_entity["confidence_score"]) >= 0.5
 
 
@@ -472,7 +490,9 @@ def test_proxy_and_browser_signals_merge_into_single_entity(test_env) -> None:
         for row in entities.json()["items"]
         if set(row["source_surfaces"]).intersection({"browser", "proxy"})
     ]
-    assert len(matching) >= 1
+    assert len(matching) == 1, matching
+    assert matching[0]["canonical_name"] == "openai_chatgpt"
+    assert {"browser", "proxy"}.issubset(set(matching[0]["source_surfaces"]))
 
 
 def test_endpoint_plus_proxy_catalog_match_creates_high_confidence_and_proposed_candidate(test_env) -> None:

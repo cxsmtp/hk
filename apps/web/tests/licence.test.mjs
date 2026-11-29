@@ -121,3 +121,20 @@ test("the console shows the deactivation page with the installation ID, sign-in 
   assert.match(page, /<LicenceUpload onImported=\{imported\} \/>/);
   assert.match(page, /LICENCE_CHANGED_EVENT/);
 });
+
+test("the licence file field is the Backups restore's: a bordered field with a real button and a focus ring", () => {
+  const tools = source("components/licence-tools.tsx");
+  assert.match(tools, /<label htmlFor="licence-file"/);
+  assert.match(tools, /className="hawk-file sm:max-w-\[26rem\]"/);
+  assert.match(tools, /aria-describedby="licence-file-hint"/);
+  assert.doesNotMatch(tools, /file:text-slate-200/);
+  assert.match(source("app/settings/backups/page.tsx"), /accept="\.hkbackup" className="hawk-file"/);
+  const css = source("app/globals.css");
+  for (const rule of [
+    /input\[type="file"\]\.hawk-file \{/,
+    /input\[type="file"\]\.hawk-file:focus-visible \{/,
+    /input\[type="file"\]\.hawk-file::file-selector-button \{/,
+    /input\[type="file"\]\.hawk-file::-webkit-file-upload-button \{/,
+    /:root\[data-theme="light"\] input\[type="file"\]\.hawk-file::file-selector-button \{/,
+  ]) assert.match(css, rule);
+});

@@ -42,7 +42,15 @@ from app.services.activity_audit_service import record_activity_event
 from app.services.audit_service import write_audit_log
 from app.services.discovery_service import tool_key_for_name
 from app.services.evidence_service import create_evidence_node
-from app.services.provider_catalog import list_catalog
+from app.services.provider_catalog import (
+    EXTENSION_AI_DOMAIN_HINTS,
+    CATALOG as PROVIDER_CATALOG,
+    ai_domains as catalog_ai_domains,
+    entries_for_name,
+    entry_ai_domains,
+    is_shared_host,
+    list_catalog,
+)
 from app.services.findings_service import (
     enrich_pilot_finding_context,
     generate_from_browser_event,
@@ -65,6 +73,7 @@ from app.services.hmair.hypothesis_service import HypothesisConflict, create_hyp
 from app.services.platform_mode_service import PLATFORM_MODE_DISCOVERY, get_tenant_platform_mode
 from app.services.policy_scope_service import resolve_scoped_policy_decision
 from app.services.policy_service import build_intent_aware_action_control_policy, evaluate_business_purpose_boundary
+from app.services.transient_content import storage_safe_file_meta, storage_safe_payload, storage_safe_text
 from app.services.sensitive_data_detection_service import (
     classify_data,
     detect_sensitive_data,
@@ -113,24 +122,18 @@ DEFAULT_HIGH_RISK_TERMS = [
     "exfiltrate",
 ]
 
-KNOWN_AI_DOMAINS = [
-    "chat.openai.com",
-    "chatgpt.com",
-    "platform.openai.com",
-    "claude.ai",
-    "console.anthropic.com",
-    "gemini.google.com",
-    "aistudio.google.com",
-    "notebooklm.google.com",
-    "copilot.microsoft.com",
-    "perplexity.ai",
-    "www.perplexity.ai",
-    "poe.com",
-    "grok.com",
-    "x.ai",
-    "you.com",
-    "www.you.com",
-]
+def _browser_ai_domains() -> list[str]:
+    """AI-only domains of every catalogue entry used in the browser (app/services/provider_catalog is the single
+    source of truth; shared hosts such as slack.com or notion.so are never part of it)."""
+    out: set[str] = set()
+    for entry in PROVIDER_CATALOG:
+        if "browser" in entry.deployment_surfaces:
+            out.update(entry_ai_domains(entry))
+    return sorted(out)
+
+
+# Derived from the canonical provider catalogue; kept as a module-level list for existing callers.
+KNOWN_AI_DOMAINS = _browser_ai_domains()
 
 DEFAULT_CONTROL_PLANE_ALLOWLIST_DOMAINS = {
     "localhost",
@@ -225,6 +228,9 @@ class PolicySyncPayload:
     interaction_rules: dict[str, Any]
     browser_automation_control: dict[str, Any]
     intent_aware_action_control: dict[str, Any]
+    # The extension's discovery list: catalogue AI-only domains (suffix match) and keyword hints for the rest.
+    ai_domains: list[str] | None = None
+    ai_domain_hints: list[str] | None = None
 
 
 EXTENSION_REMOVAL_AUTH_SIGNAL_TYPE = "browser.extension_removal_authorization"
@@ -770,14 +776,50 @@ def _domains_for_status(apps: list[DiscoveryApplication], statuses: set[str]) ->
         if app.status not in statuses:
             continue
         metadata = app.metadata_json if isinstance(app.metadata_json, dict) else {}
-        candidates = [
+        # The application's own name or domain is what an administrator explicitly decided on.
+        explicit = [
             normalize_domain(app.tool_name),
             normalize_domain(metadata.get("domain")),
         ]
-        for candidate in candidates:
+        for candidate in explicit:
             if candidate and "." in candidate:
                 out.add(candidate)
+        # Network-discovered applications are named after their catalogue entry ("openai_chatgpt"): their
+        # catalogue domains and the domains they were observed on make the decision enforceable in the browser.
+        # Shared hosts are left out so that blocking an AI feature never blocks e.g. all of slack.com.
+        derived = [
+            *[str(item) for item in (metadata.get("catalog_domains") or []) if str(item).strip()],
+            *[str(item) for item in (metadata.get("observed_domains") or []) if str(item).strip()],
+        ]
+        for value in derived:
+            candidate = normalize_domain(value)
+            if candidate and "." in candidate and not is_shared_host(candidate):
+                out.add(candidate)
     return sorted(out)
+
+
+def _approved_ai_system_domains(db: Session, *, tenant_id: str) -> set[str]:
+    """Catalogue domains of AI systems the tenant registered and approved under a product name ("Claude",
+    "ChatGPT Enterprise" is matched only when it is a catalogue alias)."""
+    from app.db.models.ai_system import AISystem
+    from app.services.governance_resolution import ai_system_is_approved
+
+    out: set[str] = set()
+    try:
+        rows = db.scalars(select(AISystem).where(AISystem.tenant_id == tenant_id)).all()
+    except Exception:  # pragma: no cover - defensive: policy sync must not fail on this enrichment
+        return out
+    for row in rows:
+        entries = entries_for_name(row.name)
+        if len(entries) != 1:
+            continue
+        try:
+            approved = ai_system_is_approved(row, db=db)
+        except Exception:  # pragma: no cover - defensive
+            approved = False
+        if approved:
+            out.update(entry_ai_domains(entries[0]))
+    return out
 
 
 def _expand_managed_domain_aliases(domains: set[str]) -> set[str]:
@@ -924,22 +966,53 @@ def _resolve_policy_version(db: Session, *, tenant_id: str) -> PolicyVersion | N
     return rows[0]
 
 
+def _backend_confirmation_timeout_ms() -> int:
+    """The extension's budget for a server confirmation, kept between 200 ms and 5 s."""
+
+    try:
+        value = int(settings.extension_backend_confirmation_timeout_ms)
+    except (TypeError, ValueError):
+        value = 800
+    return max(200, min(5000, value))
+
+
+def _file_confirmation_timeout_ms() -> int:
+    """The extension's budget for the server check of file content (text extraction / OCR), 200 ms to 10 s."""
+
+    try:
+        value = int(settings.extension_file_confirmation_timeout_ms)
+    except (TypeError, ValueError):
+        value = 2500
+    return max(_backend_confirmation_timeout_ms(), min(10_000, value))
+
+
+def _unknown_content_action() -> str:
+    """What the extension does with an image or PDF whose text the server could not read (default warn)."""
+
+    value = str(settings.extension_unknown_content_action or "").strip().lower()
+    return value if value in {"allow", "warn", "block"} else "warn"
+
+
 def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPayload:
     platform_mode = get_tenant_platform_mode(db, tenant_id=tenant_id)
     active_version = _resolve_policy_version(db, tenant_id=tenant_id)
     apps = db.scalars(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == tenant_id)).all()
 
-    approved_domains = _expand_managed_domain_aliases(set(_domains_for_status(apps, {"approved"})))
+    approved_domains = _expand_managed_domain_aliases(
+        set(_domains_for_status(apps, {"approved"})) | _approved_ai_system_domains(db, tenant_id=tenant_id)
+    )
     blocked_domains = _expand_managed_domain_aliases(set(_domains_for_status(apps, {"blocked"})))
     warn_domains = _expand_managed_domain_aliases(set(_domains_for_status(apps, {"discovered", "monitoring"})))
     control_plane_allowlist = _control_plane_allowlist_domains()
 
+    # Baseline approvals of mainstream AI apps never override an explicit block by an administrator.
+    baseline_known = {domain for domain in KNOWN_AI_DOMAINS if domain not in blocked_domains}
     if settings.pilot_mode:
         # Pilot mode should not start from broad deny semantics on mainstream AI apps;
         # keep baseline usage functional and let content-aware controls do the blocking.
-        approved_domains.update(KNOWN_AI_DOMAINS)
+        approved_domains.update(baseline_known)
     elif not approved_domains and platform_mode == PLATFORM_MODE_DISCOVERY:
-        approved_domains.update(KNOWN_AI_DOMAINS)
+        approved_domains.update(baseline_known)
     approved_domains.update(control_plane_allowlist)
     blocked_domains.difference_update(control_plane_allowlist)
     warn_domains.difference_update(control_plane_allowlist)
@@ -1044,9 +1117,14 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
             "high_risk_terms": high_risk_terms,
             "hold_for_backend_on_ambiguous": True,
             "backend_allow_confirmation_enabled": bool(settings.extension_backend_allow_confirmation_enabled),
+            "backend_confirmation_timeout_ms": _backend_confirmation_timeout_ms(),
+            "file_confirmation_timeout_ms": _file_confirmation_timeout_ms(),
+            "unknown_content_action": _unknown_content_action(),
         },
         browser_automation_control=browser_automation_control,
         intent_aware_action_control=intent_aware_action_control,
+        ai_domains=catalog_ai_domains(),
+        ai_domain_hints=list(EXTENSION_AI_DOMAIN_HINTS),
     )
 
 
@@ -1368,6 +1446,12 @@ def process_browser_telemetry_event(
     if not domain:
         raise ValueError("domain or url is required")
 
+    # File content, raw prompts and pasted text are used for evaluation only: everything stored below is built from
+    # the storage-safe payload (structural file fields, a content hash and redacted previews).
+    content_payload = payload
+    content_file_meta = [item for item in (content_payload.get("file_meta") or []) if isinstance(item, dict)]
+    payload = storage_safe_payload(content_payload)
+
     policy_sync = build_extension_policy_sync(db, tenant_id=tenant_id)
     lifecycle_context_reason = _browser_context_lifecycle_reason(payload)
     if lifecycle_context_reason and not _browser_context_has_real_decision(payload):
@@ -1534,18 +1618,18 @@ def process_browser_telemetry_event(
         ""
         if is_browser_automation_event
         else str(
-            payload.get("raw_prompt")
-            or payload.get("prompt_text")
-            or payload.get("prompt_preview_redacted")
+            content_payload.get("raw_prompt")
+            or content_payload.get("prompt_text")
+            or content_payload.get("prompt_preview_redacted")
             or payload.get("page_title")
             or ""
         )
     )
     output_text_for_intent = str(
-        payload.get("output_text_preview_redacted")
-        or payload.get("copied_text_preview_redacted")
-        or payload.get("selected_text_preview_redacted")
-        or (payload.get("prompt_preview_redacted") if resolved_action_type in {"copy_output", "download_output", "export_output", "share_output"} else "")
+        content_payload.get("output_text_preview_redacted")
+        or content_payload.get("copied_text_preview_redacted")
+        or content_payload.get("selected_text_preview_redacted")
+        or (content_payload.get("prompt_preview_redacted") if resolved_action_type in {"copy_output", "download_output", "export_output", "share_output"} else "")
         or ""
     )
     intent_context = classify_intent_context(
@@ -1556,7 +1640,7 @@ def process_browser_telemetry_event(
     )
     input_content_context = classify_input_content_context(
         input_text_for_intent,
-        file_meta=[item for item in (payload.get("file_meta") or []) if isinstance(item, dict)],
+        file_meta=content_file_meta,
     )
     output_context = (
         classify_output_context(
@@ -1592,7 +1676,7 @@ def process_browser_telemetry_event(
     )
     has_intent_or_content_evidence = bool(
         _payload_text(payload, "declared_intent", "intent")
-        or ("" if is_browser_automation_event else str(payload.get("raw_prompt") or payload.get("prompt_text") or payload.get("prompt_preview_redacted") or "").strip())
+        or ("" if is_browser_automation_event else str(content_payload.get("raw_prompt") or content_payload.get("prompt_text") or content_payload.get("prompt_preview_redacted") or "").strip())
         or output_text_for_intent.strip()
         or input_content_context.get("contains_secrets")
         or input_content_context.get("contains_business_emails")
@@ -1625,14 +1709,16 @@ def process_browser_telemetry_event(
         },
     )
     detection_result = detect_sensitive_data(
-        text_inputs=[str(payload.get("prompt_preview_redacted") or "")],
-        file_meta=[item for item in (payload.get("file_meta") or []) if isinstance(item, dict)],
+        text_inputs=[str(content_payload.get("prompt_preview_redacted") or "")],
+        file_meta=content_file_meta,
         source="browser",
         destination=domain,
         ai_system_id=ai_system_id,
         user_id=actor_user_id,
         correlation_id=str(payload.get("correlation_id") or "").strip() or None,
     )
+    if content_file_meta:
+        payload["file_meta"] = storage_safe_file_meta(content_file_meta, detection_result=detection_result)
     severity = str(payload.get("severity") or BROWSER_EVENT_SEVERITY.get(event_type, "low")).strip().lower()
     signal_type = (
         "shadow_ai.browser_unknown_domain"
@@ -2725,6 +2811,9 @@ def process_extension_status_report(
         "source_surface": "browser_extension",
         "operational_telemetry": True,
         "extension_removal_control": extension_removal_control,
+        # Installed but not protecting (not signed in, no policy): reported so coverage is not claimed for it.
+        "protection_active": payload.get("protection_active") if isinstance(payload.get("protection_active"), bool) else None,
+        "protection_inactive_reason": _safe_trimmed_text(payload.get("protection_inactive_reason"), max_len=64),
         "suppress_shadow_ai": True,
         "suppress_ai_discovery": True,
         "suppress_anomaly_detection": True,
@@ -3191,6 +3280,10 @@ def evaluate_browser_interaction_and_record(
         correlation_id=str(payload.get("correlation_id") or "").strip() or None,
     )
     detection_result = _with_endpoint_redacted_entities(detection_result, payload.get("redacted_entity_types"))
+    # The prompt and file content were needed for the detectors only. What is stored from here on: a redacted
+    # preview and the structural fields of each file (name, size, type, content hash, detector results).
+    stored_prompt_preview = storage_safe_text(prompt_preview_redacted or raw_prompt)
+    stored_file_meta = storage_safe_file_meta(file_meta, detection_result=detection_result)
     source_classification = classify_data(
         detection_result=detection_result,
         classification_hint=str(payload.get("source_classification_hint") or ""),
@@ -3705,9 +3798,9 @@ def evaluate_browser_interaction_and_record(
             policy_version_id=policy_version,
             platform_mode=platform_mode,
             action_taken=decision,
-            prompt_preview_redacted=prompt_preview_redacted,
+            prompt_preview_redacted=stored_prompt_preview,
             input_signal_types=input_signal_types,
-            file_meta=file_meta,
+            file_meta=stored_file_meta,
             evidence_node_id=evidence.id,
             intent_aware_decision=intent_aware_decision,
             source_surface=source_surface,
@@ -3745,7 +3838,7 @@ def evaluate_browser_interaction_and_record(
                 "application": application,
                 "url": str(payload.get("url") or "").strip() or None,
                 "page_title": str(payload.get("page_title") or "").strip() or None,
-                "prompt_preview_redacted": prompt_preview_redacted,
+                "prompt_preview_redacted": stored_prompt_preview,
                 "contains_sensitive": bool(detection_result.get("contains_sensitive")),
                 "sensitive_confidence_score": float(detection_result.get("confidence_score") or 0.0),
                 "sensitive_entities": list(detection_result.get("entities") or []),
@@ -3865,7 +3958,7 @@ def evaluate_browser_interaction_and_record(
                 "evidence_node_id": evidence.id,
                 "finding_id": finding.finding_id if finding else None,
                 "prompt_raw": payload.get("raw_prompt") or payload.get("prompt_text"),
-                "prompt_preview_redacted": prompt_preview_redacted,
+                "prompt_preview_redacted": stored_prompt_preview,
                 "prompt_storage_mode": payload.get("prompt_storage_mode"),
                 "sensitivity_score": float(detection_result.get("confidence_score") or 0.0),
                 "sensitive_detection": detection_result,

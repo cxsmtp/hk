@@ -134,3 +134,15 @@ def test_all_list_endpoints_use_canonical_envelope(test_env: TestClient) -> None
         response = client.get(path, headers=headers)
         assert response.status_code == 200, f"{path} -> {response.status_code}: {response.text}"
         _assert_list_envelope(response.json())
+
+
+def test_my_tenants_give_the_name_and_slug_the_console_shows(test_env: TestClient) -> None:
+    # The console's top bar names the open workspace (its name, else its slug), never its raw id.
+    client = test_env
+    owner = _register_owner(client, email="tenant-label@example.com")
+    response = client.get("/auth/tenants", headers=_headers(owner["access_token"], owner["tenant_id"]))
+    assert response.status_code == 200, response.text
+    (item,) = response.json()["items"]
+    assert item["id"] == owner["tenant_id"]
+    assert item["name"] and item["slug"]
+    assert set(item) == {"id", "name", "slug", "role"}

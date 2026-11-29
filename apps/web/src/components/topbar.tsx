@@ -13,6 +13,7 @@ import { JumpTo } from "@/components/jump-to";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { WorkspaceSwitch } from "@/components/workspace-switch";
 import { SETTINGS_ENTRY, SPECIALIST_WORKSPACES } from "@/lib/navigation";
+import { workspaceLabel } from "@/lib/workspace";
 
 const ADMINISTRATION_ITEMS = SPECIALIST_WORKSPACES.find((group) => group.label === "Administration")?.items ?? [];
 
@@ -132,7 +133,26 @@ export function Topbar({ leading }: { leading?: ReactNode } = {}) {
   const notificationsInFlightRef = useRef<Promise<void> | null>(null);
   const router = useRouter();
 
+  const [tenantName, setTenantName] = useState<string>("");
   const storageKey = useMemo(() => (tenantId ? `hawk.notifications.lastViewed.${tenantId}` : ""), [tenantId]);
+
+  // The open workspace by its name (else its slug), not its id: the session keeps only the id.
+  useEffect(() => {
+    if (!tenantId || tenantId === "no-tenant") {
+      setTenantName("");
+      return;
+    }
+    let active = true;
+    api
+      .myTenants()
+      .then((answer) => {
+        if (active) setTenantName(workspaceLabel(answer.items, tenantId));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [tenantId]);
 
   const refreshSessionHeader = useCallback(() => {
     const session = getSession();
@@ -268,7 +288,9 @@ export function Topbar({ leading }: { leading?: ReactNode } = {}) {
         {leading}
         <div className="hidden min-w-0 lg:block">
           <p className="text-[10px] uppercase tracking-[0.14em] text-slate-500">Tenant</p>
-          <p className="truncate font-mono text-xs text-slate-300">{tenantId}</p>
+          <p className="min-h-4 truncate text-xs font-semibold text-slate-300" data-ui="tenant-name" title={tenantName ? `${tenantName} (${tenantId})` : undefined}>
+            {tenantName}
+          </p>
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2 sm:gap-3">
@@ -430,7 +452,7 @@ export function Topbar({ leading }: { leading?: ReactNode } = {}) {
             <div className="absolute right-0 top-12 z-50 w-[min(calc(100vw-1.5rem),18rem)] overflow-hidden rounded-2xl border border-[#263047] bg-[#0b1220] shadow-2xl">
               <div className="border-b border-[#1e2433] px-4 py-3">
                 <p className="truncate text-sm font-semibold text-white">{email}</p>
-                <p className="mt-1 truncate font-mono text-[10px] text-slate-500">{tenantId}</p>
+                {tenantName ? <p className="mt-1 truncate text-[11px] text-slate-500">{tenantName}</p> : null}
               </div>
               <div className="p-2">
                 <p className="px-2 py-1.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-600">Administration</p>

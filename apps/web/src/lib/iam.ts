@@ -96,6 +96,16 @@ export const STATUS: Record<IamPerson["status"], [string, string]> = {
 
 export const PAGE = 25;
 
+/**
+ * Why a row of Settings → People has no tick box or Manage to use (the API's `manageable` is false): it is you, or
+ * your role may not manage theirs (or they are outside your teams). Empty when they can be managed.
+ */
+export function notManageableReason(person: Pick<IamPerson, "manageable" | "you">): string {
+  if (person.manageable) return "";
+  if (person.you) return "This is you: someone else with People rights changes your role, team and access.";
+  return "Your role cannot manage this person: their role is beyond what you may give, or they are outside your teams.";
+}
+
 export const can = (view: IamView | null, permission: string): boolean => Boolean(view?.me.permissions.includes(permission));
 
 /** "3 minutes ago", as FTR's ago(). */

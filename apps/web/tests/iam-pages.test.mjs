@@ -87,3 +87,24 @@ test("People, Teams and Roles & permissions are in the Administration menu; join
   assert.match(signin, /<JoinSettingsPanel \/>/);
   assert.match(source("components/iam/join-settings-panel.tsx"), /Joining by themselves/);
 });
+
+test("People: every row has its tick box and Manage, switched off with the reason where it cannot be managed", async () => {
+  const { notManageableReason } = await loadIam();
+  assert.equal(notManageableReason(person({ manageable: true })), "");
+  assert.match(notManageableReason(person({ manageable: false, you: true })), /This is you/);
+  assert.match(notManageableReason(person({ manageable: false })), /Your role cannot manage this person/);
+  const page = source("app/settings/people/page.tsx");
+  // Still the API's `manageable` that decides; a row that is not gets a disabled tick box and a Manage that only explains.
+  assert.match(page, /const pickable = all\.filter\(\(u\) => u\.manageable\)/);
+  assert.match(page, /<input type="checkbox" disabled aria-label=\{`\$\{u\.name\} cannot be selected: \$\{reason\}`\}/);
+  assert.match(page, /aria-disabled="true" title=\{reason\}/);
+  assert.match(page, /onClick=\{\(\) => toast\.info\(reason\)\}/);
+  // A table on a laptop and a tablet: the last sign-in goes under the status, the email wraps at its @.
+  assert.doesNotMatch(page, /<th>Last sign-in<\/th>/);
+  assert.match(page, /Last sign-in: \{ago\(u\.lastSignInAt\)\}/);
+  assert.match(page, /<wbr \/>/);
+  const css = readFileSync(new URL("../src/app/settings/ftr-settings.css", import.meta.url), "utf8");
+  assert.match(css, /table\.people \.person-cell \{ flex-wrap: nowrap;/);
+  assert.match(css, /table\.people \.inline-sel \{ min-width: 0; width: auto; max-width: 9rem;/);
+  assert.match(css, /table\.people \.chip\.role \{ min-height: 30px;/);
+});

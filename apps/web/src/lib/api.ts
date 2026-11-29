@@ -754,7 +754,7 @@ export const api = {
       false,
     ),
   // The workspaces the person belongs to, and opening another (new session cookies for it).
-  myTenants: () => request<{ items: Array<{ id: string; name: string; role: string }> }>("/auth/tenants"),
+  myTenants: () => request<{ items: Array<{ id: string; name: string; slug?: string; role: string }> }>("/auth/tenants"),
   selectTenant: (tenantId: string) =>
     request<LoginResponse>("/auth/select-tenant", { method: "POST", body: JSON.stringify({ tenant_id: tenantId }) }),
   oidcComplete: (ticket: string) =>

@@ -252,3 +252,22 @@ test("shared top bar stays one row on narrow screens", () => {
   assert.match(topbarSource, /hidden min-w-0 lg:block/);
   assert.match(topbarSource, /hidden[^"]*lg:inline/);
 });
+
+test("the top bar names the open workspace (its name, else its slug), never its raw id", async () => {
+  const ts = (await import("typescript")).default;
+  const out = ts.transpileModule(readFileSync(new URL("../src/lib/workspace.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  });
+  const { workspaceLabel } = await import(`data:text/javascript;base64,${Buffer.from(out.outputText).toString("base64")}`);
+  const tenants = [
+    { id: "t1", name: "Northwind Logistics", slug: "northwind" },
+    { id: "t2", name: "", slug: "acme" },
+  ];
+  assert.equal(workspaceLabel(tenants, "t1"), "Northwind Logistics");
+  assert.equal(workspaceLabel(tenants, "t2"), "acme");
+  assert.equal(workspaceLabel(tenants, "t3"), "");
+  assert.equal(workspaceLabel(undefined, "t1"), "");
+  assert.match(topbarSource, /setTenantName\(workspaceLabel\(answer\.items, tenantId\)\)/);
+  assert.doesNotMatch(topbarSource, /font-mono text-xs text-slate-300">\{tenantId\}/);
+  assert.doesNotMatch(topbarSource, />\{tenantId\}<\/p>/);
+});
