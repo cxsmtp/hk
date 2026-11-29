@@ -1533,7 +1533,9 @@ def test_browser_interaction_eval_blocks_uae_identifier_on_approved_domain(test_
     assert apps.status_code == 200, apps.text
     items = apps.json()["items"]
     assert items, "expected discovery application for chatgpt.com"
-    app = next(item for item in items if item["tool_name"] == "chatgpt.com")
+    # One record per app: chatgpt.com is a host of the OpenAI ChatGPT record.
+    app = next(item for item in items if "chatgpt.com" in item["hosts"])
+    assert app["tool_key"] == "openai_chatgpt"
 
     promote = client.post(
         f"/discovery/applications/{app['id']}/promote",

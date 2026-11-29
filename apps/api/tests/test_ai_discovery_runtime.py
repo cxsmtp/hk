@@ -31,7 +31,7 @@ from app.services.ai_anomaly import detect_and_enforce_runtime_anomalies
 from app.services.ai_discovery import process_runtime_event_for_ai_discovery
 from app.services.ai_discovery.owasp_mapping_service import list_owasp_risk_mappings
 from app.services.ai_graph import build_unified_ai_graph
-from app.services.discovery_service import tool_key_for_name
+from app.services.discovery_service import discovery_key_for_name, tool_key_for_name
 from app.services.runtime_intelligence.runtime_event_normalizer import ingest_runtime_event
 from app.services.runtime_intelligence.schemas import RuntimeEventIngestPayload
 from ai_system_approval_helpers import approve_ai_system
@@ -747,7 +747,7 @@ def test_runtime_ingestion_contract_links_identity_graph_activity_anomaly_and_ev
             discovery = db.scalar(
                 select(DiscoveryApplication).where(
                     DiscoveryApplication.tenant_id == owner["tenant_id"],
-                    DiscoveryApplication.tool_key == tool_key_for_name("chatgpt.com"),
+                    DiscoveryApplication.tool_key == discovery_key_for_name("chatgpt.com"),
                 )
             )
             assert discovery is not None

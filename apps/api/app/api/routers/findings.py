@@ -12,7 +12,6 @@ from app.api.envelopes import ListEnvelope, paginate_rows
 from app.core.auth import get_current_user
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
-from app.db.models.discovery import DiscoveryApplication
 from app.db.models.enforcement import EnforcementEvent
 from app.db.models.evidence import EvidenceNode
 from app.db.models.finding import Finding
@@ -25,7 +24,7 @@ from app.db.models.snapshot import AuditorSnapshot
 from app.db.models.user import User, UserTenantRole
 from app.db.session import get_db
 from app.services.audit_service import write_audit_log
-from app.services.discovery_service import tool_key_for_name
+from app.services.discovery_service import find_discovery_application
 from app.services.evidence_service import create_evidence_node
 from app.services.governance_guard import GovernanceFailSecureError, GovernanceViolationError
 from app.services.remediation import (
@@ -1521,12 +1520,7 @@ def get_finding_traceability(
     finding = _finding_or_404(db, finding_id=finding_id, tenant_id=ctx.tenant.id)
     evidence_ids = _unique_strings(finding.evidence_node_ids or [])
     control_ids = _unique_strings(finding.related_control_ids or [])
-    discovery_app = db.scalar(
-        select(DiscoveryApplication).where(
-            DiscoveryApplication.tenant_id == ctx.tenant.id,
-            DiscoveryApplication.tool_key == tool_key_for_name(finding.ai_tool or "unknown"),
-        )
-    )
+    discovery_app = find_discovery_application(db, tenant_id=ctx.tenant.id, name=finding.ai_tool or "unknown")
 
     evidence_rows = (
         db.scalars(

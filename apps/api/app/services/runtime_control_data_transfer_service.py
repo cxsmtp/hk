@@ -28,7 +28,7 @@ from app.services.ai_iam_service import (
 )
 from app.services.audit_service import write_audit_log
 from app.services.browser_extension_service import build_extension_policy_sync
-from app.services.discovery_service import tool_key_for_name
+from app.services.discovery_service import find_discovery_application
 from app.services.evidence_service import create_evidence_node
 from app.services.findings_service import (
     enrich_pilot_finding_context,
@@ -507,12 +507,7 @@ def _resolve_destination_ai_system(
     if not domain:
         return None, None, "unknown"
 
-    row = db.scalar(
-        select(DiscoveryApplication).where(
-            DiscoveryApplication.tenant_id == tenant_id,
-            DiscoveryApplication.tool_key == tool_key_for_name(domain),
-        )
-    )
+    row = find_discovery_application(db, tenant_id=tenant_id, name=domain)
     if row is None:
         row = db.scalar(
             select(DiscoveryApplication).where(
