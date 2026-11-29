@@ -122,7 +122,9 @@ class DataTransferJustifyRequest(BaseModel):
 class DataTransferDecisionResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    decision: Literal["allow", "warn", "block", "require_justification"]
+    decision: Literal["allow", "warn", "block", "require_justification", "redact"]
+    # With decision "redact" (only for a client that sent redaction_supported): the entity types to replace.
+    redact_entity_types: list[str] = Field(default_factory=list)
     reason_code: str
     explanation: str
     recommended_action: str

@@ -28,7 +28,7 @@ type SurfaceRuntimeSummary = {
 
 type SurfaceCard = {
   name: string;
-  status: "Inline now" | "Inline when routed" | "Telemetry + gateway inline" | "Telemetry / external-required" | "Proxy/SWG required";
+  status: "Inline in managed browsers" | "Inline when routed" | "Telemetry + gateway inline" | "Telemetry / external-required" | "Proxy/SWG required";
   controlMode: string;
   observes: string;
   capabilities: string[];
@@ -39,11 +39,13 @@ type SurfaceCard = {
 const SURFACE_CARDS: SurfaceCard[] = [
   {
     name: "Browser Extension",
-    status: "Inline now",
-    controlMode: "inline_prevented / warned / inline_allowed",
-    observes: "Prompt submit, paste, file upload, drag/drop, visible output copy, and browser AI actions.",
+    status: "Inline in managed browsers",
+    controlMode: "inline_prevented / redacted / warned / inline_allowed",
+    observes: "Prompt submit, paste, file upload, drag/drop, visible output copy, browser AI actions, and the signed-in account type on ChatGPT, Claude, Gemini and Copilot.",
     capabilities: [
       "Sensitive input blocking",
+      "Redact-and-send with typed placeholders (where a policy rule says redact; blocks when the editor cannot be rewritten)",
+      "Personal vs corporate account detection, warn or block",
       "Business Purpose Boundary",
       "Justification + evidence",
       "Shadow AI discovery",
@@ -129,9 +131,9 @@ const OPERATOR_SURFACES = [
     state: "Observed when extension is healthy",
     badge: "Demo-ready path",
     tone: "good",
-    sees: "AI web apps, prompts, paste, upload/download attempts, account hints, and browser policy decisions.",
-    stops: "Prompt submission, copy/paste, upload, and risky browser actions where the managed extension is active.",
-    missing: "Provider-native billing, exact tenant account proof, and unmanaged browsers require provider/admin or MDM signals.",
+    sees: "AI web apps, prompts, paste, upload/download attempts, the signed-in account type (personal / corporate) where the app's page exposes it, and browser policy decisions.",
+    stops: "Prompt submission, copy/paste, upload, personal-account use (when the policy blocks it), and risky browser actions where the managed extension is active.",
+    missing: "Provider-native billing, the tenant behind a Microsoft 365 Copilot or Gemini account (enforce with vendor tenant-restriction headers in your gateway), and unmanaged browsers require provider/admin or MDM signals.",
     action: "Test browser control",
     href: "/dashboard/command-center",
   },
@@ -482,7 +484,7 @@ function buildCopilotInventory(events: RuntimeTimelineEvent[]): CopilotInventory
 }
 
 function statusClass(status: SurfaceCard["status"]): string {
-  if (status === "Inline now") return "border-emerald-500/40 bg-emerald-500/10 text-emerald-200";
+  if (status === "Inline in managed browsers") return "border-emerald-500/40 bg-emerald-500/10 text-emerald-200";
   if (status === "Inline when routed") return "border-sky-500/40 bg-sky-500/10 text-sky-200";
   if (status === "Telemetry + gateway inline") return "border-violet-500/40 bg-violet-500/10 text-violet-200";
   if (status === "Telemetry / external-required") return "border-amber-500/40 bg-amber-500/10 text-amber-200";

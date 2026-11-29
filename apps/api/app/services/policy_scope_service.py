@@ -886,3 +886,48 @@ def validate_scoped_rule_list(payload_rules: list[dict[str, Any]] | None) -> lis
             errors.append(f"rule[{rule_id}] must define at least one selector in subjects/resources/actions/conditions")
 
     return errors
+
+
+def browser_redaction_scope(
+    db: Session,
+    *,
+    tenant_id: str,
+    policy_version_id: str | None = None,
+) -> dict[str, Any]:
+    """Whether an active scoped rule asks the browser to redact (decision "redact"), and for which domains.
+
+    The extension uses it to redact-and-send locally before the server is asked; the server still decides per request
+    (resolve_scoped_policy_decision). Rules scoped to other surfaces are ignored; an empty domain list means every AI
+    destination. Subject scoping (users, roles) is left to the server decision on each request.
+    """
+    try:
+        rules = _rules_with_source_versions(
+            _resolve_policy_versions(db, tenant_id=tenant_id, policy_version_id=policy_version_id)
+        )
+    except Exception:  # pragma: no cover - policy sync must not fail on a malformed rule set
+        return {"enabled": False, "domains": []}
+    enabled = False
+    all_domains = False
+    domains: set[str] = set()
+    for rule in rules:
+        if rule.get("enabled") is False:
+            continue
+        effect = rule.get("effect") if isinstance(rule.get("effect"), dict) else {}
+        if _normalize_decision(effect.get("decision") or rule.get("decision")) != "redact":
+            continue
+        subjects = rule.get("subjects") if isinstance(rule.get("subjects"), dict) else {}
+        surfaces = _lower_list(subjects.get("source_surfaces") or rule.get("source_surfaces"))
+        if surfaces and not ({"browser", "browser_extension"} & set(surfaces)):
+            continue
+        resources = rule.get("resources") if isinstance(rule.get("resources"), dict) else {}
+        rule_domains = [
+            _normalize_domain(item)
+            for item in _as_list(resources.get("domains") or rule.get("domains"))
+            if _normalize_domain(item)
+        ]
+        enabled = True
+        if rule_domains:
+            domains.update(rule_domains)
+        else:
+            all_domains = True
+    return {"enabled": enabled, "domains": [] if all_domains else sorted(domains)}

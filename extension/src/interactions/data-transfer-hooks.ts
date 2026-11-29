@@ -1,6 +1,16 @@
 import type { ExtensionPolicy } from "../policy-sync";
 import { serverConfirmationRequired, unknownContentAction } from "../policy-sync";
 import { redactSensitivePreview, sanitizeTelemetryPayload, sha256Hex } from "../content-redaction";
+import {
+  describeRedaction,
+  findSensitiveSpans,
+  redactionAppliesTo,
+  redactText,
+  spanValues,
+  uncoveredServerEntityTypes,
+  type RedactionCategory,
+} from "../redaction";
+import { showRedactionNotice } from "../ui/account-banner";
 
 type DataTransferWarnInput = {
   domain: string;
@@ -34,7 +44,9 @@ type PasteContextPayload = {
 };
 
 type DataTransferDecisionResponse = {
-  decision: "allow" | "warn" | "block" | "require_justification";
+  decision: "allow" | "warn" | "block" | "require_justification" | "redact";
+  /** With decision "redact": the server entity types found (categories only). */
+  redact_entity_types?: string[];
   reason_code: string;
   explanation: string;
   recommended_action: string;
@@ -72,6 +84,8 @@ type DataTransferHookOptions = {
     file_meta?: Array<Record<string, unknown>>;
     /** The full pasted text, sent on the evaluation call only (the server reads it in memory, never stores it). */
     pasted_text?: string;
+    redaction_supported?: boolean;
+    redaction_recheck?: boolean;
     policy_version: string;
     platform_mode: "discovery" | "enforce";
   }) => Promise<DataTransferDecisionResponse>;
@@ -2458,6 +2472,8 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           paste_context: destination_context,
           // The server detectors (source code, custom dictionaries, exact data match) read the full paste in memory.
           ...(destination_surface_type === "ai_tool" ? { pasted_text: pasted.slice(0, 60_000) } : {}),
+          // This extension can redact-and-send a paste: the server may answer "redact" instead of block.
+          redaction_supported: true,
           policy_version: options.policy.policy_version,
           platform_mode: options.policy.platform_mode,
         });
@@ -2582,6 +2598,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
         return;
       }
 
+      const serverRedaction = decision.decision === "redact" ? decision : null;
       const signalTypes = ["clipboard_paste", decision.reason_code];
       if (sensitive) signalTypes.push("sensitive_data_pattern");
       if (textPasteClassification) signalTypes.push(...textPasteClassification.signalTypes);
@@ -2638,6 +2655,115 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           justification_required: false,
         };
         signalTypes.push("local_sensitive_override");
+      }
+
+      const pasteRedactionApplies = destination_surface_type === "ai_tool"
+        && redactionAppliesTo(options.policy.interaction_rules.redaction, destination_domain, options.policy.platform_mode);
+      const pasteSpans = pasteRedactionApplies && rawPasted
+        ? findSensitiveSpans(rawPasted, options.policy.interaction_rules.sensitive_patterns)
+        : [];
+      // A block or warning for sensitive values only (not business text, not destructive commands) can be cured by
+      // redaction where the tenant's policy asks for it.
+      const sensitiveOnlyBlock = (decision.decision === "block" || decision.decision === "warn")
+        && ["sensitive_data_pattern", "text_paste_contains_secret", "text_paste_contains_high_risk_pii"].includes(decision.reason_code)
+        && !textPasteClassification?.containsOperationalCommand;
+      if (serverRedaction || (pasteSpans.length > 0 && sensitiveOnlyBlock)) {
+        const redactSignals = [...signalTypes, "redaction_requested"];
+        const uncovered = uncoveredServerEntityTypes(
+          serverRedaction?.redact_entity_types || [],
+          Array.from(new Set(pasteSpans.map((span) => span.category))) as RedactionCategory[],
+        );
+        if (!rawPasted || !pasteSpans.length || uncovered.length) {
+          await emitHookTelemetry({
+            event_type: "clipboard_paste_detected",
+            action_taken: "block_redaction_unplaceable",
+            input_signal_types: [...redactSignals, ...uncovered.map((item) => `redaction_unplaceable:${item}`)],
+            copied_text_hash: source_context.copied_text_hash,
+            copied_text_preview_redacted: source_context.copied_text_preview_redacted,
+            source_context,
+            paste_context: destination_context,
+            policy_decision: decision,
+          });
+          await blockWithArtifactCleanup(event.target, {
+            domain: destination_domain,
+            reason: "Policy requires sensitive data in this paste to be redacted, but Hawk AI could not locate every value in it. The paste was blocked.",
+          });
+          return;
+        }
+        const redaction = redactText(rawPasted, pasteSpans);
+        const summary = describeRedaction(redaction.counts);
+        const counts = { redaction_counts: redaction.counts, redaction_span_count: redaction.spanCount };
+        const categorySignals = redaction.categories.map((category) => `redacted:${category.toLowerCase()}`);
+        if (serverConfirmationRequired(options.policy)) {
+          let recheck: DataTransferDecisionResponse | null = null;
+          try {
+            recheck = await options.onDataTransferCheck({
+              copy_context: { ...source_context, copied_text_preview_redacted: redactSensitivePreview(redaction.text) },
+              paste_context: destination_context,
+              pasted_text: redaction.text.slice(0, 60_000),
+              redaction_supported: true,
+              redaction_recheck: true,
+              policy_version: options.policy.policy_version,
+              platform_mode: options.policy.platform_mode,
+            });
+          } catch {
+            recheck = null;
+          }
+          if (!recheck || !["allow", "warn"].includes(recheck.decision)) {
+            await emitHookTelemetry({
+              event_type: "clipboard_paste_detected",
+              action_taken: recheck ? "block_redaction_recheck" : "block_redaction_recheck_failed",
+              input_signal_types: [...redactSignals, ...categorySignals],
+              copied_text_hash: source_context.copied_text_hash,
+              copied_text_preview_redacted: redactSensitivePreview(redaction.text),
+              source_context,
+              paste_context: destination_context,
+              ...counts,
+            });
+            await blockWithArtifactCleanup(event.target, {
+              domain: destination_domain,
+              reason: recheck
+                ? `Hawk AI replaced ${summary}, but the server still found sensitive data in the redacted paste. The paste was blocked.`
+                : "Hawk AI could not confirm the redacted paste with the server in time. Enforce mode blocks it; paste again to retry.",
+            });
+            return;
+          }
+        }
+        const inserted = insertText(editableTarget, redaction.text);
+        const fieldText = promptText(editableTarget);
+        if (!inserted || spanValues(rawPasted, pasteSpans).some((value) => fieldText.includes(value))) {
+          await emitHookTelemetry({
+            event_type: "clipboard_paste_detected",
+            action_taken: "block_redaction_unavailable",
+            input_signal_types: [...redactSignals, ...categorySignals],
+            copied_text_hash: source_context.copied_text_hash,
+            copied_text_preview_redacted: redactSensitivePreview(redaction.text),
+            source_context,
+            paste_context: destination_context,
+            ...counts,
+          });
+          await blockWithArtifactCleanup(event.target, {
+            domain: destination_domain,
+            reason: `This paste contains ${summary}. Policy requires it to be redacted, but this site's editor did not accept the redacted text, so the paste was blocked.`,
+          });
+          return;
+        }
+        await emitHookTelemetry({
+          event_type: "clipboard_paste_redacted",
+          action_taken: "redact_data_transfer",
+          input_signal_types: [...redactSignals, "redaction_applied", ...categorySignals],
+          copied_text_hash: source_context.copied_text_hash,
+          copied_text_preview_redacted: redactSensitivePreview(redaction.text),
+          source_context: { ...source_context, copied_text_preview_redacted: redactSensitivePreview(redaction.text) },
+          paste_context: destination_context,
+          ...counts,
+        });
+        try {
+          showRedactionNotice({ summary, placeholders: redaction.placeholders });
+        } catch {
+          // The notice is informative only.
+        }
+        return;
       }
 
       if (decision.decision === "allow") {
