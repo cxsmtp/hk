@@ -925,6 +925,23 @@ def _resolve_policy_version(db: Session, *, tenant_id: str) -> PolicyVersion | N
     return rows[0]
 
 
+def _backend_confirmation_timeout_ms() -> int:
+    """The extension's budget for a server confirmation, kept between 200 ms and 5 s."""
+
+    try:
+        value = int(settings.extension_backend_confirmation_timeout_ms)
+    except (TypeError, ValueError):
+        value = 800
+    return max(200, min(5000, value))
+
+
+def _unknown_content_action() -> str:
+    """What the extension does with an image or PDF whose text the server could not read (default warn)."""
+
+    value = str(settings.extension_unknown_content_action or "").strip().lower()
+    return value if value in {"allow", "warn", "block"} else "warn"
+
+
 def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPayload:
     platform_mode = get_tenant_platform_mode(db, tenant_id=tenant_id)
     active_version = _resolve_policy_version(db, tenant_id=tenant_id)
@@ -1045,6 +1062,8 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
             "high_risk_terms": high_risk_terms,
             "hold_for_backend_on_ambiguous": True,
             "backend_allow_confirmation_enabled": bool(settings.extension_backend_allow_confirmation_enabled),
+            "backend_confirmation_timeout_ms": _backend_confirmation_timeout_ms(),
+            "unknown_content_action": _unknown_content_action(),
         },
         browser_automation_control=browser_automation_control,
         intent_aware_action_control=intent_aware_action_control,
@@ -2734,6 +2753,9 @@ def process_extension_status_report(
         "source_surface": "browser_extension",
         "operational_telemetry": True,
         "extension_removal_control": extension_removal_control,
+        # Installed but not protecting (not signed in, no policy): reported so coverage is not claimed for it.
+        "protection_active": payload.get("protection_active") if isinstance(payload.get("protection_active"), bool) else None,
+        "protection_inactive_reason": _safe_trimmed_text(payload.get("protection_inactive_reason"), max_len=64),
         "suppress_shadow_ai": True,
         "suppress_ai_discovery": True,
         "suppress_anomaly_detection": True,

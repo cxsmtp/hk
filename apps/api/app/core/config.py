@@ -455,7 +455,16 @@ class Settings(BaseSettings):
     simulation_browser_execution_enabled: bool = False
     simulation_browser_execution_timeout_seconds: int = 45
     simulation_evidence_dir: str = "./evidence"
-    extension_backend_allow_confirmation_enabled: bool = False
+    # Enforce mode: prompts, pastes and file content on AI sites are confirmed by the server detectors (source code,
+    # custom dictionaries, exact data match, OCR) before they go out, even when the extension's local checks pass.
+    # The local regex stays a fast pre-filter for obvious blocks. Discovery/monitor mode never waits on the server.
+    extension_backend_allow_confirmation_enabled: bool = True
+    # Latency budget for that server confirmation. On timeout enforce mode blocks with a clear message; discovery
+    # mode allows under monitoring.
+    extension_backend_confirmation_timeout_ms: int = 800
+    # What the extension does when the server cannot read the text of an image or PDF (no OCR text, too large to
+    # send): "warn" (default, the person may continue), "block" or "allow".
+    extension_unknown_content_action: str = "warn"
     prompt_logging_medium_sensitivity_threshold: float = 0.35
     prompt_logging_high_sensitivity_threshold: float = 0.75
     prompt_logging_allow_sensitive_raw: bool = False

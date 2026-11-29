@@ -48,6 +48,7 @@ from app.services.sensitive_data_detection_service import (
     classify_data,
     detect_sensitive_data,
     detection_signal_types,
+    file_content_unverified,
 )
 
 
@@ -1525,6 +1526,7 @@ def evaluate_data_transfer_and_record(
         "policy_version": policy_version,
         "platform_mode": platform_mode,
         "destination_ai_system_id": decision.destination_ai_system_id,
+        "content_unverified": bool(content_file_meta) and file_content_unverified(detection_result),
         **decision_spine,
     }
 

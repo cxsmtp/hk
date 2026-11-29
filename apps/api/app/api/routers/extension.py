@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from time import sleep
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,6 +20,12 @@ from app.core.tenant import TenantContext
 from app.db.models.user import User
 from app.db.models.monitoring import MonitoringSignal
 from app.db.session import get_db
+from app.services.extension_health import (
+    EXTENSION_HEARTBEAT_INTERVAL_SECONDS,
+    EXTENSION_STALE_AFTER_SECONDS,
+    heartbeat_freshness,
+    protection_inactive,
+)
 from app.services.browser_extension_service import (
     build_extension_policy_sync,
     create_extension_removal_authorization,
@@ -130,6 +136,8 @@ class ExtensionInteractionRulesResponse(BaseModel):
     high_risk_terms: list[str]
     hold_for_backend_on_ambiguous: bool
     backend_allow_confirmation_enabled: bool
+    backend_confirmation_timeout_ms: int = 800
+    unknown_content_action: Literal["allow", "warn", "block"] = "warn"
 
 
 class ExtensionProviderEnforcementHintResponse(BaseModel):
@@ -322,6 +330,13 @@ class ExtensionHealthInstanceResponse(BaseModel):
     policy_version: str | None = None
     platform_mode: str | None = None
     last_error: str | None = None
+    # "reporting", or "stale" after 3 missed heartbeats (heartbeat every 2 minutes): a stale instance is not covered.
+    reporting_state: str | None = None
+    stale: bool | None = None
+    seconds_since_heartbeat: int | None = None
+    # False when the extension is installed but not protecting (not signed in, no policy).
+    protection_active: bool | None = None
+    protection_inactive_reason: str | None = None
 
 
 class ExtensionTamperEventResponse(BaseModel):
@@ -352,6 +367,11 @@ class ExtensionHealthSummaryResponse(BaseModel):
     instances: list[ExtensionHealthInstanceResponse]
     tamper_events: list[ExtensionTamperEventResponse]
     limitations: list[str]
+    # "reporting", "stale" (every instance missed 3+ heartbeats), "protection_inactive" or "never_reported".
+    reporting_state: str = "never_reported"
+    covered: bool = False
+    heartbeat_interval_seconds: int = EXTENSION_HEARTBEAT_INTERVAL_SECONDS
+    stale_after_seconds: int = EXTENSION_STALE_AFTER_SECONDS
 
 
 class ExtensionGovernanceControlResponse(BaseModel):
@@ -514,7 +534,14 @@ def _extension_health_instance(
     signal: MonitoringSignal,
     payload: dict[str, Any],
 ) -> ExtensionHealthInstanceResponse:
+    freshness = heartbeat_freshness(signal.created_at)
+    inactive = protection_inactive(payload)
     return ExtensionHealthInstanceResponse(
+        reporting_state=freshness["reporting_state"],
+        stale=bool(freshness["stale"]),
+        seconds_since_heartbeat=freshness["seconds_since_heartbeat"],
+        protection_active=False if inactive else (None if payload.get("protection_active") is None else True),
+        protection_inactive_reason=_health_payload_text(payload, "protection_inactive_reason"),
         extension_id=_health_payload_text(payload, "extension_id"),
         extension_name=_health_payload_text(payload, "extension_name"),
         extension_version=_health_payload_text(payload, "extension_version"),
@@ -826,14 +853,42 @@ def _extension_health_summary_for_tenant(db: Session, *, tenant_id: str) -> Exte
         if isinstance(latest_removal_control, dict)
         else ""
     )
+    # A heartbeat arrives every 2 minutes: an instance that has missed 3 is stale and not reporting, and an instance
+    # that says it is not protecting (not signed in, no policy) is not covered either. Coverage is claimed only for a
+    # fresh, protecting instance.
+    instance_states = [
+        (heartbeat_freshness(row.created_at), protection_inactive(payload))
+        for row, payload in latest_by_instance.values()
+    ]
+    reporting_instances = sum(1 for fresh, inactive in instance_states if not fresh["stale"] and not inactive)
+    inactive_instances = sum(1 for fresh, inactive in instance_states if not fresh["stale"] and inactive)
+    if reporting_instances:
+        reporting_state = "reporting"
+    elif inactive_instances:
+        reporting_state = "protection_inactive"
+    else:
+        reporting_state = "stale"
+
     if latest_removal_classification == "unauthorized_disable_or_removal" or unauthorized_tamper_observed:
         status_value = "tamper_suspected"
+    elif reporting_state == "stale":
+        status_value = "stale"
+    elif reporting_state == "protection_inactive":
+        status_value = "protection_inactive"
     elif duplicate_extension_ids:
         status_value = "degraded"
     elif bool(latest_payload.get("healthy")):
         status_value = "healthy"
     else:
         status_value = "degraded"
+    limitations = [
+        "hard_removal_prevention_requires_managed_browser_policy_or_mdm",
+        "healthy_heartbeat_does_not_prove_prompt_capture_without_prompt_event_evidence",
+    ]
+    if reporting_state == "stale":
+        limitations.insert(0, "extension_not_reporting_missed_3_heartbeats")
+    elif reporting_state == "protection_inactive":
+        limitations.insert(0, "extension_protection_inactive_sign_in_required")
 
     return ExtensionHealthSummaryResponse(
         tenant_id=tenant_id,
@@ -848,10 +903,9 @@ def _extension_health_summary_for_tenant(db: Session, *, tenant_id: str) -> Exte
             for row, payload in latest_by_instance.values()
         ],
         tamper_events=tamper_events[:10],
-        limitations=[
-            "hard_removal_prevention_requires_managed_browser_policy_or_mdm",
-            "healthy_heartbeat_does_not_prove_prompt_capture_without_prompt_event_evidence",
-        ],
+        limitations=limitations,
+        reporting_state=reporting_state,
+        covered=reporting_state == "reporting" and status_value != "tamper_suspected",
     )
 
 
