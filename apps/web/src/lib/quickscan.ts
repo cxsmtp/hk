@@ -184,9 +184,9 @@ export function itemLine(item: Record<string, unknown>): string {
   const s = (k: string) => (item[k] === undefined || item[k] === null ? "" : String(item[k]));
   if (item.kind === "api_key") return `${s("provider")} key ${s("fingerprint") ? `#${s("fingerprint")}` : ""} at ${s("location")}`.replace(/\s+/g, " ").trim();
   if (item.kind === "api_host") return `${s("host")} (${s("provider")}): ${s("calls")} calls, ${s("ungoverned")} outside the gateway`;
-  if (item.category) return `${s("label") || s("category")}: ${s("hits")} detections, ${s("blocked")} blocked${item.controlled ? " · controlled" : ""}`;
+  if (item.category) return `${s("label") || s("category")}: ${s("hits")} detections, ${s("blocked")} blocked${item.controlled ? " · controlled by policy" : item.blockedWithoutPolicy ? " · by the extension's built-in check, no policy yet" : ""}`;
   if (item.device) return `${s("device")}: ${s("state")}${s("lastHeartbeat") ? `, last heartbeat ${s("lastHeartbeat").slice(0, 16).replace("T", " ")}` : ""}`;
-  if (item.name) return `${s("name")}${s("riskTier") ? ` · ${s("riskTier")}` : ""} · ${s("decision")}${item.accountType && item.accountType !== "unknown" ? ` · ${s("accountType")} account` : ""}${Number(item.users) ? ` · ${s("users")} users` : ""}`;
+  if (item.name) return `${s("label") || s("name")}${s("riskTier") ? ` · ${s("riskTier")}` : ""} · ${s("decision")}${item.accountType && item.accountType !== "unknown" ? ` · ${s("accountType")} account` : ""}${Number(item.users) ? ` · ${s("users")} users` : ""}`;
   if (item.server) return `${s("server")}: ${s("tools")} tools, ${s("changed")} changed, ${s("unreviewed")} unreviewed`;
   if (item.app) return `${s("app")}${item.ai ? " (AI)" : ""}: ${Array.isArray(item.broadScopes) && item.broadScopes.length ? `broad scopes ${(item.broadScopes as string[]).join(", ")}` : "no broad scopes"}`;
   if (item.repository) return `${s("repository")}: ${s("client")}${s("permission") ? ` (${s("permission")})` : ""}${Array.isArray(item.writeAllowed) && item.writeAllowed.length ? ` may ${(item.writeAllowed as string[]).join(", ").toLowerCase()}` : ""}`;
