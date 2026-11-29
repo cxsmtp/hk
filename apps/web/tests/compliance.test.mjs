@@ -149,6 +149,8 @@ test("the Data requests tab: list, record, detail with its trail, export, erasur
 test("on a phone the Compliance views are one row of three segments, and an opened request scrolls into view below the top bar", () => {
   const page = source("app/settings/compliance/page.tsx");
   assert.match(page, /DESC \/ UAE IA \/ CERT-In<span className="seg-long">, clock and records<\/span>/);
+  // One inline label (the button is a flex box with a gap): no space before the comma on a desktop.
+  assert.match(page, /<span>DESC \/ UAE IA \/ CERT-In<span className="seg-long">, clock and records<\/span><\/span>/);
   const css = source("app/settings/ftr-settings.css");
   assert.match(css, /\.seg\[data-ui="compliance-tabs"\] \{ display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
   assert.match(css, /\.seg\[data-ui="compliance-tabs"\] \.seg-long \{ display: none; \}/);
