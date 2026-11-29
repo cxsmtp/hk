@@ -712,6 +712,7 @@ def test_extension_policy_sync_shape(test_env) -> None:
     payload = response.json()
 
     assert sorted(payload.keys()) == [
+        "account_policy",
         "approved_domains",
         "blocked_domains",
         "browser_automation_control",
@@ -726,6 +727,8 @@ def test_extension_policy_sync_shape(test_env) -> None:
         "warn_domains",
     ]
     assert payload["tenant_id"] == owner["tenant_id"]
+    assert payload["account_policy"]["corporate_domains"] == []
+    assert payload["interaction_rules"]["redaction"] == {"enabled": False, "domains": []}
     assert payload["platform_mode"] in {"discovery", "enforce"}
     assert payload["unknown_domain_behavior"] in {"discover", "warn", "block"}
     assert isinstance(payload["approved_domains"], list)
@@ -768,6 +771,7 @@ def test_extension_policy_sync_shape(test_env) -> None:
         "hold_for_backend_on_ambiguous",
         "input_checks_enabled",
         "output_checks_enabled",
+        "redaction",
         "sensitive_patterns",
         "unknown_content_action",
     ]
