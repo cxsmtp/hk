@@ -1031,10 +1031,14 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
         critical_domains=None,
     )
 
+    # The extension blocks a critical domain outright. That takes a decision: an administrator's block (blocked_domains,
+    # added below) or a governance classification (RESTRICTED / PROHIBITED). A CRITICAL risk tier is an estimate that
+    # rises on its own with the events seen (one blocked prompt with a card number raised claude.ai to CRITICAL): it
+    # must not silently block a site for everyone while the console still shows the app as discovered.
     critical_domains = {
         normalize_domain(app.tool_name)
         for app in apps
-        if str(app.provisional_risk_tier or "").upper() in {"CRITICAL", "RESTRICTED", "PROHIBITED"}
+        if str(app.provisional_risk_tier or "").upper() in {"RESTRICTED", "PROHIBITED"}
         and normalize_domain(app.tool_name)
     }
     critical_domains.update({domain for domain in blocked_domains if domain})

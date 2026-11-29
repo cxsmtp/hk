@@ -603,3 +603,22 @@ def test_an_app_seen_by_host_and_by_provider_is_one_row_and_one_decision(env):
     assert "monitoring_signal_ingest" not in {i["key"] for i in rescan["items"]}
     assert next(i for i in rescan["items"] if i["key"] == "deepseek_chat")["decision"] == "blocked"
     assert len(rescan["items"]) == 2
+
+
+def test_a_risk_estimate_alone_never_blocks_a_site_in_the_extension(env):
+    """One blocked prompt with a card number raises the app's risk tier to CRITICAL; that must not put claude.ai in the
+    extension's critical (blocked outright) domains while the app is still only discovered. A block does, and so does a
+    governance classification (PROHIBITED)."""
+
+    owner = member(env, "owner@acme.test")
+    tid = owner["tenant"]
+    with env["db"]() as db:
+        db.add(DiscoveryApplication(tenant_id=tid, tool_key="claude_ai", tool_name="claude.ai", vendor="Anthropic", status="discovered", provisional_risk_tier="CRITICAL", metadata_json={}, last_seen_at=NOW))
+        db.add(DiscoveryApplication(tenant_id=tid, tool_key="chat_deepseek_com", tool_name="chat.deepseek.com", vendor="DeepSeek", status="blocked", provisional_risk_tier="HIGH", metadata_json={}, last_seen_at=NOW))
+        db.add(DiscoveryApplication(tenant_id=tid, tool_key="banned_ai_example", tool_name="banned-ai.example", vendor="Example", status="discovered", provisional_risk_tier="PROHIBITED", metadata_json={}, last_seen_at=NOW))
+        db.commit()
+        sync = build_extension_policy_sync(db, tenant_id=tid)
+    assert "claude.ai" not in sync.critical_domains and "claude.ai" not in sync.blocked_domains
+    assert "claude.ai" in sync.warn_domains
+    assert "chat.deepseek.com" in sync.blocked_domains and "chat.deepseek.com" in sync.critical_domains
+    assert "banned-ai.example" in sync.critical_domains
