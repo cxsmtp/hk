@@ -510,52 +510,24 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="onedrive_sharepoint",
         display_name="OneDrive / SharePoint",
         category="storage",
-        supports_live_pull=True,
+        # The generic connector pull cannot honestly read OneDrive / SharePoint with an app-only token (its old
+        # endpoints used /me/drive, which client credentials cannot call). The real integration is the Microsoft 365
+        # agent access inventory: app/services/m365_agent_access_service.py, /integrations/microsoft-365.
+        supports_live_pull=False,
         base_url="https://graph.microsoft.com/v1.0",
         auth_mode="bearer",
+        stub_reason=(
+            "OneDrive / SharePoint is connected under Integrations → Microsoft 365 (agent access): apps and AI agents "
+            "holding file access, their risk, and revoking them. This generic connector does not pull file data."
+        ),
         connector_spec=_spec(
-            auth_method="OAuth2 bearer token (Microsoft Graph)",
-            scopes=("AuditLog.Read.All", "Files.Read.All", "Sites.Read.All"),
-            data_pulled=("OneDrive file metadata", "SharePoint site activity", "Sharing posture signals"),
-            polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.onedrive.file_access",
-                "connector.sharepoint.file_sharing",
-                "connector.sharepoint.ai_ingestion_risk",
-            ),
+            auth_method="OAuth2 client credentials (Microsoft Graph, customer app registration)",
+            scopes=("Application.Read.All", "Directory.Read.All"),
+            data_pulled=("Delegated and application file-access grants (Files.*, Sites.*) via /integrations/microsoft-365",),
+            polling_cadence_minutes=360,
+            evidence_nodes_produced=(),
         ),
-        signal_mappings=(
-            SignalMapping(
-                signal_key="onedrive_file_access",
-                signal_type="saas.onedrive.file_access",
-                control_id="CTRL-DLP-001",
-                severity="med",
-                evidence_signal_type="connector.onedrive.file_access",
-                drift_title="OneDrive file access drift",
-                endpoint="/me/drive/root/children?$top=5",
-                list_key="value",
-            ),
-            SignalMapping(
-                signal_key="sharepoint_file_sharing",
-                signal_type="saas.sharepoint.file_sharing",
-                control_id="CTRL-DLP-001",
-                severity="high",
-                evidence_signal_type="connector.sharepoint.file_sharing",
-                drift_title="SharePoint file sharing drift",
-                endpoint="/sites?$top=5",
-                list_key="value",
-            ),
-            SignalMapping(
-                signal_key="sharepoint_ai_ingestion_risk",
-                signal_type="saas.sharepoint.ai_ingestion_risk",
-                control_id="CTRL-RAG-001",
-                severity="high",
-                evidence_signal_type="connector.sharepoint.ai_ingestion_risk",
-                drift_title="SharePoint AI ingestion risk drift",
-                endpoint="/auditLogs/directoryAudits?$top=5",
-                list_key="value",
-            ),
-        ),
+        signal_mappings=(),
     ),
     "office_apps": ProviderDefinition(
         key="office_apps",
