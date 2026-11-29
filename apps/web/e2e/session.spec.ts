@@ -19,6 +19,9 @@ test("an expired access cookie is renewed with the refresh cookie under /api", a
   watch.allow(401, /^\/api\//);
   await signIn(page, ADMIN.email, ADMIN.password);
   const before = (await page.context().cookies()).find((c) => c.name === "hawk_access")?.value;
+  // Leave the dashboard first: its polling would otherwise notice the missing cookie and refresh on its own, before
+  // the listener below is registered or while the navigation cancels it, and the People page would need no refresh.
+  await page.goto("about:blank");
   await page.context().clearCookies({ name: "hawk_access" });
   const refreshed = page.waitForResponse((r) => r.url().endsWith("/api/auth/refresh") && r.request().method() === "POST");
   await page.goto("/settings/people");
