@@ -5,6 +5,7 @@ import importlib.util
 import io
 import os
 import re
+import threading
 from typing import Any
 
 from app.core.config import settings
@@ -66,6 +67,9 @@ _PRESIDIO_ANALYZER: Any | None = None
 _PRESIDIO_ATTEMPTED = False
 _SPACY_NLP: Any | None = None
 _SPACY_ATTEMPTED = False
+# The NER models load once per process. Before the lock, a request arriving while another was still loading a model
+# found it marked as attempted and ran without it (missing names and organisations on the first prompts after a start).
+_MODEL_LOAD_LOCK = threading.Lock()
 
 _SENSITIVE_ENTITY_TYPES = {
     "email",
@@ -245,17 +249,23 @@ def private_sensitive_spans(text: str) -> list[tuple[int, int, str]]:
 
 
 def _get_presidio_analyzer() -> Any | None:
-    global _PRESIDIO_ANALYZER, _PRESIDIO_ATTEMPTED
     if _PRESIDIO_ATTEMPTED:
         return _PRESIDIO_ANALYZER
-    _PRESIDIO_ATTEMPTED = True
+    with _MODEL_LOAD_LOCK:
+        if not _PRESIDIO_ATTEMPTED:
+            _load_presidio_analyzer()
+    return _PRESIDIO_ANALYZER
+
+
+def _load_presidio_analyzer() -> None:
+    global _PRESIDIO_ANALYZER, _PRESIDIO_ATTEMPTED
     try:
         # Only a model already installed in the image: Presidio would otherwise try to download one, and nothing
         # here may reach the network.
         model = _installed_ner_model()
         if model is None:
             _PRESIDIO_ANALYZER = None
-            return None
+            return
         from presidio_analyzer import AnalyzerEngine  # type: ignore
 
         if model == "en_core_web_lg":
@@ -269,7 +279,8 @@ def _get_presidio_analyzer() -> Any | None:
             _PRESIDIO_ANALYZER = AnalyzerEngine(nlp_engine=provider.create_engine(), supported_languages=["en"])
     except (Exception, SystemExit):
         _PRESIDIO_ANALYZER = None
-    return _PRESIDIO_ANALYZER
+    finally:
+        _PRESIDIO_ATTEMPTED = True
 
 
 def _installed_ner_model() -> str | None:
@@ -351,17 +362,34 @@ def _get_spacy_model() -> Any | None:
     global _SPACY_NLP, _SPACY_ATTEMPTED
     if _SPACY_ATTEMPTED:
         return _SPACY_NLP
-    _SPACY_ATTEMPTED = True
-    try:
-        import spacy  # type: ignore
-
+    with _MODEL_LOAD_LOCK:
+        if _SPACY_ATTEMPTED:
+            return _SPACY_NLP
         try:
-            _SPACY_NLP = spacy.load(_installed_ner_model() or "en_core_web_sm")
+            import spacy  # type: ignore
+
+            try:
+                _SPACY_NLP = spacy.load(_installed_ner_model() or "en_core_web_sm")
+            except Exception:
+                _SPACY_NLP = None
         except Exception:
             _SPACY_NLP = None
-    except Exception:
-        _SPACY_NLP = None
+        finally:
+            _SPACY_ATTEMPTED = True
     return _SPACY_NLP
+
+
+def warm_up_detectors() -> None:
+    """Load what the first prompt check would otherwise load while someone waits for it: the NER models, the injection
+    classifier (trained from its corpus) and every detector's patterns, by running one check on a sample text."""
+
+    _get_spacy_model()
+    _get_presidio_analyzer()
+    detect_sensitive_data(
+        text_inputs=["Warm-up sample: Jane Doe at Example Corp, jane.doe@example.com, +1 555 0100, card 4111 1111 1111 1111."],
+        source="browser",
+        destination="warmup.local",
+    )
 
 
 def _spacy_entities(text: str) -> list[dict[str, Any]]:

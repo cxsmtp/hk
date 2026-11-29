@@ -2,7 +2,13 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.10 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+## HK-00.03.11 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+
+- **Prompts are confirmed much faster.** When the browser extension asks the server to confirm a prompt, the answer now comes in about 150 ms from the first prompt after a restart (it was 2–3 seconds) and no longer gets slower with each prompt sent. The server records the decision and its audit entry before answering and writes the remaining details just after. The default time the extension waits for the server is now 1.5 seconds, so prompts are no longer held while the server is busy.
+- **New activity never undoes a decision.** When an AI app you approved, warned on or blocked is seen again, Hawk AI only records the new activity; it no longer resets warned apps to undecided in QuickScan.
+- **Reports count each AI app once.** The executive report, the HMAIR view and the AI discovery panel now count one entry per AI app, named by its product (OpenAI ChatGPT rather than chatgpt.com), matching Discovery and QuickScan.
+
+## HK-00.03.10 — 2026-11-29 17:13 UTC · [#19](https://github.com/cxsmtp/hk/pull/19)
 
 - **Approve an AI app straight from QuickScan.** Each AI app with no decision now offers Approve as well as Warn and Block, so you can approve your company's ChatGPT or Claude without leaving the scan, and the Shadow AI score rises on the next scan. Every Fix now shows a plain-language preview of what will change; confirming applies exactly that preview, within 15 minutes and once, and the audit log records it.
 - **Each AI app is listed once.** Discovery now keeps one record per AI app with every website it was seen on (for example DeepSeek with chat.deepseek.com and deepseek.com), so one decision covers all of them. Hawk AI's own monitoring feed is no longer listed as an AI app, and where older duplicate records disagree the stricter decision applies.

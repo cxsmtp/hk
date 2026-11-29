@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import hashlib
-from typing import Any, TYPE_CHECKING
+from typing import Any, Iterator, TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -375,6 +377,46 @@ def _propose_remediation_non_blocking(db: Session, *, finding: Finding) -> None:
         )
 
 
+# Findings raised on a request whose answer someone is waiting for (the browser extension's prompt check) keep their
+# follow-up work off that request: the discovery-catalogue touch and the remediation proposal run after the response
+# (run_deferred_finding_side_effects), the finding row itself is still written in the request's transaction.
+_deferred_finding_ids: ContextVar[list[str] | None] = ContextVar("hawk_deferred_finding_side_effects", default=None)
+
+
+@contextmanager
+def defer_finding_side_effects() -> Iterator[list[str]]:
+    """Within this block, findings raised or deduplicated are recorded (their ids, in order) instead of touching the
+    discovery catalogue and proposing remediation; pass the ids to run_deferred_finding_side_effects afterwards."""
+
+    pending: list[str] = []
+    token = _deferred_finding_ids.set(pending)
+    try:
+        yield pending
+    finally:
+        _deferred_finding_ids.reset(token)
+
+
+def _finding_side_effects(db: Session, *, finding: Finding) -> None:
+    pending = _deferred_finding_ids.get()
+    if pending is not None:
+        if finding.finding_id not in pending:
+            pending.append(finding.finding_id)
+        return
+    touch_discovery_application_from_finding(db, finding=finding)
+    _propose_remediation_non_blocking(db, finding=finding)
+
+
+def run_deferred_finding_side_effects(db: Session, *, finding_ids: list[str]) -> None:
+    """The discovery touch and remediation proposal for findings raised under defer_finding_side_effects."""
+
+    for finding_id in finding_ids:
+        finding = db.get(Finding, finding_id)
+        if finding is None:
+            continue
+        touch_discovery_application_from_finding(db, finding=finding)
+        _propose_remediation_non_blocking(db, finding=finding)
+
+
 def _upsert_finding(
     db: Session,
     *,
@@ -481,8 +523,7 @@ def _upsert_finding(
                 "dedupe_key": dedupe_key,
             },
         )
-        touch_discovery_application_from_finding(db, finding=existing)
-        _propose_remediation_non_blocking(db, finding=existing)
+        _finding_side_effects(db, finding=existing)
         return existing
 
     finding = Finding(
@@ -532,8 +573,7 @@ def _upsert_finding(
             "dedupe_key": dedupe_key,
         },
     )
-    touch_discovery_application_from_finding(db, finding=finding)
-    _propose_remediation_non_blocking(db, finding=finding)
+    _finding_side_effects(db, finding=finding)
     return finding
 
 

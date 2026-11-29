@@ -60,6 +60,10 @@ INTERNAL_TOOL_KEYS = frozenset(
 #: When records of one app disagree (records made before discovery keyed apps by their catalogue entry), the stricter
 #: decision shows and is kept: a block, then an approval, then a warning.
 STATUS_RANK = {"blocked": 4, "approved": 3, "monitoring": 2, "discovered": 1}
+#: Decisions an admin makes (Discovery page, QuickScan): Approve, Keep monitoring / Warn, Block. New evidence (a
+#: finding, a runtime event, extension telemetry, a DNS or proxy hit) never changes them; a record evidence creates is
+#: always "discovered", so "monitoring" means someone chose it.
+DECIDED_STATUSES = frozenset({"approved", "monitoring", "blocked"})
 _TIER_RANK = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 
 
@@ -223,6 +227,29 @@ class DiscoveryAppGroup:
     def last_seen_at(self) -> datetime:
         return max(_seen(row) for row in self.members)
 
+    @property
+    def name(self) -> str:
+        entry = catalog_entry(self.key)
+        return entry.canonical_name if entry is not None else str(self.primary.tool_name or self.primary.tool_key or self.key)
+
+    @property
+    def vendor(self) -> str:
+        known = next((str(row.vendor) for row in self.members if str(row.vendor or "").strip().lower() not in {"", "unknown"}), None)
+        if known:
+            return known
+        entry = catalog_entry(self.key)
+        return entry.vendor if entry is not None and entry.vendor else str(self.primary.vendor or "unknown")
+
+    @property
+    def risk_tier(self) -> str | None:
+        tiers = [str(row.provisional_risk_tier or "").strip().upper() for row in self.members]
+        tiers = [tier for tier in tiers if tier]
+        return max(tiers, key=lambda tier: _TIER_RANK.get(tier, 0)) if tiers else None
+
+    @property
+    def decided(self) -> bool:
+        return self.status in DECIDED_STATUSES
+
 
 def group_discovery_applications(rows: Iterable[DiscoveryApplication]) -> list[DiscoveryAppGroup]:
     """The read-time merge: one group per app, Hawk AI's own plumbing left out. The primary record is the one keyed
@@ -237,6 +264,17 @@ def group_discovery_applications(rows: Iterable[DiscoveryApplication]) -> list[D
     for key, members in by_key.items():
         primary = next((row for row in members if row.tool_key == key), None) or max(members, key=_seen)
         groups.append(DiscoveryAppGroup(key=key, primary=primary, members=[primary, *[row for row in members if row is not primary]]))
+    return groups
+
+
+def tenant_discovery_app_groups(db: Session, *, tenant_id: str, ai_system_id: str | None = None) -> list[DiscoveryAppGroup]:
+    """The tenant's AI apps as reports and dashboards count them: one per app, Hawk AI's own plumbing left out, the
+    stricter decision of its records winning. With ``ai_system_id``, the apps any of whose records is linked to it."""
+
+    rows = db.scalars(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == tenant_id)).all()
+    groups = group_discovery_applications(rows)
+    if ai_system_id:
+        groups = [group for group in groups if any(row.ai_system_id == ai_system_id for row in group.members)]
     return groups
 
 
@@ -492,17 +530,6 @@ def touch_discovery_application_from_finding(db: Session, *, finding: Finding) -
     now = datetime.now(timezone.utc)
     app, key = catalog_record_for_name(db, tenant_id=finding.tenant_id, tool_name=tool_name)
 
-    is_shadow_finding = (
-        str(finding.risk_category or "").strip().lower() == "shadow_ai"
-        or str(finding.finding_type or "").strip().lower().startswith("shadow_ai")
-        or str(finding.finding_type or "").strip().lower() in {
-            "unregistered_ai_system",
-            "repeated_unknown_ai_network_usage",
-            "unsanctioned_model_api_usage",
-            "cross_surface_shadow_ai_confirmation",
-        }
-    )
-
     catalog_metadata = catalog_metadata_for_key(key)
     if app is None:
         app = DiscoveryApplication(
@@ -510,7 +537,10 @@ def touch_discovery_application_from_finding(db: Session, *, finding: Finding) -
             tool_key=key,
             tool_name=display_name,
             vendor=str(catalog_metadata.get("catalog_vendor") or "") or _infer_vendor(tool_name),
-            status="discovered" if is_shadow_finding else "monitoring",
+            # Undecided until an admin decides. Older releases filed the app of a non-shadow finding as "monitoring"
+            # (the Warn decision) and set any app that was not approved or blocked back to "discovered" on the next
+            # shadow finding, which also reset apps an admin had chosen to warn on.
+            status="discovered",
             owner_user_id=finding.user_id,
             owner_department=finding.department,
             provisional_risk_tier=_normalize_risk_tier(finding.data_classification),
@@ -534,8 +564,8 @@ def touch_discovery_application_from_finding(db: Session, *, finding: Finding) -
     if catalog_metadata and str(app.vendor or "").strip().lower() in {"", "unknown"}:
         app.vendor = str(catalog_metadata.get("catalog_vendor") or "") or app.vendor
     app.vendor = app.vendor or _infer_vendor(tool_name)
-    if app.status not in {"approved", "blocked"} and is_shadow_finding:
-        app.status = "discovered"
+    # The status is the admin's decision ("discovered" while there is none). New evidence never changes it: it only
+    # updates when and where the app was seen, who uses it and which findings name it.
 
     if finding.user_id and not app.owner_user_id:
         app.owner_user_id = finding.user_id

@@ -21,6 +21,7 @@ from app.services.discovery_service import (
     catalog_metadata_for_key,
     catalog_record_for_name,
     normalize_host_for_discovery,
+    tenant_discovery_app_groups,
 )
 from app.services.runtime_intelligence.streaming import publish_runtime_update
 
@@ -383,9 +384,8 @@ def build_discovery_panel_state(
             RuntimeEvent.created_at >= started_at,
         )
     ).all()
-    discovery_rows = db.scalars(
-        select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == tenant_id)
-    ).all()
+    # One per AI app, Hawk AI's own plumbing left out, the stricter decision of an app's records winning.
+    discovery_groups = tenant_discovery_app_groups(db, tenant_id=tenant_id)
 
     usage_events = [derive_ai_usage_event(row=row) for row in runtime_rows]
     app_counter = Counter(_safe_str(item.get("app_name")) or "unknown_ai_app" for item in usage_events)
@@ -398,7 +398,7 @@ def build_discovery_panel_state(
         bucket = _to_utc(ts if isinstance(ts, datetime) else None).strftime("%m-%d")
         day_buckets[bucket] += 1
 
-    status_counter = Counter(str(row.status or "").strip().lower() or "unknown" for row in discovery_rows)
+    status_counter = Counter(group.status for group in discovery_groups)
     shadow_count = status_counter.get("discovered", 0) + status_counter.get("monitoring", 0)
 
     return {

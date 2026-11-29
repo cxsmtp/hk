@@ -78,6 +78,9 @@ class RuntimeEvent(BaseModel):
 
 class RuntimeEventIngestPayload(BaseModel):
     tenant_id: str
+    # Set when the caller has already given the event its id (the browser prompt check answers with it before the
+    # event is written, after the response); otherwise a new one is drawn.
+    event_id: str | None = None
     source_surface: RuntimeSourceSurface
     event_type: str
     ai_system_id: str | None = None

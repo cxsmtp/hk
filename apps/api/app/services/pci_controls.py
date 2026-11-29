@@ -110,6 +110,11 @@ _GROUP_RE = re.compile(r"[0-9]+")
 IDENTIFIER_RE = re.compile(
     r"(?<![0-9A-Fa-f])(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32,})(?![0-9A-Fa-f])"
 )
+# A value that is one identifier and nothing else (a UUID, a digest): never changed, so not scanned. Findings, runtime
+# events and remediations carry long lists of these, scrubbed again on every flush that touches the row.
+_WHOLE_IDENTIFIER_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32,}"
+)
 # An IBAN: a country code and two check digits, then its account number in one token run (``AE07 0331 2345 6789 0123
 # 456``, ``GB82WEST12345698765432``). Its digit groups are never a card number.
 _IBAN_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{2})[0-9]{2}(?:[ \- ]?[A-Za-z0-9]){8,32}(?![A-Za-z0-9])")
@@ -453,11 +458,24 @@ def contains_pan(value: Any) -> bool:
     return False
 
 
+# Short texts already found to hold no card number (labels, reason codes, ids, previews already masked): the same ones
+# are scrubbed again on every flush that touches their row, and the base64 check decodes every 20-character token in
+# them (``user_role_unresolved_for_ai_policy``). The result depends on the text alone, so a text found clean once is
+# clean again. Only clean texts are kept, never one that held a card number; the memo is emptied when full.
+_CLEAN_TEXT: dict[str, None] = {}
+_CLEAN_TEXT_MAX_ENTRIES = 20_000
+_CLEAN_TEXT_MAX_CHARS = 512
+
+
 def scrub_pan(text: Any, *, boundary: str | None = None) -> Any:
     """``text`` with every card number masked (``[card ending 1111]``) and every base64 segment holding one omitted.
     Anything that is not a string is returned as it is. Ids and digests are never changed."""
 
     if not isinstance(text, str) or len(text) < PAN_MIN_DIGITS:
+        return text
+    if len(text) <= 128 and _WHOLE_IDENTIFIER_RE.fullmatch(text):
+        return text
+    if text in _CLEAN_TEXT:
         return text
     changed = 0
     encoded = _encoded_pan_spans(text)
@@ -482,6 +500,10 @@ def scrub_pan(text: Any, *, boundary: str | None = None) -> Any:
         changed += len(pans)
     if changed and boundary:
         _count(boundary, changed)
+    elif not changed and len(text) <= _CLEAN_TEXT_MAX_CHARS:
+        if len(_CLEAN_TEXT) >= _CLEAN_TEXT_MAX_ENTRIES:
+            _CLEAN_TEXT.clear()
+        _CLEAN_TEXT[text] = None
     return text
 
 
