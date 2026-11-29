@@ -129,7 +129,7 @@ const OPERATOR_SURFACES = [
   {
     name: "Browser",
     state: "Observed when extension is healthy",
-    badge: "Ready to deploy",
+    badge: "Ready",
     tone: "good",
     sees: "AI web apps, prompts, paste, upload/download attempts, the signed-in account type (personal / corporate) where the app's page exposes it, and browser policy decisions.",
     stops: "Prompt submission, copy/paste, upload, personal-account use (when the policy blocks it), and risky browser actions where the managed extension is active.",
