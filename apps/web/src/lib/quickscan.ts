@@ -8,6 +8,7 @@ export type Severity = "critical" | "high" | "medium" | "low";
 export type PillarId = "browser" | "shadow" | "agent";
 export type RunStatus = "queued" | "running" | "completed" | "failed";
 export type FixAction =
+  | "approve_app"
   | "block_app"
   | "warn_app"
   | "enforce_dlp"
@@ -86,6 +87,9 @@ export type QuickScanFixPreview = {
   instructions: string[];
   affected: Array<Record<string, unknown>>;
   link: { href: string; label: string } | null;
+  /** The dry run's id: applying a fix that changes something sends it with confirm (15 minutes, one use). */
+  previewId: string | null;
+  expiresAt: string | null;
 };
 
 export type QuickScanComparison = {
@@ -149,7 +153,14 @@ export function progressText(run: Pick<QuickScanRun, "status" | "dispatch" | "er
 
 /** Fixes that change something (they need a preview and a confirmation) versus guidance only. */
 export function mutatingFix(action: FixAction): boolean {
-  return action === "block_app" || action === "warn_app" || action === "enforce_dlp" || action === "enable_baseline_policy";
+  return action === "approve_app" || action === "block_app" || action === "warn_app" || action === "enforce_dlp" || action === "enable_baseline_policy";
+}
+
+/** The button style of a fix: approving is the positive action, blocking the destructive one. */
+export function fixTone(action: FixAction): "primary" | "danger" | "" | "ghost" {
+  if (action === "approve_app") return "primary";
+  if (action === "block_app") return "danger";
+  return mutatingFix(action) ? "" : "ghost";
 }
 
 /** The fix offers of one finding's item (an app, a category, a key), or the finding's own when the item has none. */
@@ -157,11 +168,12 @@ export function fixesFor(check: QuickScanCheck, itemKey?: string): QuickScanFixO
   return check.fixes.filter((f) => (itemKey === undefined ? true : f.target === itemKey));
 }
 
-/** The body of a fix preview or apply call. */
-export function fixBody(check: QuickScanCheck, offer: QuickScanFixOffer, mode?: string, confirm = false): Record<string, unknown> {
+/** The body of a fix preview call, or (with the preview's id) of the apply call that confirms it. */
+export function fixBody(check: QuickScanCheck, offer: QuickScanFixOffer, mode?: string, confirm = false, previewId?: string | null): Record<string, unknown> {
   const body: Record<string, unknown> = { checkId: check.id, action: offer.action, target: offer.target };
   if (offer.action === "enforce_dlp") body.mode = mode && offer.modes?.includes(mode) ? mode : "block";
   if (confirm) body.confirm = true;
+  if (confirm && previewId) body.previewId = previewId;
   return body;
 }
 

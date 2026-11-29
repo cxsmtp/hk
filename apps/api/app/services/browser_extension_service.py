@@ -40,7 +40,7 @@ from app.services.ai_iam_service import (
 )
 from app.services.activity_audit_service import record_activity_event
 from app.services.audit_service import write_audit_log
-from app.services.discovery_service import tool_key_for_name
+from app.services.discovery_service import discovery_key_for_name, group_discovery_applications, tool_key_for_name
 from app.services.evidence_service import create_evidence_node
 from app.services.provider_catalog import (
     EXTENSION_AI_DOMAIN_HINTS,
@@ -777,9 +777,16 @@ def _extract_guardian_keywords(guardian_contracts: list[dict[str, Any]]) -> tupl
 
 
 def _domains_for_status(apps: list[DiscoveryApplication], statuses: set[str]) -> list[str]:
+    # One decision per app: the host records older releases kept beside an app's catalogue record take the app's
+    # decision (the stricter one where they disagree), so an approval and a stale block never split one app's hosts.
+    # Hawk AI's own plumbing (monitoring_signal_ingest ...) is no app and carries no domain.
+    effective: dict[str, str] = {}
+    for group in group_discovery_applications(apps):
+        for member in group.members:
+            effective[member.id] = group.status
     out: set[str] = set()
     for app in apps:
-        if app.status not in statuses:
+        if app.id not in effective or effective[app.id] not in statuses:
             continue
         metadata = app.metadata_json if isinstance(app.metadata_json, dict) else {}
         # The application's own name or domain is what an administrator explicitly decided on.
@@ -1211,15 +1218,16 @@ def _resolve_ai_system_for_domain(db: Session, *, tenant_id: str, domain: str) -
     domain_norm = normalize_domain(domain)
     if not domain_norm:
         return None
-    row = db.scalar(
-        select(DiscoveryApplication).where(
-            DiscoveryApplication.tenant_id == tenant_id,
-            DiscoveryApplication.tool_key == tool_key_for_name(domain_norm),
-            DiscoveryApplication.ai_system_id.is_not(None),
+    for key in dict.fromkeys([discovery_key_for_name(domain_norm), tool_key_for_name(domain_norm)]):
+        row = db.scalar(
+            select(DiscoveryApplication).where(
+                DiscoveryApplication.tenant_id == tenant_id,
+                DiscoveryApplication.tool_key == key,
+                DiscoveryApplication.ai_system_id.is_not(None),
+            )
         )
-    )
-    if row and row.ai_system_id:
-        return row.ai_system_id
+        if row and row.ai_system_id:
+            return row.ai_system_id
 
     row = db.scalar(
         select(DiscoveryApplication).where(

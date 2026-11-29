@@ -15,7 +15,13 @@ from app.db.models.monitoring import MonitoringSignal
 from app.db.models.runtime_intelligence import RuntimeEvent
 from app.db.models.user import User
 from app.services.ai_iam_service import auto_quarantine_agent_identity
-from app.services.discovery_service import tool_key_for_name
+from app.services.discovery_service import (
+    add_observed_hosts,
+    catalog_entry_for_name,
+    catalog_metadata_for_key,
+    catalog_record_for_name,
+    normalize_host_for_discovery,
+)
 from app.services.runtime_intelligence.streaming import publish_runtime_update
 
 
@@ -159,7 +165,6 @@ def _touch_discovery_application(
     usage_event: dict[str, Any],
 ) -> tuple[DiscoveryApplication, bool]:
     app_name = _safe_str(usage_event.get("app_name")) or "unknown_ai_app"
-    tool_key = tool_key_for_name(app_name)
     now = _to_utc(usage_event.get("timestamp") if isinstance(usage_event.get("timestamp"), datetime) else None)
     metadata_event = dict(usage_event.get("metadata") or {})
     source_surface = _safe_str(usage_event.get("source_surface")) or "unknown"
@@ -174,18 +179,18 @@ def _touch_discovery_application(
         if owner_row is not None:
             resolved_owner_user_id = runtime_user_id
 
-    row = db.scalar(
-        select(DiscoveryApplication).where(
-            DiscoveryApplication.tenant_id == tenant_id,
-            DiscoveryApplication.tool_key == tool_key,
-        )
-    )
+    # One record per app, keyed by its catalogue entry: "chatgpt.com" and "ChatGPT" are OpenAI ChatGPT's record,
+    # with the host kept as an attribute.
+    row, tool_key = catalog_record_for_name(db, tenant_id=tenant_id, tool_name=app_name)
+    entry = catalog_entry_for_name(app_name)
+    display_name = entry.canonical_name if entry is not None else app_name
+    observed_host = normalize_host_for_discovery(app_name)
     created = row is None
     if row is None:
         row = DiscoveryApplication(
             tenant_id=tenant_id,
             tool_key=tool_key,
-            tool_name=app_name,
+            tool_name=display_name,
             vendor=_infer_vendor(metadata_event, app_name=app_name),
             status="discovered",
             owner_user_id=resolved_owner_user_id,
@@ -197,7 +202,7 @@ def _touch_discovery_application(
         db.add(row)
         db.flush()
     else:
-        row.tool_name = app_name
+        row.tool_name = display_name
         row.last_seen_at = max(_to_utc(row.last_seen_at), now)
         if not row.owner_user_id and resolved_owner_user_id:
             row.owner_user_id = resolved_owner_user_id
@@ -239,7 +244,10 @@ def _touch_discovery_application(
     payload["users"] = sorted(users)[:200]
     payload["agents"] = sorted(agents)[:200]
     payload["devices"] = sorted(devices)[:200]
+    payload.update(catalog_metadata_for_key(row.tool_key))
     row.metadata_json = payload
+    if observed_host:
+        add_observed_hosts(row, [observed_host])
     db.flush()
     return row, created
 

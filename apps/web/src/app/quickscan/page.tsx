@@ -16,6 +16,7 @@ import {
   checksOfPillar,
   dialDash,
   fixBody,
+  fixTone,
   isRunning,
   itemLine,
   mutatingFix,
@@ -166,10 +167,11 @@ export default function QuickScanPage() {
   }
 
   async function applyFix() {
-    if (!run || !preview) return;
+    if (!run || !preview?.data.previewId) return;
     setBusy(true);
     try {
-      await api.applyQuickScanFix(run.id, fixBody(preview.check, preview.offer, mode));
+      // The confirmation names the dry run the person read: the server applies only that preview, once, within 15 minutes.
+      await api.applyQuickScanFix(run.id, fixBody(preview.check, preview.offer, mode), preview.data.previewId);
       toast.success("Applied. Rescan to verify the finding moves to pass.");
       setPreview(null);
       await show(run.id);
@@ -188,7 +190,7 @@ export default function QuickScanPage() {
     return (
       <button
         key={`${offer.action}-${offer.target}`}
-        className={`btn sm${mutatingFix(offer.action) ? "" : " ghost"}`}
+        className={`btn sm${fixTone(offer.action) ? ` ${fixTone(offer.action)}` : ""}`}
         type="button"
         disabled={busy || done || !mayRun}
         onClick={() => openFix(check, offer)}
@@ -397,7 +399,7 @@ export default function QuickScanPage() {
                   </Link>
                 ) : null}
                 {preview.data.mutates ? (
-                  <button className="btn primary" type="button" disabled={busy || !preview.data.mayApply} onClick={applyFix} data-ui="quickscan-fix-confirm">
+                  <button className="btn primary" type="button" disabled={busy || !preview.data.mayApply || !preview.data.previewId} onClick={applyFix} data-ui="quickscan-fix-confirm">
                     Confirm and apply
                   </button>
                 ) : null}
@@ -448,9 +450,14 @@ export default function QuickScanPage() {
                 </>
               ) : null}
               {preview.data.mutates && !preview.data.mayApply ? (
-                <p className="callout warn">Your role cannot make this change ({preview.data.permission} is needed).</p>
+                <p className="callout warn">Your role cannot make this change: ask an owner or an admin.</p>
               ) : null}
-              {preview.data.mutates ? <p className="muted small">Recorded in the audit log with this run and finding. Rescan afterwards to verify.</p> : null}
+              {preview.data.mutates ? (
+                <p className="muted small">
+                  Nothing has changed yet. Confirm within 15 minutes to apply exactly this; it is recorded in the audit log with this run and
+                  finding. Rescan afterwards to verify.
+                </p>
+              ) : null}
             </div>
           </Dialog>
         ) : null}
