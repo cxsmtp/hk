@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";
 import { DiscoveryEvidenceSummary } from "@/components/discovery/discovery-evidence-summary";
+import { AccountIdentityPanel } from "@/components/shadow-ai/account-identity-panel";
 import { KpiStrip } from "@/components/kpi-strip";
 import { PageHeader } from "@/components/page-header";
 import { PageSection } from "@/components/page-section";
@@ -397,6 +398,8 @@ export default function ShadowAIPage() {
             />
           </PageSection>
         </div>
+
+        <AccountIdentityPanel />
 
         <PageSection title="Shadow Entity Explorer" description="Select an entity to inspect confidence reasoning and cross-surface evidence.">
           <div className="grid gap-4 xl:grid-cols-[360px_1fr]">

@@ -1,3 +1,5 @@
+import { normalizeAccountPolicy, type AccountPolicy } from "./account-identity";
+import type { BrowserRedactionPolicy } from "./redaction";
 export type PlatformMode = "discovery" | "enforce";
 export type UnknownDomainBehavior = "discover" | "warn" | "block";
 export type BrowserType = "chrome" | "edge" | "brave";
@@ -96,6 +98,8 @@ export type InteractionRules = {
   file_confirmation_timeout_ms?: number;
   /** What to do with an image or PDF whose text the server could not read (default warn). */
   unknown_content_action?: "allow" | "warn" | "block";
+  /** Redact-and-send: scoped policy rules with decision "redact" for the browser (empty domains: every AI app). */
+  redaction?: BrowserRedactionPolicy;
 };
 
 export type IntentAwareActionControlPolicy = {
@@ -137,6 +141,8 @@ export type ExtensionPolicy = {
   interaction_rules: InteractionRules;
   browser_automation_control: BrowserAutomationPolicy;
   intent_aware_action_control: IntentAwareActionControlPolicy;
+  /** Personal vs corporate AI accounts (corporate domains, allowed workspaces, per-app action). */
+  account_policy?: AccountPolicy;
 };
 
 export const DEFAULT_CONFIRMATION_BUDGET_MS = 800;
@@ -177,6 +183,16 @@ export function unknownContentAction(policy: ExtensionPolicy): "allow" | "warn" 
   return normalizeUnknownContentAction(policy.interaction_rules?.unknown_content_action);
 }
 
+function normalizeRedactionPolicy(value: unknown): BrowserRedactionPolicy {
+  const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  return {
+    enabled: Boolean(raw.enabled),
+    domains: Array.isArray(raw.domains)
+      ? raw.domains.map((item) => String(item || "").trim().toLowerCase().replace(/^www\./, "")).filter(Boolean)
+      : [],
+  };
+}
+
 function normalizePolicyPayload(payload: ExtensionPolicy): ExtensionPolicy {
   const rules = payload?.interaction_rules || ({} as Partial<InteractionRules>);
   const browserPolicy = payload?.browser_automation_control || ({} as Partial<BrowserAutomationPolicy>);
@@ -208,7 +224,9 @@ function normalizePolicyPayload(payload: ExtensionPolicy): ExtensionPolicy {
       backend_confirmation_timeout_ms: clampBudgetMs((rules as any).backend_confirmation_timeout_ms, DEFAULT_CONFIRMATION_BUDGET_MS),
       file_confirmation_timeout_ms: clampBudgetMs((rules as any).file_confirmation_timeout_ms, DEFAULT_FILE_CONFIRMATION_BUDGET_MS),
       unknown_content_action: normalizeUnknownContentAction((rules as any).unknown_content_action),
+      redaction: normalizeRedactionPolicy((rules as any).redaction),
     },
+    account_policy: normalizeAccountPolicy((payload as any)?.account_policy),
     browser_automation_control: {
       policy_id: String(browserPolicy.policy_id || "browser_automation_control_default"),
       name: String(browserPolicy.name || "Browser Automation Control"),
@@ -415,6 +433,10 @@ export const SUPPORTED_AI_DOMAINS = [
   "aistudio.google.com",
   "notebooklm.google.com",
   "copilot.microsoft.com",
+  "m365.cloud.microsoft",
+  "copilot.cloud.microsoft",
+  "m365copilot.com",
+  "www.m365copilot.com",
   "perplexity.ai",
   "www.perplexity.ai",
   "poe.com",

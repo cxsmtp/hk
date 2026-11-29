@@ -1,5 +1,6 @@
 import { clearSession, getSession, sessionHeaders } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/api-url";
+import type { AccountObservationList, AccountPolicyResponse } from "@/lib/account-identity";
 import type { AcmeStatus, HttpsCertificateReport, HttpsMode, HttpsStatus, UploadFile } from "@/lib/https-settings";
 import type { BackupEncryption, BackupFile, BackupInfo, BackupKeyShown, BackupNotice, BackupsStatus, Readiness } from "@/lib/backups-settings";
 import type { Integrity, IntegrityState, UpdateSettings, UpdatesStatus } from "@/lib/updates-settings";
@@ -1980,6 +1981,11 @@ export const api = {
     request("/shadow-ai/ingest/proxy", { method: "POST", body: JSON.stringify(payload) }),
   shadowAIProviderCatalog: () => request<Array<Record<string, unknown>>>("/shadow-ai/provider-catalog"),
   shadowAICoverage: () => request<Record<string, unknown>>("/shadow-ai/coverage"),
+  getAccountIdentityPolicy: () => request<AccountPolicyResponse>("/account-identity/policy"),
+  saveAccountIdentityPolicy: (body: Record<string, unknown>) =>
+    request<AccountPolicyResponse>("/account-identity/policy", { method: "PUT", body: JSON.stringify(body) }),
+  listAccountObservations: (query = "") =>
+    request<AccountObservationList>(`/account-identity/observations${query ? `?${query}` : ""}`),
   listSimulationDefinitions: () => request<ListEnvelope<SimulationDefinition>>("/simulations/definitions"),
   listSimulationPolicies: () => request<ListEnvelope<SimulationPolicy>>("/simulation-policies"),
   getActiveSimulationPolicy: () => request<SimulationPolicy>("/simulation-policies/active"),

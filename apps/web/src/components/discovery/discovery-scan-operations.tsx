@@ -17,7 +17,7 @@ const STAGES = ["Scope", "Sources", "Permissions", "Safety", "Estimate", "Progre
 const _DISCOVERY_SURFACES = [
   {
     name: "Browser",
-    summary: "AI web apps, prompts/actions where the managed extension can see them, and account hints.",
+    summary: "AI web apps, prompts/actions where the managed extension can see them, and the signed-in account type (personal / corporate) where the app's page exposes it.",
     status: "Connected only when the trusted extension ID has a fresh heartbeat.",
     lastEvidence: "Extension heartbeat and browser prompt/action event time.",
     action: "Connect source or test browser capture",

@@ -682,7 +682,8 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
             const reason = endpointReason(decision);
             return {
               decision: action,
-              tier: action === "block" ? "clear_positive" : action === "allow" ? "clear_negative" : "ambiguous",
+              tier: (action === "block" ? "clear_positive" : action === "allow" ? "clear_negative" : "ambiguous") as
+                "clear_positive" | "clear_negative" | "ambiguous",
               reason_codes: [reason],
               policy_version: "endpoint-agent",
               platform_mode: endpointPlatformMode(decision),
