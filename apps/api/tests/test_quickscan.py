@@ -626,3 +626,5 @@ def test_a_risk_estimate_alone_never_blocks_a_site_in_the_extension(env):
     assert "claude.ai" in sync.warn_domains
     assert "chat.deepseek.com" in sync.blocked_domains and "chat.deepseek.com" in sync.critical_domains
     assert "banned-ai.example" in sync.critical_domains
+    # Every customer's extension gets the default keywords: no project code name from a demo or test among them.
+    assert not any("aurora" in keyword.lower() for keyword in sync.interaction_rules["blocked_keywords"])
