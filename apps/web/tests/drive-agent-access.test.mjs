@@ -108,3 +108,16 @@ test("the API module calls the integrations routes", () => {
   }
   assert.match(api, /\/integrations\/\$\{slug\}\/agent-access/);
 });
+
+test("a saved but untested drive connection is not called Connected", async () => {
+  const lib = await loadLib();
+  assert.deepEqual(lib.connectionState(null), { label: "Not connected", tone: "none" });
+  assert.deepEqual(lib.connectionState({ connected: false }), { label: "Not connected", tone: "none" });
+  assert.deepEqual(lib.connectionState({ connected: true, last_test_status: "never" }), { label: "Saved, not tested", tone: "warn" });
+  assert.deepEqual(lib.connectionState({ connected: true }), { label: "Saved, not tested", tone: "warn" });
+  assert.deepEqual(lib.connectionState({ connected: true, last_test_status: "failed" }), { label: "Test failed", tone: "bad" });
+  assert.deepEqual(lib.connectionState({ connected: true, last_test_status: "ok" }), { label: "Connected", tone: "ok" });
+  const panel = source("components/integrations/drive-agent-access.tsx");
+  assert.match(panel, /connectionState\(view\)\.label/);
+  assert.doesNotMatch(panel, /view\?\.connected \? "Connected"/);
+});

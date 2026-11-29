@@ -446,6 +446,8 @@ def test_end_to_end_fail_fix_now_extension_sync_rescan_pass(env):
         sync = build_extension_policy_sync(db, tenant_id=tid)
         assert "chat.deepseek.com" in sync.blocked_domains
         assert qs.DLP_PATTERNS["credit_card"] in sync.interaction_rules["sensitive_patterns"]
+        # Block mode: the extension blocks; it does not start redacting.
+        assert sync.interaction_rules["redaction"]["enabled"] is False
         version = db.get(PolicyVersion, applied_dlp.json()["outcome"]["policyVersionId"])
         guardian = next(g for g in version.guardian_contracts if g.get("categories") == ["credit_card"])
         assert guardian["decision"]["on_fail"] == "block" and guardian["quickscan"]["run_id"] == first["id"]
@@ -494,7 +496,9 @@ def test_redact_mode_and_existing_policy_gets_a_new_version(env):
     with env["db"]() as db:
         assert qs.latest_active_policy_version(db, tid).id == outcome["policyVersionId"]
         assert qs.dlp_policy_categories(qs.latest_active_policy_version(db, tid)) == {"credit_card": "redact"}
-    bad = env["client"].post(f"/quickscan/runs/{run['id']}/fixes/preview", headers=owner["h"], json={"checkId": "data.sensitive", "action": "enforce_dlp", "target": "credit_card", "mode": "allow"})
+        # "Redact (mask the value, let the prompt through)" reaches the browser: the extension redacts, not blocks.
+        assert build_extension_policy_sync(db, tenant_id=tid).interaction_rules["redaction"] == {"enabled": True, "domains": []}
+    bad =env["client"].post(f"/quickscan/runs/{run['id']}/fixes/preview", headers=owner["h"], json={"checkId": "data.sensitive", "action": "enforce_dlp", "target": "credit_card", "mode": "allow"})
     assert bad.status_code == 400
 
 
@@ -540,3 +544,87 @@ def test_baseline_policy_fix(env):
     applied = env["client"].post(f"/quickscan/runs/{run['id']}/fixes", headers=owner["h"], json={"checkId": "policy.posture", "action": "enable_baseline_policy", "target": "baseline", "confirm": True})
     assert applied.status_code == 201, applied.text
     assert check(run_scan(env, owner["h"]), "policy.posture")["status"] == "pass"
+
+
+def test_extension_markers_count_and_built_in_blocks_still_offer_a_policy(env):
+    """What the real browser extension sends for a blocked card (sensitive_entity:credit_card) and a phone number
+    (pii:phone) counts as a detection; a category stopped only by the extension's built-in check is a warning with a
+    Fix now, never a pass that says a policy blocks it."""
+
+    owner = member(env, "owner@acme.test")
+    tid = owner["tenant"]
+    with env["db"]() as db:
+        signal(db, tid, "browser.prompt_blocked", {"domain": "claude.ai", "action_taken": "block", "input_signal_types": ["sensitive_data_pattern", "sensitive_entity:credit_card"]})
+        signal(db, tid, "browser.prompt_blocked", {"domain": "claude.ai", "action_taken": "block", "input_signal_types": ["sensitive_data_pattern", "pii:phone"]})
+        db.commit()
+    run = run_scan(env, owner["h"])
+    data = check(run, "data.sensitive")
+    assert {i["category"] for i in data["items"]} == {"credit_card", "phone"}
+    assert data["status"] == "warn"
+    assert "built-in check" in data["summary"] and "no policy" in data["summary"]
+    assert all(i["blockedWithoutPolicy"] and not i["controlled"] for i in data["items"])
+    assert {f["target"] for f in data["fixes"] if f["action"] == "enforce_dlp"} == {"credit_card", "phone"}
+
+    applied = env["client"].post(f"/quickscan/runs/{run['id']}/fixes", headers=owner["h"], json={"checkId": "data.sensitive", "action": "enforce_dlp", "target": "credit_card", "mode": "block", "confirm": True})
+    assert applied.status_code == 201, applied.text
+    after = check(run_scan(env, owner["h"]), "data.sensitive")
+    card = next(i for i in after["items"] if i["category"] == "credit_card")
+    assert card["controlled"] is True and card["blockedWithoutPolicy"] is False
+
+
+def test_an_app_seen_by_host_and_by_provider_is_one_row_and_one_decision(env):
+    """Discovery keeps chat.deepseek.com (the host the extension and DNS saw) next to deepseek_chat (the provider
+    catalogue's record): the scan lists DeepSeek once, by its product name, and blocking it blocks both records."""
+
+    owner = member(env, "owner@acme.test")
+    tid = owner["tenant"]
+    with env["db"]() as db:
+        db.add(DiscoveryApplication(tenant_id=tid, tool_key="deepseek_chat", tool_name="deepseek_chat", vendor="DeepSeek", status="discovered", provisional_risk_tier="CRITICAL", metadata_json={"display_name": "DeepSeek", "provider_id": "deepseek_chat"}, last_seen_at=NOW))
+        db.add(DiscoveryApplication(tenant_id=tid, tool_key="chat_deepseek_com", tool_name="chat.deepseek.com", vendor="Unknown", status="discovered", provisional_risk_tier="HIGH", metadata_json={"devices": ["MKT-LAPTOP-007"]}, last_seen_at=NOW))
+        db.add(DiscoveryApplication(tenant_id=tid, tool_key="openai_chatgpt", tool_name="openai_chatgpt", vendor="OpenAI", status="discovered", provisional_risk_tier="HIGH", metadata_json={"display_name": "OpenAI ChatGPT"}, last_seen_at=NOW))
+        db.add(DiscoveryApplication(tenant_id=tid, tool_key="chatgpt_com", tool_name="chatgpt.com", vendor="OpenAI", status="discovered", provisional_risk_tier="HIGH", metadata_json={}, last_seen_at=NOW))
+        db.commit()
+    run = run_scan(env, owner["h"])
+    apps = check(run, "shadow.apps")
+    assert sorted(i["key"] for i in apps["items"]) == ["deepseek_chat", "openai_chatgpt"]
+    assert apps["summary"].startswith("2 AI apps seen")
+    deepseek = next(i for i in apps["items"] if i["key"] == "deepseek_chat")
+    assert deepseek["label"] == "DeepSeek" and "chat.deepseek.com" in deepseek["domains"]
+    assert {"action": "block_app", "target": "deepseek_chat", "label": "Block DeepSeek"} in apps["fixes"]
+
+    body = {"checkId": "shadow.apps", "action": "block_app", "target": "deepseek_chat", "confirm": True}
+    applied = env["client"].post(f"/quickscan/runs/{run['id']}/fixes", headers=owner["h"], json=body)
+    assert applied.status_code == 201, applied.text
+    with env["db"]() as db:
+        rows = {a.tool_key: a.status for a in db.scalars(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == tid)).all()}
+        assert rows["deepseek_chat"] == "blocked" and rows["chat_deepseek_com"] == "blocked" and rows["openai_chatgpt"] == "discovered"
+        assert "chat.deepseek.com" in build_extension_policy_sync(db, tenant_id=tid).blocked_domains
+    # Hawk AI's own plumbing (a drift alert's finding names ai_tool "monitoring_signal_ingest") is never a shadow AI app.
+    with env["db"]() as db:
+        db.add(DiscoveryApplication(tenant_id=tid, tool_key="monitoring_signal_ingest", tool_name="monitoring_signal_ingest", vendor="Unknown", status="monitoring", metadata_json={"source": "finding"}, last_seen_at=NOW))
+        db.commit()
+    rescan = check(run_scan(env, owner["h"]), "shadow.apps")
+    assert "monitoring_signal_ingest" not in {i["key"] for i in rescan["items"]}
+    assert next(i for i in rescan["items"] if i["key"] == "deepseek_chat")["decision"] == "blocked"
+    assert len(rescan["items"]) == 2
+
+
+def test_a_risk_estimate_alone_never_blocks_a_site_in_the_extension(env):
+    """One blocked prompt with a card number raises the app's risk tier to CRITICAL; that must not put claude.ai in the
+    extension's critical (blocked outright) domains while the app is still only discovered. A block does, and so does a
+    governance classification (PROHIBITED)."""
+
+    owner = member(env, "owner@acme.test")
+    tid = owner["tenant"]
+    with env["db"]() as db:
+        db.add(DiscoveryApplication(tenant_id=tid, tool_key="claude_ai", tool_name="claude.ai", vendor="Anthropic", status="discovered", provisional_risk_tier="CRITICAL", metadata_json={}, last_seen_at=NOW))
+        db.add(DiscoveryApplication(tenant_id=tid, tool_key="chat_deepseek_com", tool_name="chat.deepseek.com", vendor="DeepSeek", status="blocked", provisional_risk_tier="HIGH", metadata_json={}, last_seen_at=NOW))
+        db.add(DiscoveryApplication(tenant_id=tid, tool_key="banned_ai_example", tool_name="banned-ai.example", vendor="Example", status="discovered", provisional_risk_tier="PROHIBITED", metadata_json={}, last_seen_at=NOW))
+        db.commit()
+        sync = build_extension_policy_sync(db, tenant_id=tid)
+    assert "claude.ai" not in sync.critical_domains and "claude.ai" not in sync.blocked_domains
+    assert "claude.ai" in sync.warn_domains
+    assert "chat.deepseek.com" in sync.blocked_domains and "chat.deepseek.com" in sync.critical_domains
+    assert "banned-ai.example" in sync.critical_domains
+    # Every customer's extension gets the default keywords: no project code name from a demo or test among them.
+    assert not any("aurora" in keyword.lower() for keyword in sync.interaction_rules["blocked_keywords"])

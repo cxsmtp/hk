@@ -509,3 +509,12 @@ describe("content-script pilot signal payload quality", () => {
     expect(payload.input_signal_types).toContain("user_linked");
   });
 });
+
+describe("user-facing block reasons", () => {
+  it("calls a card number a card, not an automated purchase", () => {
+    const message = __contentScriptTestHooks.toUserFacingPolicyMessage("payment_card_number");
+    expect(message).toContain("payment card number");
+    expect(message).not.toContain("purchase");
+    expect(__contentScriptTestHooks.toUserFacingPolicyMessage("automation_purchase_checkout")).toContain("purchase/payment");
+  });
+});

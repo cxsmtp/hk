@@ -431,7 +431,7 @@ def classify_input_content_context(text: str | None, *, file_meta: list[dict[str
     contains_contract_data = any(token in lower for token in {"contract", "msa", "nda", "terms and conditions", "legal review"})
     contains_financial = any(token in lower for token in {"iban", "bank account", "invoice", "credit card", "payment"})
     contains_code = bool(re.search(r"\b(?:function|class|def|import|select\s+.+\s+from|api endpoint|source code)\b", lower))
-    contains_confidential = any(token in lower for token in {"confidential", "internal only", "do not disclose", "project aurora"})
+    contains_confidential = any(token in lower for token in {"confidential", "internal only", "do not disclose"})
 
     matched: list[str] = []
     if contains_secret:

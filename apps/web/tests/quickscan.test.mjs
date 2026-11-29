@@ -91,6 +91,9 @@ test("item lines never need raw content: keys show fingerprint and location", ()
   assert.equal(qs.itemLine({ kind: "api_key", provider: "openai", fingerprint: "ab12", location: "acme/api:a.py line 3" }), "openai key #ab12 at acme/api:a.py line 3");
   assert.equal(qs.itemLine({ category: "credit_card", label: "Payment card numbers", hits: 2, blocked: 0, controlled: false }), "Payment card numbers: 2 detections, 0 blocked");
   assert.match(qs.itemLine({ name: "DeepSeek Chat", riskTier: "HIGH", decision: "discovered", accountType: "personal", users: 7 }), /DeepSeek Chat · HIGH · discovered · personal account · 7 users/);
+  assert.match(qs.itemLine({ key: "openai_chatgpt", name: "openai_chatgpt", label: "OpenAI ChatGPT", riskTier: "HIGH", decision: "discovered" }), /^OpenAI ChatGPT · HIGH · discovered/);
+  assert.equal(qs.itemLine({ category: "credit_card", label: "Payment card numbers", hits: 1, blocked: 1, controlled: false, blockedWithoutPolicy: true }), "Payment card numbers: 1 detections, 1 blocked · by the extension's built-in check, no policy yet");
+  assert.equal(qs.itemLine({ category: "credit_card", label: "Payment card numbers", hits: 1, blocked: 1, controlled: true }), "Payment card numbers: 1 detections, 1 blocked · controlled by policy");
   assert.match(qs.itemLine({ device: "laptop-1", state: "stale", lastHeartbeat: "2026-11-26T10:00:00Z" }), /laptop-1: stale, last heartbeat 2026-11-26 10:00/);
   assert.match(qs.itemLine({ kind: "api_host", host: "api.openai.com", provider: "OpenAI", calls: 3, ungoverned: 3 }), /outside the gateway/);
 });

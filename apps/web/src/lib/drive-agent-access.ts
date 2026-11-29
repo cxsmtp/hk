@@ -65,6 +65,21 @@ export interface DriveConnectionView {
   settings?: Record<string, string>;
 }
 
+/**
+ * The state chip of a drive connection. Saved settings are not a working connection: "Connected" only once the
+ * connection test passed; until then "Saved, not tested", and "Test failed" when it did not pass.
+ */
+export function connectionState(view: Pick<DriveConnectionView, "connected" | "last_test_status"> | null | undefined): {
+  label: string;
+  tone: "ok" | "warn" | "bad" | "none";
+} {
+  if (!view?.connected) return { label: "Not connected", tone: "none" };
+  const status = String(view.last_test_status || "never").toLowerCase();
+  if (status === "ok") return { label: "Connected", tone: "ok" };
+  if (status === "failed") return { label: "Test failed", tone: "bad" };
+  return { label: "Saved, not tested", tone: "warn" };
+}
+
 export interface SetupGuide {
   provider: string;
   scopes: string[];
