@@ -108,12 +108,12 @@ const FALLBACK_SOURCE_SETUP_FLOWS: SourceConnectionSetupFlow[] = [
   {
     family: "m365_teams",
     title: "Microsoft 365 and Teams",
-    summary: "Connect Teams, SharePoint, OneDrive and meeting evidence for note-taker, file sharing, and Microsoft 365 tenant visibility.",
+    summary: "Connect Microsoft Graph for Teams meeting evidence and Microsoft 365 tenant visibility. OneDrive / SharePoint access by apps and AI agents is under Microsoft 365 agent access.",
     entrypoint_href: "#microsoft-graph-setup",
     provider_keys: ["teams", "microsoft_365", "entra_id"],
     visibility: [
       "Teams meeting and note-taker evidence where Graph permissions allow it",
-      "SharePoint/OneDrive upload and download context",
+      "Apps and AI agents holding OneDrive / SharePoint file access (Microsoft 365 agent access)",
       "Microsoft tenant and account boundary signals",
     ],
     required_authority: [
@@ -511,6 +511,20 @@ export default function IntegrationsPage() {
           Connect or manage GitHub <ExternalLink className="h-3.5 w-3.5" />
         </a>
       </div>
+      <a
+        href="/integrations/microsoft-365"
+        data-ui="m365-agent-access-card"
+        className="mt-4 flex flex-col gap-2 border border-cyan-300/30 bg-cyan-300/[0.06] p-4 hover:bg-cyan-300/[0.10] sm:flex-row sm:items-center sm:justify-between"
+      >
+        <span className="flex items-start gap-3">
+          <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-cyan-200" />
+          <span>
+            <span className="block text-sm font-semibold text-slate-100">Microsoft 365: OneDrive &amp; SharePoint agent access</span>
+            <span className="mt-1 block text-[11px] leading-5 text-slate-400">See which apps, AI agents and Copilot agents hold file access (delegated grants and application permissions), who consented and how risky each is; revoke with a dry run first. Needs your own Entra app registration with admin consent.</span>
+          </span>
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-cyan-100">Connect or manage <ExternalLink className="h-3.5 w-3.5" /></span>
+      </a>
       <div className="mt-4 grid gap-3 lg:grid-cols-5">
         {(sourceSetupFlows.length ? sourceSetupFlows : FALLBACK_SOURCE_SETUP_FLOWS).map((flow) => {
           const Icon = SOURCE_FLOW_ICON[flow.family] || Network;

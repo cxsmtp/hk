@@ -12,8 +12,9 @@ account with domain-wide delegation impersonating an admin):
 AI apps are recognised by Hawk AI's AI app catalogue (app/services/provider_catalog resolve_provider), never a copy
 of it here.
 
-Actions: revoking a client's token for one user or every user (``tokens.delete``), always previewed first (dry run),
-executed only with an explicit confirmation, and written to the audit log. Blocking an app for the whole domain is
+Actions: revoking a client's token for one user or every user (``tokens.delete``): a dry-run preview first (recorded in
+agent_access_actions), then executed only with confirm=true and that preview's id, once, within 15 minutes; every
+preview and execution is recorded and written to the audit log (the same pattern as the Microsoft 365 lane). Blocking an app for the whole domain is
 an Admin console setting (API controls) that Google's public APIs do not let Hawk AI set: Hawk AI gives the exact steps
 instead (``block_steps``).
 """
@@ -27,7 +28,7 @@ from typing import Any, Iterable
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models.agent_access import AgentAccessGrant
+from app.db.models.agent_access import AgentAccessAction, AgentAccessGrant
 from app.db.models.drive_agent_access import DriveAgentAccessConnection
 from app.services.agent_access_http import ProviderHttpError
 from app.services.audit_service import write_audit_log
@@ -35,8 +36,10 @@ from app.services.audit_service import write_audit_log
 
 logger = logging.getLogger(__name__)
 
-PROVIDER = "google_drive"
-REVOKE_CONFIRM_TEXT = "REVOKE"
+# The shared agent_access_grants provider value (as the Microsoft 365 lane documents it).
+PROVIDER = "google_workspace"
+REVOKE_ACTION = "revoke_oauth_token"
+PREVIEW_VALID_MINUTES = 15
 UNUSED_AFTER_DAYS = 90
 ACTIVITY_LOOKBACK_DAYS = 180  # Google keeps token audit events for about six months.
 
@@ -264,32 +267,48 @@ def aggregate_tokens(per_user: Iterable[tuple[dict[str, Any], list[dict[str, Any
     return apps
 
 
-def _grant_view(row: AgentAccessGrant) -> dict[str, Any]:
-    raw = dict(row.raw or {})
-    return {
-        "id": row.id,
-        "provider": row.provider,
-        "principal_id": row.principal_id,
-        "principal_name": row.principal_name,
-        "principal_type": row.principal_type,
-        "is_ai": bool(row.is_ai),
-        "ai_app_id": row.ai_app_id,
-        "scopes": list(row.scopes or []),
-        "scope_breadth": broadest_breadth(row.scopes or []) if row.provider == PROVIDER else raw.get("scope_breadth", ""),
-        "consent_type": row.consent_type,
-        "consented_by": list(row.consented_by or []),
-        "user_count": len(row.consented_by or []),
-        "risk_score": int(row.risk_score or 0),
-        "risk_level": risk_level(int(row.risk_score or 0)),
-        "risk_reasons": list(row.risk_reasons or []),
-        "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
-        "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None,
-        "details": {k: v for k, v in raw.items() if k in {"anonymous", "native_app", "last_authorized_at", "last_used_at", "catalog", "status", "link", "file_name", "team_folder", "role", "is_password_protected", "allow_download", "is_expired", "created_by", "created_time"}},
-    }
+def _iso(moment: datetime | None) -> str | None:
+    return moment.isoformat() if moment else None
 
 
 def grant_view(row: AgentAccessGrant) -> dict[str, Any]:
-    return _grant_view(row)
+    """The console's view of a shared agent_access_grants row (Google Workspace or Zoho WorkDrive)."""
+
+    raw = dict(row.raw or {})
+    consented = list(row.consented_by or [])
+    return {
+        "id": row.id,
+        "provider": row.provider,
+        "connection_id": row.connection_id,
+        "external_id": row.external_id,
+        "grant_type": row.grant_type,
+        "principal_id": row.principal_id,
+        "principal_name": row.principal_name,
+        "principal_type": row.principal_type,
+        "resource_name": row.resource_name,
+        "is_ai": bool(row.is_ai),
+        "ai_app_id": row.ai_app_id,
+        "ai_app_name": row.ai_app_name,
+        "scopes": list(row.scopes or []),
+        "scope_breadth": raw.get("scope_breadth") or broadest_breadth(row.scopes or []),
+        "consent_type": row.consent_type,
+        "consented_by": consented,
+        "user_count": len([c for c in consented if c.get("user_id")]),
+        "risk_score": int(row.risk_score or 0),
+        "risk_level": row.risk_level or risk_level(int(row.risk_score or 0)),
+        "risk_reasons": list(row.risk_reasons or []),
+        "last_used_at": _iso(row.last_sign_in_at),
+        "status": row.status,
+        "first_seen_at": _iso(row.first_seen_at),
+        "last_seen_at": _iso(row.last_seen_at),
+        "revoked_at": _iso(row.revoked_at),
+        "available_actions": ["revoke_oauth_token"] if row.provider == PROVIDER and row.status == "active" else [],
+        "details": {
+            k: v
+            for k, v in raw.items()
+            if k in {"anonymous", "native_app", "activity_known", "last_authorized_at", "catalog", "link", "file_name", "team_folder", "role", "is_password_protected", "allow_download", "is_expired", "created_by", "created_time"}
+        },
+    }
 
 
 def sync_google_drive(
@@ -299,7 +318,7 @@ def sync_google_drive(
     client: Any,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Read every user's Drive tokens and the token activity, and upsert the tenant's google_drive grants."""
+    """Read every user's Drive tokens and the token activity, and upsert the tenant's google_workspace grants."""
 
     moment = now or datetime.now(timezone.utc)
     config = dict(connection.config or {})
@@ -333,9 +352,13 @@ def sync_google_drive(
         activity_error = str(exc)
 
     existing = {
-        row.principal_id: row
+        row.external_id: row
         for row in db.scalars(
-            select(AgentAccessGrant).where(AgentAccessGrant.tenant_id == connection.tenant_id, AgentAccessGrant.provider == PROVIDER)
+            select(AgentAccessGrant).where(
+                AgentAccessGrant.tenant_id == connection.tenant_id,
+                AgentAccessGrant.provider == PROVIDER,
+                AgentAccessGrant.connection_id == connection.id,
+            )
         ).all()
     }
     ai_count = 0
@@ -357,36 +380,47 @@ def sync_google_drive(
         )
         row = existing.pop(client_id, None)
         if row is None:
-            row = AgentAccessGrant(tenant_id=connection.tenant_id, provider=PROVIDER, principal_id=client_id)
+            row = AgentAccessGrant(tenant_id=connection.tenant_id, provider=PROVIDER, connection_id=connection.id, external_id=client_id, first_seen_at=moment)
             db.add(row)
-        row.principal_name = (app["display_text"] or client_id)[:255]
-        row.principal_type = "oauth_app"
+        row.provider_tenant_id = str(config.get("customer_id") or "my_customer")
+        row.grant_type = "delegated"  # a user's OAuth consent
+        row.principal_id = client_id
+        row.principal_app_id = client_id
+        row.principal_name = (app["display_text"] or client_id)[:512]
+        row.principal_type = "anonymous_client" if app["anonymous"] else ("native_app" if app["native_app"] else "oauth_client")
+        row.resource_id = "drive"
+        row.resource_name = "Google Drive"
+        row.publisher_name = ""
+        row.publisher_verified = False  # tokens.list does not say; Google's verification status is not in the Admin SDK
         row.is_ai = bool(classification["is_ai"])
         row.ai_app_id = classification.get("ai_app_id")
+        row.ai_app_name = str(classification.get("catalog_name") or "") if classification.get("catalog_match") else ""
+        row.is_copilot = False
         row.scopes = drive_scopes
-        row.consent_type = "user"
+        row.consent_type = "Principal"  # per-user consent (tokens.list lists each user's own grant)
         row.consented_by = [{"user_id": u["user_id"], "email": u["email"], "scopes": u["scopes"]} for u in app["users"]]
         row.risk_score = score
+        row.risk_level = risk_level(score)
         row.risk_reasons = reasons
-        last_used = seen.get("last_used_at")
-        row.last_seen_at = last_used or moment
+        row.last_sign_in_at = seen.get("last_used_at")
+        row.last_seen_at = moment
+        row.status = "active"
         row.revoked_at = None
         row.raw = {
             "anonymous": bool(app["anonymous"]),
             "native_app": bool(app["native_app"]),
             "all_scopes": sorted(app["all_scopes"]),
-            "last_used_at": last_used.isoformat() if last_used else None,
-            "last_authorized_at": seen["last_authorized_at"].isoformat() if seen.get("last_authorized_at") else None,
+            "scope_breadth": broadest_breadth(drive_scopes),
+            "last_authorized_at": _iso(seen.get("last_authorized_at")),
+            "activity_known": activity_known,
             "catalog": {k: classification.get(k) for k in ("catalog_match", "catalog_name", "provider_type", "matched_on")},
-            "status": "granted",
         }
     # Apps no longer holding a Drive token anywhere (revoked outside Hawk AI, or the users left). Only claimed after a
     # sync that read every user's tokens: a partial read proves nothing about the apps it did not see.
     for row in existing.values() if token_errors == 0 else ():
-        if row.revoked_at is None:
-            row.revoked_at = moment
+        if row.status == "active":
+            row.status = "gone"
             row.consented_by = []
-            row.raw = {**dict(row.raw or {}), "status": "no_longer_granted"}
     db.flush()
     return {
         "provider": PROVIDER,
@@ -400,12 +434,11 @@ def sync_google_drive(
     }
 
 
-def list_grants(db: Session, *, tenant_id: str, provider: str = PROVIDER, include_revoked: bool = False) -> list[dict[str, Any]]:
+def list_grants(db: Session, *, tenant_id: str, provider: str = PROVIDER, include_inactive: bool = False) -> list[dict[str, Any]]:
     query = select(AgentAccessGrant).where(AgentAccessGrant.tenant_id == tenant_id, AgentAccessGrant.provider == provider)
-    if not include_revoked:
-        query = query.where(AgentAccessGrant.revoked_at.is_(None))
-    rows = db.scalars(query).all()
-    views = [_grant_view(row) for row in rows]
+    if not include_inactive:
+        query = query.where(AgentAccessGrant.status == "active")
+    views = [grant_view(row) for row in db.scalars(query).all()]
     views.sort(key=lambda view: (-view["risk_score"], view["principal_name"].lower()))
     return views
 
@@ -423,7 +456,7 @@ def get_grant(db: Session, *, tenant_id: str, grant_id: str, provider: str = PRO
 def block_steps(row: AgentAccessGrant) -> dict[str, Any]:
     """The Admin console steps to block (or limit) the app for the whole domain, which no public API sets."""
 
-    client_id = row.principal_id
+    client_id = row.external_id
     return {
         "api_supported": False,
         "why": (
@@ -447,7 +480,19 @@ def block_steps(row: AgentAccessGrant) -> dict[str, Any]:
     }
 
 
-def plan_revoke(row: AgentAccessGrant, *, user_ids: list[str] | None) -> dict[str, Any]:
+class AgentAccessError(Exception):
+    def __init__(self, message: str, *, status_code: int = 422) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _plan(row: AgentAccessGrant, user_ids: list[str] | None) -> dict[str, Any]:
     granted = list(row.consented_by or [])
     if user_ids:
         wanted = {str(u) for u in user_ids}
@@ -456,17 +501,75 @@ def plan_revoke(row: AgentAccessGrant, *, user_ids: list[str] | None) -> dict[st
     else:
         targets, unknown = granted, []
     return {
-        "grant_id": row.id,
-        "client_id": row.principal_id,
-        "app_name": row.principal_name,
         "scope": "selected_users" if user_ids else "all_users",
         "targets": [{"user_id": t.get("user_id"), "email": t.get("email")} for t in targets],
         "unknown_users": unknown,
         "operations": [
-            {"method": "DELETE", "path": f"/admin/directory/v1/users/{t.get('user_id')}/tokens/{row.principal_id}"}
-            for t in targets
+            {"method": "DELETE", "path": f"/admin/directory/v1/users/{t.get('user_id')}/tokens/{row.external_id}"} for t in targets
         ],
-        "confirm_text": REVOKE_CONFIRM_TEXT,
+    }
+
+
+def preview_revoke(
+    db: Session,
+    *,
+    row: AgentAccessGrant,
+    user_ids: list[str] | None,
+    actor_user_id: str | None,
+    actor_email: str = "",
+) -> dict[str, Any]:
+    """The dry run: which tokens tokens.delete would remove. Sends nothing to Google; recorded and audit-logged."""
+
+    if row.status != "active":
+        raise AgentAccessError(f"This grant is {row.status}; refresh the inventory first.", status_code=409)
+    plan = _plan(row, user_ids)
+    if not plan["targets"]:
+        raise AgentAccessError("None of these users hold a token for this app.", status_code=404)
+    now = datetime.now(timezone.utc)
+    action = AgentAccessAction(
+        tenant_id=row.tenant_id,
+        provider=PROVIDER,
+        connection_id=row.connection_id,
+        grant_id=row.id,
+        action=REVOKE_ACTION,
+        mode="preview",
+        status="previewed",
+        target={**plan, "client_id": row.external_id, "principal_name": row.principal_name},
+        response={},
+        actor_user_id=actor_user_id,
+        actor_email=actor_email,
+        created_at=now,
+    )
+    db.add(action)
+    db.flush()
+    write_audit_log(
+        db,
+        tenant_id=row.tenant_id,
+        actor_user_id=actor_user_id,
+        actor_type="human",
+        action="integrations.google_workspace.agent_access.revoke_previewed",
+        resource_type="agent_access_grant",
+        resource_id=row.id,
+        payload={
+            "preview_id": action.id,
+            "client_id": row.external_id,
+            "principal_name": row.principal_name,
+            "scope": plan["scope"],
+            "target_count": len(plan["targets"]),
+            "target_user_ids": [t["user_id"] for t in plan["targets"]],
+            "dry_run": True,
+        },
+    )
+    return {
+        "preview_id": action.id,
+        "grant_id": row.id,
+        "action": REVOKE_ACTION,
+        "client_id": row.external_id,
+        "app_name": row.principal_name,
+        "dry_run": True,
+        "executed": False,
+        **plan,
+        "expires_at": (now + timedelta(minutes=PREVIEW_VALID_MINUTES)).isoformat(),
         "notes": [
             "Revoking deletes the user's OAuth token for this app (Admin SDK tokens.delete): the app loses access at once.",
             "Users can grant access again unless the app is blocked in the Admin console (see the block steps).",
@@ -474,51 +577,44 @@ def plan_revoke(row: AgentAccessGrant, *, user_ids: list[str] | None) -> dict[st
     }
 
 
-def revoke(
+def execute_revoke(
     db: Session,
     *,
     row: AgentAccessGrant,
     client: Any | None,
-    user_ids: list[str] | None,
-    dry_run: bool,
-    confirm_text: str | None,
+    preview_id: str,
+    confirm: bool,
     actor_user_id: str | None,
-    now: datetime | None = None,
+    actor_email: str = "",
 ) -> dict[str, Any]:
-    """Preview (dry_run) or execute the revocation; both are written to the audit log."""
+    """Carry out a previewed revocation: only with confirm=True and an unused preview of this grant, at most 15 minutes old."""
 
-    plan = plan_revoke(row, user_ids=user_ids)
-    audit_base = {
-        "provider": PROVIDER,
-        "client_id": row.principal_id,
-        "app_name": row.principal_name,
-        "scope": plan["scope"],
-        "target_count": len(plan["targets"]),
-        "target_user_ids": [t["user_id"] for t in plan["targets"]],
-    }
-    if dry_run:
-        write_audit_log(
-            db,
-            tenant_id=row.tenant_id,
-            actor_user_id=actor_user_id,
-            actor_type="user",
-            action="agent_access.revoke.previewed",
-            resource_type="agent_access_grant",
-            resource_id=row.id,
-            payload={**audit_base, "dry_run": True},
+    if not confirm:
+        raise AgentAccessError("Confirm the change: confirm must be true.", status_code=400)
+    preview = db.scalar(select(AgentAccessAction).where(AgentAccessAction.id == preview_id, AgentAccessAction.tenant_id == row.tenant_id))
+    if preview is None or preview.mode != "preview" or preview.grant_id != row.id or preview.action != REVOKE_ACTION:
+        raise AgentAccessError("Preview the change first: no matching dry run for this grant.", status_code=409)
+    created = _aware(preview.created_at)
+    now = datetime.now(timezone.utc)
+    if created is None or now - created > timedelta(minutes=PREVIEW_VALID_MINUTES):
+        raise AgentAccessError("This preview has expired; preview the change again.", status_code=409)
+    used = db.scalar(
+        select(AgentAccessAction).where(
+            AgentAccessAction.tenant_id == row.tenant_id, AgentAccessAction.preview_id == preview.id, AgentAccessAction.mode == "execute"
         )
-        return {**plan, "dry_run": True, "executed": False}
-    if str(confirm_text or "").strip() != REVOKE_CONFIRM_TEXT:
-        raise PermissionError(f'Type {REVOKE_CONFIRM_TEXT} to confirm the revocation.')
-    if not plan["targets"]:
-        raise LookupError("None of these users hold a token for this app.")
+    )
+    if used is not None:
+        raise AgentAccessError("This preview was already used; preview the change again.", status_code=409)
+    if row.status != "active":
+        raise AgentAccessError(f"This grant is {row.status}; nothing to do.", status_code=409)
     if client is None:
-        raise RuntimeError("Google Drive is not connected.")
+        raise AgentAccessError("Google Drive is not connected.", status_code=409)
 
+    targets = list((preview.target or {}).get("targets") or [])
     results: list[dict[str, Any]] = []
-    for target in plan["targets"]:
+    for target in targets:
         try:
-            client.delete_token(str(target["user_id"]), row.principal_id)
+            client.delete_token(str(target["user_id"]), row.external_id)
             results.append({**target, "outcome": "revoked"})
         except ProviderHttpError as exc:
             if exc.status == 404:
@@ -526,29 +622,66 @@ def revoke(
             else:
                 results.append({**target, "outcome": "failed", "error": str(exc)[:300]})
     done = {r["user_id"] for r in results if r["outcome"] in {"revoked", "already_gone"}}
+    failed = [r for r in results if r["outcome"] == "failed"]
     remaining = [user for user in (row.consented_by or []) if user.get("user_id") not in done]
-    moment = now or datetime.now(timezone.utc)
     row.consented_by = remaining
     if not remaining:
-        row.revoked_at = moment
-        row.raw = {**dict(row.raw or {}), "status": "revoked"}
-    failed = [r for r in results if r["outcome"] == "failed"]
+        row.status = "revoked"
+        row.revoked_at = now
+    status = "failed" if failed else "succeeded"
+    counts = {
+        "revoked": sum(1 for r in results if r["outcome"] == "revoked"),
+        "already_gone": sum(1 for r in results if r["outcome"] == "already_gone"),
+        "failed": len(failed),
+    }
+    action = AgentAccessAction(
+        tenant_id=row.tenant_id,
+        provider=PROVIDER,
+        connection_id=row.connection_id,
+        grant_id=row.id,
+        action=REVOKE_ACTION,
+        mode="execute",
+        status=status,
+        preview_id=preview.id,
+        target=dict(preview.target or {}),
+        response={"results": results, **counts},
+        error="; ".join(r.get("error", "") for r in failed)[:2000],
+        actor_user_id=actor_user_id,
+        actor_email=actor_email,
+        created_at=now,
+    )
+    db.add(action)
+    db.flush()
     write_audit_log(
         db,
         tenant_id=row.tenant_id,
         actor_user_id=actor_user_id,
-        actor_type="user",
-        action="agent_access.revoke.executed",
+        actor_type="human",
+        action=f"integrations.google_workspace.agent_access.{REVOKE_ACTION}",
         resource_type="agent_access_grant",
         resource_id=row.id,
         payload={
-            **audit_base,
+            "status": status,
+            "action_id": action.id,
+            "preview_id": preview.id,
+            "client_id": row.external_id,
+            "principal_name": row.principal_name,
+            "target_user_ids": [t.get("user_id") for t in targets],
             "dry_run": False,
-            "revoked": sum(1 for r in results if r["outcome"] == "revoked"),
-            "already_gone": sum(1 for r in results if r["outcome"] == "already_gone"),
-            "failed": len(failed),
+            **counts,
             "outcome": "partial" if failed and done else ("failed" if failed else "success"),
         },
     )
-    db.flush()
-    return {**plan, "dry_run": False, "executed": True, "results": results, "remaining_users": len(remaining)}
+    return {
+        "preview_id": preview.id,
+        "action_id": action.id,
+        "grant_id": row.id,
+        "app_name": row.principal_name,
+        "scope": (preview.target or {}).get("scope"),
+        "targets": targets,
+        "dry_run": False,
+        "executed": True,
+        "status": status,
+        "results": results,
+        "remaining_users": len(remaining),
+    }

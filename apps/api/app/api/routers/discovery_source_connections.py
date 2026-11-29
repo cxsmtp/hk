@@ -289,13 +289,13 @@ SOURCE_CONNECTION_SETUP_CATALOG = (
     SourceConnectionSetupFlowResponse(
         family="m365_teams",
         title="M365 / Teams",
-        summary="Connect Microsoft Graph to discover tenant Copilot, Teams, meeting, mailbox, SharePoint and OneDrive metadata needed for AI governance.",
+        summary="Connect Microsoft Graph for tenant Copilot, Teams and meeting metadata. OneDrive / SharePoint file access by apps and AI agents is inventoried, scored and revocable under Integrations → Microsoft 365.",
         entrypoint_href="/integrations?source=m365_teams",
         provider_keys=["hmair_microsoft365_copilot", "microsoft_365", "teams", "outlook", "onedrive_sharepoint", "entra_id"],
         visibility=[
             "Microsoft 365 tenant and Copilot source metadata",
             "Teams meeting and note-taker evidence where Graph permissions allow it",
-            "SharePoint, OneDrive, Exchange and Entra user/group context",
+            "Apps, AI agents and service principals holding OneDrive / SharePoint file access (delegated grants and application permissions), at /integrations/microsoft-365",
         ],
         required_authority=[
             "Microsoft tenant-admin consent for the customer-owned application registration",

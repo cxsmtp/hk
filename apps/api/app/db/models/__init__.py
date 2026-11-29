@@ -63,8 +63,9 @@ from app.db.models.execution_effect import (
 from app.db.models.access import ComplianceAttestation, CompliancePolicy, FirstRunState, SignInPolicy, TermsAcceptance, TermsCopyEmail, TermsTextRecord
 from app.db.models.activation import ActivationState
 from app.db.models.data_subject import DataSubjectRequest, DataSubjectRequestEvent, DataSubjectRequestSettings
-from app.db.models.agent_access import AgentAccessGrant
 from app.db.models.drive_agent_access import DriveAgentAccessConnection
+from app.db.models.agent_access import AgentAccessAction, AgentAccessGrant
+from app.db.models.m365_agent_access import M365AgentAccessConnection
 from app.db.models.audit import AuditChainHead, AuditLog
 from app.db.models.platform_records import ConnectorCall, SupportCounter, SupportSettings, SupportTicket, UserActivity
 from app.db.models.detection import DetectionSettings
@@ -328,6 +329,8 @@ __all__ = [
     "DataSubjectRequestSettings",
     "AgentAccessGrant",
     "DriveAgentAccessConnection",
+    "AgentAccessAction",
+    "M365AgentAccessConnection",
     "CompliancePolicy",
     "TermsAcceptance",
     "TermsCopyEmail",

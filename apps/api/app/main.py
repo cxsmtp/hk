@@ -18,6 +18,7 @@ from app.api.routers import account_boundary, action_integrity, activity_audit, 
 from app.api.routers import access, backups, claude_enterprise, compliance, diagnostics, evidence_signing, hands_off, https, iam, licence, network, records, settings_console, sign_in, support, updates
 from app.api.routers import ai_system_approvals, detection
 from app.api.routers import drive_agent_access
+from app.api.routers import integrations_m365
 from app.core.access_gate import AccessRequired, access_required_response
 from app.core.config import configured_secret_sources, settings
 from app.core.licence_gate import licence_gate
@@ -820,6 +821,7 @@ app.include_router(enforcement.router)
 app.include_router(ai_iam.router)
 app.include_router(agents.router)
 app.include_router(monitoring.router)
+app.include_router(integrations_m365.router)
 app.include_router(external_risk.router)
 app.include_router(checkmarx.router)
 app.include_router(runtime.router)
