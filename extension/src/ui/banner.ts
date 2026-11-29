@@ -12,7 +12,9 @@ const PROTECTION_INACTIVE_ID = "ai-control-plane-protection-inactive-banner";
  */
 export function displayPolicyVersion(version: string | null | undefined): string {
   const text = String(version || "").trim();
-  return text && !["none", "unknown", "null", "undefined"].includes(text.toLowerCase()) ? text : "";
+  if (!text || ["none", "unknown", "null", "undefined"].includes(text.toLowerCase())) return "";
+  // The sync names the policy version by its id (a UUID): its first 8 characters identify it in a notice.
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text) ? text.slice(0, 8) : text;
 }
 
 function removeNode(id: string): void {
