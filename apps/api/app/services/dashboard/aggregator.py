@@ -27,6 +27,7 @@ from app.db.models.scan import ScanResult
 from app.db.models.shadow_ai import ShadowAIEntity, ShadowAISignal
 from app.db.models.simulation import SimulationRun
 from app.db.models.snapshot import AuditorSnapshot
+from app.services.extension_health import apply_extension_reporting_state, browser_extension_reporting_state
 from app.services.dashboard.recommendations import generate_dashboard_recommendations
 from app.services.deployment_hardening_service import evaluate_deployment_hardening
 from app.services.external_risk_intel import get_summary as get_external_risk_summary
@@ -3877,7 +3878,10 @@ def get_command_center_dashboard_state(
             users_view = _build_users_view(runtime_events)
             agents_view = _build_agents_view(agents=agents, events=runtime_events, findings=findings)
             findings_alerts = _build_findings_alerts(findings)
-            surface_coverage_summary = _build_surface_coverage_summary(runtime_events)
+            surface_coverage_summary = apply_extension_reporting_state(
+                _build_surface_coverage_summary(runtime_events),
+                browser_extension_reporting_state(db, tenant_id=tenant_id),
+            )
             mcp_tool_calls = _build_mcp_tool_calls_summary(runtime_events, findings)
             agentic_browser_activity = _build_agentic_browser_activity_summary(runtime_events, findings)
             intent_aware_activity = _build_intent_aware_activity_summary(runtime_events)

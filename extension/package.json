@@ -17,6 +17,7 @@
     "@types/chrome": "^0.0.327",
     "@types/node": "^22.19.11",
     "esbuild": "^0.25.9",
+    "jsdom": "^25.0.1",
     "typescript": "^5.7.2",
     "vitest": "^4.0.18"
   }

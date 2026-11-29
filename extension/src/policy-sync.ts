@@ -90,6 +90,12 @@ export type InteractionRules = {
   high_risk_terms: string[];
   hold_for_backend_on_ambiguous: boolean;
   backend_allow_confirmation_enabled: boolean;
+  /** Budget (ms) for the server confirmation of a prompt or paste; on timeout enforce mode blocks. */
+  backend_confirmation_timeout_ms?: number;
+  /** Budget (ms) for the server check of file content (text extraction / OCR); on timeout enforce mode blocks. */
+  file_confirmation_timeout_ms?: number;
+  /** What to do with an image or PDF whose text the server could not read (default warn). */
+  unknown_content_action?: "allow" | "warn" | "block";
 };
 
 export type IntentAwareActionControlPolicy = {
@@ -133,6 +139,44 @@ export type ExtensionPolicy = {
   intent_aware_action_control: IntentAwareActionControlPolicy;
 };
 
+export const DEFAULT_CONFIRMATION_BUDGET_MS = 800;
+export const DEFAULT_FILE_CONFIRMATION_BUDGET_MS = 2500;
+
+function clampBudgetMs(value: unknown, fallback: number): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+  return Math.max(200, Math.min(10_000, Math.round(parsed)));
+}
+
+function normalizeUnknownContentAction(value: unknown): "allow" | "warn" | "block" {
+  const raw = String(value || "").trim().toLowerCase();
+  return raw === "allow" || raw === "block" ? raw : "warn";
+}
+
+/**
+ * Enforce mode confirms prompts, pastes and file content with the server detectors (source code, custom
+ * dictionaries, exact data match, OCR) before they go out, even when the local checks pass. Discovery never waits.
+ */
+export function serverConfirmationRequired(policy: ExtensionPolicy): boolean {
+  return String(policy.platform_mode || "").toLowerCase() === "enforce"
+    && Boolean(policy.interaction_rules?.backend_allow_confirmation_enabled);
+}
+
+export function serverConfirmationBudgetMs(policy: ExtensionPolicy): number {
+  return clampBudgetMs(policy.interaction_rules?.backend_confirmation_timeout_ms, DEFAULT_CONFIRMATION_BUDGET_MS);
+}
+
+export function fileConfirmationBudgetMs(policy: ExtensionPolicy): number {
+  return Math.max(
+    serverConfirmationBudgetMs(policy),
+    clampBudgetMs(policy.interaction_rules?.file_confirmation_timeout_ms, DEFAULT_FILE_CONFIRMATION_BUDGET_MS),
+  );
+}
+
+export function unknownContentAction(policy: ExtensionPolicy): "allow" | "warn" | "block" {
+  return normalizeUnknownContentAction(policy.interaction_rules?.unknown_content_action);
+}
+
 function normalizePolicyPayload(payload: ExtensionPolicy): ExtensionPolicy {
   const rules = payload?.interaction_rules || ({} as Partial<InteractionRules>);
   const browserPolicy = payload?.browser_automation_control || ({} as Partial<BrowserAutomationPolicy>);
@@ -161,6 +205,9 @@ function normalizePolicyPayload(payload: ExtensionPolicy): ExtensionPolicy {
       high_risk_terms: Array.isArray(rules.high_risk_terms) ? rules.high_risk_terms : [],
       hold_for_backend_on_ambiguous: Boolean(rules.hold_for_backend_on_ambiguous),
       backend_allow_confirmation_enabled: Boolean((rules as any).backend_allow_confirmation_enabled),
+      backend_confirmation_timeout_ms: clampBudgetMs((rules as any).backend_confirmation_timeout_ms, DEFAULT_CONFIRMATION_BUDGET_MS),
+      file_confirmation_timeout_ms: clampBudgetMs((rules as any).file_confirmation_timeout_ms, DEFAULT_FILE_CONFIRMATION_BUDGET_MS),
+      unknown_content_action: normalizeUnknownContentAction((rules as any).unknown_content_action),
     },
     browser_automation_control: {
       policy_id: String(browserPolicy.policy_id || "browser_automation_control_default"),
