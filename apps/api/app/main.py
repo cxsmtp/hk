@@ -81,6 +81,13 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     except Exception as error:  # noqa: BLE001 - a database not migrated yet: the first request does it
         print(f"! [licence] The installation's licence could not be read yet: {error}", flush=True)
     _prepare_access_at_start()
+    # The browser extension holds a prompt until the server confirms it: the detectors' models load now, not on the
+    # first prompt after this start (app/services/prompt_check_warmup.py).
+    if settings.prompt_check_warm_up_at_start and str(settings.env).lower() != "test":
+        from app.services.prompt_check_warmup import warm_up_prompt_checks, warm_up_routes
+
+        await warm_up_routes(_app, log=lambda line: print(line, flush=True))
+        warm_up_prompt_checks(log=lambda line: print(line, flush=True))
     # Network & proxy (app/services/network_proxy.py): the proxy saved under Settings, or the container's HTTPS_PROXY,
     # and the trusted certificates, for every outbound client of this process. Not in tests (their own environment).
     if str(settings.env).lower() != "test":

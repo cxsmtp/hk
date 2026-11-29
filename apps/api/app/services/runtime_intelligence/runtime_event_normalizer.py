@@ -975,7 +975,9 @@ def ingest_runtime_event(
         reported_policy_version_id=payload.policy_version_id,
         metadata=metadata,
     )
+    preassigned_event_id = str(payload.event_id or "").strip() or None
     row = RuntimeEventRow(
+        **({"event_id": preassigned_event_id} if preassigned_event_id else {}),
         tenant_id=payload.tenant_id,
         source_surface=source_surface,
         event_type=_bounded_text(event_type, max_len=128) or "runtime_event",
@@ -2685,6 +2687,7 @@ def ingest_from_browser_interaction_eval(
         )
     payload = RuntimeEventIngestPayload(
         tenant_id=tenant_id,
+        event_id=str(result.get("event_id") or "").strip() or None,
         source_surface=source_surface,
         event_type="browser_interaction_eval",
         ai_system_id=ai_system_id,

@@ -1101,7 +1101,8 @@ def test_auditor_executive_report_filters_system_telemetry_noise(test_env) -> No
     assert "monitoring_signal_ingest" not in apps
 
     shadow_apps = [row["name"] for row in sections["shadow_ai_discovered"]["top_shadow_apps"]]
-    assert "chatgpt.com" in shadow_apps
+    # An app is named as on the Discovery page (its catalogue entry), whatever host its record was made under.
+    assert "OpenAI ChatGPT" in shadow_apps
     assert "extension.local" not in shadow_apps
 
 

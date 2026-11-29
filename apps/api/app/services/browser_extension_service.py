@@ -1,18 +1,23 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+import functools
 import hashlib
 import ipaddress
 import json
 import logging
 import os
 import re
+import threading
+import time
 from typing import Any
 from urllib.parse import urlparse
 from uuid import uuid4
 
 from sqlalchemy import select
+from sqlalchemy import text as sa_text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -52,6 +57,7 @@ from app.services.provider_catalog import (
     list_catalog,
 )
 from app.services.findings_service import (
+    defer_finding_side_effects,
     enrich_pilot_finding_context,
     generate_from_browser_event,
     generate_from_shadow_event,
@@ -985,7 +991,7 @@ def _backend_confirmation_timeout_ms() -> int:
     try:
         value = int(settings.extension_backend_confirmation_timeout_ms)
     except (TypeError, ValueError):
-        value = 800
+        value = 1500
     return max(200, min(5000, value))
 
 
@@ -3312,6 +3318,310 @@ def _with_endpoint_redacted_entities(detection_result: dict[str, Any], reported:
     return {**detection_result, "entities": [*(detection_result.get("entities") or []), *added], "contains_sensitive": True}
 
 
+DEFERRED_ENRICHMENT_KEY = "_deferred_enrichment"
+
+
+@dataclass
+class _InteractionEnrichment:
+    """What a prompt check records beyond its decision: the runtime event (its context graph, anomaly checks and shadow-AI
+    discovery), the finding's discovery touch, remediation proposal and pilot context, the behaviour graph and the
+    activity timeline entry. Plain data only, so it can run after the response with a session of its own.
+
+    The work is in four steps, in the order it always ran; run() does them all in the caller's transaction, and
+    run_deferred_interaction_enrichment commits after each one (short transactions: the next prompt check is not kept
+    waiting on a lock held for the whole of it)."""
+
+    tenant_id: str
+    domain: str
+    ai_system_id: str | None
+    evidence_node_id: str
+    finding_id: str | None
+    deferred_finding_ids: list[str]
+    runtime_result: dict[str, Any]
+    finding_context: dict[str, Any]
+    actor_user_id: str | None
+    activity_payload: dict[str, Any]
+    correlation_id: str | None
+    runtime_event_id: str | None = None
+
+    def steps(self) -> list[tuple[str, Any]]:
+        return [
+            ("finding_follow_up", self._finding_follow_up),
+            ("runtime_event", self._runtime_event),
+            ("finding_context", self._finding_context),
+            ("activity_event", self._activity_event),
+        ]
+
+    def run(self, db: Session) -> str | None:
+        for _name, step in self.steps():
+            step(db)
+        return self.runtime_event_id
+
+    def _finding_follow_up(self, db: Session, *, deferred: bool = False) -> None:
+        if self.deferred_finding_ids:
+            from app.services.findings_service import run_deferred_finding_side_effects
+
+            run_deferred_finding_side_effects(db, finding_ids=self.deferred_finding_ids)
+
+    def _runtime_event(self, db: Session, *, deferred: bool = False) -> None:
+        from sqlalchemy.exc import OperationalError
+
+        self.runtime_event_id = None
+        try:
+            from app.services.runtime_intelligence.runtime_event_normalizer import ingest_from_browser_interaction_eval
+
+            runtime_row = ingest_from_browser_interaction_eval(
+                db,
+                tenant_id=self.tenant_id,
+                domain=self.domain,
+                ai_system_id=self.ai_system_id,
+                result=self.runtime_result,
+            )
+            self.runtime_event_id = runtime_row.event_id if runtime_row is not None else None
+        except Exception as exc:  # pragma: no cover - non-blocking runtime enrichment
+            if isinstance(exc, CanonicalProjectionError):
+                raise
+            if deferred and isinstance(exc, OperationalError):
+                raise  # a busy database after the response: the step is retried
+            log_structured(
+                "runtime_intelligence_ingest_failed",
+                module="browser_extension_service",
+                tenant_id=self.tenant_id,
+                event_type="browser_interaction_eval",
+                correlation_id=self.correlation_id,
+                error=str(exc),
+            )
+
+    def _finding_context(self, db: Session, *, deferred: bool = False) -> None:
+        from app.db.models.evidence import EvidenceNode
+        from app.db.models.finding import Finding
+
+        finding = db.get(Finding, self.finding_id) if self.finding_id else None
+        if finding is None:
+            return
+        runtime_event_id = self.runtime_event_id
+        enrich_pilot_finding_context(
+            db,
+            finding=finding,
+            user_email=self.finding_context.get("user_email"),
+            browser_type=self.finding_context.get("browser_type"),
+            application=self.finding_context.get("application"),
+            decision=self.finding_context.get("decision"),
+            policy_id=self.finding_context.get("policy_id"),
+            related_runtime_event_id=runtime_event_id,
+            machine_id=self.finding_context.get("machine_id"),
+        )
+        evidence = db.get(EvidenceNode, self.evidence_node_id)
+        evidence_payload = dict(evidence.payload or {}) if evidence is not None and isinstance(evidence.payload, dict) else {}
+        evidence_ai_action = dict(evidence_payload.get("ai_action") or {})
+        if evidence is not None and evidence_ai_action:
+            evidence_ai_action["finding_id"] = finding.finding_id
+            evidence_payload["ai_action"] = evidence_ai_action
+            evidence.payload = evidence_payload
+        if runtime_event_id:
+            try:
+                from app.db.models.runtime_intelligence import RuntimeEvent
+
+                runtime_row = db.get(RuntimeEvent, runtime_event_id)
+                if runtime_row is not None:
+                    runtime_metadata = dict(runtime_row.metadata_json or {})
+                    ai_action = dict(runtime_metadata.get("ai_action") or {})
+                    ai_action["finding_id"] = finding.finding_id
+                    runtime_metadata["ai_action"] = ai_action
+                    runtime_metadata["finding_id"] = finding.finding_id
+                    runtime_row.metadata_json = runtime_metadata
+                    from app.services.runtime_intelligence.behavior_graph_service import build_behavior_graph_for_event
+
+                    build_behavior_graph_for_event(
+                        db,
+                        event=runtime_row,
+                        finding_ids=[finding.finding_id],
+                    )
+                    db.flush()
+            except Exception:  # pragma: no cover - non-blocking trace enrichment
+                pass
+
+    def _activity_event(self, db: Session, *, deferred: bool = False) -> None:
+        from sqlalchemy.exc import OperationalError
+
+        try:
+            record_activity_event(
+                db,
+                tenant_id=self.tenant_id,
+                user_id=self.actor_user_id,
+                payload={**self.activity_payload, "runtime_event_id": self.runtime_event_id},
+            )
+        except Exception as exc:  # pragma: no cover - non-blocking audit trail enrichment
+            if deferred and isinstance(exc, OperationalError):
+                raise
+            log_structured(
+                "activity_audit_record_failed",
+                module="browser_extension_service",
+                tenant_id=self.tenant_id,
+                event_type="browser_interaction_eval",
+                correlation_id=self.correlation_id,
+                error=str(exc),
+            )
+
+
+# One thread records every prompt check's enrichment, in the order the checks were answered: the request threads keep
+# the processor for the decisions, and the enrichment writes never compete with one another for the database.
+_ENRICHMENT_EXECUTOR: Any = None
+_ENRICHMENT_EXECUTOR_LOCK = threading.Lock()
+# What a busy database may cost a deferred step before it is retried (SQLite: how long a write waits for the lock).
+DEFERRED_ENRICHMENT_SQLITE_BUSY_TIMEOUT_MS = 5000
+DEFERRED_ENRICHMENT_STEP_ATTEMPTS = 4
+
+
+# Prompt checks being answered right now. The enrichment thread starts a step only when none is (or after
+# DEFERRED_ENRICHMENT_MAX_YIELD_SECONDS): a step writes audit entries, and each tenant's audit chain takes one writer at
+# a time, so a prompt check arriving while a step runs waits for that step to commit.
+_PROMPT_CHECKS_IN_FLIGHT = 0
+_PROMPT_CHECKS_IDLE = threading.Condition()
+DEFERRED_ENRICHMENT_MAX_YIELD_SECONDS = 2.0
+
+
+class prompt_check_in_flight:
+    """Context manager around answering a prompt check (app/api/routers/extension.py)."""
+
+    def __enter__(self) -> "prompt_check_in_flight":
+        global _PROMPT_CHECKS_IN_FLIGHT
+        with _PROMPT_CHECKS_IDLE:
+            _PROMPT_CHECKS_IN_FLIGHT += 1
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        global _PROMPT_CHECKS_IN_FLIGHT
+        with _PROMPT_CHECKS_IDLE:
+            _PROMPT_CHECKS_IN_FLIGHT = max(0, _PROMPT_CHECKS_IN_FLIGHT - 1)
+            if _PROMPT_CHECKS_IN_FLIGHT == 0:
+                _PROMPT_CHECKS_IDLE.notify_all()
+
+
+def _wait_for_prompt_checks(max_seconds: float = DEFERRED_ENRICHMENT_MAX_YIELD_SECONDS) -> None:
+    deadline = time.monotonic() + max(0.0, max_seconds)
+    with _PROMPT_CHECKS_IDLE:
+        while _PROMPT_CHECKS_IN_FLIGHT > 0:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            _PROMPT_CHECKS_IDLE.wait(remaining)
+
+
+def _lock_tenant_audit_chain(db: Session, tenant_id: str) -> None:
+    """Take the tenant's audit chain head first (PostgreSQL), as a prompt check does with its decision's audit entry.
+
+    A step that locked a finding or another row before its first audit entry, while a prompt check held the chain and
+    then wanted that row, deadlocked; taking the chain first keeps one order for both."""
+
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    from app.services.audit_chain import GENESIS, chain_of
+
+    chain = chain_of(tenant_id)
+    db.execute(
+        sa_text("INSERT INTO audit_chain_heads (chain, seq, mac) VALUES (:chain, 0, :genesis) ON CONFLICT (chain) DO NOTHING"),
+        {"chain": chain, "genesis": GENESIS},
+    )
+    db.execute(sa_text("SELECT seq FROM audit_chain_heads WHERE chain = :chain FOR UPDATE"), {"chain": chain})
+
+
+def _enrichment_executor() -> Any:
+    global _ENRICHMENT_EXECUTOR
+    if _ENRICHMENT_EXECUTOR is None:
+        with _ENRICHMENT_EXECUTOR_LOCK:
+            if _ENRICHMENT_EXECUTOR is None:
+                from concurrent.futures import ThreadPoolExecutor
+
+                _ENRICHMENT_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hawk-prompt-enrichment")
+    return _ENRICHMENT_EXECUTOR
+
+
+async def schedule_deferred_interaction_enrichment(enrichment: _InteractionEnrichment, *, bind: Any) -> None:
+    """Run as a response background task: hands the enrichment to the enrichment thread and waits for it (without
+    holding one of the request threads), so a server stopping gracefully finishes it first."""
+
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(
+        _enrichment_executor(),
+        functools.partial(run_deferred_interaction_enrichment, enrichment, bind=bind),
+    )
+
+
+def run_deferred_interaction_enrichment(
+    enrichment: _InteractionEnrichment,
+    *,
+    bind: Any,
+    attempts: int = DEFERRED_ENRICHMENT_STEP_ATTEMPTS,
+) -> bool:
+    """Record a prompt check's enrichment after the response, one committed transaction per step.
+
+    The decision, its audit log entry, its evidence node and its finding were committed before the response was sent;
+    a failure here is logged (and the step retried when the database was only busy) and never changes that record.
+    Returns whether every step was recorded."""
+
+    from sqlalchemy.exc import DBAPIError, OperationalError, PendingRollbackError
+
+    from app.services.detection.profile import active_profile, load_profile
+
+    complete = True
+    for name, step in enrichment.steps():
+        for attempt in range(1, max(1, attempts) + 1):
+            _wait_for_prompt_checks()
+            db = Session(bind=bind, autoflush=False)
+            restore_busy_timeout: int | None = None
+            try:
+                if db.get_bind().dialect.name == "sqlite":
+                    restore_busy_timeout = int(db.execute(sa_text("PRAGMA busy_timeout;")).scalar() or 0)
+                    db.execute(sa_text(f"PRAGMA busy_timeout={DEFERRED_ENRICHMENT_SQLITE_BUSY_TIMEOUT_MS};"))
+                _lock_tenant_audit_chain(db, enrichment.tenant_id)
+                with active_profile(load_profile(db, enrichment.tenant_id)):
+                    step(db, deferred=True)
+                db.commit()
+                break
+            except (OperationalError, PendingRollbackError, DBAPIError) as exc:
+                # A busy database, a lock timeout or deadlock (some inner writes swallow the error and leave the
+                # transaction to be rolled back): nothing of this step was committed, so it is tried again.
+                db.rollback()
+                if attempt < attempts:
+                    time.sleep(0.1 * attempt)
+                    continue
+                complete = False
+                log_structured(
+                    "browser_interaction_enrichment_failed",
+                    level="error",
+                    step=name,
+                    tenant_id=enrichment.tenant_id,
+                    correlation_id=enrichment.correlation_id,
+                    evidence_node_id=enrichment.evidence_node_id,
+                    error=str(exc),
+                )
+            except Exception as exc:  # noqa: BLE001 - after the response: log, never raise into the server
+                db.rollback()
+                complete = False
+                log_structured(
+                    "browser_interaction_enrichment_failed",
+                    level="error",
+                    step=name,
+                    tenant_id=enrichment.tenant_id,
+                    correlation_id=enrichment.correlation_id,
+                    evidence_node_id=enrichment.evidence_node_id,
+                    error=str(exc),
+                )
+                break
+            finally:
+                if restore_busy_timeout is not None:
+                    try:
+                        db.execute(sa_text(f"PRAGMA busy_timeout={restore_busy_timeout};"))
+                        db.commit()
+                    except Exception:  # noqa: BLE001
+                        db.rollback()
+                db.close()
+    return complete
+
+
 @with_tenant_profile
 def evaluate_browser_interaction_and_record(
     db: Session,
@@ -3322,6 +3632,7 @@ def evaluate_browser_interaction_and_record(
     persist_artifacts: bool = True,
     persist_allow_decisions: bool = True,
     degradation_reason: str | None = None,
+    defer_enrichment: bool = False,
 ) -> dict[str, Any]:
     domain = normalize_domain(payload.get("domain") or _domain_from_url(payload.get("url")))
     if not domain:
@@ -3900,219 +4211,176 @@ def evaluate_browser_interaction_and_record(
         correlation_id=correlation_id,
     )
 
+    # Only the decision and its record (the audit log entry and the evidence node above, and the finding row) are
+    # written in the request when the caller defers enrichment: the runtime event (with its context graph, anomaly
+    # checks and shadow-AI discovery), the finding's discovery touch and remediation proposal, the behaviour graph and
+    # the activity timeline entry are written after the response (the extension is holding the prompt until it hears
+    # back). Canonical dual-write keeps everything in one transaction, as before.
+    defer = bool(defer_enrichment) and not (
+        settings.canonical_ai_action_dual_write_enabled or settings.authorization_kernel_v2_enabled
+    )
+    deferred_finding_ids: list[str] = []
     finding = None
     if decision in {"warn", "block"}:
         finding_event_type = "prompt_blocked" if decision == "block" else "prompt_warned"
-        finding = generate_from_browser_event(
-            db,
-            tenant_id=tenant_id,
-            event_type=finding_event_type,
-            domain=domain,
-            ai_system_id=ai_system_id,
-            user_id=actor_user_id,
-            policy_version_id=policy_version,
-            platform_mode=platform_mode,
-            action_taken=decision,
-            prompt_preview_redacted=stored_prompt_preview,
-            input_signal_types=input_signal_types,
-            file_meta=stored_file_meta,
-            evidence_node_id=evidence.id,
-            intent_aware_decision=intent_aware_decision,
-            source_surface=source_surface,
-        )
+        with (defer_finding_side_effects() if defer else nullcontext([])) as deferred_finding_ids:
+            finding = generate_from_browser_event(
+                db,
+                tenant_id=tenant_id,
+                event_type=finding_event_type,
+                domain=domain,
+                ai_system_id=ai_system_id,
+                user_id=actor_user_id,
+                policy_version_id=policy_version,
+                platform_mode=platform_mode,
+                action_taken=decision,
+                prompt_preview_redacted=stored_prompt_preview,
+                input_signal_types=input_signal_types,
+                file_meta=stored_file_meta,
+                evidence_node_id=evidence.id,
+                intent_aware_decision=intent_aware_decision,
+                source_surface=source_surface,
+            )
 
-    runtime_event_id: str | None = None
-    try:
-        from app.services.runtime_intelligence.runtime_event_normalizer import (
-            ingest_from_browser_interaction_eval,
-            project_browser_attachment_metadata,
-        )
+    from app.services.runtime_intelligence.runtime_event_normalizer import project_browser_attachment_metadata
 
-        runtime_row = ingest_from_browser_interaction_eval(
-            db,
-            tenant_id=tenant_id,
-            domain=domain,
-            ai_system_id=ai_system_id,
-            result={
-                "decision": decision,
-                "tier": tier,
-                "reason_codes": reason_codes,
-                "policy_version": policy_version,
-                "correlation_id": correlation_id,
-                "input_signal_types": input_signal_types,
-                "attachment_summary": project_browser_attachment_metadata(file_meta),
-                "evidence_node_id": evidence.id,
-                "user_id": event_user_id,
-                "user_email": actor_user_email,
-                "machine_id": machine_id,
-                "endpoint_id": endpoint_id,
-                "browser": str(payload.get("browser") or browser_type or "").strip() or None,
-                "browser_type": browser_type,
-                "browser_profile": str(payload.get("browser_profile") or "default"),
-                "extension_version": str(payload.get("extension_version") or ""),
-                "application": application,
-                "url": str(payload.get("url") or "").strip() or None,
-                "page_title": str(payload.get("page_title") or "").strip() or None,
-                "prompt_preview_redacted": stored_prompt_preview,
-                "contains_sensitive": bool(detection_result.get("contains_sensitive")),
-                "sensitive_confidence_score": float(detection_result.get("confidence_score") or 0.0),
-                "sensitive_entities": list(detection_result.get("entities") or []),
-                "triggered_controls": list(control_decision.triggered_controls),
-                "evaluated_controls": [item.to_dict() for item in control_decision.evaluated_controls],
-                "dominant_control": control_decision.dominant_control,
-                "control_decision_reasoning": control_decision.reasoning,
-                "control_decision_total_risk": control_decision.total_risk_score,
-                "risk_tags": list(control_decision.risk_tags),
-                "intent_context": intent_context,
-                "input_content_context": input_content_context,
-                "output_context": output_context,
-                "action_alignment_result": action_alignment_result,
-                "intent_aware_decision": intent_aware_decision,
-                "business_purpose_decision": business_purpose_decision,
-                "intent_category": intent_context.get("intent_category"),
-                "intent_confidence": intent_context.get("intent_confidence"),
-                "business_context": intent_context.get("business_context"),
-                "input_sensitivity": input_content_context.get("sensitivity_level"),
-                "output_sensitivity": output_context.get("output_sensitivity"),
-                "action_alignment": action_alignment_result.get("alignment"),
-                "matched_indicators": list(intent_aware_decision.get("matched_indicators") or []),
-                "copy_export_control_applied": bool(intent_aware_decision.get("copy_export_control_applied")),
-                "decision_reason": intent_aware_decision.get("decision_reason"),
-                "source_surface": source_surface,
-                "operation": "upload" if file_meta else ("desktop_prompt_submission" if is_desktop_surface else "browser_interaction"),
-                "action_type": "file_upload" if file_meta else ("desktop_prompt_submitted" if is_desktop_surface else "prompt_submitted"),
-                "tool_category": "desktop_ai_app" if is_desktop_surface else "browser_interaction",
-                "ai_surface": "desktop_ai_app" if is_desktop_surface else "browser",
-                "desktop_guard": {
-                    "desktop_app": str(payload.get("desktop_app") or payload.get("application") or "").strip() or None,
-                    "capture_method": str(payload.get("capture_method") or "").strip() or None,
-                    "guard_version": str(payload.get("guard_version") or "").strip() or None,
-                    "active_window_title": str(payload.get("active_window_title") or "").strip() or None,
-                    "platform": str(payload.get("os_type") or payload.get("platform") or "").strip() or None,
-                }
-                if is_desktop_surface
-                else {},
-            },
-        )
-        runtime_event_id = runtime_row.event_id if runtime_row is not None else None
-    except Exception as exc:  # pragma: no cover - non-blocking runtime enrichment
-        if isinstance(exc, CanonicalProjectionError):
-            raise
-        log_structured(
-            "runtime_intelligence_ingest_failed",
-            module="browser_extension_service",
-            tenant_id=tenant_id,
-            event_type="browser_interaction_eval",
-            correlation_id=correlation_id,
-            error=str(exc),
-        )
-    if finding is not None:
-        enrich_pilot_finding_context(
-            db,
-            finding=finding,
-            user_email=actor_user_email,
-            browser_type=browser_type,
-            application=application or None,
-            decision=decision,
-            policy_id=str(policy_version or "").strip() or None,
-            related_runtime_event_id=runtime_event_id,
-            machine_id=machine_id,
-        )
-        evidence_payload = dict(evidence.payload or {}) if isinstance(evidence.payload, dict) else {}
-        evidence_ai_action = dict(evidence_payload.get("ai_action") or {})
-        if evidence_ai_action:
-            evidence_ai_action["finding_id"] = finding.finding_id
-            evidence_payload["ai_action"] = evidence_ai_action
-            evidence.payload = evidence_payload
-        if runtime_event_id:
-            try:
-                from app.db.models.runtime_intelligence import RuntimeEvent
-
-                runtime_row = db.get(RuntimeEvent, runtime_event_id)
-                if runtime_row is not None:
-                    runtime_metadata = dict(runtime_row.metadata_json or {})
-                    ai_action = dict(runtime_metadata.get("ai_action") or {})
-                    ai_action["finding_id"] = finding.finding_id
-                    runtime_metadata["ai_action"] = ai_action
-                    runtime_metadata["finding_id"] = finding.finding_id
-                    runtime_row.metadata_json = runtime_metadata
-                    from app.services.runtime_intelligence.behavior_graph_service import build_behavior_graph_for_event
-
-                    build_behavior_graph_for_event(
-                        db,
-                        event=runtime_row,
-                        finding_ids=[finding.finding_id],
-                    )
-                    db.flush()
-            except Exception:  # pragma: no cover - non-blocking trace enrichment
-                pass
-
-    try:
-        record_activity_event(
-            db,
-            tenant_id=tenant_id,
-            user_id=actor_user_id,
-            payload={
-                "timestamp": payload.get("timestamp") or _now_iso(),
-                "event_type": "browser_interaction_eval",
-                "action_type": "desktop_prompt_input" if is_desktop_surface else "prompt_input",
-                "source_surface": source_surface,
-                "domain": domain,
-                "url": payload.get("url"),
-                "page_title": payload.get("page_title"),
-                "ai_app": domain,
-                "ai_model": payload.get("model_name"),
-                "data_classification": source_classification,
-                "action_taken": decision,
-                "policy_triggered": ",".join(reason_codes),
-                "severity": ("high" if decision == "block" else ("med" if decision in {"warn", "hold", "redact"} else "low")),
-                "risk_score": (0.9 if decision == "block" else (0.6 if decision in {"warn", "hold", "redact"} else 0.2)),
-                "correlation_id": correlation_id,
-                "runtime_event_id": runtime_event_id,
-                "audit_log_id": audit.id,
-                "evidence_node_id": evidence.id,
-                "finding_id": finding.finding_id if finding else None,
-                "prompt_raw": payload.get("raw_prompt") or payload.get("prompt_text"),
-                "prompt_preview_redacted": stored_prompt_preview,
-                "prompt_storage_mode": payload.get("prompt_storage_mode"),
-                "sensitivity_score": float(detection_result.get("confidence_score") or 0.0),
-                "sensitive_detection": detection_result,
-                "browser": payload.get("browser"),
-                "browser_profile": payload.get("browser_profile"),
-                "browser_version": payload.get("browser_version"),
-                "extension_version": payload.get("extension_version"),
-                "endpoint_id": payload.get("endpoint_id"),
-                "os_type": payload.get("os_type"),
-                "os_version": payload.get("os_version"),
-                "device_type": payload.get("device_type"),
-                "hostname": payload.get("hostname"),
-                "ip_address": payload.get("ip_address"),
-                "location": payload.get("location"),
-                "metadata": {
-                    "tier": tier,
-                    "reason_codes": list(reason_codes),
-                    "input_signal_types": list(input_signal_types or []),
-                    "policy_version": policy_version,
-                    "platform_mode": platform_mode,
-                    "scoped_policy": scoped_policy.to_dict(),
-                    "business_purpose_decision": business_purpose_decision,
-                    "triggered_controls": list(control_decision.triggered_controls),
-                    "dominant_control": control_decision.dominant_control,
-                    "control_decision_reasoning": control_decision.reasoning,
-                    "control_decision_total_risk": control_decision.total_risk_score,
-                    "risk_tags": list(control_decision.risk_tags),
-                },
-            },
-        )
-    except Exception as exc:  # pragma: no cover - non-blocking audit trail enrichment
-        log_structured(
-            "activity_audit_record_failed",
-            module="browser_extension_service",
-            tenant_id=tenant_id,
-            event_type="browser_interaction_eval",
-            correlation_id=correlation_id,
-            error=str(exc),
-        )
+    runtime_result: dict[str, Any] = {
+        "decision": decision,
+        "tier": tier,
+        "reason_codes": reason_codes,
+        "policy_version": policy_version,
+        "correlation_id": correlation_id,
+        "input_signal_types": input_signal_types,
+        "attachment_summary": project_browser_attachment_metadata(file_meta),
+        "evidence_node_id": evidence.id,
+        "user_id": event_user_id,
+        "user_email": actor_user_email,
+        "machine_id": machine_id,
+        "endpoint_id": endpoint_id,
+        "browser": str(payload.get("browser") or browser_type or "").strip() or None,
+        "browser_type": browser_type,
+        "browser_profile": str(payload.get("browser_profile") or "default"),
+        "extension_version": str(payload.get("extension_version") or ""),
+        "application": application,
+        "url": str(payload.get("url") or "").strip() or None,
+        "page_title": str(payload.get("page_title") or "").strip() or None,
+        "prompt_preview_redacted": stored_prompt_preview,
+        "contains_sensitive": bool(detection_result.get("contains_sensitive")),
+        "sensitive_confidence_score": float(detection_result.get("confidence_score") or 0.0),
+        "sensitive_entities": list(detection_result.get("entities") or []),
+        "triggered_controls": list(control_decision.triggered_controls),
+        "evaluated_controls": [item.to_dict() for item in control_decision.evaluated_controls],
+        "dominant_control": control_decision.dominant_control,
+        "control_decision_reasoning": control_decision.reasoning,
+        "control_decision_total_risk": control_decision.total_risk_score,
+        "risk_tags": list(control_decision.risk_tags),
+        "intent_context": intent_context,
+        "input_content_context": input_content_context,
+        "output_context": output_context,
+        "action_alignment_result": action_alignment_result,
+        "intent_aware_decision": intent_aware_decision,
+        "business_purpose_decision": business_purpose_decision,
+        "intent_category": intent_context.get("intent_category"),
+        "intent_confidence": intent_context.get("intent_confidence"),
+        "business_context": intent_context.get("business_context"),
+        "input_sensitivity": input_content_context.get("sensitivity_level"),
+        "output_sensitivity": output_context.get("output_sensitivity"),
+        "action_alignment": action_alignment_result.get("alignment"),
+        "matched_indicators": list(intent_aware_decision.get("matched_indicators") or []),
+        "copy_export_control_applied": bool(intent_aware_decision.get("copy_export_control_applied")),
+        "decision_reason": intent_aware_decision.get("decision_reason"),
+        "source_surface": source_surface,
+        "operation": "upload" if file_meta else ("desktop_prompt_submission" if is_desktop_surface else "browser_interaction"),
+        "action_type": "file_upload" if file_meta else ("desktop_prompt_submitted" if is_desktop_surface else "prompt_submitted"),
+        "tool_category": "desktop_ai_app" if is_desktop_surface else "browser_interaction",
+        "ai_surface": "desktop_ai_app" if is_desktop_surface else "browser",
+        "desktop_guard": {
+            "desktop_app": str(payload.get("desktop_app") or payload.get("application") or "").strip() or None,
+            "capture_method": str(payload.get("capture_method") or "").strip() or None,
+            "guard_version": str(payload.get("guard_version") or "").strip() or None,
+            "active_window_title": str(payload.get("active_window_title") or "").strip() or None,
+            "platform": str(payload.get("os_type") or payload.get("platform") or "").strip() or None,
+        }
+        if is_desktop_surface
+        else {},
+    }
+    activity_payload: dict[str, Any] = {
+        "timestamp": payload.get("timestamp") or _now_iso(),
+        "event_type": "browser_interaction_eval",
+        "action_type": "desktop_prompt_input" if is_desktop_surface else "prompt_input",
+        "source_surface": source_surface,
+        "domain": domain,
+        "url": payload.get("url"),
+        "page_title": payload.get("page_title"),
+        "ai_app": domain,
+        "ai_model": payload.get("model_name"),
+        "data_classification": source_classification,
+        "action_taken": decision,
+        "policy_triggered": ",".join(reason_codes),
+        "severity": ("high" if decision == "block" else ("med" if decision in {"warn", "hold", "redact"} else "low")),
+        "risk_score": (0.9 if decision == "block" else (0.6 if decision in {"warn", "hold", "redact"} else 0.2)),
+        "correlation_id": correlation_id,
+        "audit_log_id": audit.id,
+        "evidence_node_id": evidence.id,
+        "finding_id": finding.finding_id if finding is not None else None,
+        "prompt_raw": payload.get("raw_prompt") or payload.get("prompt_text"),
+        "prompt_preview_redacted": stored_prompt_preview,
+        "prompt_storage_mode": payload.get("prompt_storage_mode"),
+        "sensitivity_score": float(detection_result.get("confidence_score") or 0.0),
+        "sensitive_detection": detection_result,
+        "browser": payload.get("browser"),
+        "browser_profile": payload.get("browser_profile"),
+        "browser_version": payload.get("browser_version"),
+        "extension_version": payload.get("extension_version"),
+        "endpoint_id": payload.get("endpoint_id"),
+        "os_type": payload.get("os_type"),
+        "os_version": payload.get("os_version"),
+        "device_type": payload.get("device_type"),
+        "hostname": payload.get("hostname"),
+        "ip_address": payload.get("ip_address"),
+        "location": payload.get("location"),
+        "metadata": {
+            "tier": tier,
+            "reason_codes": list(reason_codes),
+            "input_signal_types": list(input_signal_types or []),
+            "policy_version": policy_version,
+            "platform_mode": platform_mode,
+            "scoped_policy": scoped_policy.to_dict(),
+            "business_purpose_decision": business_purpose_decision,
+            "triggered_controls": list(control_decision.triggered_controls),
+            "dominant_control": control_decision.dominant_control,
+            "control_decision_reasoning": control_decision.reasoning,
+            "control_decision_total_risk": control_decision.total_risk_score,
+            "risk_tags": list(control_decision.risk_tags),
+        },
+    }
+    enrichment = _InteractionEnrichment(
+        tenant_id=tenant_id,
+        domain=domain,
+        ai_system_id=ai_system_id,
+        evidence_node_id=evidence.id,
+        finding_id=finding.finding_id if finding is not None else None,
+        deferred_finding_ids=list(deferred_finding_ids),
+        runtime_result=runtime_result,
+        finding_context={
+            "user_email": actor_user_email,
+            "browser_type": browser_type,
+            "application": application or None,
+            "decision": decision,
+            "policy_id": str(policy_version or "").strip() or None,
+            "machine_id": machine_id,
+        },
+        actor_user_id=actor_user_id,
+        activity_payload=activity_payload,
+        correlation_id=correlation_id,
+    )
+    deferred_enrichment: _InteractionEnrichment | None = None
+    if defer:
+        runtime_event_id = str(uuid4()) if settings.runtime_intelligence_enabled else None
+        enrichment.runtime_result["event_id"] = runtime_event_id
+        deferred_enrichment = enrichment
+    else:
+        runtime_event_id = enrichment.run(db)
 
     db.flush()
     return {
@@ -4139,4 +4407,6 @@ def evaluate_browser_interaction_and_record(
         "business_purpose_decision": business_purpose_decision,
         # With decision "redact": the entity types to replace (categories only, never values or offsets).
         "redact_entity_types": redact_entity_types,
+        # With defer_enrichment: the work to run after the response (run_deferred_interaction_enrichment).
+        **({DEFERRED_ENRICHMENT_KEY: deferred_enrichment} if deferred_enrichment is not None else {}),
     }

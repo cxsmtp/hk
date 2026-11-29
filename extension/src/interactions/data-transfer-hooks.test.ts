@@ -838,6 +838,27 @@ describe("runtime control file metadata", () => {
     expect(result).toBe(false);
   });
 
+  it("skips a drop-overlay target whose page has gone instead of throwing from the delayed release", () => {
+    const stale = new EventTarget();
+    stale.dispatchEvent = () => {
+      throw new TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.");
+    };
+    const live = new EventTarget();
+    const seen: string[] = [];
+    live.addEventListener("dragend", () => seen.push("live:dragend"));
+    const previousDocument = globalThis.document;
+    const previousWindow = globalThis.window;
+    try {
+      Object.defineProperty(globalThis, "document", { value: Object.assign(new EventTarget(), { body: live }), configurable: true });
+      Object.defineProperty(globalThis, "window", { value: new EventTarget(), configurable: true });
+      expect(() => releaseNativeDropOverlay(stale)).not.toThrow();
+      expect(seen).toContain("live:dragend");
+    } finally {
+      Object.defineProperty(globalThis, "document", { value: previousDocument, configurable: true });
+      Object.defineProperty(globalThis, "window", { value: previousWindow, configurable: true });
+    }
+  });
+
   it("releases host drag/drop overlays after Hawk intercepts a file drop", () => {
     const target = new EventTarget();
     const body = new EventTarget();

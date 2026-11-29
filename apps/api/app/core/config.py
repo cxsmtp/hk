@@ -460,8 +460,13 @@ class Settings(BaseSettings):
     # The local regex stays a fast pre-filter for obvious blocks. Discovery/monitor mode never waits on the server.
     extension_backend_allow_confirmation_enabled: bool = True
     # Latency budget for that server confirmation. On timeout enforce mode blocks with a clear message; discovery
-    # mode allows under monitoring.
-    extension_backend_confirmation_timeout_ms: int = 800
+    # mode allows under monitoring. The check answers in about 50-200 ms (the budget is not waited when it answers);
+    # 1500 ms (800 before) leaves room for the queueing seen on a 4-core server when one tenant sends prompts
+    # back to back (p95 0.7-1.3 s), so those are not held. A server that cannot be reached is still found out in 1.5 s.
+    extension_backend_confirmation_timeout_ms: int = 1500
+    # Load the detectors' models and patterns at start (app/services/prompt_check_warmup.py), so the first prompt check
+    # after a start or deploy is as fast as the rest. Never in tests (ENV=test), where each test would pay for it.
+    prompt_check_warm_up_at_start: bool = True
     # Budget for the server check of file content (text extraction, OCR of images and PDFs), which takes longer than
     # a prompt check. Same timeout behaviour.
     extension_file_confirmation_timeout_ms: int = 2500
