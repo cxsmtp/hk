@@ -219,7 +219,8 @@ def test_checks_on_a_tenant_with_exposure(env):
     assert apps["status"] == "fail"
     deepseek = next(i for i in apps["items"] if i["key"] == "deepseek_chat")
     assert deepseek["users"] == 7 and deepseek["accountType"] == "personal" and deepseek["riskTier"] == "HIGH"
-    assert deepseek["domains"] == ["chat.deepseek.com"]
+    # The catalogue adds DeepSeek's own domain to what was observed, so blocking covers the apex too.
+    assert deepseek["domains"] == ["chat.deepseek.com", "deepseek.com"]
     assert apps["evidence"]["personalAccounts"] == 1
 
     apis = check(run, "shadow.apis")
@@ -425,7 +426,7 @@ def test_end_to_end_fail_fix_now_extension_sync_rescan_pass(env):
     preview = env["client"].post(f"/quickscan/runs/{first['id']}/fixes/preview", headers=owner["h"], json=body)
     assert preview.status_code == 200, preview.text
     assert preview.json()["confirmRequired"] is True and preview.json()["mayApply"] is True
-    assert preview.json()["extensionSync"] == {"blocked_domains": ["chat.deepseek.com"]}
+    assert preview.json()["extensionSync"] == {"blocked_domains": ["chat.deepseek.com", "deepseek.com"]}
     with env["db"]() as db:
         assert "chat.deepseek.com" not in build_extension_policy_sync(db, tenant_id=tid).blocked_domains
     assert env["client"].post(f"/quickscan/runs/{first['id']}/fixes", headers=owner["h"], json=body).status_code == 400

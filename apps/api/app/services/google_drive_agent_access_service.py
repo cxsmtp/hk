@@ -118,16 +118,16 @@ def classify_ai_app(name: str) -> dict[str, Any]:
 
     text = str(name or "").strip()
     if not text:
-        return {"is_ai": False, "ai_app_id": None, "catalog_match": False}
+        return {"is_ai": False, "ai_app_id": None, "catalog_match": False, "ai_capable": False}
     try:
         from app.services.provider_catalog import resolve_provider
 
         match = resolve_provider({"tool_name": text, "app_name": text})
     except Exception:  # noqa: BLE001 - the catalogue never stops the inventory
         logger.warning("AI app catalogue lookup failed for a Drive app", exc_info=True)
-        return {"is_ai": False, "ai_app_id": None, "catalog_match": False}
+        return {"is_ai": False, "ai_app_id": None, "catalog_match": False, "ai_capable": False}
     if not match.get("catalog_match"):
-        return {"is_ai": False, "ai_app_id": None, "catalog_match": False}
+        return {"is_ai": False, "ai_app_id": None, "catalog_match": False, "ai_capable": False}
     matched_on = list(match.get("matched_on") or [])
     # An embedded copilot matched on an alias alone ("Slack", "Notion") is the host product, not its AI feature.
     alias_only_host = match.get("provider_type") == "embedded_copilot" and matched_on == ["alias_match"]
