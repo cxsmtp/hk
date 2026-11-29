@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { __inputGuardTestHooks, createPromptDraftCache, runLightweightInputChecks } from "./input-guard";
 import type { ExtensionPolicy } from "../policy-sync";
+import { findSensitiveSpans, redactText } from "../redaction";
 
 const policy: ExtensionPolicy = {
   tenant_id: "t1",
@@ -342,5 +343,67 @@ describe("input guard checks", () => {
 
     expect(__inputGuardTestHooks.resumePromptSubmission(button)).toBe(false);
     expect(requested).toBe(false);
+  });
+});
+
+describe("generic data-type words are not sensitive values", () => {
+  // What the server syncs when no tenant pattern is configured (DEFAULT_SENSITIVE_PATTERNS and DEFAULT_BLOCKED_KEYWORDS
+  // in apps/api/app/services/browser_extension_service.py): value patterns only, no "credit card" / "secret" words.
+  const defaultPolicy: ExtensionPolicy = {
+    ...policy,
+    interaction_rules: {
+      ...policy.interaction_rules,
+      sensitive_patterns: [
+        "(?<!\\d)784-?\\d{4}-?\\d{7}-?\\d(?!\\d)",
+        "(?i)\\b(?:emirates\\s*id|uae\\s*(?:id|national\\s*id)|eid)\\b[^\\n\\r]{0,24}\\b\\d{12,18}\\b",
+        "(?i)\\bAE\\d{2}(?:[ -]?\\d){19}\\b",
+      ],
+      blocked_keywords: ["do not disclose", "internal only"],
+    },
+  };
+  const questions = [
+    "What is a typical credit card APR?",
+    "how do I keep a secret API key safe?",
+    "is this confidential?",
+    "What does SSN stand for, and where is my private key stored?",
+  ];
+
+  it.each(questions)("sends %s unchanged: no block, no redaction", (question) => {
+    const result = runLightweightInputChecks({ promptText: question, domain: "chat.openai.com", policy: defaultPolicy, fileMeta: [] });
+    expect(result.decision).toBe("allow");
+    expect(result.tier).toBe("clear_negative");
+    const spans = findSensitiveSpans(question, defaultPolicy.interaction_rules.sensitive_patterns);
+    expect(spans).toEqual([]);
+    expect(redactText(question, spans).text).toBe(question);
+  });
+
+  it("still blocks and redacts an actual card number", () => {
+    const prompt = "card 4111 1111 1111 1111";
+    const result = runLightweightInputChecks({ promptText: prompt, domain: "chat.openai.com", policy: defaultPolicy, fileMeta: [] });
+    expect(result.decision).toBe("block");
+    expect(result.reasonCodes).toContain("payment_card_number");
+    const redacted = redactText(prompt, findSensitiveSpans(prompt, defaultPolicy.interaction_rules.sensitive_patterns));
+    expect(redacted.text).toBe("card [CARD-1]");
+  });
+
+  it("still applies a keyword the tenant configured", () => {
+    const tenantPolicy: ExtensionPolicy = {
+      ...defaultPolicy,
+      interaction_rules: {
+        ...defaultPolicy.interaction_rules,
+        sensitive_patterns: [...defaultPolicy.interaction_rules.sensitive_patterns, "(?i)\\bproject\\s+falcon\\b"],
+        blocked_keywords: [...defaultPolicy.interaction_rules.blocked_keywords, "codename orion"],
+      },
+    };
+    const text = "Summarise the Project Falcon roadmap";
+    const pattern = runLightweightInputChecks({ promptText: text, domain: "chat.openai.com", policy: tenantPolicy, fileMeta: [] });
+    expect(pattern.decision).toBe("block");
+    expect(pattern.reasonCodes).toContain("sensitive_data_pattern");
+    expect(redactText(text, findSensitiveSpans(text, tenantPolicy.interaction_rules.sensitive_patterns)).text).toBe(
+      "Summarise the [CUSTOM-1] roadmap",
+    );
+    const keyword = runLightweightInputChecks({ promptText: "what is codename orion?", domain: "chat.openai.com", policy: tenantPolicy, fileMeta: [] });
+    expect(keyword.decision).toBe("block");
+    expect(keyword.reasonCodes).toContain("blocked_keyword_match");
   });
 });

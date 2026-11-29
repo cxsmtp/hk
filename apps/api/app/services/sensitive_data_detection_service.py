@@ -28,8 +28,11 @@ ISO_DATETIME_PATTERN = re.compile(
     r"(?:[T ][0-2]\d:[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-][0-2]\d:?[0-5]\d)?)?\b"
 )
 CC_PATTERN = re.compile(r"\b(?:\d[ -]*?){13,19}\b")
+# A keyword followed by a value: after ":" or "=" any 6+ characters, after plain whitespace only a token with a digit
+# in it. "where is my private key stored?" or "keep the token secure" name a data type; they carry no value.
 API_KEY_PATTERN = re.compile(
-    r"(?i)\b(?:api[_-]?key|secret|private[_ -]?key|token)\b[\s:=]{0,3}[A-Za-z0-9_\-]{6,}"
+    r"(?i)\b(?:api[_-]?key|secret|private[_ -]?key|token)\b"
+    r"(?:\s{0,2}[:=]\s{0,2}[A-Za-z0-9_\-]{6,}|\s{1,3}(?=[A-Za-z_\-]*\d)[A-Za-z0-9_\-]{6,})"
 )
 LONG_SECRET_PATTERN = re.compile(r"\b(?:sk|pk|ghp|xoxb|xoxp|AIza)[A-Za-z0-9_\-]{10,}\b")
 # Credentials the two patterns above miss: an AWS access key id carries no keyword at all, and in

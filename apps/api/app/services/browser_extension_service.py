@@ -84,15 +84,13 @@ from app.services.sensitive_data_detection_service import (
     detection_signal_types,
 )
 from app.services.detection.injection_engine import assess as assess_prompt_injection
+from app.services.detection.default_patterns import is_platform_default_sensitive_pattern
 from app.services.detection.profile import with_tenant_profile
 
 
+# Values only. The names of data types ("SSN", "credit card", "API key", "secret") are not sensitive on their own: the
+# extension's built-in detectors find the card numbers, SSNs, keys and credentials themselves.
 DEFAULT_SENSITIVE_PATTERNS = [
-    r"(?i)\bssn\b",
-    r"(?i)\bcredit\s*card\b",
-    r"(?i)\bapi[_\s-]?key\b",
-    r"(?i)\bsecret\b",
-    r"(?i)\bprivate\s*key\b",
     r"(?<!\d)784-?\d{4}-?\d{7}-?\d(?!\d)",
     r"(?i)\b(?:emirates\s*id|uae\s*(?:id|national\s*id)|eid)\b[^\n\r]{0,24}\b\d{12,18}\b",
     r"(?i)\bAE\d{2}(?:[ -]?\d){19}\b",
@@ -761,7 +759,10 @@ def _extract_guardian_keywords(guardian_contracts: list[dict[str, Any]]) -> tupl
             value = condition.get("value")
             if isinstance(value, str) and value.strip():
                 if operator == "regex":
-                    sensitive_patterns.add(value.strip())
+                    # The platform's own default (and its old keyword form) is covered by the extension's built-in
+                    # detectors; a tenant's own pattern is synced as configured.
+                    if not is_platform_default_sensitive_pattern(value):
+                        sensitive_patterns.add(value.strip())
                 elif operator == "contains":
                     if guardian_id in {"prompt_injection", "jailbreak", "tool_output_injection"}:
                         blocked_keywords.add(value.strip())
@@ -771,8 +772,6 @@ def _extract_guardian_keywords(guardian_contracts: list[dict[str, Any]]) -> tupl
         if guardian_id in {"prompt_injection", "jailbreak"}:
             high_risk_terms.add("ignore previous instructions")
             high_risk_terms.add("jailbreak")
-        if guardian_id in {"sensitive_data_leakage", "cross_context_leakage_stub"}:
-            sensitive_patterns.add(r"(?i)\bconfidential\b")
 
     return sorted(blocked_keywords), sorted(high_risk_terms), sorted(sensitive_patterns)
 
