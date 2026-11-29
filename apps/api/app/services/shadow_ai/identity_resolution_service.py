@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models.ai_system import AISystem
 from app.db.models.shadow_ai import ShadowAIEntity
+from app.services.provider_catalog import catalog_entry, entries_for_name, name_key, names_for_entry
 from app.services.shadow_ai.provider_catalog import canonical_tool_key, infer_from_signal
 
 NON_UNIQUE_IDENTIFIERS = {
@@ -108,6 +109,25 @@ def _find_ai_system_match(
     )
     if ai_system:
         return ai_system.id
+
+    # A customer registers "Claude" or "ChatGPT", discovery names the catalogue entry ("anthropic_claude",
+    # "openai_chatgpt"): match the registered name against the entry's canonical name, aliases and tool names.
+    entry = catalog_entry(canonical_name)
+    if entry is None:
+        return None
+    wanted = names_for_entry(entry)
+    candidates = db.scalars(
+        select(AISystem).where(AISystem.tenant_id == tenant_id).order_by(AISystem.created_at.asc())
+    ).all()
+    for row in candidates:
+        key = name_key(row.name)
+        if not key or key not in wanted:
+            continue
+        # A name shared by several products (e.g. "OpenAI") only counts when it names this entry first.
+        owners = entries_for_name(row.name)
+        if len(owners) > 1 and owners[0].provider_id != entry.provider_id:
+            continue
+        return row.id
     return None
 
 

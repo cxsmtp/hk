@@ -172,6 +172,9 @@ class ExtensionPolicySyncResponse(BaseModel):
     interaction_rules: ExtensionInteractionRulesResponse
     browser_automation_control: dict[str, Any]
     intent_aware_action_control: dict[str, Any]
+    # Discovery list from the canonical provider catalogue (the extension no longer hard-codes AI domains).
+    ai_domains: list[str] = Field(default_factory=list)
+    ai_domain_hints: list[str] = Field(default_factory=list)
 
 
 class BrowserTelemetryEventRequest(BaseModel):
@@ -765,6 +768,8 @@ def extension_policy_sync(
         interaction_rules=ExtensionInteractionRulesResponse.model_validate(payload.interaction_rules),
         browser_automation_control=dict(payload.browser_automation_control or {}),
         intent_aware_action_control=dict(payload.intent_aware_action_control or {}),
+        ai_domains=list(payload.ai_domains or []),
+        ai_domain_hints=list(payload.ai_domain_hints or []),
     )
 
 

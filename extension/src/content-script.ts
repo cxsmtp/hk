@@ -1,7 +1,7 @@
 import { installInputGuard, type InputGuardAction } from "./interactions/input-guard";
 import { installDataTransferHooks } from "./interactions/data-transfer-hooks";
 import { installOutputGuard } from "./interactions/output-guard";
-import { classifyDiscoveryEligibility } from "./discovery-heuristics";
+import { classifyDiscoveryEligibility, discoveryOptionsFromPolicy } from "./discovery-heuristics";
 import {
   classifyDomainStatus,
   fileConfirmationBudgetMs,
@@ -3068,6 +3068,7 @@ async function bootstrap(): Promise<void> {
       {
         policyManagedDomains: POLICY_MANAGED_DOMAINS,
         scopedDomains: CONTENT_SCRIPT_SCOPED_DOMAINS,
+        ...discoveryOptionsFromPolicy(policy),
       }
     );
     const bootstrapAutomationContext = detectBrowserAutomationContext({

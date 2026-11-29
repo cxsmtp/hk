@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { classifyDiscoveryEligibility } from "./discovery-heuristics";
+import { classifyDiscoveryEligibility, discoveryOptionsFromPolicy } from "./discovery-heuristics";
 
 const scopedDomains = new Set([
   "chatgpt.com",
@@ -141,5 +141,42 @@ describe("discovery heuristics", () => {
     );
     expect(result.eligible).toBe(false);
     expect(result.hint).toBeNull();
+  });
+
+  it("uses the AI-domain list synced from the server catalogue", () => {
+    const options = discoveryOptionsFromPolicy({
+      ai_domains: ["midjourney.com", "elevenlabs.io", "www.gamma.app"],
+      ai_domain_hints: ["llm"],
+    });
+    expect(options.aiDomains).toEqual(["midjourney.com", "elevenlabs.io", "gamma.app"]);
+    for (const domain of ["www.midjourney.com", "api.elevenlabs.io", "gamma.app"]) {
+      const result = classifyDiscoveryEligibility(
+        { domain, url: `https://${domain}/`, title: "App" },
+        { scopedDomains, policyManagedDomains, ...options }
+      );
+      expect(result.eligible).toBe(true);
+      expect(result.hint).toBe("known_ai_domain");
+    }
+    // Without the synced list the same host is not a known AI domain.
+    const offline = classifyDiscoveryEligibility(
+      { domain: "www.midjourney.com", url: "https://www.midjourney.com/", title: "App" },
+      { scopedDomains, policyManagedDomains }
+    );
+    expect(offline.eligible).toBe(false);
+  });
+
+  it("uses server keyword hints instead of the built-in fallback once synced", () => {
+    const options = discoveryOptionsFromPolicy({ ai_domains: [], ai_domain_hints: ["llm"] });
+    const hinted = classifyDiscoveryEligibility(
+      { domain: "internal-llm.example.com", url: "https://internal-llm.example.com/", title: "Portal" },
+      { scopedDomains, policyManagedDomains, ...options }
+    );
+    expect(hinted.eligible).toBe(true);
+    const notHinted = classifyDiscoveryEligibility(
+      { domain: "gemini-tools.example.com", url: "https://gemini-tools.example.com/", title: "Portal" },
+      { scopedDomains, policyManagedDomains, ...options }
+    );
+    expect(notHinted.eligible).toBe(false);
+    expect(discoveryOptionsFromPolicy(null)).toEqual({ aiDomains: [] });
   });
 });

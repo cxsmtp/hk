@@ -15,8 +15,10 @@ from app.db.models.ai_system import AISystem
 from app.db.models.runtime_intelligence import RuntimeEvent
 from app.db.models.shadow_ai import ShadowAIEntity, ShadowAISignal, ShadowAIUsage
 from app.services.audit_service import write_audit_log
+from app.services.discovery_service import record_discovery_application_domains
 from app.services.evidence_service import create_evidence_node, link_evidence_nodes
 from app.services.findings_service import generate_shadow_ai_entity_finding
+from app.services.provider_catalog import classify_destination
 from app.services.shadow_ai.confidence_scoring import score_shadow_confidence
 from app.services.shadow_ai.identity_resolution_service import resolve_identity
 from app.services.shadow_ai.reconciliation_service import reconcile_to_trust_center_candidate
@@ -103,6 +105,32 @@ def _is_hawk_internal_signal(event: RuntimeEvent, metadata: dict[str, Any]) -> b
     return False
 
 
+NETWORK_ONLY_SURFACES = {"dns", "proxy", "endpoint"}
+
+
+def _is_shared_host_network_signal(event: RuntimeEvent, metadata: dict[str, Any]) -> bool:
+    """A DNS/proxy/endpoint observation of a shared host (slack.com, notion.so, salesforce.com,
+    m365.cloud.microsoft ...) without an AI-specific path is not shadow AI evidence on its own."""
+    surface = _norm(event.source_surface) or _norm(metadata.get("source_surface"))
+    if surface not in NETWORK_ONLY_SURFACES:
+        return False
+    domain = next(
+        (
+            host
+            for host in (
+                _extract_domain(metadata.get(key))
+                for key in ("domain", "destination_domain", "request_domain", "queried_domain")
+            )
+            if host
+        ),
+        None,
+    ) or _extract_domain(event.app_id)
+    if not domain:
+        return False
+    url = metadata.get("full_url") or metadata.get("api_endpoint")
+    return classify_destination(domain, str(url or "") or None)["verdict"] == "shared_host"
+
+
 def _event_metadata(event: RuntimeEvent) -> dict[str, Any]:
     return dict(event.metadata_json or {}) if isinstance(event.metadata_json, dict) else {}
 
@@ -125,6 +153,8 @@ def _is_shadow_candidate(event: RuntimeEvent, metadata: dict[str, Any]) -> bool:
     if event_type in IGNORED_EVENT_TYPES:
         return False
     if _is_hawk_internal_signal(event, metadata):
+        return False
+    if _is_shared_host_network_signal(event, metadata):
         return False
 
     if any(hint in event_type for hint in SHADOW_EVENT_HINTS):
@@ -732,6 +762,16 @@ def process_runtime_event_for_shadow_discovery(
         else None
     )
     finding_id = finding.finding_id if finding else None
+    observed_domain = signal_payload.get("domain")
+    if observed_domain and _norm(observed_domain) not in _configured_hawk_hosts():
+        # The application a finding created carries the domains it was seen on, so approve/block reaches the
+        # extension for network-discovered (DNS/proxy) applications too.
+        record_discovery_application_domains(
+            db,
+            tenant_id=event.tenant_id,
+            tool_name=entity.canonical_name,
+            domains=[str(observed_domain)],
+        )
 
     finding_node_id: str | None = None
     if finding is not None:

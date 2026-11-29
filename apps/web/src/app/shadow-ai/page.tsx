@@ -175,7 +175,7 @@ export default function ShadowAIPage() {
         });
       } else if (surface === "dns") {
         await api.ingestShadowAIDNS({
-          queried_domain: "claude.ai",
+          queried_domain: "chatgpt.com",
           resolved_ip: "104.18.30.11",
           query_count: 5,
           source_system: "corp-dns",
@@ -183,8 +183,8 @@ export default function ShadowAIPage() {
         });
       } else if (surface === "proxy") {
         await api.ingestShadowAIProxy({
-          request_domain: "chat.openai.com",
-          full_url: "https://chat.openai.com/backend-api/conversation",
+          request_domain: "chatgpt.com",
+          full_url: "https://chatgpt.com/backend-api/conversation",
           method: "POST",
           response_code: 200,
           bytes_sent: 8192,
@@ -198,7 +198,7 @@ export default function ShadowAIPage() {
           payload: {
             source_surface: surface,
             provider: "OpenAI",
-            domain: "chat.openai.com",
+            domain: "chatgpt.com",
             correlation_id: correlationId,
             note: `${surface} scenario`,
           },
@@ -700,7 +700,7 @@ export default function ShadowAIPage() {
         </PageSection>
 
         <details className="rounded-xl border border-[#2a3348] bg-[#0b1018]">
-          <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-slate-200">Technical tools <span className="ml-2 text-xs font-normal text-slate-500">Ingest and simulate discovery signals</span></summary>
+          <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-slate-200">Technical tools <span className="ml-2 text-xs font-normal text-slate-500">Send sample discovery events (demo)</span></summary>
           <div className="border-t border-[#2a3348] p-4">
             <PageSection title="Ingest Shadow Event" description="Manual ingestion entry point for demo or triage workflows.">
               <form className="flex gap-2" onSubmit={ingest}>
@@ -708,12 +708,12 @@ export default function ShadowAIPage() {
                 <Button type="submit">Ingest Shadow Event</Button>
               </form>
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button variant="outline" onClick={() => ingestScenario("browser", "Browser unknown AI usage")}>Simulate Browser Signal</Button>
-                <Button variant="outline" onClick={() => ingestScenario("endpoint", "Endpoint model API usage")}>Simulate Endpoint Signal</Button>
-                <Button variant="outline" onClick={() => ingestScenario("dns", "DNS AI domain lookup")}>Simulate DNS Signal</Button>
-                <Button variant="outline" onClick={() => ingestScenario("proxy", "Proxy model traffic")}>Simulate Proxy Signal</Button>
-                <Button variant="outline" onClick={() => ingestScenario("gateway", "Gateway unsanctioned request")}>Simulate Gateway Signal</Button>
-                <Button variant="outline" onClick={() => ingestScenario("connector", "Connector discovery signal")}>Simulate Connector Signal</Button>
+                <Button variant="outline" onClick={() => ingestScenario("browser", "Browser unknown AI usage")}>Send a sample browser event (demo)</Button>
+                <Button variant="outline" onClick={() => ingestScenario("endpoint", "Endpoint model API usage")}>Send a sample endpoint event (demo)</Button>
+                <Button variant="outline" onClick={() => ingestScenario("dns", "DNS AI domain lookup")}>Send a sample DNS event (demo)</Button>
+                <Button variant="outline" onClick={() => ingestScenario("proxy", "Proxy model traffic")}>Send a sample proxy event (demo)</Button>
+                <Button variant="outline" onClick={() => ingestScenario("gateway", "Gateway unsanctioned request")}>Send a sample gateway event (demo)</Button>
+                <Button variant="outline" onClick={() => ingestScenario("connector", "Connector discovery signal")}>Send a sample connector event (demo)</Button>
               </div>
 
               {lastIngestSummary ? (
