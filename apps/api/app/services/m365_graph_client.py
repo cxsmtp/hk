@@ -95,7 +95,7 @@ def build_client_assertion(credentials: GraphCredentials, *, now: float | None =
 
     cert = x509.load_pem_x509_certificate(credentials.certificate_pem.encode("utf-8"))
     der = cert.public_bytes(Encoding.DER)
-    x5t = base64.urlsafe_b64encode(hashlib.sha1(der).digest()).decode("ascii").rstrip("=")  # noqa: S324 - x5t is defined as SHA-1
+    x5t = base64.urlsafe_b64encode(hashlib.sha1(der, usedforsecurity=False).digest()).decode("ascii").rstrip("=")  # x5t is a certificate thumbprint defined as SHA-1 (RFC 7515), not a security hash
     x5t256 = base64.urlsafe_b64encode(hashlib.sha256(der).digest()).decode("ascii").rstrip("=")
     issued = int(now if now is not None else time.time())
     claims = {
