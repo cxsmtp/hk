@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { Avatar, Dialog, Icon, said } from "@/components/iam/ftr-bits";
 import { api } from "@/lib/api";
-import { ago, can, csvCell, filterPeople, generatePassword, PAGE, STATUS } from "@/lib/iam";
+import { ago, can, csvCell, filterPeople, generatePassword, notManageableReason, PAGE, STATUS } from "@/lib/iam";
 import type { IamPerson, IamView, PeopleFilters } from "@/lib/iam";
 
 /**
@@ -402,18 +402,24 @@ function PeopleTable({ d, reload }: { d: IamView; reload: () => Promise<void> })
                 <th>Role</th>
                 <th>Team</th>
                 <th>Status</th>
-                <th>Last sign-in</th>
                 <th />
               </tr>
             </thead>
             <tbody>
               {shown.map((u) => {
                 const [kind, label] = STATUS[u.status] ?? STATUS.active;
+                // Every row looks the same: one that cannot be managed (you, or a role beyond yours) shows its tick box
+                // and Manage switched off, with the reason, rather than nothing.
+                const reason = notManageableReason(u);
                 return (
                   <tr key={u.id} className={selected.has(u.id) ? "picked" : undefined}>
                     {manage ? (
-                      <td className="sel">
-                        {u.manageable ? (
+                      <td className="sel" data-label="Select">
+                        {!u.manageable ? (
+                          <span className="sel-off" title={reason}>
+                            <input type="checkbox" disabled aria-label={`${u.name} cannot be selected: ${reason}`} />
+                          </span>
+                        ) : (
                           <input
                             type="checkbox"
                             aria-label={`Select ${u.name}`}
@@ -425,11 +431,11 @@ function PeopleTable({ d, reload }: { d: IamView; reload: () => Promise<void> })
                               setSelected(next);
                             }}
                           />
-                        ) : null}
+                        )}
                       </td>
                     ) : null}
                     <td>
-                      <div className="flex nowrap">
+                      <div className="flex person-cell">
                         <Avatar name={u.name} />
                         <div>
                           <b>{u.name}</b>
@@ -440,7 +446,16 @@ function PeopleTable({ d, reload }: { d: IamView; reload: () => Promise<void> })
                             </>
                           ) : null}
                           <span className="sub">
-                            {u.email}
+                            {/* A long address wraps at its @ rather than mid-word. */}
+                            {u.email.includes("@") ? (
+                              <>
+                                {u.email.slice(0, u.email.indexOf("@"))}
+                                <wbr />
+                                {u.email.slice(u.email.indexOf("@"))}
+                              </>
+                            ) : (
+                              u.email
+                            )}
                             {u.title ? ` · ${u.title}` : ""}
                           </span>
                         </div>
@@ -482,21 +497,26 @@ function PeopleTable({ d, reload }: { d: IamView; reload: () => Promise<void> })
                         {label}
                       </span>
                       {u.lockedUntil ? <span className="sub">until {new Date(u.lockedUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span> : null}
+                      <span className="sub">Last sign-in: {ago(u.lastSignInAt)}</span>
                     </td>
-                    <td className="small">{ago(u.lastSignInAt)}</td>
                     <td className="actions">
                       {u.manageable ? (
                         <button type="button" className="btn sm" aria-label={`Manage ${u.name}`} onClick={() => setPerson(u)}>
                           Manage
                         </button>
-                      ) : null}
+                      ) : (
+                        // Focusable (aria-disabled, not disabled) so the reason reaches a keyboard and a touch screen.
+                        <button type="button" className="btn sm manage-off" aria-disabled="true" title={reason} aria-label={`Manage ${u.name}: not available. ${reason}`} onClick={() => toast.info(reason)}>
+                          Manage
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );
               })}
               {!shown.length ? (
                 <tr>
-                  <td colSpan={manage ? 7 : 6}>
+                  <td colSpan={manage ? 6 : 5}>
                     <div className="empty">
                       <b>Nobody matches</b>
                     </div>

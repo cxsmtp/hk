@@ -87,6 +87,8 @@ class TenantMembershipResponse(BaseModel):
     id: str
     name: str
     role: str
+    # The tenant's short name: what the console shows when it has no name (GET /auth/tenants fills it).
+    slug: str = ""
 
 
 class AuthUserResponse(BaseModel):
@@ -620,7 +622,7 @@ def my_tenants(
     for m in memberships:
         tenant = db.get(Tenant, m.tenant_id)
         if tenant:
-            out.append({"id": tenant.id, "name": tenant.name, "role": m.role})
+            out.append({"id": tenant.id, "name": tenant.name, "slug": tenant.slug or "", "role": m.role})
     dto_rows = [TenantMembershipResponse(**row) for row in out]
     page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
     return ListEnvelope[TenantMembershipResponse](
