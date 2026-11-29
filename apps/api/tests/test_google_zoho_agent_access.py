@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.core.security import get_password_hash
-from app.db.models.agent_access import AgentAccessGrant
+from app.db.models.agent_access import AgentAccessAction, AgentAccessGrant
 from app.db.models.audit import AuditLog
 from app.db.models.drive_agent_access import DriveAgentAccessConnection
 from app.db.models.tenant import Tenant
@@ -437,43 +437,75 @@ def test_connection_test_reports_each_scope(env, sa_json):
     assert len(result["checks"]) == 4
 
 
-def test_revoke_dry_run_changes_nothing_and_is_audited(env, sa_json):
+def _synced_chatgpt(env, sa_json):
     _connect_google(env, sa_json)
     client, h = env["client"], env["headers"]["acme:admin"]
     client.post("/integrations/google-drive/agent-access/sync", headers=h)
     grant = next(i for i in client.get("/integrations/google-drive/agent-access/grants", headers=h).json()["items"] if i["principal_id"] == CHATGPT)
-    preview = client.post(f"/integrations/google-drive/agent-access/grants/{grant['id']}/revoke", headers=h, json={"dry_run": True}).json()
-    assert preview["dry_run"] is True and preview["executed"] is False
+    return client, h, grant, f"/integrations/google-drive/agent-access/grants/{grant['id']}/revoke"
+
+
+def test_revoke_preview_changes_nothing_and_is_recorded_and_audited(env, sa_json):
+    client, h, grant, url = _synced_chatgpt(env, sa_json)
+    assert grant["provider"] == "google_workspace" and grant["available_actions"] == ["revoke_oauth_token"]
+    preview = client.post(f"{url}/preview", headers=h, json={}).json()
+    assert preview["dry_run"] is True and preview["executed"] is False and preview["preview_id"]
     assert {t["user_id"] for t in preview["targets"]} == {"u1", "u2"}
-    assert preview["operations"][0]["method"] == "DELETE" and preview["confirm_text"] == "REVOKE"
+    assert preview["operations"][0]["method"] == "DELETE" and preview["expires_at"]
     assert env["google"].deleted == [] and not any(m == "DELETE" for m, _ in env["google"].calls)
     with env["factory"]() as db:
-        actions = [row.action for row in db.scalars(select(AuditLog).where(AuditLog.tenant_id == env["tenants"]["acme"])).all()]
-    assert "agent_access.revoke.previewed" in actions and "agent_access.revoke.executed" not in actions
+        audits = [row.action for row in db.scalars(select(AuditLog).where(AuditLog.tenant_id == env["tenants"]["acme"])).all()]
+        recorded = db.scalars(select(AgentAccessAction)).all()
+    assert "integrations.google_workspace.agent_access.revoke_previewed" in audits
+    assert "integrations.google_workspace.agent_access.revoke_oauth_token" not in audits
+    assert [(a.mode, a.status, a.provider) for a in recorded] == [("preview", "previewed", "google_workspace")]
+    actions = client.get("/integrations/google-drive/agent-access/actions", headers=h).json()["items"]
+    assert actions[0]["id"] == preview["preview_id"]
 
 
-def test_revoke_needs_the_confirmation_then_deletes_tokens(env, sa_json):
-    _connect_google(env, sa_json)
-    client, h = env["client"], env["headers"]["acme:admin"]
-    client.post("/integrations/google-drive/agent-access/sync", headers=h)
-    grant = next(i for i in client.get("/integrations/google-drive/agent-access/grants", headers=h).json()["items"] if i["principal_id"] == CHATGPT)
-    url = f"/integrations/google-drive/agent-access/grants/{grant['id']}/revoke"
-    refused = client.post(url, headers=h, json={"dry_run": False, "confirm_text": "yes"})
-    assert refused.status_code == 400 and env["google"].deleted == []
+def test_revoke_executes_only_with_confirm_and_a_fresh_unused_preview(env, sa_json):
+    client, h, grant, url = _synced_chatgpt(env, sa_json)
+    one = client.post(f"{url}/preview", headers=h, json={"user_ids": ["u1"]}).json()
+    assert client.post(f"{url}/execute", headers=h, json={"preview_id": one["preview_id"], "confirm": False}).status_code == 400
+    assert client.post(f"{url}/execute", headers=h, json={"preview_id": "nope", "confirm": True}).status_code == 409
+    assert env["google"].deleted == []
 
-    one = client.post(url, headers=h, json={"dry_run": False, "confirm_text": "REVOKE", "user_ids": ["u1"]}).json()
-    assert one["executed"] and env["google"].deleted == [("u1", CHATGPT)] and one["remaining_users"] == 1
+    done = client.post(f"{url}/execute", headers=h, json={"preview_id": one["preview_id"], "confirm": True}).json()
+    assert done["executed"] and done["status"] == "succeeded" and env["google"].deleted == [("u1", CHATGPT)] and done["remaining_users"] == 1
+    again = client.post(f"{url}/execute", headers=h, json={"preview_id": one["preview_id"], "confirm": True})
+    assert again.status_code == 409 and "already used" in again.text
 
-    rest = client.post(url, headers=h, json={"dry_run": False, "confirm_text": "REVOKE"}).json()
-    assert rest["results"] == [{"user_id": "u2", "email": "bob@acme.test", "outcome": "already_gone"}]
+    rest = client.post(f"{url}/preview", headers=h, json={}).json()
+    with env["factory"]() as db:  # make the preview 16 minutes old
+        row = db.get(AgentAccessAction, rest["preview_id"])
+        row.created_at = datetime.now(timezone.utc) - timedelta(minutes=16)
+        db.commit()
+    expired = client.post(f"{url}/execute", headers=h, json={"preview_id": rest["preview_id"], "confirm": True})
+    assert expired.status_code == 409 and "expired" in expired.text
+
+    rest = client.post(f"{url}/preview", headers=h, json={}).json()
+    assert [t["user_id"] for t in rest["targets"]] == ["u2"]
+    final = client.post(f"{url}/execute", headers=h, json={"preview_id": rest["preview_id"], "confirm": True}).json()
+    assert final["results"] == [{"user_id": "u2", "email": "bob@acme.test", "outcome": "already_gone"}]
     with env["factory"]() as db:
         row = db.get(AgentAccessGrant, grant["id"])
-        assert row.revoked_at is not None and row.consented_by == []
-        audits = db.scalars(select(AuditLog).where(AuditLog.action == "agent_access.revoke.executed")).all()
+        assert row.status == "revoked" and row.revoked_at is not None and row.consented_by == []
+        audits = db.scalars(select(AuditLog).where(AuditLog.action == "integrations.google_workspace.agent_access.revoke_oauth_token")).all()
+        executions = db.scalars(select(AgentAccessAction).where(AgentAccessAction.mode == "execute")).all()
     assert len(audits) == 2 and all(a.tenant_id == env["tenants"]["acme"] for a in audits)
     assert audits[0].payload["client_id"] == CHATGPT
+    assert {e.preview_id for e in executions} == {one["preview_id"], rest["preview_id"]}
     remaining = client.get("/integrations/google-drive/agent-access/grants", headers=h).json()["items"]
     assert CHATGPT not in {i["principal_id"] for i in remaining}
+    assert client.post(f"{url}/preview", headers=h, json={}).status_code == 409  # revoked: nothing to preview
+
+
+def test_a_preview_of_one_grant_cannot_execute_another(env, sa_json):
+    client, h, grant, url = _synced_chatgpt(env, sa_json)
+    other = next(i for i in client.get("/integrations/google-drive/agent-access/grants", headers=h).json()["items"] if i["principal_id"] == ACME)
+    preview = client.post(f"/integrations/google-drive/agent-access/grants/{other['id']}/revoke/preview", headers=h, json={}).json()
+    assert client.post(f"{url}/execute", headers=h, json={"preview_id": preview["preview_id"], "confirm": True}).status_code == 409
+    assert env["google"].deleted == []
 
 
 def test_block_steps_say_the_api_cannot_block(env, sa_json):
@@ -492,8 +524,9 @@ def test_tenant_isolation(env, sa_json):
     client.post("/integrations/google-drive/agent-access/sync", headers=h["acme:admin"])
     grant = client.get("/integrations/google-drive/agent-access/grants", headers=h["acme:admin"]).json()["items"][0]
     assert client.get("/integrations/google-drive/agent-access/grants", headers=h["globex:admin"]).json()["items"] == []
-    assert client.get("/integrations/google-drive/agent-access/connection", headers=h["globex:admin"]).json() == {"provider": "google_drive", "connected": False}
-    assert client.post(f"/integrations/google-drive/agent-access/grants/{grant['id']}/revoke", headers=h["globex:admin"], json={"dry_run": True}).status_code == 404
+    assert client.get("/integrations/google-drive/agent-access/connection", headers=h["globex:admin"]).json() == {"provider": "google_workspace", "connected": False}
+    assert client.post(f"/integrations/google-drive/agent-access/grants/{grant['id']}/revoke/preview", headers=h["globex:admin"], json={}).status_code == 404
+    assert client.get("/integrations/google-drive/agent-access/actions", headers=h["globex:admin"]).json()["items"] == []
     assert client.get(f"/integrations/google-drive/agent-access/grants/{grant['id']}/block-steps", headers=h["globex:admin"]).status_code == 404
     assert client.post("/integrations/google-drive/agent-access/sync", headers=h["globex:admin"]).status_code == 404
 
@@ -504,7 +537,8 @@ def test_viewers_read_but_cannot_connect_sync_or_revoke(env, sa_json):
     assert client.get("/integrations/google-drive/agent-access/setup", headers=h).status_code == 200
     assert client.put("/integrations/google-drive/agent-access/connection", headers=h, json={"admin_email": "a@acme.test", "service_account_json": sa_json}).status_code == 403
     assert client.post("/integrations/google-drive/agent-access/sync", headers=h).status_code == 403
-    assert client.post("/integrations/google-drive/agent-access/grants/x/revoke", headers=h, json={"dry_run": True}).status_code == 403
+    assert client.post("/integrations/google-drive/agent-access/grants/x/revoke/preview", headers=h, json={}).status_code == 403
+    assert client.post("/integrations/google-drive/agent-access/grants/x/revoke/execute", headers=h, json={"preview_id": "x", "confirm": True}).status_code == 403
     assert client.delete("/integrations/zoho-workdrive/agent-access/connection", headers=h).status_code == 403
 
 
@@ -626,5 +660,7 @@ def test_background_task_syncs_one_connection(env, sa_json, monkeypatch):
 def test_migration_revision_and_parent():
     source = (Path(__file__).resolve().parents[1] / "app" / "db" / "migrations" / "versions" / "0110_google_zoho_agent_access.py").read_text()
     assert 'revision = "0110_google_zoho_agent_access"' in source
-    assert 'down_revision = "0107_data_subject_requests"' in source
-    assert "_has_table(GRANTS)" in source
+    assert 'down_revision = "0109_m365_agent_access"' in source
+    # The shared tables belong to 0109: this migration does not create them again.
+    assert "create_table(\n        CONNECTIONS" in source
+    assert source.count("op.create_table(") == 1

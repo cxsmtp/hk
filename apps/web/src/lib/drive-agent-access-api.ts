@@ -22,7 +22,10 @@ export const driveAgentAccessApi = {
   test: (slug: DriveProviderSlug) => request<ConnectionTestResult>(`${base(slug)}/connection/test`, { method: "POST" }),
   sync: (slug: DriveProviderSlug) => request<Record<string, unknown>>(`${base(slug)}/sync`, { method: "POST" }),
   grants: (slug: DriveProviderSlug) => request<GrantList>(`${base(slug)}/grants`),
-  revoke: (grantId: string, payload: { dry_run: boolean; user_ids?: string[]; confirm_text?: string }) =>
-    request<RevokeResult>(`${base("google-drive")}/grants/${encodeURIComponent(grantId)}/revoke`, { method: "POST", body: JSON.stringify(payload) }),
+  previewRevoke: (grantId: string, payload: { user_ids?: string[] }) =>
+    request<RevokeResult>(`${base("google-drive")}/grants/${encodeURIComponent(grantId)}/revoke/preview`, { method: "POST", body: JSON.stringify(payload) }),
+  executeRevoke: (grantId: string, payload: { preview_id: string; confirm: boolean }) =>
+    request<RevokeResult>(`${base("google-drive")}/grants/${encodeURIComponent(grantId)}/revoke/execute`, { method: "POST", body: JSON.stringify(payload) }),
+  actions: (slug: DriveProviderSlug) => request<{ items: Array<Record<string, unknown>> }>(`${base(slug)}/actions`),
   blockSteps: (grantId: string) => request<BlockSteps>(`${base("google-drive")}/grants/${encodeURIComponent(grantId)}/block-steps`),
 };

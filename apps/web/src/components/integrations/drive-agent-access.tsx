@@ -19,7 +19,9 @@ import {
   formatWhen,
   googleFormProblem,
   grantPrincipalLabel,
-  revokePayload,
+  executePayload,
+  previewExpired,
+  previewPayload,
   revokeSummary,
   riskLabel,
   riskTone,
@@ -539,7 +541,7 @@ function GrantTable({ slug, grants, onRevoke }: { slug: DriveProviderSlug; grant
               <p className="mt-1 break-all font-mono text-[10px] text-slate-500">
                 {grant.principal_type === "external_share_link"
                   ? String(grant.details.team_folder && (grant.details.team_folder as { name?: string }).name ? `Team folder: ${(grant.details.team_folder as { name?: string }).name}` : "")
-                  : `${grant.principal_id} · ${grant.scopes.map(scopeLabel).join(", ")} · last used ${formatWhen((grant.details.last_used_at as string) ?? null)}`}
+                  : `${grant.principal_id} · ${grant.scopes.map(scopeLabel).join(", ")} · last used ${grant.details.activity_known === false ? "unknown (no token reports)" : formatWhen(grant.last_used_at)}`}
               </p>
             </div>
             {canRevoke ? (
@@ -566,7 +568,7 @@ function RevokePanel({ grant, onClose, onDone }: { grant: AgentAccessGrantView; 
   const doPreview = async () => {
     setBusy(true);
     try {
-      setPreview(await driveAgentAccessApi.revoke(grant.id, revokePayload({ userIds, dryRun: true })));
+      setPreview(await driveAgentAccessApi.previewRevoke(grant.id, previewPayload(userIds)));
       setConfirmText("");
     } catch (error) {
       toast.error(errorText(error));
@@ -576,10 +578,15 @@ function RevokePanel({ grant, onClose, onDone }: { grant: AgentAccessGrantView; 
   };
 
   const doRevoke = async () => {
-    if (!canExecuteRevoke(confirmText)) return;
+    if (!preview || !canExecuteRevoke(confirmText)) return;
+    if (previewExpired(preview.expires_at)) {
+      toast.error("This preview has expired (15 minutes): preview again.");
+      setPreview(null);
+      return;
+    }
     setBusy(true);
     try {
-      const result = await driveAgentAccessApi.revoke(grant.id, revokePayload({ userIds, dryRun: false, confirmText }));
+      const result = await driveAgentAccessApi.executeRevoke(grant.id, executePayload(preview.preview_id, confirmText));
       const failed = (result.results ?? []).some((r) => r.outcome === "failed");
       toast[failed ? "error" : "success"](revokeSummary(result));
       await onDone();
@@ -642,8 +649,9 @@ function RevokePanel({ grant, onClose, onDone }: { grant: AgentAccessGrantView; 
       {preview ? (
         <div className="mt-3 space-y-2 text-xs text-slate-300">
           <p>{revokeSummary(preview)}</p>
+          <p className="text-slate-500">Valid until {formatWhen(preview.expires_at)}, for one use.</p>
           <ul className="list-disc pl-5 text-slate-400">
-            {preview.notes.map((note) => (
+            {(preview.notes ?? []).map((note) => (
               <li key={note}>{note}</li>
             ))}
           </ul>

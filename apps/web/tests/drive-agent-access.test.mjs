@@ -24,15 +24,23 @@ test("risk levels and chips follow the API's thresholds", async () => {
   assert.equal(riskLabel("high", 55), "High · 55");
 });
 
-test("revoking needs the exact confirmation, and the payload says dry run or not", async () => {
-  const { canExecuteRevoke, revokePayload, REVOKE_CONFIRM_TEXT } = await loadLib();
+test("revoking is preview first, then execute with that preview id and confirm only after the typed word", async () => {
+  const { canExecuteRevoke, previewPayload, executePayload, previewExpired, REVOKE_CONFIRM_TEXT, PREVIEW_VALID_MINUTES } = await loadLib();
   assert.equal(REVOKE_CONFIRM_TEXT, "REVOKE");
+  assert.equal(PREVIEW_VALID_MINUTES, 15);
   assert.equal(canExecuteRevoke("REVOKE"), true);
   assert.equal(canExecuteRevoke(" REVOKE "), true);
   assert.equal(canExecuteRevoke("revoke"), false);
   assert.equal(canExecuteRevoke(""), false);
-  assert.deepEqual(revokePayload({ userIds: null, dryRun: true }), { dry_run: true });
-  assert.deepEqual(revokePayload({ userIds: ["u1"], dryRun: false, confirmText: "REVOKE " }), { dry_run: false, user_ids: ["u1"], confirm_text: "REVOKE" });
+  assert.deepEqual(previewPayload(null), {});
+  assert.deepEqual(previewPayload([]), {});
+  assert.deepEqual(previewPayload(["u1"]), { user_ids: ["u1"] });
+  assert.deepEqual(executePayload("p1", "REVOKE"), { preview_id: "p1", confirm: true });
+  assert.deepEqual(executePayload("p1", "yes"), { preview_id: "p1", confirm: false });
+  const now = new Date("2026-11-29T10:00:00Z");
+  assert.equal(previewExpired("2026-11-29T10:10:00Z", now), false);
+  assert.equal(previewExpired("2026-11-29T09:59:00Z", now), true);
+  assert.equal(previewExpired(undefined, now), true);
 });
 
 test("the preview says nothing changed; the result counts outcomes", async () => {
@@ -95,7 +103,7 @@ test("the Integrations page shows both drive cards; Zoho's limits are said plain
 
 test("the API module calls the integrations routes", () => {
   const api = source("lib/drive-agent-access-api.ts");
-  for (const path of ["/setup", "/connection", "/connection/test", "/sync", "/grants", "/revoke", "/block-steps"]) {
+  for (const path of ["/setup", "/connection", "/connection/test", "/sync", "/grants", "/revoke/preview", "/revoke/execute", "/actions", "/block-steps"]) {
     assert.ok(api.includes(path), path);
   }
   assert.match(api, /\/integrations\/\$\{slug\}\/agent-access/);

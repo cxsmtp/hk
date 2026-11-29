@@ -278,8 +278,14 @@ def sync_zoho_workdrive(db: Session, *, connection: DriveAgentAccessConnection, 
         folders_summary.append(entry)
 
     existing = {
-        row.principal_id: row
-        for row in db.scalars(select(AgentAccessGrant).where(AgentAccessGrant.tenant_id == connection.tenant_id, AgentAccessGrant.provider == PROVIDER)).all()
+        row.external_id: row
+        for row in db.scalars(
+            select(AgentAccessGrant).where(
+                AgentAccessGrant.tenant_id == connection.tenant_id,
+                AgentAccessGrant.provider == PROVIDER,
+                AgentAccessGrant.connection_id == connection.id,
+            )
+        ).all()
     }
     for link_id, seen in links_seen.items():
         if not link_id:
@@ -289,21 +295,29 @@ def sync_zoho_workdrive(db: Session, *, connection: DriveAgentAccessConnection, 
         role = str(attrs.get("role_id") or "")
         row = existing.pop(link_id, None)
         if row is None:
-            row = AgentAccessGrant(tenant_id=connection.tenant_id, provider=PROVIDER, principal_id=link_id)
+            row = AgentAccessGrant(tenant_id=connection.tenant_id, provider=PROVIDER, connection_id=connection.id, external_id=link_id, first_seen_at=moment)
             db.add(row)
-        row.principal_name = f"Link: {attrs.get('file_name') or attrs.get('link_name') or link_id}"[:255]
+        row.provider_tenant_id = team_id
+        row.grant_type = "share_link"
+        row.principal_id = link_id
+        row.principal_app_id = ""
+        row.principal_name = f"Link: {attrs.get('file_name') or attrs.get('link_name') or link_id}"[:512]
         row.principal_type = "external_share_link"
+        row.resource_id = str(seen["folder"]["id"])
+        row.resource_name = str(seen["folder"]["name"])[:255]
         row.is_ai = False
         row.ai_app_id = None
+        row.ai_app_name = ""
         row.scopes = [f"role:{LINK_ROLE_LABELS.get(role, role or 'unknown')}"]
         row.consent_type = "share_link"
         row.consented_by = [{"created_by": str(attrs.get("created_by") or "")}] if attrs.get("created_by") else []
         row.risk_score = score
+        row.risk_level = "critical" if score >= 70 else "high" if score >= 50 else "medium" if score >= 25 else "low"
         row.risk_reasons = reasons
         row.last_seen_at = moment
+        row.status = "active"
         row.revoked_at = None
         row.raw = {
-            "status": "active",
             "link": str(attrs.get("link") or ""),
             "file_name": str(attrs.get("file_name") or ""),
             "team_folder": seen["folder"],
@@ -317,9 +331,8 @@ def sync_zoho_workdrive(db: Session, *, connection: DriveAgentAccessConnection, 
         }
     # Only after a complete read: a folder whose links could not be listed proves nothing about them.
     for row in existing.values() if not errors else ():
-        if row.revoked_at is None:
-            row.revoked_at = moment
-            row.raw = {**dict(row.raw or {}), "status": "no_longer_listed"}
+        if row.status == "active":
+            row.status = "gone"
 
     connection.inventory = {
         "team_id": team_id,

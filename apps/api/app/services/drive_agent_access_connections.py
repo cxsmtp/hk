@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.db.models.agent_access import AgentAccessGrant
+from app.db.models.agent_access import AgentAccessAction, AgentAccessGrant
 from app.db.models.drive_agent_access import DriveAgentAccessConnection
 from app.services import google_drive_agent_access_service as gdrive
 from app.services import zoho_workdrive_service as zoho
@@ -375,3 +375,30 @@ def due_connections(db: Session, *, now: datetime | None = None) -> list[DriveAg
         if last is None or moment - last >= timedelta(minutes=int(row.sync_interval_minutes or 360)):
             due.append(row)
     return due
+
+
+def list_actions(db: Session, *, tenant_id: str, provider: str, limit: int = 100) -> list[dict[str, Any]]:
+    """Previews and executions recorded for this provider (agent_access_actions), newest first."""
+
+    rows = db.scalars(
+        select(AgentAccessAction)
+        .where(AgentAccessAction.tenant_id == tenant_id, AgentAccessAction.provider == provider)
+        .order_by(AgentAccessAction.created_at.desc())
+        .limit(limit)
+    ).all()
+    return [
+        {
+            "id": row.id,
+            "grant_id": row.grant_id,
+            "action": row.action,
+            "mode": row.mode,
+            "status": row.status,
+            "preview_id": row.preview_id,
+            "target": dict(row.target or {}),
+            "response": dict(row.response or {}),
+            "error": row.error,
+            "actor_email": row.actor_email,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+        for row in rows
+    ]

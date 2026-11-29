@@ -54,13 +54,18 @@ class ZohoConnectionBody(BaseModel):
     enabled: bool = True
 
 
-class RevokeBody(BaseModel):
+class RevokePreviewBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # None or empty: every user holding a token for the app.
     user_ids: list[str] | None = Field(default=None, max_length=5000)
-    dry_run: bool = True
-    confirm_text: str | None = Field(default=None, max_length=32)
+
+
+class RevokeExecuteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    preview_id: str = Field(min_length=1, max_length=36)
+    confirm: bool = False
 
 
 def _connection_or_404(db: Session, ctx: TenantContext, provider: str):
@@ -136,12 +141,12 @@ def sync_now(
 @router.get("/{slug}/agent-access/grants")
 def list_grants(
     slug: Literal["google-drive", "zoho-workdrive"],
-    include_revoked: bool = False,
+    include_inactive: bool = False,
     ctx: TenantContext = Depends(require_permission("monitoring.view")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     provider = _provider(slug)
-    items = gdrive.list_grants(db, tenant_id=ctx.tenant.id, provider=provider, include_revoked=include_revoked)
+    items = gdrive.list_grants(db, tenant_id=ctx.tenant.id, provider=provider, include_inactive=include_inactive)
     out: dict[str, Any] = {"items": items, "total": len(items)}
     if provider == zoho.PROVIDER:
         row = connections.get_connection(db, tenant_id=ctx.tenant.id, provider=provider)
@@ -167,38 +172,61 @@ def save_google_drive(
     return connections.public_view(row, provider=gdrive.PROVIDER)
 
 
-@router.post("/google-drive/agent-access/grants/{grant_id}/revoke")
-def revoke_google_drive_grant(
-    grant_id: str,
-    body: RevokeBody,
-    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
+def _actor_email(ctx: TenantContext) -> str:
+    return str(getattr(ctx.user, "email", "") or "") if ctx.user is not None else ""
+
+
+def _grant_or_404(db: Session, ctx: TenantContext, grant_id: str):
     grant = gdrive.get_grant(db, tenant_id=ctx.tenant.id, grant_id=grant_id)
     if grant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grant not found.")
-    client = None
-    if not body.dry_run:
-        row = _connection_or_404(db, ctx, gdrive.PROVIDER)
-        client = connections.build_client(row)
+    return grant
+
+
+@router.post("/google-drive/agent-access/grants/{grant_id}/revoke/preview")
+def preview_google_drive_revoke(
+    grant_id: str,
+    body: RevokePreviewBody,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    grant = _grant_or_404(db, ctx, grant_id)
     try:
-        result = gdrive.revoke(
-            db,
-            row=grant,
-            client=client,
-            user_ids=body.user_ids or None,
-            dry_run=body.dry_run,
-            confirm_text=body.confirm_text,
-            actor_user_id=_actor(ctx),
-        )
-    except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
-    except LookupError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from None
-    except ProviderHttpError as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from None
+        result = gdrive.preview_revoke(db, row=grant, user_ids=body.user_ids or None, actor_user_id=_actor(ctx), actor_email=_actor_email(ctx))
+    except gdrive.AgentAccessError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
     db.commit()
     return result
+
+
+@router.post("/google-drive/agent-access/grants/{grant_id}/revoke/execute")
+def execute_google_drive_revoke(
+    grant_id: str,
+    body: RevokeExecuteBody,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    grant = _grant_or_404(db, ctx, grant_id)
+    row = connections.get_connection(db, tenant_id=ctx.tenant.id, provider=gdrive.PROVIDER)
+    client = connections.build_client(row) if row is not None and body.confirm else None
+    try:
+        result = gdrive.execute_revoke(
+            db, row=grant, client=client, preview_id=body.preview_id, confirm=body.confirm, actor_user_id=_actor(ctx), actor_email=_actor_email(ctx)
+        )
+    except gdrive.AgentAccessError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+    db.commit()
+    return result
+
+
+@router.get("/{slug}/agent-access/actions")
+def list_actions(
+    slug: Literal["google-drive", "zoho-workdrive"],
+    ctx: TenantContext = Depends(require_permission("monitoring.view")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return {"items": connections.list_actions(db, tenant_id=ctx.tenant.id, provider=_provider(slug))}
 
 
 @router.get("/google-drive/agent-access/grants/{grant_id}/block-steps")
@@ -207,10 +235,7 @@ def google_drive_block_steps(
     ctx: TenantContext = Depends(require_permission("monitoring.view")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    grant = gdrive.get_grant(db, tenant_id=ctx.tenant.id, grant_id=grant_id)
-    if grant is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grant not found.")
-    return gdrive.block_steps(grant)
+    return gdrive.block_steps(_grant_or_404(db, ctx, grant_id))
 
 
 # --- Zoho WorkDrive: connect --------------------------------------------------------------------------------------------

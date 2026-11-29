@@ -27,8 +27,11 @@ export interface AgentAccessGrantView {
   risk_score: number;
   risk_level: RiskLevel;
   risk_reasons: RiskReason[];
+  last_used_at: string | null;
+  status: string;
   last_seen_at: string | null;
   revoked_at: string | null;
+  available_actions: string[];
   details: Record<string, unknown>;
 }
 
@@ -77,18 +80,23 @@ export interface ConnectionTestResult {
   checks: Array<{ check: string; ok: boolean; detail: string }>;
 }
 
+// A dry-run preview (POST .../revoke/preview) or its execution (POST .../revoke/execute with that preview_id and
+// confirm: true, once, within 15 minutes).
 export interface RevokeResult {
+  preview_id: string;
   grant_id: string;
-  client_id: string;
   app_name: string;
   scope: "selected_users" | "all_users";
   targets: Array<{ user_id: string; email: string }>;
-  unknown_users: string[];
-  operations: Array<{ method: string; path: string }>;
-  confirm_text: string;
-  notes: string[];
   dry_run: boolean;
   executed: boolean;
+  client_id?: string;
+  unknown_users?: string[];
+  operations?: Array<{ method: string; path: string }>;
+  notes?: string[];
+  expires_at?: string;
+  action_id?: string;
+  status?: "succeeded" | "failed";
   results?: Array<{ user_id: string; email: string; outcome: "revoked" | "already_gone" | "failed"; error?: string }>;
   remaining_users?: number;
 }
@@ -171,11 +179,21 @@ export function canExecuteRevoke(confirmText: string): boolean {
   return confirmText.trim() === REVOKE_CONFIRM_TEXT;
 }
 
-export function revokePayload(options: { userIds: string[] | null; dryRun: boolean; confirmText?: string }) {
-  const payload: { dry_run: boolean; user_ids?: string[]; confirm_text?: string } = { dry_run: options.dryRun };
-  if (options.userIds && options.userIds.length) payload.user_ids = options.userIds;
-  if (!options.dryRun) payload.confirm_text = (options.confirmText ?? "").trim();
-  return payload;
+export function previewPayload(userIds: string[] | null): { user_ids?: string[] } {
+  return userIds && userIds.length ? { user_ids: userIds } : {};
+}
+
+/** The execute request: confirm is true only when the person typed the confirmation word. */
+export function executePayload(previewId: string, confirmText: string): { preview_id: string; confirm: boolean } {
+  return { preview_id: previewId, confirm: canExecuteRevoke(confirmText) };
+}
+
+export const PREVIEW_VALID_MINUTES = 15;
+
+export function previewExpired(expiresAt: string | undefined, now: Date = new Date()): boolean {
+  if (!expiresAt) return true;
+  const end = new Date(expiresAt).getTime();
+  return Number.isNaN(end) || now.getTime() >= end;
 }
 
 export function revokeSummary(result: RevokeResult): string {
