@@ -55,3 +55,9 @@ test("simulation headline values follow the source that owns each metric", () =>
   assert.match(source, /sourceStates\.systems === "error"[\s\S]*?traceability: "error"/);
   assert.doesNotMatch(source, /sourceStates\.systems === "error"[\s\S]*?setTraceability\(\[\]\)/);
 });
+
+test("Surface Coverage does not label the browser control a demo path in front of a customer", () => {
+  const source = read("../src/app/surface-coverage/page.tsx");
+  assert.doesNotMatch(source, /Demo-ready/);
+  assert.match(source, /badge: "Ready to deploy"/);
+});
