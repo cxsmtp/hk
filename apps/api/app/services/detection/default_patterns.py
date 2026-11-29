@@ -1,4 +1,5 @@
-"""The platform's own default condition for the sensitive-data guardian, and the keyword-only patterns it replaced.
+"""The platform's own default condition for the sensitive-data guardian, and the keyword-only patterns (and blocked
+keywords) it no longer uses.
 
 Earlier defaults matched the *names* of data types ("credit card", "SSN", "API key", "secret", "confidential"), so a
 question such as "What is a typical credit card APR?" was blocked, or sent as "What is a typical [CUSTOM-1] APR?". A
@@ -43,6 +44,13 @@ LEGACY_PLATFORM_KEYWORD_PATTERNS = frozenset(
         r"(?i)(api[_\s-]?key|secret|private\s*key|token|ssn|credit\s*card)",
     }
 )
+
+# Phrases the platform itself once added to every tenant's synced blocked keywords (browser_extension_service's
+# DEFAULT_BLOCKED_KEYWORDS). Mentioning them ("is this internal only?", "what does 'do not disclose'
+# mean in an NDA?") is not sharing anything, and a blocked keyword blocks the whole prompt, so they are no longer added.
+# They were never stored in a policy version: every policy synced from then on, whenever it was created, leaves them
+# out. A tenant that adds one of them to its own guardian keeps it, as configured.
+LEGACY_PLATFORM_BLOCKED_KEYWORDS = frozenset({"internal only", "do not disclose"})
 
 # Platform-default patterns of the sensitive-data guardian. The browser extension does not need them in its synced
 # policy: its built-in detectors (Luhn-checked cards, SSNs, keys, credentials) cover the same values more precisely.
