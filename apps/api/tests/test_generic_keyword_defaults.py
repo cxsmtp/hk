@@ -1,5 +1,8 @@
 """Naming a data type ("credit card", "secret", "API key", "confidential") is not sensitive data on its own; a card
-number, an SSN or a key is. Platform defaults match values only, and a tenant's own keywords still apply as set."""
+number, an SSN or a key is. Platform defaults match values only, and a tenant's own keywords still apply as set.
+
+The same goes for the phrases "internal only" and "do not disclose": the platform no longer adds them to every policy's
+blocked keywords (a blocked keyword blocks the whole prompt), and a tenant that configured them keeps them."""
 
 from __future__ import annotations
 
@@ -11,10 +14,12 @@ import pytest
 
 from app.services import gateway_service
 from app.services.browser_extension_service import (
+    DEFAULT_BLOCKED_KEYWORDS,
     _evaluate_interaction,
     _extract_guardian_keywords,
 )
 from app.services.detection.default_patterns import (
+    LEGACY_PLATFORM_BLOCKED_KEYWORDS,
     LEGACY_PLATFORM_KEYWORD_PATTERNS,
     SENSITIVE_VALUE_PATTERN,
     contains_payment_card,
@@ -191,3 +196,116 @@ def test_tenant_configured_keyword_still_blocks() -> None:
 )
 def test_api_key_detector_needs_a_value_not_just_the_word(text: str, is_value: bool) -> None:
     assert bool(API_KEY_PATTERN.search(text)) is is_value
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# "internal only", "do not disclose": no longer platform blocked keywords
+# ---------------------------------------------------------------------------------------------------------------------
+
+PHRASE_QUESTIONS = [
+    "Is this slide deck marked internal only?",
+    "What does a 'do not disclose' clause in an NDA usually cover?",
+    "Rewrite this footer: INTERNAL ONLY - DO NOT DISCLOSE",
+]
+GUARDIAN_FACTORIES = [lambda: [], lambda: deepcopy(DEFAULT_GUARDIANS), _build_pilot_guardians, _legacy_guardians]
+
+
+def test_platform_blocked_keywords_leave_out_the_legacy_phrases() -> None:
+    assert LEGACY_PLATFORM_BLOCKED_KEYWORDS == {"internal only", "do not disclose"}
+    assert not {keyword.lower() for keyword in DEFAULT_BLOCKED_KEYWORDS} & LEGACY_PLATFORM_BLOCKED_KEYWORDS
+
+
+@pytest.mark.parametrize("guardians_factory", GUARDIAN_FACTORIES)
+def test_mentioning_the_legacy_phrases_is_not_blocked(guardians_factory) -> None:
+    # Policies of every kind, including ones saved on earlier versions (their guardians never carried the phrases:
+    # they were added when the policy was synced, and no longer are).
+    policy = _policy_sync(guardians_factory())
+    assert not {k.lower() for k in policy.interaction_rules["blocked_keywords"]} & LEGACY_PLATFORM_BLOCKED_KEYWORDS
+    for question in PHRASE_QUESTIONS:
+        decision, reasons = _evaluate(policy, question)
+        assert decision == "allow", (question, reasons)
+        assert "blocked_keyword_match" not in reasons
+
+
+def _tenant_keyword_guardian(guardian_id: str, keyword: str) -> dict:
+    return {
+        "guardian_id": guardian_id,
+        "enabled": True,
+        "trigger": {
+            "signal_types": ["prompt.text"],
+            "conditions": [{"field": "prompt.text", "operator": "contains", "value": keyword, "case_sensitive": False}],
+        },
+        "decision": {"on_fail": "block"},
+    }
+
+
+@pytest.mark.parametrize("guardian_id", ["prompt_injection", "jailbreak", "tool_output_injection"])
+def test_tenant_configured_phrase_still_blocks(guardian_id: str) -> None:
+    guardians = [g for g in deepcopy(DEFAULT_GUARDIANS) if g["guardian_id"] != guardian_id]
+    guardians.append(_tenant_keyword_guardian(guardian_id, "internal only"))
+    policy = _policy_sync(guardians)
+    assert "internal only" in policy.interaction_rules["blocked_keywords"]
+    assert "do not disclose" not in policy.interaction_rules["blocked_keywords"]
+    decision, reasons = _evaluate(policy, "Is this slide deck marked internal only?")
+    assert decision == "block"
+    assert "blocked_keyword_match" in reasons
+    decision, _ = _evaluate(policy, "What does a 'do not disclose' clause in an NDA usually cover?")
+    assert decision == "allow"
+
+
+def test_prompt_check_allows_a_prompt_that_mentions_the_phrases(tmp_path) -> None:
+    """End to end: the extension's prompt check answers allow for a prompt that only mentions the phrases."""
+
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.db.session import Base, get_db
+    from app.main import app
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'keywords.sqlite3'}", connect_args={"check_same_thread": False})
+    session_local = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db():
+        db = session_local()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    client = TestClient(app)
+    try:
+        registered = client.post(
+            "/auth/register", json={"email": "phrases@example.com", "password": "Password123!", "full_name": "P"}
+        )
+        assert registered.status_code == 200, registered.text
+        body = registered.json()
+        headers = {"Authorization": f"Bearer {body['access_token']}", "X-Tenant-ID": body["tenants"][0]["id"]}
+        synced = client.get("/extension/policy-sync", headers=headers)
+        assert synced.status_code == 200, synced.text
+        keywords = {k.lower() for k in synced.json()["interaction_rules"]["blocked_keywords"]}
+        assert not keywords & LEGACY_PLATFORM_BLOCKED_KEYWORDS
+        prompt = "What does a 'do not disclose' clause in an NDA usually cover, and is a deck marked internal only covered?"
+        response = client.post(
+            "/telemetry/browser/interaction-eval",
+            headers=headers,
+            json={
+                "domain": "chatgpt.com",
+                "url": "https://chatgpt.com/",
+                "raw_prompt": prompt,
+                "prompt_preview_redacted": prompt,
+                "platform_mode": "enforce",
+                "correlation_id": "phrases-1",
+            },
+        )
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert "blocked_keyword_match" not in (result.get("reason_codes") or [])
+        assert result["decision"] != "block", result.get("reason_codes")
+    finally:
+        client.close()
+        app.dependency_overrides.clear()
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
