@@ -12,6 +12,7 @@ from app.db.models.finding import Finding
 from app.db.models.user import UserTenantRole
 from app.services.audit_service import write_audit_log
 from app.services.evidence_service import create_evidence_node
+from app.services.provider_catalog import LOCAL_HOSTS, catalog_entry, entry_ai_domains, is_shared_host
 from app.services.simulation_scheduler_service import schedule_for_high_risk_tier
 
 
@@ -75,6 +76,61 @@ def _to_utc(dt: datetime | None) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
+def _catalog_metadata_for_tool_key(tool_key: str) -> dict[str, Any]:
+    """Network-discovered applications are named after their catalogue entry (``openai_chatgpt``). Carry the
+    entry's AI-only domains so that approving or blocking the application reaches the browser extension."""
+    entry = catalog_entry(tool_key)
+    if entry is None:
+        return {}
+    return {
+        "provider_id": entry.provider_id,
+        "display_name": entry.canonical_name,
+        "catalog_vendor": entry.vendor,
+        "catalog_category": entry.category,
+        "catalog_domains": entry_ai_domains(entry),
+    }
+
+
+def _normalize_host(value: Any) -> str:
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return ""
+    if "://" in raw:
+        raw = raw.split("://", 1)[1]
+    raw = raw.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].split(":", 1)[0].strip(".")
+    return raw[4:] if raw.startswith("www.") else raw
+
+
+def record_discovery_application_domains(
+    db: Session,
+    *,
+    tenant_id: str,
+    tool_name: str,
+    domains: list[str],
+) -> DiscoveryApplication | None:
+    """Remember the AI domains an application was observed on (DNS, proxy, browser), so a block or approval of
+    that application is enforceable in the browser. Shared hosts (slack.com, notion.so ...) are never recorded:
+    blocking an AI feature must not block the whole collaboration suite."""
+    app = get_discovery_application_by_tool(db, tenant_id=tenant_id, tool_name=tool_name)
+    if app is None:
+        return None
+    metadata = dict(app.metadata_json or {})
+    observed = [str(item) for item in (metadata.get("observed_domains") or []) if str(item).strip()]
+    changed = False
+    for value in domains:
+        host = _normalize_host(value)
+        if not host or "." not in host or host in LOCAL_HOSTS or is_shared_host(host):
+            continue
+        if host not in observed:
+            observed.append(host)
+            changed = True
+    if changed:
+        metadata["observed_domains"] = observed[-50:]
+        app.metadata_json = metadata
+        db.flush()
+    return app
+
+
 def get_discovery_application(
     db: Session,
     *,
@@ -126,12 +182,13 @@ def touch_discovery_application_from_finding(db: Session, *, finding: Finding) -
         }
     )
 
+    catalog_metadata = _catalog_metadata_for_tool_key(key)
     if app is None:
         app = DiscoveryApplication(
             tenant_id=finding.tenant_id,
             tool_key=key,
             tool_name=tool_name,
-            vendor=_infer_vendor(tool_name),
+            vendor=str(catalog_metadata.get("catalog_vendor") or "") or _infer_vendor(tool_name),
             status="discovered" if is_shadow_finding else "monitoring",
             owner_user_id=finding.user_id,
             owner_department=finding.department,
@@ -139,13 +196,15 @@ def touch_discovery_application_from_finding(db: Session, *, finding: Finding) -
             ai_system_id=finding.ai_system_id,
             first_seen_at=finding.first_seen_at or now,
             last_seen_at=finding.last_seen_at or now,
-            metadata_json={"source": "finding", "finding_ids": [finding.finding_id]},
+            metadata_json={"source": "finding", "finding_ids": [finding.finding_id], **catalog_metadata},
         )
         db.add(app)
         db.flush()
         return app
 
     app.tool_name = tool_name
+    if catalog_metadata and str(app.vendor or "").strip().lower() in {"", "unknown"}:
+        app.vendor = str(catalog_metadata.get("catalog_vendor") or "") or app.vendor
     app.vendor = app.vendor or _infer_vendor(tool_name)
     if app.status not in {"approved", "blocked"} and is_shadow_finding:
         app.status = "discovered"
@@ -165,6 +224,7 @@ def touch_discovery_application_from_finding(db: Session, *, finding: Finding) -
     if finding.finding_id not in finding_ids:
         finding_ids.append(finding.finding_id)
     metadata["finding_ids"] = finding_ids[-100:]
+    metadata.update(catalog_metadata)
     app.metadata_json = metadata
     db.flush()
     return app

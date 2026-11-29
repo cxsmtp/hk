@@ -712,6 +712,8 @@ def test_extension_policy_sync_shape(test_env) -> None:
     payload = response.json()
 
     assert sorted(payload.keys()) == [
+        "ai_domain_hints",
+        "ai_domains",
         "approved_domains",
         "blocked_domains",
         "browser_automation_control",

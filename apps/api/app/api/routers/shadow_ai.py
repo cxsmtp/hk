@@ -206,12 +206,16 @@ class ShadowAIProxyIngestRequest(BaseModel):
 
 
 class ShadowAIIngestResponse(BaseModel):
-    source_signal_id: str
+    # None when the destination was not AI traffic and nothing was stored.
+    source_signal_id: str | None = None
     runtime_event_id: str | None = None
     shadow_ai_entity_id: str | None = None
     finding_id: str | None = None
     confidence_level: str
     promoted_to_runtime: bool | None = None
+    # catalog_ai / ai_heuristic / ai_candidate / shared_host / non_ai (DNS and proxy only).
+    classification: str | None = None
+    review_queue: bool | None = None
 
 
 class ShadowAICoverageResponse(BaseModel):
@@ -720,6 +724,8 @@ def ingest_shadow_ai_dns(
         finding_id=result.finding_id,
         confidence_level=result.confidence_level,
         promoted_to_runtime=result.promoted_to_runtime,
+        classification=result.classification,
+        review_queue=result.review_queue,
     )
 
 
@@ -743,7 +749,9 @@ def ingest_shadow_ai_proxy(
         shadow_ai_entity_id=result.shadow_ai_entity_id,
         finding_id=result.finding_id,
         confidence_level=result.confidence_level,
-        promoted_to_runtime=None,
+        promoted_to_runtime=result.promoted_to_runtime,
+        classification=result.classification,
+        review_queue=result.review_queue,
     )
 
 
