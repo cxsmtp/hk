@@ -661,8 +661,24 @@ function scheduleBlockedArtifactCleanup(target: EventTarget | null | undefined):
   }
 }
 
-function dragReleaseEvent(type: string): Event {
-  const dragEventCtor = (globalThis as { DragEvent?: typeof DragEvent }).DragEvent;
+type EventRealm = {
+  DragEvent?: typeof DragEvent;
+  Event?: typeof Event;
+};
+
+// The window an event target belongs to: an element from a frame (or a test page that has been replaced) only accepts
+// events created by its own window's constructors.
+function eventRealmFor(target: EventTarget): EventRealm {
+  const candidate = target as { defaultView?: unknown; ownerDocument?: { defaultView?: unknown } | null; Event?: unknown };
+  const view =
+    (candidate.ownerDocument?.defaultView as EventRealm | null | undefined) ??
+    (candidate.defaultView as EventRealm | null | undefined) ??
+    (typeof candidate.Event === "function" ? (candidate as EventRealm) : undefined);
+  return view ?? (globalThis as EventRealm);
+}
+
+function dragReleaseEvent(type: string, realm: EventRealm = globalThis as EventRealm): Event | null {
+  const dragEventCtor = realm.DragEvent;
   if (typeof dragEventCtor === "function") {
     try {
       return new dragEventCtor(type, { bubbles: true, cancelable: true });
@@ -670,7 +686,9 @@ function dragReleaseEvent(type: string): Event {
       // Fall back to a plain event in older browser/test runtimes.
     }
   }
-  return new Event(type, { bubbles: true, cancelable: true });
+  const eventCtor = realm.Event;
+  if (typeof eventCtor !== "function") return null;
+  return new eventCtor(type, { bubbles: true, cancelable: true });
 }
 
 export function releaseNativeDropOverlay(target: EventTarget | null | undefined): number {
@@ -690,9 +708,16 @@ export function releaseNativeDropOverlay(target: EventTarget | null | undefined)
 
   let dispatched = 0;
   for (const candidate of targets) {
+    const realm = eventRealmFor(candidate);
     for (const eventType of ["dragleave", "dragend"]) {
-      candidate.dispatchEvent(dragReleaseEvent(eventType));
-      dispatched += 1;
+      const event = dragReleaseEvent(eventType, realm);
+      if (!event) continue;
+      try {
+        candidate.dispatchEvent(event);
+        dispatched += 1;
+      } catch {
+        // The target's page or frame has gone (a delayed release can outlive it); nothing is left to release there.
+      }
     }
   }
   dispatched += clearNativeDropOverlays(documentRef);
