@@ -354,8 +354,10 @@ def test_ai_apps_come_from_the_catalogue():
     assert gdrive.classify_ai_app("ChatGPT")["is_ai"] is True
     assert gdrive.classify_ai_app("ChatGPT")["ai_app_id"] == "openai_chatgpt"
     assert gdrive.classify_ai_app("Acme Sign")["is_ai"] is False
+    # The catalogue counts Slack's AI feature, not Slack itself, as AI (shared host).
     slack = gdrive.classify_ai_app("Slack")
-    assert slack["is_ai"] is False and slack["ai_capable"] is True
+    assert slack["is_ai"] is False
+    assert gdrive.classify_ai_app("Slack AI")["catalog_match"] is True
     assert gdrive.classify_ai_app("")["is_ai"] is False
 
 
