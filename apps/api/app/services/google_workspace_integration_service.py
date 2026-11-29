@@ -275,3 +275,188 @@ def execute_google_meet_notetaker_action(
         "status_code": status_code,
         "google_operation": google_operation,
     }
+
+
+# --- Domain-wide delegation: Drive agent access (Pillar 3) ----------------------------------------------------------
+#
+# Hawk AI reads which third-party apps hold Google Drive access through a service account with domain-wide
+# delegation, impersonating a Workspace admin (app/services/google_drive_agent_access_service.py). The service account
+# key is stored encrypted on the tenant's drive connection (app/services/drive_agent_access_connections.py, the same
+# Fernet encryption as monitoring connectors), never in the environment, and never returned or logged.
+
+GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+GOOGLE_ADMIN_API_BASE = "https://admin.googleapis.com"
+
+# Least privilege for the inventory and revocation (Google Admin SDK reference):
+# - users.list                       -> admin.directory.user.readonly
+# - tokens.list / tokens.delete      -> admin.directory.user.security (there is no read-only token scope: listing
+#                                       tokens already needs it, and it is also what lets Hawk revoke)
+# - activities.list (token reports)  -> admin.reports.audit.readonly
+GOOGLE_DRIVE_AGENT_ACCESS_SCOPES: tuple[str, ...] = (
+    "https://www.googleapis.com/auth/admin.directory.user.readonly",
+    "https://www.googleapis.com/auth/admin.directory.user.security",
+    "https://www.googleapis.com/auth/admin.reports.audit.readonly",
+)
+
+
+def parse_service_account_key(raw: Any) -> dict[str, Any]:
+    """The service account key JSON (as downloaded from Google Cloud), checked. Errors never quote the key."""
+
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            raise ValueError("The service account key is not valid JSON.") from None
+    elif isinstance(raw, dict):
+        data = dict(raw)
+    else:
+        raise ValueError("The service account key is missing.")
+    if not isinstance(data, dict) or data.get("type") != "service_account":
+        raise ValueError('The key is not a service account key (its "type" must be "service_account").')
+    missing = [field for field in ("client_email", "private_key", "client_id") if not str(data.get(field) or "").strip()]
+    if missing:
+        raise ValueError(f"The service account key has no {', '.join(missing)}.")
+    if "PRIVATE KEY" not in str(data.get("private_key")):
+        raise ValueError("The service account key's private_key is not a PEM private key.")
+    token_uri = str(data.get("token_uri") or GOOGLE_TOKEN_URI)
+    if not (token_uri.startswith("https://oauth2.googleapis.com/") or token_uri.startswith("https://accounts.google.com/")):
+        raise ValueError("The service account key's token_uri is not a Google token endpoint.")
+    return {
+        "type": "service_account",
+        "client_email": str(data["client_email"]).strip(),
+        "client_id": str(data["client_id"]).strip(),
+        "private_key": str(data["private_key"]),
+        "private_key_id": str(data.get("private_key_id") or ""),
+        "project_id": str(data.get("project_id") or ""),
+        "token_uri": token_uri,
+    }
+
+
+def build_delegated_assertion(
+    service_account: dict[str, Any],
+    *,
+    subject: str,
+    scopes: tuple[str, ...] | list[str] = GOOGLE_DRIVE_AGENT_ACCESS_SCOPES,
+    now: int | None = None,
+) -> str:
+    """The signed JWT (RS256) a service account exchanges for an access token impersonating ``subject``."""
+
+    import time as _time
+
+    import jwt  # PyJWT[crypto], already a dependency
+
+    issued = int(now if now is not None else _time.time())
+    claims = {
+        "iss": service_account["client_email"],
+        "sub": subject,
+        "scope": " ".join(scopes),
+        "aud": service_account.get("token_uri") or GOOGLE_TOKEN_URI,
+        "iat": issued,
+        "exp": issued + 3600,
+    }
+    headers = {"kid": service_account["private_key_id"]} if service_account.get("private_key_id") else None
+    return jwt.encode(claims, service_account["private_key"], algorithm="RS256", headers=headers)
+
+
+class GoogleWorkspaceDirectoryClient:
+    """Admin SDK Directory (users, tokens) and Reports (token activity) through domain-wide delegation."""
+
+    def __init__(
+        self,
+        *,
+        service_account: dict[str, Any],
+        admin_email: str,
+        customer_id: str = "my_customer",
+        http: Any | None = None,
+        api_base: str = GOOGLE_ADMIN_API_BASE,
+    ) -> None:
+        from app.services.agent_access_http import RetryingHttpClient
+
+        self.service_account = service_account
+        self.admin_email = admin_email
+        self.customer_id = customer_id or "my_customer"
+        self.api_base = api_base.rstrip("/")
+        self.http = http or RetryingHttpClient(source="google_workspace")
+        self._token: str | None = None
+        self._token_expires = 0.0
+
+    def access_token(self) -> str:
+        import time as _time
+
+        from app.services.agent_access_http import ProviderHttpError
+
+        if self._token and _time.time() < self._token_expires - 60:
+            return self._token
+        assertion = build_delegated_assertion(self.service_account, subject=self.admin_email)
+        body = self.http.json(
+            "POST",
+            self.service_account.get("token_uri") or GOOGLE_TOKEN_URI,
+            data={"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion},
+        )
+        token = str(body.get("access_token") or "")
+        if not token:
+            raise ProviderHttpError("Google did not return an access token for the delegated service account.")
+        self._token = token
+        self._token_expires = _time.time() + float(body.get("expires_in") or 3600)
+        return token
+
+    def _auth(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.access_token()}"}
+
+    def _get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self.http.json("GET", f"{self.api_base}{path}", params=params or {}, headers=self._auth())
+
+    def list_users(self, *, page_size: int = 500, limit: int | None = None):
+        """Every user of the customer (paged by pageToken)."""
+
+        page_token: str | None = None
+        seen = 0
+        while True:
+            params: dict[str, Any] = {
+                "customer": self.customer_id,
+                "maxResults": page_size,
+                "projection": "basic",
+                "orderBy": "email",
+                "fields": "nextPageToken,users(id,primaryEmail,name/fullName,suspended,isAdmin)",
+            }
+            if page_token:
+                params["pageToken"] = page_token
+            body = self._get("/admin/directory/v1/users", params)
+            for user in body.get("users") or []:
+                yield user
+                seen += 1
+                if limit is not None and seen >= limit:
+                    return
+            page_token = body.get("nextPageToken")
+            if not page_token:
+                return
+
+    def list_tokens(self, user_key: str) -> list[dict[str, Any]]:
+        """The OAuth tokens a user has granted to third-party apps (tokens.list is not paged)."""
+
+        body = self._get(f"/admin/directory/v1/users/{quote(user_key, safe='')}/tokens")
+        return [item for item in body.get("items") or [] if isinstance(item, dict)]
+
+    def delete_token(self, user_key: str, client_id: str) -> None:
+        self.http.request(
+            "DELETE",
+            f"{self.api_base}/admin/directory/v1/users/{quote(user_key, safe='')}/tokens/{quote(client_id, safe='')}",
+            headers=self._auth(),
+        )
+
+    def list_token_activities(self, *, start_time: str, page_size: int = 1000, max_pages: int = 50):
+        """Reports API "token" application events (authorize, revoke, activity...) for all users since ``start_time``.
+
+        Google keeps token audit events for about 6 months; ``max_pages`` bounds a very busy domain."""
+
+        page_token: str | None = None
+        for _ in range(max_pages):
+            params: dict[str, Any] = {"maxResults": page_size, "startTime": start_time}
+            if page_token:
+                params["pageToken"] = page_token
+            body = self._get("/admin/reports/v1/activity/users/all/applications/token", params)
+            for item in body.get("items") or []:
+                yield item
+            page_token = body.get("nextPageToken")
+            if not page_token:
+                return

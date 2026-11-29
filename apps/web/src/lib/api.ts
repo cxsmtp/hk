@@ -408,7 +408,7 @@ async function probeApiHealth(): Promise<boolean> {
   }
 }
 
-async function request<T>(
+export async function request<T>(
   path: string,
   init?: RequestInit,
   useAuth = true,
