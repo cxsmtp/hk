@@ -375,7 +375,7 @@ def resolve_provider(signal: dict[str, Any], *, source_surface: str | None = Non
 # Network classification and catalogue lookups: the single server-side source of truth for "is this host AI?".
 # ---------------------------------------------------------------------------------------------------------------
 
-LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # nosec B104 - a set of loopback names to recognise, not a bind address
 
 # Request paths that are specific to LLM / generative-AI APIs (OpenAI-compatible, Anthropic, Gemini, Azure OpenAI).
 AI_API_PATH_MARKERS: tuple[str, ...] = (
