@@ -18,6 +18,7 @@ const requiredBundleFiles = [
   path.join(extensionPath, "dist", "service-worker.js"),
   path.join(extensionPath, "dist", "content-script.js"),
   path.join(extensionPath, "dist", "options.js"),
+  path.join(extensionPath, "dist", "blocked-page.js"),
 ];
 const backendPort = Number(process.env.EXT_E2E_BACKEND_PORT || "0");
 const extensionSettings = {
@@ -481,6 +482,35 @@ test.describe("browser extension e2e (deterministic mock backend)", () => {
     try {
       await page.goto("https://claude.ai/");
       await expect(page.locator("#ai-control-plane-block-interstitial")).toBeVisible({ timeout: 15000 });
+    } finally {
+      await cleanupContext(context, userDataDir);
+    }
+  });
+
+  test("navigating to a blocked AI site shows the Hawk AI blocked page", async () => {
+    const { context, page, userDataDir } = await createConfiguredPage("https://claude.ai");
+    try {
+      // The service worker does not receive its own runtime messages, so the sync that installs the block rules is
+      // asked for from an extension page, as the options page does.
+      const worker = context.serviceWorkers()[0] || (await context.waitForEvent("serviceworker"));
+      const extensionId = new URL(worker.url()).host;
+      const optionsPage = await context.newPage();
+      await optionsPage.goto(`chrome-extension://${extensionId}/options.html`);
+      const sync = await optionsPage.evaluate(() => chrome.runtime.sendMessage({ type: "SYNC_POLICY_NOW" }));
+      expect(sync?.ok).toBe(true);
+      await optionsPage.close();
+      expect(await worker.evaluate(() => chrome.declarativeNetRequest.getDynamicRules())).toHaveLength(2);
+
+      // Chrome reports the blocked request (ERR_BLOCKED_BY_CLIENT) before the extension moves the tab to its own page.
+      await page.goto("https://claude.ai/new").catch(() => undefined);
+      await expect(page).toHaveURL(/^chrome-extension:\/\/[a-p]{32}\/blocked\.html\?domain=claude\.ai$/);
+      const blockedPage = page.getByTestId("hawk-blocked-page");
+      await expect(blockedPage).toContainText("Hawk AI");
+      await expect(page.getByTestId("hawk-blocked-domain")).toHaveText("claude.ai");
+      await expect(blockedPage).toContainText("blocked by your company's AI usage policy");
+      await expect(blockedPage).toContainText(`Policy version: ${policy.policy_version}`);
+      await expect(page.getByTestId("hawk-blocked-alternatives").locator("a")).toHaveText(["chat.openai.com"]);
+      await expect(blockedPage).not.toContainText(/disabl|ERR_BLOCKED_BY_CLIENT/i);
     } finally {
       await cleanupContext(context, userDataDir);
     }
