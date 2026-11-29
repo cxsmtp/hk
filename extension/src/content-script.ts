@@ -2533,6 +2533,7 @@ function installBootstrapGuard(): () => void {
 // Local block reasons that redaction can cure (a value it can find and replace); anything else stays a block.
 const REDACTABLE_LOCAL_REASONS = new Set([
   "high_confidence_secret_pattern",
+  "payment_card_number",
   "pii_phone_number",
   "uae_sensitive_identifier",
   "sensitive_data_pattern",
