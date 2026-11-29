@@ -17,7 +17,8 @@ from app.services.browser_extension_service import (
 from app.services.detection.default_patterns import (
     LEGACY_PLATFORM_KEYWORD_PATTERNS,
     SENSITIVE_VALUE_PATTERN,
-    upgrade_platform_default_pattern,
+    contains_payment_card,
+    match_platform_default_pattern,
 )
 from app.services.guardians import v2_evaluator
 from app.services.sensitive_data_detection_service import API_KEY_PATTERN, detect_sensitive_data, detection_signal_types
@@ -89,29 +90,61 @@ def test_default_guardian_condition_matches_values_not_words() -> None:
     assert [c["value"] for c in pilot["trigger"]["conditions"]] == [SENSITIVE_VALUE_PATTERN]
 
 
-@pytest.mark.parametrize("match_condition", [v2_evaluator._match_condition, gateway_service._match_condition])
-def test_stored_legacy_keyword_condition_is_evaluated_as_value_pattern(match_condition) -> None:
-    for legacy in LEGACY_PLATFORM_KEYWORD_PATTERNS:
-        condition = {"field": "prompt.text", "operator": "regex", "value": legacy, "case_sensitive": False}
+MATCHERS = [v2_evaluator._match_condition, gateway_service._match_condition]
+# Not cards, and not otherwise sensitive to the guardian: a Luhn-valid epoch-ms timestamp with no card network prefix,
+# a 16-digit order id failing Luhn, and an IBAN (21 digits after "AE", outside the card length range).
+NOT_CARDS = ["ts 1732881600123", "order 1234567890123456", "IBAN AE070331234567890123456"]
+
+
+def _default_condition() -> dict:
+    guardian = next(g for g in DEFAULT_GUARDIANS if g["guardian_id"] == "sensitive_data_leakage")
+    return dict(guardian["trigger"]["conditions"][0])
+
+
+def _platform_conditions() -> list[dict]:
+    """The default guardian condition as saved now, and the legacy keyword conditions of older policy versions."""
+
+    legacy = [
+        {"field": "prompt.text", "operator": "regex", "value": pattern, "case_sensitive": False}
+        for pattern in sorted(LEGACY_PLATFORM_KEYWORD_PATTERNS)
+    ]
+    return [_default_condition(), *legacy]
+
+
+@pytest.mark.parametrize("match_condition", MATCHERS)
+def test_platform_default_condition_flags_values_not_words(match_condition) -> None:
+    for condition in _platform_conditions():
         for question in GENERIC_QUESTIONS:
-            assert match_condition({"prompt": {"text": question}}, condition) is False, question
-        assert match_condition({"prompt": {"text": CARD_PROMPT}}, condition) is True
+            assert match_condition({"prompt": {"text": question}}, condition) is False, (condition["value"], question)
+        assert match_condition({"prompt": {"text": CARD_PROMPT}}, condition) is True, condition["value"]
         assert match_condition({"prompt": {"text": "my ssn is 123-45-6789"}}, condition) is True
         assert match_condition({"prompt": {"text": "api_key = sk-abcdefghijklmnop1234"}}, condition) is True
 
 
-@pytest.mark.parametrize("match_condition", [v2_evaluator._match_condition, gateway_service._match_condition])
+@pytest.mark.parametrize("match_condition", MATCHERS)
+@pytest.mark.parametrize("text", NOT_CARDS)
+def test_platform_default_condition_ignores_timestamps_ids_and_ibans(match_condition, text: str) -> None:
+    assert not contains_payment_card(text)
+    assert not re.search(SENSITIVE_VALUE_PATTERN, text)
+    for condition in _platform_conditions():
+        assert match_condition({"prompt": {"text": text}}, condition) is False, (condition["value"], text)
+
+
+@pytest.mark.parametrize("match_condition", MATCHERS)
 def test_tenant_keyword_regex_still_matches_as_configured(match_condition) -> None:
     condition = {"field": "prompt.text", "operator": "regex", "value": r"(?i)\bsecret\b", "case_sensitive": False}
+    assert match_platform_default_pattern(condition["value"], "anything") is None
     assert match_condition({"prompt": {"text": "how do I keep a secret API key safe?"}}, condition) is True
-    assert upgrade_platform_default_pattern(r"(?i)\bsecret\b") == r"(?i)\bsecret\b"
+    # A tenant's own digit-run regex is evaluated as written, not through the card check.
+    digits = {"field": "prompt.text", "operator": "regex", "value": r"\d{13}", "case_sensitive": False}
+    assert match_condition({"prompt": {"text": "ts 1732881600123"}}, digits) is True
 
 
 def test_card_number_is_still_detected_and_generic_words_are_not() -> None:
-    # The value detectors the browser telemetry path runs (detect_sensitive_data) and the default guardian condition.
+    # The value detectors the browser telemetry path runs (detect_sensitive_data) and the default guardian check.
     card = detect_sensitive_data(text_inputs=[CARD_PROMPT], source="browser")
     assert "sensitive_entity:credit_card" in detection_signal_types(card)
-    assert re.search(SENSITIVE_VALUE_PATTERN, CARD_PROMPT)
+    assert contains_payment_card(CARD_PROMPT)
     for question in GENERIC_QUESTIONS:
         assert not re.search(SENSITIVE_VALUE_PATTERN, question), question
         entities = {e.get("entity_type") for e in detect_sensitive_data(text_inputs=[question]).get("entities") or []}
