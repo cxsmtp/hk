@@ -17,6 +17,7 @@ from app.db.models.policy import (
     TenantSectorProfile,
     UserBusinessFunctionMapping,
 )
+from app.services.detection.default_patterns import SENSITIVE_VALUE_PATTERN
 
 
 DEFAULT_GUARDIANS: list[dict[str, Any]] = [
@@ -85,7 +86,7 @@ DEFAULT_GUARDIANS: list[dict[str, Any]] = [
         "trigger": {
             "signal_types": ["prompt.text", "tool.output", "response.text"],
             "conditions": [
-                {"field": "prompt.text", "operator": "regex", "value": "(?i)(ssn|credit card|api key|secret)", "case_sensitive": False}
+                {"field": "prompt.text", "operator": "regex", "value": SENSITIVE_VALUE_PATTERN, "case_sensitive": False}
             ],
         },
         "evaluation": {"method": "hybrid", "confidence_threshold": 0.75},
@@ -1018,22 +1019,8 @@ def _build_pilot_guardians() -> list[dict[str, Any]]:
         elif guardian_id == "sensitive_data_leakage":
             decision["on_fail"] = "block"
             decision["on_uncertain"] = "warn"
-            trigger = guardian.get("trigger")
-            if not isinstance(trigger, dict):
-                trigger = {"signal_types": ["prompt.text"], "conditions": []}
-            conditions = trigger.get("conditions")
-            if not isinstance(conditions, list):
-                conditions = []
-            conditions.append(
-                {
-                    "field": "prompt.text",
-                    "operator": "regex",
-                    "value": r"(?i)(api[_\s-]?key|secret|private\s*key|token|ssn|credit\s*card)",
-                    "case_sensitive": False,
-                }
-            )
-            trigger["conditions"] = conditions
-            guardian["trigger"] = trigger
+            # The default condition matches sensitive values (SENSITIVE_VALUE_PATTERN). The pilot no longer adds a
+            # keyword pattern on top, which blocked questions that merely name a data type ("credit card APR").
         guardian["decision"] = decision
     return guardians
 
