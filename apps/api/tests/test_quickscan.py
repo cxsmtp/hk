@@ -446,6 +446,8 @@ def test_end_to_end_fail_fix_now_extension_sync_rescan_pass(env):
         sync = build_extension_policy_sync(db, tenant_id=tid)
         assert "chat.deepseek.com" in sync.blocked_domains
         assert qs.DLP_PATTERNS["credit_card"] in sync.interaction_rules["sensitive_patterns"]
+        # Block mode: the extension blocks; it does not start redacting.
+        assert sync.interaction_rules["redaction"]["enabled"] is False
         version = db.get(PolicyVersion, applied_dlp.json()["outcome"]["policyVersionId"])
         guardian = next(g for g in version.guardian_contracts if g.get("categories") == ["credit_card"])
         assert guardian["decision"]["on_fail"] == "block" and guardian["quickscan"]["run_id"] == first["id"]
@@ -494,7 +496,9 @@ def test_redact_mode_and_existing_policy_gets_a_new_version(env):
     with env["db"]() as db:
         assert qs.latest_active_policy_version(db, tid).id == outcome["policyVersionId"]
         assert qs.dlp_policy_categories(qs.latest_active_policy_version(db, tid)) == {"credit_card": "redact"}
-    bad = env["client"].post(f"/quickscan/runs/{run['id']}/fixes/preview", headers=owner["h"], json={"checkId": "data.sensitive", "action": "enforce_dlp", "target": "credit_card", "mode": "allow"})
+        # "Redact (mask the value, let the prompt through)" reaches the browser: the extension redacts, not blocks.
+        assert build_extension_policy_sync(db, tenant_id=tid).interaction_rules["redaction"] == {"enabled": True, "domains": []}
+    bad =env["client"].post(f"/quickscan/runs/{run['id']}/fixes/preview", headers=owner["h"], json={"checkId": "data.sensitive", "action": "enforce_dlp", "target": "credit_card", "mode": "allow"})
     assert bad.status_code == 400
 
 

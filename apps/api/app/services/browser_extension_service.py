@@ -1001,6 +1001,24 @@ def _unknown_content_action() -> str:
     return value if value in {"allow", "warn", "block"} else "warn"
 
 
+def _guardians_redact_prompts(guardian_contracts: list[dict[str, Any]]) -> bool:
+    """Whether an enabled data-category guardian (one naming its ``categories``, as QuickScan's enforce_dlp writes)
+    redacts (on_fail "redact") what is typed into a prompt. The default policy's broad guardians are left to the
+    scoped rules (browser_redaction_scope), as before."""
+
+    for guardian in guardian_contracts:
+        if guardian.get("enabled") is False or not guardian.get("categories"):
+            continue
+        decision = guardian.get("decision") if isinstance(guardian.get("decision"), dict) else {}
+        if str(decision.get("on_fail") or "").strip().lower() != "redact":
+            continue
+        trigger = guardian.get("trigger") if isinstance(guardian.get("trigger"), dict) else {}
+        signal_types = [str(item).strip().lower() for item in (trigger.get("signal_types") or [])]
+        if not signal_types or "prompt.text" in signal_types:
+            return True
+    return False
+
+
 def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPayload:
     platform_mode = get_tenant_platform_mode(db, tenant_id=tenant_id)
     active_version = _resolve_policy_version(db, tenant_id=tenant_id)
@@ -1115,6 +1133,10 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
         tenant_id=tenant_id,
         policy_version_id=str(active_version.id) if active_version else None,
     )
+    if not redaction_scope.get("enabled") and _guardians_redact_prompts(guardian_contracts):
+        # A guardian of the active policy redacts prompts (QuickScan "Fix now" in redact mode, or one written by hand):
+        # the extension masks the values and sends, instead of blocking the whole prompt, on every AI destination.
+        redaction_scope = {"enabled": True, "domains": []}
 
     return PolicySyncPayload(
         tenant_id=tenant_id,
