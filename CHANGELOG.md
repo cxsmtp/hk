@@ -2,7 +2,12 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.11 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+## HK-00.03.12 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+
+- **Prompts stay fast under steady use.** On PostgreSQL, when several people send prompts back to back, confirmations now usually take under 0.3 seconds instead of up to 1.2 seconds, and no longer slow down as the day's activity grows. The details recorded after each check are the same as before; they are read and written more efficiently.
+- **Mentioning "internal only" or "do not disclose" no longer blocks a prompt.** Questions such as "is this deck marked internal only?" are sent normally. Policies created on earlier versions get this automatically, and phrases your organisation added itself keep working as configured.
+
+## HK-00.03.11 — 2026-11-29 19:42 UTC · [#20](https://github.com/cxsmtp/hk/pull/20)
 
 - **Prompts are confirmed much faster.** When the browser extension asks the server to confirm a prompt, the answer now comes in about 150 ms from the first prompt after a restart (it was 2–3 seconds) and no longer gets slower with each prompt sent. The server records the decision and its audit entry before answering and writes the remaining details just after. The default time the extension waits for the server is now 1.5 seconds, so prompts are no longer held while the server is busy.
 - **New activity never undoes a decision.** When an AI app you approved, warned on or blocked is seen again, Hawk AI only records the new activity; it no longer resets warned apps to undecided in QuickScan.
