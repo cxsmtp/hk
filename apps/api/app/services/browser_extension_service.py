@@ -1629,10 +1629,10 @@ def process_browser_telemetry_event(
         )
     )
     output_text_for_intent = str(
-        payload.get("output_text_preview_redacted")
-        or payload.get("copied_text_preview_redacted")
-        or payload.get("selected_text_preview_redacted")
-        or (payload.get("prompt_preview_redacted") if resolved_action_type in {"copy_output", "download_output", "export_output", "share_output"} else "")
+        content_payload.get("output_text_preview_redacted")
+        or content_payload.get("copied_text_preview_redacted")
+        or content_payload.get("selected_text_preview_redacted")
+        or (content_payload.get("prompt_preview_redacted") if resolved_action_type in {"copy_output", "download_output", "export_output", "share_output"} else "")
         or ""
     )
     intent_context = classify_intent_context(
