@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.db.models.ai_iam import AgentIdentity, CapabilityToken
 from app.db.models.ai_system import AISystem
 from app.db.models.discovery import DiscoveryApplication
+from app.db.models.evidence import EvidenceEdge, EvidenceNode
 from app.db.models.finding import Finding
 from app.db.models.monitoring import Connector, MonitoringSignal
 from app.db.models.policy import ApprovalRequest
@@ -30,6 +31,7 @@ from app.services.discovery_service import (
     normalize_host_for_discovery,
 )
 from app.services.evidence_service import create_evidence_node, link_evidence_nodes
+from app.services.privacy_sanitizer import sanitize_privacy_payload
 from app.services.action_integrity.execution_authority import install_generic_seam_authority, invoke_final_seam
 from app.services.action_integrity.canonical_v2 import domain_hash
 from app.services.policy_service import tighten_enforcement_for_failed_controls
@@ -786,6 +788,25 @@ def _emit_remediation_lifecycle_signal(
     return signal.id
 
 
+def _already_linked_trigger_ids(db: Session, *, tenant_id: str, remediation_id: str) -> set[str]:
+    """Trigger evidence nodes that already have a triggers_remediation edge to one of this remediation's own nodes."""
+
+    remediation_node_ids = select(EvidenceNode.id).where(
+        EvidenceNode.tenant_id == tenant_id,
+        EvidenceNode.correlation_id == remediation_id,
+        EvidenceNode.node_type == "remediation_action",
+    )
+    return set(
+        db.scalars(
+            select(EvidenceEdge.from_node_id).where(
+                EvidenceEdge.tenant_id == tenant_id,
+                EvidenceEdge.edge_type == "triggers_remediation",
+                EvidenceEdge.to_node_id.in_(remediation_node_ids),
+            )
+        ).all()
+    )
+
+
 def _link_trigger_to_remediation(
     db: Session,
     *,
@@ -793,19 +814,50 @@ def _link_trigger_to_remediation(
     trigger_evidence_ids: list[str],
     remediation_node_id: str,
     remediation_id: str,
+    skip_trigger_ids: set[str] | None = None,
 ) -> None:
+    """Link each trigger evidence node to the remediation's new evidence node.
+
+    A trigger already linked to an earlier node of the same remediation is not linked again: a finding seen for the
+    thousandth time carries a thousand evidence nodes, and linking every one of them on each sighting made the work
+    (and the edges written) grow with the finding's history. The auditor's view (every trigger of the remediation, as a
+    set over all its edges) is unchanged. Nodes are looked up in one query and the edges written with one flush.
+    """
+
+    skip = set(skip_trigger_ids or ())
+    wanted: list[str] = []
     for trigger_node_id in trigger_evidence_ids:
-        try:
-            link_evidence_nodes(
-                db,
+        node_id = str(trigger_node_id or "").strip()
+        if node_id and node_id not in skip and node_id not in wanted:
+            wanted.append(node_id)
+    if not wanted:
+        return
+    found = set(
+        db.scalars(
+            select(EvidenceNode.id).where(
+                EvidenceNode.tenant_id == tenant_id,
+                EvidenceNode.id.in_([*wanted, remediation_node_id]),
+            )
+        ).all()
+    )
+    if remediation_node_id not in found:
+        return
+    added = False
+    for node_id in wanted:
+        if node_id not in found:
+            continue
+        db.add(
+            EvidenceEdge(
                 tenant_id=tenant_id,
-                from_node_id=trigger_node_id,
+                from_node_id=node_id,
                 to_node_id=remediation_node_id,
                 edge_type="triggers_remediation",
-                payload={"remediation_id": remediation_id},
+                payload=sanitize_privacy_payload({"remediation_id": remediation_id}),
             )
-        except ValueError:
-            continue
+        )
+        added = True
+    if added:
+        db.flush()
 
 
 def _link_remediation_to_target(
@@ -1837,6 +1889,9 @@ def propose_remediation_action(
         source_trigger_id=remediation.source_trigger_id,
         context=context_payload,
     )
+    already_linked_trigger_ids = (
+        _already_linked_trigger_ids(db, tenant_id=tenant_id, remediation_id=remediation.id) if existing is not None else set()
+    )
     proposed_node_id = _create_remediation_evidence_node(
         db,
         tenant_id=tenant_id,
@@ -1863,6 +1918,7 @@ def propose_remediation_action(
         trigger_evidence_ids=trigger_evidence_ids,
         remediation_node_id=proposed_node_id,
         remediation_id=remediation.id,
+        skip_trigger_ids=already_linked_trigger_ids,
     )
 
     _append_finding_remediation(
