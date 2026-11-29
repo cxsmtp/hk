@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import hashlib
 import ipaddress
@@ -63,6 +63,10 @@ from app.services.guardian_policy_engine import (
 from app.services.governance_resolution import resolve_ai_system_status
 from app.services.hmair.hypothesis_service import HypothesisConflict, create_hypothesis
 from app.services.platform_mode_service import PLATFORM_MODE_DISCOVERY, get_tenant_platform_mode
+from app.services.account_identity_service import policy_for_extension as account_policy_for_extension
+from app.services.account_identity_service import record_account_observation
+from app.services.policy_scope_service import browser_redaction_scope
+from app.services.sensitive_data_detection_service import redactable_entity_types
 from app.services.policy_scope_service import resolve_scoped_policy_decision
 from app.services.policy_service import build_intent_aware_action_control_policy, evaluate_business_purpose_boundary
 from app.services.transient_content import storage_safe_file_meta, storage_safe_payload, storage_safe_text
@@ -226,6 +230,8 @@ class PolicySyncPayload:
     interaction_rules: dict[str, Any]
     browser_automation_control: dict[str, Any]
     intent_aware_action_control: dict[str, Any]
+    # Personal vs corporate AI accounts (app/services/account_identity_service.py).
+    account_policy: dict[str, Any] = field(default_factory=dict)
 
 
 EXTENSION_REMOVAL_AUTH_SIGNAL_TYPE = "browser.extension_removal_authorization"
@@ -572,6 +578,8 @@ def _decision_for_browser_event(event_type: str, action_taken: str | None) -> st
     normalized_action = str(action_taken or "").strip().lower()
     if "block" in normalized_event or "block" in normalized_action:
         return "block"
+    if "redact" in normalized_event or "redact" in normalized_action:
+        return "redact"
     if "warn" in normalized_event or "warn" in normalized_action:
         return "warn"
     if normalized_event in {
@@ -1053,6 +1061,11 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
         tenant_id=tenant_id,
         platform_mode=platform_mode,
     )
+    redaction_scope = browser_redaction_scope(
+        db,
+        tenant_id=tenant_id,
+        policy_version_id=str(active_version.id) if active_version else None,
+    )
 
     return PolicySyncPayload(
         tenant_id=tenant_id,
@@ -1075,9 +1088,11 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
             "backend_confirmation_timeout_ms": _backend_confirmation_timeout_ms(),
             "file_confirmation_timeout_ms": _file_confirmation_timeout_ms(),
             "unknown_content_action": _unknown_content_action(),
+            "redaction": redaction_scope,
         },
         browser_automation_control=browser_automation_control,
         intent_aware_action_control=intent_aware_action_control,
+        account_policy=account_policy_for_extension(db, tenant_id=tenant_id),
     )
 
 
@@ -1384,6 +1399,38 @@ def _sanitize_agent_runtime_profile(value: Any) -> dict[str, Any]:
     }
 
 
+def _record_account_detection(
+    db: Session,
+    *,
+    tenant_id: str,
+    actor_user_id: str | None,
+    payload: dict[str, Any],
+    domain: str,
+) -> dict[str, Any]:
+    """The signed-in AI account the extension saw: domain, hashed local part, type and method only."""
+    user_email = (
+        _resolve_actor_user_email(db, actor_user_id) if actor_user_id else None
+    ) or _payload_text(payload, "user_email", "email")
+    observation = record_account_observation(
+        db,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        user_email=user_email,
+        payload={**payload, "domain": domain},
+    )
+    return {
+        "status": "recorded",
+        "monitoring_signal_id": observation["id"],
+        "audit_log_id": "",
+        "evidence_node_id": "",
+        "finding_id": None,
+        "policy_version": str(payload.get("policy_version") or ""),
+        "platform_mode": str(payload.get("platform_mode") or ""),
+        "governance_recommendation": None,
+        "runtime_event_id": None,
+    }
+
+
 def process_browser_telemetry_event(
     db: Session,
     *,
@@ -1398,6 +1445,9 @@ def process_browser_telemetry_event(
     domain = normalize_domain(payload.get("domain") or _domain_from_url(payload.get("url")))
     if not domain:
         raise ValueError("domain or url is required")
+
+    if event_type == "ai_account_detected":
+        return _record_account_detection(db, tenant_id=tenant_id, actor_user_id=actor_user_id, payload=payload, domain=domain)
 
     # File content, raw prompts and pasted text are used for evaluation only: everything stored below is built from
     # the storage-safe payload (structural file fields, a content hash and redacted previews).
@@ -3525,6 +3575,17 @@ def evaluate_browser_interaction_and_record(
         "prompt_decomposition_pattern",
     }
     hard_block_active = decision == "block" and any(code in hard_block_reasons for code in reason_codes)
+    # Redact-and-send: a client that can redact (redaction_supported) is told "redact" with the entity types found, so it
+    # replaces them with placeholders and asks again with the redacted text; anyone else gets the old fallback (warn).
+    redact_entity_types = redactable_entity_types(detection_result)
+    redact_requested = (
+        scoped_policy.matched
+        and str(scoped_policy.decision or "").strip().lower() == "redact"
+        and bool(payload.get("redaction_supported"))
+        and bool(redact_entity_types)
+        and not is_desktop_surface
+        and platform_mode != PLATFORM_MODE_DISCOVERY
+    )
     if scoped_policy.matched:
         scoped_decision = _map_scoped_browser_decision(scoped_policy.decision, fallback=decision)
         if platform_mode == PLATFORM_MODE_DISCOVERY and scoped_decision == "block":
@@ -3616,6 +3677,28 @@ def evaluate_browser_interaction_and_record(
         decision = control_engine_decision
         reason_codes = [*reason_codes, "control_engine_escalation"]
         input_signal_types = sorted({*input_signal_types, "control_engine_escalation"})
+    non_redactable_markers = (
+        "prompt_injection", "jailbreak", "prompt_decomposition", "domain_blocked", "blocked_keyword", "tool_misuse",
+        "uae_sensitive", "prompt_risk_forced_block", "file_upload",
+    )
+    block_is_redactable = (
+        decision == "block"
+        and not hard_block_active
+        and not any(
+            marker in str(item).lower()
+            for item in [*reason_codes, *input_signal_types]
+            for marker in non_redactable_markers
+        )
+    )
+    if redact_requested and (decision in {"allow", "warn"} or block_is_redactable):
+        # A block for the sensitive values themselves is cured by replacing them (the redacted text is checked again);
+        # anything else (a hard block, an injection, a blocked domain or keyword, a file) stays as it is.
+        decision = "redact"
+        tier = "ambiguous" if tier == "clear_negative" else tier
+        reason_codes = [*reason_codes, "redact_requested"]
+        input_signal_types = sorted({*input_signal_types, "redaction_requested"})
+    else:
+        redact_entity_types = []
 
     resolved_interaction_action_type = "upload" if file_meta else "prompt_submit"
     destination_context = {
@@ -3903,8 +3986,8 @@ def evaluate_browser_interaction_and_record(
                 "data_classification": source_classification,
                 "action_taken": decision,
                 "policy_triggered": ",".join(reason_codes),
-                "severity": ("high" if decision == "block" else ("med" if decision in {"warn", "hold"} else "low")),
-                "risk_score": (0.9 if decision == "block" else (0.6 if decision in {"warn", "hold"} else 0.2)),
+                "severity": ("high" if decision == "block" else ("med" if decision in {"warn", "hold", "redact"} else "low")),
+                "risk_score": (0.9 if decision == "block" else (0.6 if decision in {"warn", "hold", "redact"} else 0.2)),
                 "correlation_id": correlation_id,
                 "runtime_event_id": runtime_event_id,
                 "audit_log_id": audit.id,
@@ -3975,4 +4058,6 @@ def evaluate_browser_interaction_and_record(
         "control_decision_total_risk": float(control_decision.total_risk_score),
         "risk_tags": list(control_decision.risk_tags or []),
         "business_purpose_decision": business_purpose_decision,
+        # With decision "redact": the entity types to replace (categories only, never values or offsets).
+        "redact_entity_types": redact_entity_types,
     }

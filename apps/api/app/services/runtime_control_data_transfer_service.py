@@ -42,6 +42,7 @@ from app.services.enforcement_routing_service import (
 from app.services.guardian_policy_engine import evaluate_data_transfer_policy
 from app.services.governance_resolution import resolve_ai_system_status
 from app.services.policy_scope_service import resolve_scoped_policy_decision
+from app.services.sensitive_data_detection_service import redactable_entity_types
 from app.services.shadow_ai.provider_catalog import infer_from_signal
 from app.services.transient_content import storage_safe_file_meta, storage_safe_payload
 from app.services.sensitive_data_detection_service import (
@@ -1513,8 +1514,39 @@ def evaluate_data_transfer_and_record(
         intent_aware_decision=intent_aware_decision,
     )
 
+    # Redact-and-send: a client that can redact a paste (redaction_supported) gets "redact" with the entity types, when
+    # the scoped rule's "redact" (stored above as block) is still what decides; anyone else keeps the block.
+    redact_types = redactable_entity_types(detection_result)
+    scoped_redact_decides = (
+        scoped_policy.matched
+        and str(scoped_policy.decision or "").strip().lower() == "redact"
+        and bool(payload.get("redaction_supported"))
+        and not file_meta
+        and decision.decision in {"allow", "warn", "block"}
+        and decision.reason_code == str(scoped_policy.reason_code or "scoped_policy_matched")
+    )
+    # A later escalation for the content itself (control engine, sensitive data) is cured by redaction too, and the
+    # redacted text is checked again; hard blocks (unregistered destination, sensitive file) are not.
+    redact_paste = bool(redact_types) and platform_mode != "discovery" and (
+        scoped_redact_decides
+        or (
+            scoped_policy.matched
+            and str(scoped_policy.decision or "").strip().lower() == "redact"
+            and bool(payload.get("redaction_supported"))
+            and not file_meta
+            and decision.decision in {"warn", "block"}
+            and decision.reason_code not in hard_block_reasons
+        )
+    )
+    final_transfer_decision = decision.decision
+    if redact_paste:
+        final_transfer_decision = "redact"
+    elif scoped_redact_decides and decision.decision == "block":
+        # Nothing left to redact (e.g. the redacted re-check): the redact rule has nothing to act on.
+        final_transfer_decision = "allow"
     return {
-        "decision": decision.decision,
+        "decision": final_transfer_decision,
+        "redact_entity_types": redact_types if redact_paste else [],
         "reason_code": decision.reason_code,
         "explanation": decision.explanation,
         "recommended_action": decision.recommended_action,

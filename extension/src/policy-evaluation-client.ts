@@ -2,7 +2,7 @@ import type { AppProfile } from "./app-profiles";
 import type { BrowserAiAction } from "./ai-action";
 import type { BrowserActionContext } from "./context-builder";
 
-export type PolicyEvaluationDecision = "allow" | "warn" | "block" | "step_up";
+export type PolicyEvaluationDecision = "allow" | "warn" | "block" | "step_up" | "redact";
 
 export type PolicyEvaluationResponse = {
   decision: PolicyEvaluationDecision;
@@ -14,6 +14,8 @@ export type PolicyEvaluationResponse = {
   evidence_required: boolean;
   input_signal_types: string[];
   reason_codes: string[];
+  /** With decision "redact": the server entity types found (categories only, never values or offsets). */
+  redact_entity_types?: string[];
 };
 
 type RuntimeMessageSender = <T = any>(message: Record<string, unknown>) => Promise<T>;
@@ -57,9 +59,10 @@ export async function evaluatePolicyForAction(input: {
   const legacy = await input.postRuntimeMessage<{
     ok: true;
     result: {
-      decision: "allow" | "warn" | "block";
+      decision: "allow" | "warn" | "block" | "redact";
       reason_codes?: string[];
       input_signal_types?: string[];
+      redact_entity_types?: string[];
     };
   }>({
     type: "INTERACTION_EVAL",
@@ -81,6 +84,7 @@ export async function evaluatePolicyForAction(input: {
     evidence_required: decision !== "allow",
     input_signal_types: inputSignals,
     reason_codes: reasonCodes,
+    redact_entity_types: Array.isArray(legacy?.result?.redact_entity_types) ? legacy.result.redact_entity_types : [],
   });
 }
 
@@ -89,6 +93,7 @@ function normalizeDecision(value: unknown): PolicyEvaluationDecision {
   if (raw === "allow") return "allow";
   if (raw === "block") return "block";
   if (raw === "step_up" || raw === "step-up" || raw === "stepup") return "step_up";
+  if (raw === "redact") return "redact";
   return "warn";
 }
 
@@ -101,6 +106,9 @@ function defaultUserMessage(decision: PolicyEvaluationDecision, reason: string):
   }
   if (decision === "step_up") {
     return "This action requires additional approval before it can continue.";
+  }
+  if (decision === "redact") {
+    return "Policy requires sensitive values to be redacted before this prompt is sent.";
   }
   return `This action was blocked by policy: ${reason}`;
 }
@@ -119,5 +127,8 @@ function normalizePolicyEvaluationResponse(input: PolicyEvaluationResponse): Pol
       new Set((input.input_signal_types || []).map((item) => String(item || "")).filter(Boolean)),
     ),
     reason_codes: Array.from(new Set((input.reason_codes || []).map((item) => String(item || "")).filter(Boolean))),
+    redact_entity_types: Array.from(
+      new Set((input.redact_entity_types || []).map((item) => String(item || "").toLowerCase()).filter(Boolean)),
+    ),
   };
 }

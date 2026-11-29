@@ -41,6 +41,29 @@ import {
 } from "./ui/banner";
 import { clearBlockInterstitial, showBlockInterstitial } from "./ui/interstitial";
 import { createCorrelationId, getEndpointContext } from "./telemetry";
+import {
+  describeRedaction,
+  findSensitiveSpans,
+  redactionAppliesTo,
+  redactText,
+  rewritePromptField,
+  spanValues,
+  uncoveredServerEntityTypes,
+  type RedactionCategory,
+} from "./redaction";
+import { redactSensitivePreview } from "./content-redaction";
+import {
+  accountAppLabel,
+  accountPolicyAction,
+  accountTelemetryFields,
+  classifyAccount,
+  detectAccount,
+  probeSpecForHost,
+  DEFAULT_ACCOUNT_POLICY,
+  type AccountVerdict,
+  type DetectedAccount,
+} from "./account-identity";
+import { clearAccountBanner, showPersonalAccountBanner, showRedactionNotice } from "./ui/account-banner";
 
 type DomainStatus = "approved" | "blocked" | "warn" | "critical" | "unknown";
 const AGENT_DISCOVERY_SCAN_DEBOUNCE_MS = 900;
@@ -1403,11 +1426,13 @@ async function evaluateContextAwarePolicyDecision(input: {
   actionType: BrowserAiActionType;
   inputMethod: string;
   timeoutMs?: number;
+  redactionRecheck?: boolean;
 }): Promise<{
-  decision: "allow" | "warn" | "block" | "step_up";
+  decision: "allow" | "warn" | "block" | "step_up" | "redact";
   reasonCodes: string[];
   inputSignalTypes: string[];
   userMessage: string;
+  redactEntityTypes: string[];
 }> {
   const contentSignals = detectContentSignals({
     text: input.promptText,
@@ -1457,6 +1482,9 @@ async function evaluateContextAwarePolicyDecision(input: {
       input_signal_types: Array.from(new Set([...input.inputSignalTypes, ...contentSignals.signal_types])),
       file_meta: input.fileMeta,
       timeout_ms: input.timeoutMs,
+      // This extension can redact-and-send: the server may answer "redact" instead of falling back to warn.
+      redaction_supported: true,
+      ...(input.redactionRecheck ? { redaction_recheck: true } : {}),
     },
   });
 
@@ -1474,6 +1502,7 @@ async function evaluateContextAwarePolicyDecision(input: {
     reasonCodes: normalizedReasonCodes,
     inputSignalTypes: Array.from(new Set([...input.inputSignalTypes, ...result.input_signal_types])),
     userMessage: result.user_message,
+    redactEntityTypes: result.redact_entity_types || [],
   };
 }
 
@@ -2500,7 +2529,306 @@ function installBootstrapGuard(): () => void {
   };
 }
 
+// ---- Redact-and-send -------------------------------------------------------------------------------------------
+// Local block reasons that redaction can cure (a value it can find and replace); anything else stays a block.
+const REDACTABLE_LOCAL_REASONS = new Set([
+  "high_confidence_secret_pattern",
+  "pii_phone_number",
+  "uae_sensitive_identifier",
+  "sensitive_data_pattern",
+]);
+
+// A personal-account block on this page: prompts are refused while it is up (the overlay alone could be removed).
+let personalAccountBlock: { active: boolean; message: string } = { active: false, message: "" };
+
+function redactionCandidate(policy: ExtensionPolicy, domain: string, action: InputGuardAction): boolean {
+  if (!redactionAppliesTo(policy.interaction_rules.redaction, domain, policy.platform_mode)) return false;
+  if (action.fileMeta.length) return false;
+  if (action.decision === "block" && !action.reasonCodes.every((code) => REDACTABLE_LOCAL_REASONS.has(code))) return false;
+  return findSensitiveSpans(action.promptText, policy.interaction_rules.sensitive_patterns).length > 0;
+}
+
+function showRedactionBlockedNotice(policy: ExtensionPolicy, domain: string, message: string): void {
+  // The prompt stays in the composer so the person can remove the values and send again.
+  clearBlockInterstitial();
+  showBlockActionBanner({
+    domain,
+    reason: message,
+    policyVersion: policy.policy_version,
+    onRequestReview: () => {
+      void postRuntimeMessage({ type: "GET_EXTENSION_STATE" }).catch(() => undefined);
+    },
+  });
+}
+
+function categoryList(categories: string[]): string {
+  return categories.map((item) => item.replace(/_/g, " ").toLowerCase()).join(", ");
+}
+
+/**
+ * Replace the sensitive spans in the composer with typed placeholders, check the redacted text with the server when
+ * enforce mode confirms prompts, show the person what was replaced, and send. When the editor does not take the
+ * rewrite, or the server still finds something we cannot place, the prompt is not sent (block with the reason).
+ * Telemetry carries the categories and counts only.
+ */
+async function redactAndSend(
+  policy: ExtensionPolicy,
+  domain: string,
+  action: InputGuardAction,
+  source: "local_policy" | "server_decision",
+  serverEntityTypes: string[] = [],
+): Promise<"sent" | "blocked"> {
+  const correlationId = createCorrelationId();
+  const spans = findSensitiveSpans(action.promptText, policy.interaction_rules.sensitive_patterns);
+  const result = redactText(action.promptText, spans);
+  const summary = describeRedaction(result.counts);
+  const baseTelemetry = {
+    input_signal_types: Array.from(new Set([
+      ...action.inputSignalTypes,
+      "redaction_requested",
+      `redaction_source:${source}`,
+      ...result.categories.map((category) => `redacted:${category.toLowerCase()}`),
+    ])),
+    redaction_counts: result.counts,
+    redaction_span_count: result.spanCount,
+    correlation_id: correlationId,
+    policy_version: policy.policy_version,
+    platform_mode: policy.platform_mode,
+  };
+
+  const uncovered = uncoveredServerEntityTypes(serverEntityTypes, result.categories as RedactionCategory[]);
+  if (!spans.length || uncovered.length) {
+    await emitTelemetry({
+      ...baseTelemetry,
+      event_type: "prompt_blocked",
+      action_taken: "redaction_unplaceable_block",
+      input_signal_types: [...baseTelemetry.input_signal_types, ...uncovered.map((item) => `redaction_unplaceable:${item}`)],
+      prompt_preview_redacted: "",
+    });
+    showRedactionBlockedNotice(
+      policy,
+      domain,
+      `Policy requires sensitive data to be redacted before it is sent, but Hawk AI could not locate every value in the text (${categoryList(uncovered.length ? uncovered : serverEntityTypes) || "sensitive data"}). The prompt was not sent: remove those values and send again.`,
+    );
+    return "blocked";
+  }
+
+  const field = action.promptField && action.promptField.isConnected
+    ? action.promptField
+    : ((document.activeElement as HTMLElement | null)?.closest?.("textarea, [contenteditable='true'], [role='textbox']") as HTMLElement | null) || null;
+  const rewrite = rewritePromptField(field, result.text, spanValues(action.promptText, spans));
+  if (!rewrite.ok) {
+    await emitTelemetry({
+      ...baseTelemetry,
+      event_type: "prompt_blocked",
+      action_taken: "redaction_unavailable_block",
+      input_signal_types: [...baseTelemetry.input_signal_types, `redaction_rewrite_failed:${rewrite.reason}`],
+      prompt_preview_redacted: "",
+    });
+    showRedactionBlockedNotice(
+      policy,
+      domain,
+      `This prompt contains ${summary}. Policy requires it to be redacted before sending, but this site's editor did not accept the redacted text, so nothing was sent. Remove the values and send again.`,
+    );
+    return "blocked";
+  }
+
+  if (serverConfirmationRequired(policy)) {
+    const budgetMs = serverConfirmationBudgetMs(policy);
+    try {
+      const recheck = await withLatencyBudget(evaluateContextAwarePolicyDecision({
+        policy,
+        promptText: result.text,
+        promptHash: await sha256(result.text),
+        redactedPreview: redactSensitivePreview(result.text),
+        fileMeta: [],
+        inputSignalTypes: ["redaction_recheck"],
+        actionType: "prompt_submitted",
+        inputMethod: resolveInputMethodFromPromptNode(field),
+        timeoutMs: budgetMs,
+        redactionRecheck: true,
+      }), budgetMs);
+      if (recheck.decision === "block" || recheck.decision === "redact" || recheck.decision === "step_up") {
+        await emitTelemetry({
+          ...baseTelemetry,
+          event_type: "prompt_blocked",
+          action_taken: "redaction_recheck_block",
+          input_signal_types: [...baseTelemetry.input_signal_types, ...recheck.inputSignalTypes],
+          prompt_preview_redacted: redactSensitivePreview(result.text),
+        });
+        showRedactionBlockedNotice(
+          policy,
+          domain,
+          `Hawk AI replaced ${summary}, but the server still found sensitive data it could not place (${categoryList(recheck.redactEntityTypes) || recheck.reasonCodes.join(", ") || "policy match"}). The redacted prompt was not sent.`,
+        );
+        return "blocked";
+      }
+    } catch (error) {
+      if (shouldFailClosedOnBackendVerificationFailure(policy)) {
+        await emitTelemetry({
+          ...baseTelemetry,
+          event_type: "prompt_blocked",
+          action_taken: "redaction_recheck_failed_block",
+          prompt_preview_redacted: redactSensitivePreview(result.text),
+        });
+        showServerConfirmationFailedNotice(policy, domain, serverConfirmationFailureMessage(error, budgetMs));
+        return "blocked";
+      }
+    }
+  }
+
+  await emitTelemetry({
+    ...baseTelemetry,
+    event_type: "prompt_redacted",
+    action_taken: "redact_and_send",
+    prompt_preview_redacted: redactSensitivePreview(result.text),
+  });
+  showRedactionNotice({ summary, placeholders: result.placeholders });
+  safelyResumeSubmission(action, domain);
+  return "sent";
+}
+
+// ---- Personal vs corporate accounts -----------------------------------------------------------------------------
+let lastAccountFingerprint = "";
+let accountWarnDismissedFingerprint = "";
+
+async function applyAccountVerdict(
+  policy: ExtensionPolicy,
+  domain: string,
+  account: DetectedAccount,
+  verdict: AccountVerdict,
+): Promise<void> {
+  const accountPolicy = policy.account_policy || DEFAULT_ACCOUNT_POLICY;
+  const action = accountPolicyAction(account.app, verdict, accountPolicy, policy.platform_mode);
+  const fingerprint = [account.app, account.emailDomain, account.workspaceType, verdict.classification, verdict.reason, action].join("|");
+  if (fingerprint !== lastAccountFingerprint) {
+    lastAccountFingerprint = fingerprint;
+    const fields = await accountTelemetryFields(account, verdict, action, policy.tenant_id);
+    await emitTelemetry({
+      event_type: "ai_account_detected",
+      action_taken: `${verdict.classification}:${action}`,
+      input_signal_types: [
+        `account_app:${account.app}`,
+        `account_classification:${verdict.classification}`,
+        `account_detection:${account.method}`,
+      ],
+      prompt_preview_redacted: "",
+      ...fields,
+      policy_version: policy.policy_version,
+      platform_mode: policy.platform_mode,
+    });
+  }
+  const label = accountAppLabel(account.app);
+  const hint = accountPolicy.corporate_account_hints[account.app] || "";
+  const reasonText = verdict.classification === "personal"
+    ? personalReasonText(verdict.reason, account)
+    : "Hawk AI could not confirm which account is signed in.";
+  if (action === "block") {
+    personalAccountBlock = {
+      active: true,
+      message: `Prompts to a personal ${label} account are blocked by company policy. Sign in with the corporate account.`,
+    };
+    showPersonalAccountBanner({ mode: "block", appLabel: label, reason: reasonText, corporateHint: hint });
+    return;
+  }
+  personalAccountBlock = { active: false, message: "" };
+  if (action === "warn") {
+    if (accountWarnDismissedFingerprint !== fingerprint) {
+      showPersonalAccountBanner({
+        mode: "warn",
+        appLabel: label,
+        reason: reasonText,
+        corporateHint: hint,
+        onDismiss: () => {
+          accountWarnDismissedFingerprint = fingerprint;
+        },
+      });
+    }
+    return;
+  }
+  clearAccountBanner();
+}
+
+function personalReasonText(reason: string, account: DetectedAccount): string {
+  switch (reason) {
+    case "personal_plan_with_corporate_email":
+      return "This is a personal plan, even though it uses your work email address.";
+    case "personal_plan":
+      return account.method === "host_surface"
+        ? "This is the consumer version of the app."
+        : "This is a personal plan, not the company workspace.";
+    case "consumer_email_domain":
+      return `This account uses a personal email address (@${account.emailDomain}).`;
+    case "workspace_not_allowed":
+      return "This workspace is not one of the company's approved workspaces.";
+    case "non_corporate_email_domain":
+      return `This account's email domain (@${account.emailDomain}) is not a company domain.`;
+    default:
+      return "This is not the company account.";
+  }
+}
+
+const ACCOUNT_RECHECK_MS = 5 * 60_000;
+
+/** Detect the signed-in account on this page (once at load, again after an SPA navigation, at most every 5 min). */
+function installAccountIdentityMonitor(policy: ExtensionPolicy, domain: string): void {
+  const accountPolicy = policy.account_policy || DEFAULT_ACCOUNT_POLICY;
+  const spec = probeSpecForHost(location.hostname);
+  if (!accountPolicy.detection_enabled || !spec) return;
+  let lastRunAt = 0;
+  let lastHref = "";
+  let running = false;
+  const run = async (force: boolean) => {
+    if (running) return;
+    if (!force && Date.now() - lastRunAt < ACCOUNT_RECHECK_MS && location.href === lastHref) return;
+    running = true;
+    lastRunAt = Date.now();
+    lastHref = location.href;
+    try {
+      const account = await detectAccount({
+        host: location.hostname,
+        fetchImpl: (input, init) => fetch(input, init),
+        root: document,
+        cookieString: document.cookie,
+      });
+      const detected: DetectedAccount = account || {
+        app: spec.app,
+        emailDomain: "",
+        emailLocalPart: "",
+        workspaceType: "unknown",
+        workspaceId: "",
+        method: "none",
+      };
+      await applyAccountVerdict(policy, domain, detected, classifyAccount(detected, accountPolicy));
+    } catch {
+      // Detection is advisory: a failure never blocks the page.
+    } finally {
+      running = false;
+    }
+  };
+  // The app's own front end needs a moment to render its account menu (DOM probes).
+  window.setTimeout(() => void run(true), 2500);
+  window.setInterval(() => void run(location.href !== lastHref), 15_000);
+}
+
 async function handleDecision(policy: ExtensionPolicy, domain: string, action: InputGuardAction): Promise<void> {
+  if (personalAccountBlock.active) {
+    await emitTelemetry({
+      event_type: "prompt_blocked",
+      action_taken: "personal_account_block",
+      input_signal_types: [...action.inputSignalTypes, "personal_account_blocked"],
+      prompt_preview_redacted: "",
+      policy_version: policy.policy_version,
+      platform_mode: policy.platform_mode,
+    });
+    showRedactionBlockedNotice(policy, domain, personalAccountBlock.message);
+    return;
+  }
+  if (redactionCandidate(policy, domain, action)) {
+    await redactAndSend(policy, domain, action, "local_policy");
+    return;
+  }
+
   if (action.fileMeta.length) {
     await emitTelemetry({
       event_type: "file_upload_detected",
@@ -2557,6 +2885,11 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
             ],
           });
           safelyResumeSubmission(action, domain);
+          return;
+        }
+
+        if (evaluation.decision === "redact") {
+          await redactAndSend(policy, domain, action, "server_decision", evaluation.redactEntityTypes);
           return;
         }
 
@@ -2821,6 +3154,10 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
         correlation_id: holdCorrelationId,
       });
       safelyResumeSubmission(action, domain);
+      return;
+    }
+    if (decision === "redact") {
+      await redactAndSend(policy, domain, action, "server_decision", result.redactEntityTypes);
       return;
     }
     if (decision === "warn" || decision === "step_up") {
@@ -3289,6 +3626,10 @@ async function bootstrap(): Promise<void> {
       },
     });
 
+    if (isTopFrame) {
+      installAccountIdentityMonitor(policy, domain);
+    }
+
     const removePromptDraftObserver = installPromptDraftObserver(policy, domain);
     window.addEventListener(
       "beforeunload",
@@ -3303,6 +3644,10 @@ async function bootstrap(): Promise<void> {
         domain,
         policy,
         requireServerConfirmation: serverConfirmationRequired(policy),
+        mustIntercept: (promptText) =>
+          personalAccountBlock.active
+          || (redactionAppliesTo(policy.interaction_rules.redaction, domain, policy.platform_mode)
+            && findSensitiveSpans(promptText, policy.interaction_rules.sensitive_patterns).length > 0),
         onDecision: (action) => handleDecision(policy, domain, action),
       });
       contextStateMachine.markInputBound({
@@ -3351,6 +3696,12 @@ export const __contentScriptTestHooks = {
   buildPilotTelemetryPayload,
   handleDecision,
   shouldEmitAgentRuntimeDiscovery,
+  applyAccountVerdict,
+  resetAccountState: () => {
+    personalAccountBlock = { active: false, message: "" };
+    lastAccountFingerprint = "";
+    accountWarnDismissedFingerprint = "";
+  },
 };
 
 if (typeof window !== "undefined" && typeof document !== "undefined" && typeof chrome !== "undefined") {
