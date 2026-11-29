@@ -8,6 +8,7 @@ import type { HandsOffSettings, HandsOffView, LinkAnswer, SelfCheckHealth } from
 import type { ApprovalDecision, ApprovalGrantView, ApprovalPolicy, ApprovalPolicyView, ApprovalRequestView, ApprovalScope } from "@/lib/ai-system-approvals";
 import type { DiagnosticsView } from "@/lib/self-recovery";
 import type { AboutView, BrandingPatch, BrandingView, GeneralView, SettingsMe, SmtpSettings, SmtpView } from "@/lib/settings-console";
+import type { ActionPreview, ActionRecord, AgentAccessAction, GrantList, M365Connection, M365SyncResult, M365TestResult, SetupGuide } from "@/lib/m365-agent-access";
 import type { ComplianceSettings, ComplianceView, DataRequestDetail, DataRequestKind, DataRequestLaw, DataRequestList, DataRequestSettings, DataRequestStatus, PacksOverview, PackView } from "@/lib/compliance";
 import type { AuditPage, AuditVerify, ConnectorActivity, EvidenceSigning, Emailed, NetworkCheck, NetworkInfo, SupportChannel, SupportKind, SupportList, SupportRequest, TrustDiagnosis, TrustedCertificate } from "@/lib/records";
 import { approvalStatusFilters, mergeApprovalStatusResults } from "@/lib/approval-workflow";
@@ -2615,4 +2616,28 @@ export const api = {
     body: JSON.stringify(payload),
   }),
   pullConnectorNow: (connectorId: string) => request(`/monitoring/connectors/${connectorId}/pull`, { method: "POST" }),
+  // Integrations → Microsoft 365 agent access (apps/api/app/api/routers/integrations_m365.py).
+  getM365Setup: () => request<SetupGuide>("/integrations/m365/setup"),
+  listM365Connections: () => request<{ items: M365Connection[] }>("/integrations/m365/connections"),
+  saveM365Connection: (payload: Record<string, unknown>, connectionId?: string) =>
+    request<M365Connection>(connectionId ? `/integrations/m365/connections/${encodeURIComponent(connectionId)}` : "/integrations/m365/connections", {
+      method: connectionId ? "PUT" : "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteM365Connection: (connectionId: string) =>
+    request<{ deleted: boolean }>(`/integrations/m365/connections/${encodeURIComponent(connectionId)}`, { method: "DELETE" }),
+  testM365Connection: (connectionId: string) =>
+    request<M365TestResult>(`/integrations/m365/connections/${encodeURIComponent(connectionId)}/test`, { method: "POST" }, true, true, { timeoutMs: 60_000 }),
+  syncM365Connection: (connectionId: string) =>
+    request<M365SyncResult>(`/integrations/m365/connections/${encodeURIComponent(connectionId)}/sync`, { method: "POST" }, true, true, { timeoutMs: 300_000 }),
+  listM365Grants: (query = "") => request<GrantList>(`/integrations/m365/grants${query}`),
+  listM365Actions: (grantId?: string) =>
+    request<{ items: ActionRecord[] }>(grantId ? `/integrations/m365/grants/${encodeURIComponent(grantId)}/actions` : "/integrations/m365/actions"),
+  previewM365Action: (grantId: string, action: AgentAccessAction) =>
+    request<ActionPreview>(`/integrations/m365/grants/${encodeURIComponent(grantId)}/actions/preview`, { method: "POST", body: JSON.stringify({ action }) }),
+  executeM365Action: (grantId: string, action: AgentAccessAction, previewId: string) =>
+    request<{ action: ActionRecord }>(`/integrations/m365/grants/${encodeURIComponent(grantId)}/actions/execute`, {
+      method: "POST",
+      body: JSON.stringify({ action, preview_id: previewId, confirm: true }),
+    }),
 };

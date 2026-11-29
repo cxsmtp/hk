@@ -299,6 +299,7 @@ from app.jobs import (  # noqa: E402,F401
     discovery_verification_jobs,
     enforcement_jobs,
     hmair_discovery_jobs,
+    m365_agent_access_jobs,
     maturity_curve_jobs,
     provider_signal_jobs,
     monitoring_jobs,
@@ -321,6 +322,13 @@ celery_app.conf.beat_schedule.update(update_schedule.beat_entries())
 # The self-check and hands-off (app/jobs/watchdog_jobs.py): every WATCHDOG_EVERY_SECONDS (300), the replies every
 # INBOX_EVERY_SECONDS (120), the weekly status's turn every 5 minutes.
 celery_app.conf.beat_schedule.update(watchdog_schedule.beat_entries())
+
+# Microsoft 365 agent access grants (app/jobs/m365_agent_access_jobs.py): every 15 minutes, each connection on its own interval.
+celery_app.conf.beat_schedule["m365-agent-access-sync"] = {
+    "task": m365_agent_access_jobs.SYNC_DUE_TASK,
+    "schedule": m365_agent_access_jobs.SYNC_DUE_EVERY_SECONDS,
+    "options": {"queue": "monitoring"},
+}
 
 # The emailed copies of the accepted licence agreement (app/jobs/terms_jobs.py): every five minutes.
 celery_app.conf.beat_schedule["terms-copy-emails"] = {

@@ -65,6 +65,8 @@ from app.db.models.activation import ActivationState
 from app.db.models.data_subject import DataSubjectRequest, DataSubjectRequestEvent, DataSubjectRequestSettings
 from app.db.models.account_identity import AIAccountObservation, TenantAccountPolicy
 from app.db.models.quickscan import QuickScanFix, QuickScanRun
+from app.db.models.agent_access import AgentAccessAction, AgentAccessGrant
+from app.db.models.m365_agent_access import M365AgentAccessConnection
 from app.db.models.audit import AuditChainHead, AuditLog
 from app.db.models.platform_records import ConnectorCall, SupportCounter, SupportSettings, SupportTicket, UserActivity
 from app.db.models.detection import DetectionSettings
@@ -330,6 +332,9 @@ __all__ = [
     "TenantAccountPolicy",
     "QuickScanRun",
     "QuickScanFix",
+    "AgentAccessGrant",
+    "AgentAccessAction",
+    "M365AgentAccessConnection",
     "CompliancePolicy",
     "TermsAcceptance",
     "TermsCopyEmail",

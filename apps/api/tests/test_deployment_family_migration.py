@@ -671,8 +671,10 @@ def test_current_revision_is_the_sole_short_migration_head() -> None:
     scripts = ScriptDirectory.from_config(config)
     heads = scripts.get_heads()
 
-    assert heads == ["0108_quickscan"]
+    assert heads == ["0111_account_identity"]
     assert [revision.revision for revision in scripts.iterate_revisions(heads[0], "0089_provider_signal_lifecycle")] == [
+        "0111_account_identity",
+        "0109_m365_agent_access",
         "0108_quickscan",
         "0107_data_subject_requests",
         "0106_installation_licence",
