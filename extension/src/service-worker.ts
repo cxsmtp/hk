@@ -10,6 +10,7 @@ import {
   type ExtensionPolicy,
 } from "./policy-sync";
 import { getExtensionBuildHash } from "./build-info";
+import { blockedDomainsFromRules, blockedHostForUrl, blockedPageUrl } from "./blocked-site-rules";
 import {
   blockedDataTransferResult,
   blockedInteractionResult,
@@ -591,9 +592,31 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
-chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+/**
+ * A blocked AI site's main frame is blocked by the managed DNR rules (see blocked-site-rules.ts). Instead of
+ * Chrome's own "blocked by an extension" error page, the tab then shows the Hawk AI page that names the site and
+ * the company policy. Only sites the installed rules block are moved, so the page never claims a block that the
+ * rules did not make.
+ */
+async function maybeShowBlockedSitePage(tabId: number, tab: chrome.tabs.Tab, url: string): Promise<void> {
+  if (!url.startsWith("http://") && !url.startsWith("https://")) return;
+  const rules = await chrome.declarativeNetRequest.getDynamicRules();
+  const host = blockedHostForUrl(url, blockedDomainsFromRules(rules));
+  if (!host) return;
+  void maybeEmitDomainDiscoveryFromTab({ ...tab, url }).catch((error) => {
+    lastExtensionError = `tab_discovery_failed:${String(error)}`;
+  });
+  await chrome.tabs.update(tabId, { url: chrome.runtime.getURL(blockedPageUrl(host)) });
+}
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   const urlChanged = Boolean(changeInfo.url);
   if (!urlChanged && changeInfo.status !== "complete") return;
+  if (changeInfo.url) {
+    void maybeShowBlockedSitePage(tabId, tab, changeInfo.url).catch((error) => {
+      lastExtensionError = `blocked_site_page_failed:${String(error)}`;
+    });
+  }
   void maybeBlockTabFromAutomationLock(tab).catch((error) => {
     lastExtensionError = `automation_lock_block_failed:${String(error)}`;
   });

@@ -19,9 +19,11 @@ def _write_good_extension(root: Path) -> None:
     (root / "dist").mkdir(parents=True)
     (root / "manifest.json").write_text(json.dumps({"name": "Hawk Pilot", "version": "0.1.8"}), encoding="utf-8")
     (root / "options.html").write_text("<html></html>", encoding="utf-8")
+    (root / "blocked.html").write_text("<html></html>", encoding="utf-8")
     (root / "dist" / "service-worker.js").write_text("console.log('hawk runtime');", encoding="utf-8")
     (root / "dist" / "content-script.js").write_text("console.log('hawk content');", encoding="utf-8")
     (root / "dist" / "options.js").write_text("console.log('hawk options');", encoding="utf-8")
+    (root / "dist" / "blocked-page.js").write_text("console.log('hawk blocked page');", encoding="utf-8")
     (root / "build-info.json").write_text(
         json.dumps(
             {

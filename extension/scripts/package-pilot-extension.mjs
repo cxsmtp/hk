@@ -37,6 +37,7 @@ function computeBuildHash() {
   const files = [
     manifestPath,
     path.join(extensionRoot, "options.html"),
+    path.join(extensionRoot, "blocked.html"),
     path.join(extensionRoot, "build.mjs"),
     path.join(extensionRoot, "package.json"),
     ...walkFiles(path.join(extensionRoot, "src"), (filePath) => /\.(ts|tsx|js|mjs|json|css|html)$/.test(filePath)),
@@ -56,6 +57,7 @@ function copyRuntimeFiles(buildHash, packageDir) {
   mkdirSync(path.join(packageDir, "dist"), { recursive: true });
   cpSync(manifestPath, path.join(packageDir, "manifest.json"));
   cpSync(path.join(extensionRoot, "options.html"), path.join(packageDir, "options.html"));
+  cpSync(path.join(extensionRoot, "blocked.html"), path.join(packageDir, "blocked.html"));
   if (existsSync(path.join(extensionRoot, "rules"))) {
     cpSync(path.join(extensionRoot, "rules"), path.join(packageDir, "rules"), {
       recursive: true,

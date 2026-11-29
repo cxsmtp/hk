@@ -65,6 +65,8 @@ describe("pilot extension packager", () => {
     expect(entries).toContain(`${packageName}/pilot-managed-policy.json`);
     expect(entries).toContain(`${packageName}/dist/content-script.js`);
     expect(entries).toContain(`${packageName}/dist/service-worker.js`);
+    expect(entries).toContain(`${packageName}/blocked.html`);
+    expect(entries).toContain(`${packageName}/dist/blocked-page.js`);
     expect(entries.some((entry) => entry.endsWith(".map"))).toBe(false);
     expect(entries.some((entry) => entry.includes("/src/"))).toBe(false);
     expect(entries.some((entry) => entry.includes("/tests/") || entry.includes(".test."))).toBe(false);
@@ -77,9 +79,11 @@ describe("pilot extension packager", () => {
       mkdirSync(path.join(tmpRoot, "dist"), { recursive: true });
       writeFileSync(path.join(tmpRoot, "manifest.json"), JSON.stringify({ name: "Hawk", version: "0.1.8" }));
       writeFileSync(path.join(tmpRoot, "options.html"), "");
+      writeFileSync(path.join(tmpRoot, "blocked.html"), "");
       writeFileSync(path.join(tmpRoot, "dist", "service-worker.js"), "console.log('ok');");
       writeFileSync(path.join(tmpRoot, "dist", "content-script.js"), "console.log('ok');");
       writeFileSync(path.join(tmpRoot, "dist", "options.js"), "console.log('ok');");
+      writeFileSync(path.join(tmpRoot, "dist", "blocked-page.js"), "console.log('ok');");
       writeFileSync(
         path.join(tmpRoot, "build-info.json"),
         JSON.stringify({
