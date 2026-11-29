@@ -17,6 +17,7 @@ import type { TermsAcceptPayload, TermsAcceptance, TermsAcceptances, TermsState,
 import type { SignInPerson, SignInSettings, TwoStepChallenge, TwoStepSetup, TwoStepState } from "@/lib/sign-in";
 import type { IamJoinSettings, IamRole, IamView, JoinLink } from "@/lib/iam";
 import type { AdminLicence, LicenceImported, LicenceStatus, LicenceView } from "@/lib/licence";
+import type { QuickScanComparison, QuickScanFix, QuickScanFixPreview, QuickScanRun, QuickScanRunList } from "@/lib/quickscan";
 import type {
   AIDiscoveryAnomalyEvent,
   ActionIntegrityDetail,
@@ -941,6 +942,17 @@ export const api = {
     request<DataRequestDetail>(`/compliance/data-requests/${encodeURIComponent(id)}/erase`, { method: "POST", body: JSON.stringify({ confirm: true }) }),
   saveDataRequestSettings: (body: { dueDays?: number; grievanceContact?: string }) =>
     request<{ settings: DataRequestSettings; mayManage: boolean }>("/compliance/data-requests/settings", { method: "PUT", body: JSON.stringify(body) }),
+  // Console → QuickScan (apps/api/app/api/routers/quickscan.py): run, poll, compare, export, and "Fix now".
+  runQuickScan: () => request<QuickScanRun>("/quickscan/run", { method: "POST" }),
+  listQuickScans: () => request<QuickScanRunList>("/quickscan/runs"),
+  getQuickScan: (id: string) => request<QuickScanRun>(`/quickscan/runs/${encodeURIComponent(id)}`),
+  compareQuickScan: (id: string) => request<QuickScanComparison>(`/quickscan/runs/${encodeURIComponent(id)}/compare`),
+  /** The report as a file: html (print it to PDF from the browser) or json. */
+  quickScanReport: (id: string, format: "html" | "json") => requestBlob(`/quickscan/runs/${encodeURIComponent(id)}/report?format=${format}`),
+  previewQuickScanFix: (id: string, body: Record<string, unknown>) =>
+    request<QuickScanFixPreview>(`/quickscan/runs/${encodeURIComponent(id)}/fixes/preview`, { method: "POST", body: JSON.stringify(body) }),
+  applyQuickScanFix: (id: string, body: Record<string, unknown>) =>
+    request<QuickScanFix>(`/quickscan/runs/${encodeURIComponent(id)}/fixes`, { method: "POST", body: JSON.stringify({ ...body, confirm: true }) }),
   // Settings → Hands-off and the self-check (app/api/routers/hands_off.py); the emailed links need no sign-in.
   getHandsOff: () => request<HandsOffView>("/hands-off"),
   saveHandsOff: (body: { handsOff: Partial<Omit<HandsOffSettings, "statusTo">> & { statusTo?: string | string[] } }) =>
