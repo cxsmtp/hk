@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { __inputGuardTestHooks, createPromptDraftCache, runLightweightInputChecks } from "./input-guard";
 import type { ExtensionPolicy } from "../policy-sync";
-import { findSensitiveSpans, redactText } from "../redaction";
+import { cardBrand, findSensitiveSpans, isPaymentCardNumber, redactText } from "../redaction";
 
 const policy: ExtensionPolicy = {
   tenant_id: "t1",
@@ -384,6 +384,32 @@ describe("generic data-type words are not sensitive values", () => {
     expect(result.reasonCodes).toContain("payment_card_number");
     const redacted = redactText(prompt, findSensitiveSpans(prompt, defaultPolicy.interaction_rules.sensitive_patterns));
     expect(redacted.text).toBe("card [CARD-1]");
+  });
+
+  it.each([
+    ["ts 1732881600123", "a Luhn-valid epoch-ms timestamp"],
+    ["ref 1234 5678 9012 3452", "a Luhn-valid number with no card network prefix"],
+    ["id 6666666666666", "one repeated digit, though Luhn-valid with a Maestro prefix"],
+  ])("neither blocks nor redacts %s (%s)", (prompt) => {
+    const result = runLightweightInputChecks({ promptText: prompt, domain: "chat.openai.com", policy: defaultPolicy, fileMeta: [] });
+    expect(result.decision).toBe("allow");
+    expect(result.reasonCodes).not.toContain("payment_card_number");
+    expect(result.reasonCodes).not.toContain("pii_phone_number");
+    expect(redactText(prompt, findSensitiveSpans(prompt)).text).toBe(prompt);
+  });
+
+  it.each([
+    ["card 4111 1111 1111 1111", "visa"],
+    ["card 5555 5555 5555 4444", "mastercard"],
+    ["card 3782 822463 10005", "amex"],
+  ])("blocks and redacts %s as a card (%s)", (prompt, brand) => {
+    const digits = prompt.replace(/\D/g, "");
+    expect(cardBrand(digits)).toBe(brand);
+    expect(isPaymentCardNumber(digits)).toBe(true);
+    const result = runLightweightInputChecks({ promptText: prompt, domain: "chat.openai.com", policy: defaultPolicy, fileMeta: [] });
+    expect(result.decision).toBe("block");
+    expect(result.reasonCodes).toContain("payment_card_number");
+    expect(redactText(prompt, findSensitiveSpans(prompt)).text).toBe("card [CARD-1]");
   });
 
   it("still applies a keyword the tenant configured", () => {
