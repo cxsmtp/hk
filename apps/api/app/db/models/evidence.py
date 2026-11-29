@@ -55,6 +55,7 @@ class EvidenceEdge(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         ),
         Index("idx_evidence_edge_tenant", "tenant_id"),
         Index("idx_evidence_edge_tenant_from_type", "tenant_id", "from_node_id", "edge_type"),
+        Index("idx_evidence_edge_tenant_to_type", "tenant_id", "to_node_id", "edge_type"),
     )
 
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)

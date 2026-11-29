@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import math
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -821,7 +821,7 @@ def _link_trigger_to_remediation(
     A trigger already linked to an earlier node of the same remediation is not linked again: a finding seen for the
     thousandth time carries a thousand evidence nodes, and linking every one of them on each sighting made the work
     (and the edges written) grow with the finding's history. The auditor's view (every trigger of the remediation, as a
-    set over all its edges) is unchanged. Nodes are looked up in one query and the edges written with one flush.
+    set over all its edges) is unchanged. Nodes are looked up in one query and the edges written with one bulk insert.
     """
 
     skip = set(skip_trigger_ids or ())
@@ -842,22 +842,22 @@ def _link_trigger_to_remediation(
     )
     if remediation_node_id not in found:
         return
-    added = False
-    for node_id in wanted:
-        if node_id not in found:
-            continue
-        db.add(
-            EvidenceEdge(
-                tenant_id=tenant_id,
-                from_node_id=node_id,
-                to_node_id=remediation_node_id,
-                edge_type="triggers_remediation",
-                payload=sanitize_privacy_payload({"remediation_id": remediation_id}),
-            )
-        )
-        added = True
-    if added:
-        db.flush()
+    edge_payload = sanitize_privacy_payload({"remediation_id": remediation_id})
+    edges = [
+        {
+            "tenant_id": tenant_id,
+            "from_node_id": node_id,
+            "to_node_id": remediation_node_id,
+            "edge_type": "triggers_remediation",
+            "payload": dict(edge_payload),
+        }
+        for node_id in wanted
+        if node_id in found
+    ]
+    if edges:
+        # One bulk insert: a finding seen many times carries many evidence nodes, and a remediation for a new repeat
+        # bucket links each of them (card numbers are still masked, by pci_controls' do_orm_execute guard).
+        db.execute(insert(EvidenceEdge), edges)
 
 
 def _link_remediation_to_target(
