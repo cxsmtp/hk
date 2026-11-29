@@ -712,6 +712,8 @@ def test_extension_policy_sync_shape(test_env) -> None:
     payload = response.json()
 
     assert sorted(payload.keys()) == [
+        "ai_domain_hints",
+        "ai_domains",
         "approved_domains",
         "blocked_domains",
         "browser_automation_control",
@@ -761,13 +763,21 @@ def test_extension_policy_sync_shape(test_env) -> None:
     assert first_hint["suggested_decision"] in {"allow", "warn", "block", "discover"}
     assert sorted(payload["interaction_rules"].keys()) == [
         "backend_allow_confirmation_enabled",
+        "backend_confirmation_timeout_ms",
         "blocked_keywords",
+        "file_confirmation_timeout_ms",
         "high_risk_terms",
         "hold_for_backend_on_ambiguous",
         "input_checks_enabled",
         "output_checks_enabled",
         "sensitive_patterns",
+        "unknown_content_action",
     ]
+    # Server DLP confirms prompts, pastes and file content in enforce mode by default, within a latency budget.
+    assert payload["interaction_rules"]["backend_allow_confirmation_enabled"] is True
+    assert payload["interaction_rules"]["backend_confirmation_timeout_ms"] == 800
+    assert payload["interaction_rules"]["file_confirmation_timeout_ms"] == 2500
+    assert payload["interaction_rules"]["unknown_content_action"] == "warn"
 
 
 def test_browser_interaction_eval_applies_business_purpose_boundary(test_env) -> None:

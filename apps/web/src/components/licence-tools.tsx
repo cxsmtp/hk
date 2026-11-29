@@ -131,30 +131,35 @@ export function LicenceUpload({ onImported }: { onImported: (result: LicenceImpo
 
   return (
     <form onSubmit={upload} data-ui="licence-upload" className="min-w-0">
-      <label htmlFor="licence-file" className="block text-xs text-slate-400">
+      <label htmlFor="licence-file" className="block text-xs font-semibold text-slate-400">
         Licence file (.hawkai)
       </label>
       <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
+        {/* The same field as Settings → Backups & health's restore (globals.css .hawk-file). */}
         <input
           ref={input}
           id="licence-file"
           name="file"
           type="file"
           accept={LICENCE_FILE_EXTENSION}
+          aria-describedby="licence-file-hint"
           onChange={(event) => {
             setFile(event.target.files?.[0] ?? null);
             setStatus({ text: "", kind: "" });
           }}
-          className="block w-full min-w-0 max-w-full text-sm text-slate-300 file:mr-3 file:min-h-[34px] file:rounded-lg file:border file:border-solid file:border-white/[0.12] file:bg-transparent file:px-3 file:text-sm file:font-semibold file:text-slate-200 sm:w-auto"
+          className="hawk-file sm:max-w-[26rem]"
         />
         <button
           type="submit"
           disabled={busy}
-          className="min-h-[38px] rounded-lg bg-brand-500 px-4 text-sm font-semibold text-black disabled:opacity-60"
+          className="min-h-[44px] rounded-lg bg-brand-500 px-4 text-sm font-semibold text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-60"
         >
           Upload .hawkai licence
         </button>
       </div>
+      <p id="licence-file-hint" className="mt-1.5 text-xs text-slate-500">
+        Choose the .hawkai file you received, then upload it.
+      </p>
       <p
         role="status"
         aria-live="polite"

@@ -16,7 +16,7 @@ from app.db.models.shadow_ai import ShadowAIEntity, ShadowAISignal
 from app.db.models.tenant import Tenant
 from app.services.audit_service import write_audit_log
 from app.services.evidence_service import create_evidence_node
-from app.services.shadow_ai.provider_catalog import infer_from_signal
+from app.services.shadow_ai.provider_catalog import classify_destination, infer_from_signal
 
 
 class TelemetryImportError(ValueError):
@@ -68,7 +68,7 @@ def parse_telemetry(*, content: str, format: str, source_instance: str,
         raise TelemetryImportError("CSV headers could not be parsed.") from None
     if len(headers) != len(set(headers)) or not set(fields[:4]).issubset(headers):
         raise TelemetryImportError("CSV headers are missing required fields or contain duplicates.")
-    records, outside, unmatched, total = [], 0, 0, 0
+    records, review, outside, unmatched, total = [], [], 0, 0, 0
     try:
         for row in reader:
             total += 1
@@ -84,8 +84,22 @@ def parse_telemetry(*, content: str, format: str, source_instance: str,
                 outside += 1
                 continue
             domain = _domain(destination)
-            inferred = infer_from_signal({"domain": domain, "source_surface": "endpoint" if format == "defender_csv" else "proxy"})
-            if not inferred.get("catalog_match"):
+            surface = "endpoint" if format == "defender_csv" else "proxy"
+            # The exported URL's path is used only to classify the destination; it is never stored.
+            verdict = classify_destination(domain, destination)["verdict"]
+            if verdict in {"ai_heuristic", "ai_candidate"}:
+                # AI-looking but outside the catalogue: surfaced in the review queue, never auto-classified.
+                review.append({
+                    "source_event_id": _digest(tenant_id, format, source_instance, device_id, event_id, observed.isoformat()),
+                    "domain": domain, "source_surface": surface, "observed_at": observed.isoformat(),
+                    "device_reference": _digest(tenant_id, source_instance, device_id),
+                    "source_instance": source_instance, "source_format": format, "classification": verdict,
+                    "observation_state": "needs_review", "provenance": "customer_uploaded_export",
+                })
+                continue
+            inferred = infer_from_signal({"domain": domain, "api_endpoint": destination, "source_surface": surface})
+            if verdict != "catalog_ai" or not inferred.get("catalog_match"):
+                # Non-AI destinations (and shared hosts without AI evidence) are dropped and only counted.
                 unmatched += 1
                 continue
             process = str(row.get(fields[4]) or "").strip()
@@ -111,17 +125,20 @@ def parse_telemetry(*, content: str, format: str, source_instance: str,
         raise TelemetryImportError("CSV could not be parsed.") from None
     if not total:
         raise TelemetryImportError("Export contains no data rows.")
-    return records, {"total": total, "outside_window": outside, "unmatched": unmatched}
+    for item in review:
+        item["payload_hash"] = _digest(json.dumps(item, sort_keys=True))
+    return records, {"total": total, "outside_window": outside, "unmatched": unmatched, "review": review}
 
 
 def import_telemetry(db: Session, *, tenant_id: str, actor_user_id: str, payload: dict):
     preview = payload["preview"]
     records, counts = parse_telemetry(tenant_id=tenant_id, **{key: payload[key] for key in (
         "content", "format", "source_instance", "window_start", "window_end")})
+    review_records = counts.pop("review", [])
     if not preview:
         # PostgreSQL serializes imports for the tenant, including concurrent first imports.
         db.execute(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update()).scalar_one()
-    ids = [r["source_event_id"] for r in records]
+    ids = [r["source_event_id"] for r in [*records, *review_records]]
     existing = {r.source_event_id: r for r in db.scalars(select(ShadowAISignal).where(
         ShadowAISignal.tenant_id == tenant_id, ShadowAISignal.source_event_id.in_(ids))).all()}
     seen, observations, duplicates, imported = {}, [], 0, 0
@@ -166,12 +183,41 @@ def import_telemetry(db: Session, *, tenant_id: str, actor_user_id: str, payload
             item.update(entity_id=entity.id, signal_id=signal.id, evidence_id=evidence.id)
             imported += 1
         observations.append(item)
+    review_observations, review_imported = [], 0
+    for record in review_records:
+        event_id = record["source_event_id"]
+        previous = existing.get(event_id)
+        old_hash = (previous.raw_fingerprint or {}).get("payload_hash") if previous else seen.get(event_id)
+        if old_hash and old_hash != record["payload_hash"]:
+            raise TelemetryImportError("An event identifier already exists with different metadata. Check the export and source instance.", 409)
+        if old_hash:
+            duplicates += 1
+            continue
+        seen[event_id] = record["payload_hash"]
+        item = {key: record[key] for key in ("domain", "observed_at", "classification", "observation_state")}
+        if not preview:
+            # No entity: an unresolved signal is what the review queue (/shadow-ai/unresolved-signals) lists.
+            signal = ShadowAISignal(tenant_id=tenant_id, shadow_ai_entity_id=None,
+                source_surface=record["source_surface"], source_event_id=event_id, domain=record["domain"],
+                tool_name=record["domain"], created_at=_time(record["observed_at"]),
+                confidence_signal={"catalog_match": False, "usage_confirmed": False, "review_queue": True,
+                                   "severity": "low", "classification": record["classification"]},
+                raw_fingerprint=record)
+            db.add(signal)
+            db.flush()
+            item.update(signal_id=signal.id)
+            review_imported += 1
+        review_observations.append(item)
     if not preview:
         write_audit_log(db, tenant_id=tenant_id, actor_user_id=actor_user_id, actor_type="human",
             action="shadow_ai.telemetry.import", resource_type="shadow_ai_signal", resource_id=tenant_id,
-            payload={"imported": imported, "duplicates": duplicates, "source_instance": payload["source_instance"], **counts})
+            payload={"imported": imported, "duplicates": duplicates, "source_instance": payload["source_instance"],
+                     "review_queued": review_imported, **counts})
     return {**counts, "preview": preview, "matched": len(records), "imported": imported,
         "duplicates": duplicates, "observations": observations, "coverage_percent": None,
+        "review_queue": len(review_records), "review_imported": review_imported,
+        "review_observations": review_observations,
         "limitations": ["Customer-uploaded evidence; source authenticity is not independently verified.",
             "Connections do not prove prompts, model invocations, account ownership, approval or protection.",
-            "Unmatched destinations are not classified; fleet coverage and collection failures cannot be inferred from an export."]}
+            "AI-looking destinations outside the catalogue are queued for review, not classified; other unmatched destinations are only counted.",
+            "Fleet coverage and collection failures cannot be inferred from an export."]}

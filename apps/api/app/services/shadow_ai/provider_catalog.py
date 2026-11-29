@@ -3,8 +3,12 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlparse
 
+from app.services.provider_catalog import _domain_matches as _catalog_domain_matches
+from app.services.provider_catalog import classify_destination
 from app.services.provider_catalog import list_catalog as list_canonical_catalog
 from app.services.provider_catalog import resolve_provider
+
+__all__ = ["canonical_tool_key", "classify_destination", "infer_from_signal", "list_catalog", "match_domain"]
 
 
 def _norm(value: str | None) -> str:
@@ -28,14 +32,8 @@ def _extract_domain(value: str | None) -> str | None:
 
 
 def _matches(pattern: str, domain: str) -> bool:
-    normalized_pattern = _norm(pattern)
-    normalized_domain = _norm(domain)
-    if not normalized_pattern or not normalized_domain:
-        return False
-    if normalized_pattern.startswith("*."):
-        suffix = normalized_pattern[1:]  # keep leading "."
-        return normalized_domain.endswith(suffix)
-    return normalized_domain == normalized_pattern
+    # One matcher for the whole product: "*.x.com" also matches the apex "x.com".
+    return _catalog_domain_matches(pattern, domain)
 
 
 def _provider_label(name: str | None, provider_id: str | None = None) -> str | None:
@@ -212,6 +210,12 @@ def list_catalog() -> list[dict[str, Any]]:
                 "aliases": list(row.get("aliases") or []),
                 "trust_level": str(row.get("trust_level") or "").strip() or None,
                 "default_risk_hint": str(row.get("default_risk_hint") or "").strip() or None,
+                "vendor": str(row.get("vendor") or "").strip() or None,
+                "app_category": str(row.get("category") or "").strip() or None,
+                "shared_domains": list(row.get("shared_domains") or []),
+                "ai_paths": list(row.get("ai_paths") or []),
+                "shared_host": bool(row.get("shared_host")),
+                "ai_only": bool(row.get("ai_only")),
             }
         )
     return out

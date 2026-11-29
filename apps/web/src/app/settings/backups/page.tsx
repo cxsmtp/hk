@@ -421,7 +421,7 @@ export default function BackupsSettingsPage() {
                   <form className="form" id="rs" onSubmit={restore}>
                     <label className="f">
                       A backup file
-                      <input ref={fileRef} type="file" name="file" accept=".hkbackup" />
+                      <input ref={fileRef} type="file" name="file" accept=".hkbackup" className="hawk-file" />
                     </label>
                     <label className="f">
                       Its passphrase <span className="muted">if sealed</span>

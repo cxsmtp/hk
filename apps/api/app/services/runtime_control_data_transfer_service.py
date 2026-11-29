@@ -43,10 +43,12 @@ from app.services.guardian_policy_engine import evaluate_data_transfer_policy
 from app.services.governance_resolution import resolve_ai_system_status
 from app.services.policy_scope_service import resolve_scoped_policy_decision
 from app.services.shadow_ai.provider_catalog import infer_from_signal
+from app.services.transient_content import storage_safe_file_meta, storage_safe_payload
 from app.services.sensitive_data_detection_service import (
     classify_data,
     detect_sensitive_data,
     detection_signal_types,
+    file_content_unverified,
 )
 
 
@@ -594,6 +596,18 @@ def _evaluate_transfer_decision(
     )
 
 
+def _transient_transfer_texts(payload: dict[str, Any], copy_context: dict[str, Any]) -> list[str]:
+    """The texts the detectors read for a transfer: the full pasted text when the extension sent it for evaluation
+    (never stored), and the redacted preview."""
+
+    texts: list[str] = []
+    for value in (payload.get("pasted_text"), copy_context.get("pasted_text"), copy_context.get("copied_text_preview_redacted")):
+        text = str(value or "")
+        if text.strip() and text not in texts:
+            texts.append(text[:60_000])
+    return texts or [""]
+
+
 def _record_runtime_for_data_transfer(
     db: Session,
     *,
@@ -680,6 +694,12 @@ def evaluate_data_transfer_and_record(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     correlation_id = str(payload.get("correlation_id") or "").strip() or None
+    # Pasted text and file content are evaluated here and never stored: everything written below is built from the
+    # storage-safe payload (redacted previews, structural file fields, a content hash and the detector results).
+    content_copy_context = dict(payload.get("copy_context") or {})
+    content_file_meta = [item for item in (payload.get("file_meta") or []) if isinstance(item, dict)]
+    transient_texts = _transient_transfer_texts(payload, content_copy_context)
+    payload = storage_safe_payload(payload)
     copy_context = dict(payload.get("copy_context") or {})
     paste_context = dict(payload.get("paste_context") or {})
 
@@ -694,7 +714,7 @@ def evaluate_data_transfer_and_record(
     destination_surface = _normalize_destination_surface(paste_context.get("destination_surface_type"))
     destination_input_context = _normalize_input_context(paste_context.get("destination_input_context"))
     source_classification = _normalize_source_classification(copy_context.get("source_classification_hint"))
-    file_meta = [item for item in (payload.get("file_meta") or []) if isinstance(item, dict)]
+    file_meta = content_file_meta
 
     source_hash = str(copy_context.get("copied_text_hash") or "").strip()
     if not source_hash:
@@ -714,7 +734,7 @@ def evaluate_data_transfer_and_record(
         or None
     )
     detection_result = detect_sensitive_data(
-        text_inputs=[str(copy_context.get("copied_text_preview_redacted") or "")],
+        text_inputs=transient_texts,
         file_meta=file_meta,
         source="browser",
         destination=destination_surface,
@@ -736,6 +756,9 @@ def evaluate_data_transfer_and_record(
     policy_action_type = "file_upload" if file_meta else "copy_paste"
     business_spreadsheet = _business_spreadsheet_context(file_meta)
     business_visual = _business_visual_context(file_meta)
+    file_meta = storage_safe_file_meta(content_file_meta, detection_result=detection_result)
+    if content_file_meta:
+        payload["file_meta"] = file_meta
 
     governance_status = _governance_state_for_destination(
         db,
@@ -892,7 +915,7 @@ def evaluate_data_transfer_and_record(
                 }
             )
 
-    copied_preview = str(copy_context.get("copied_text_preview_redacted") or "")
+    copied_preview = str(content_copy_context.get("copied_text_preview_redacted") or "")
     transfer_action_type = (
         str(payload.get("action_type") or ("file_upload" if file_meta else "paste_output_to_external_site")).strip()
         or ("file_upload" if file_meta else "paste_output_to_external_site")
@@ -911,7 +934,7 @@ def evaluate_data_transfer_and_record(
         action_type=transfer_action_type,
         business_context=str(payload.get("business_context") or "").strip() or None,
     )
-    input_content_context = classify_input_content_context(copied_preview, file_meta=file_meta)
+    input_content_context = classify_input_content_context(copied_preview, file_meta=content_file_meta)
     output_context = classify_output_context(
         output_text=copied_preview,
         output_ref=str(copy_context.get("copied_text_hash") or "").strip() or correlation_id,
@@ -1018,7 +1041,7 @@ def evaluate_data_transfer_and_record(
             endpoint_id=str(payload.get("endpoint_id") or "").strip() or None,
             ai_app=destination_app_name or destination_domain,
             model=str(payload.get("ai_model") or "").strip() or None,
-            prompt=str(copy_context.get("copied_text_preview_redacted") or ""),
+            prompt=str(content_copy_context.get("copied_text_preview_redacted") or ""),
             file={"file_meta": file_meta} if file_meta else None,
             metadata={
                 "source_surface": "browser",
@@ -1503,6 +1526,7 @@ def evaluate_data_transfer_and_record(
         "policy_version": policy_version,
         "platform_mode": platform_mode,
         "destination_ai_system_id": decision.destination_ai_system_id,
+        "content_unverified": bool(content_file_meta) and file_content_unverified(detection_result),
         **decision_spine,
     }
 
@@ -1515,6 +1539,10 @@ def submit_data_transfer_justification_and_record(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     correlation_id = str(payload.get("correlation_id") or "").strip() or None
+    content_copy_context = dict(payload.get("copy_context") or {})
+    content_file_meta = [item for item in (payload.get("file_meta") or []) if isinstance(item, dict)]
+    transient_texts = _transient_transfer_texts(payload, content_copy_context)
+    payload = storage_safe_payload(payload)
     copy_context = dict(payload.get("copy_context") or {})
     paste_context = dict(payload.get("paste_context") or {})
     prior_decision = dict(payload.get("policy_decision") or {})
@@ -1537,7 +1565,7 @@ def submit_data_transfer_justification_and_record(
 
     source_classification = _normalize_source_classification(copy_context.get("source_classification_hint"))
     destination_surface = _normalize_destination_surface(paste_context.get("destination_surface_type"))
-    file_meta = [item for item in (payload.get("file_meta") or []) if isinstance(item, dict)]
+    file_meta = content_file_meta
     business_spreadsheet = _business_spreadsheet_context(file_meta)
     business_visual = _business_visual_context(file_meta)
     destination_ai_system_id, resolved_destination_name, _status = _resolve_destination_ai_system(
@@ -1551,7 +1579,7 @@ def submit_data_transfer_justification_and_record(
         or None
     )
     detection_result = detect_sensitive_data(
-        text_inputs=[str(copy_context.get("copied_text_preview_redacted") or "")],
+        text_inputs=transient_texts,
         file_meta=file_meta,
         source="browser",
         destination=destination_surface,
@@ -1559,6 +1587,9 @@ def submit_data_transfer_justification_and_record(
         user_id=actor_user_id,
         correlation_id=correlation_id,
     )
+    file_meta = storage_safe_file_meta(content_file_meta, detection_result=detection_result)
+    if content_file_meta:
+        payload["file_meta"] = file_meta
     detected_classification = classify_data(
         detection_result=detection_result,
         classification_hint=source_classification,
