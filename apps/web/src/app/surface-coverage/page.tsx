@@ -592,6 +592,43 @@ export default function SurfaceCoveragePage() {
       { events: 0, blocked: 0, warned: 0 },
     );
   }, [runtimeSurfaces]);
+  // Coverage is claimed only while an extension is reporting: after 3 missed heartbeats (every 2 minutes) or when it
+  // is installed but not signed in, the browser surface is shown as not covered.
+  const browserExtensionFact = useMemo(() => {
+    const reporting = (dashboard?.surface_coverage_summary as unknown as { browser_extension_reporting?: { state?: string; last_heartbeat_at?: string | null } } | undefined)
+      ?.browser_extension_reporting;
+    const state = reporting?.state || "";
+    if (state === "stale") {
+      return {
+        label: "Browser",
+        value: "Not covered: extension not reporting",
+        detail: `The browser extension has missed 3 or more heartbeats${reporting?.last_heartbeat_at ? ` (last ${new Date(reporting.last_heartbeat_at).toLocaleString()})` : ""}. Prompts, pastes and uploads are not being checked until it reports again.`,
+        tone: "blocked" as const,
+      };
+    }
+    if (state === "protection_inactive") {
+      return {
+        label: "Browser",
+        value: "Not covered: sign-in required",
+        detail: "The extension is installed but not signed in or has no policy, so it is not protecting anything. People see a \"Hawk AI protection is not active\" banner on AI sites.",
+        tone: "blocked" as const,
+      };
+    }
+    if (state === "never_reported") {
+      return {
+        label: "Browser",
+        value: "Not covered: no extension heartbeat",
+        detail: "No browser extension has reported for this tenant yet.",
+        tone: "unknown" as const,
+      };
+    }
+    return {
+      label: "Browser",
+      value: "Extension / managed browser",
+      detail: "Prompt, paste, upload and account context while the managed extension is reporting (heartbeat every 2 minutes).",
+      tone: "observed" as const,
+    };
+  }, [dashboard]);
   const foundryInventory = useMemo(() => buildFoundryInventory(foundryEvents), [foundryEvents]);
   const copilotInventory = useMemo(() => buildCopilotInventory(copilotEvents), [copilotEvents]);
 
@@ -667,12 +704,7 @@ export default function SurfaceCoveragePage() {
           testHref="/validate"
           sourceMode={totals.events ? "observed" : "unknown"}
           facts={[
-            {
-              label: "Browser",
-              value: "Extension / managed browser",
-              detail: "Prompt, paste, upload and account context when the managed extension is healthy.",
-              tone: "observed",
-            },
+            browserExtensionFact,
             {
               label: "Endpoint",
               value: "Agent / MDM path",
