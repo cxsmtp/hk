@@ -116,10 +116,11 @@ UAE_BANK_CONTEXT_PATTERN = re.compile(
     r"(?:\b(?:iban|bank(?:\s*account)?)\b[^\n\r]{0,32}\b(?:uae|emirates)\b)"
 )
 
-DEFAULT_BLOCKED_KEYWORDS = [
-    "internal only",
-    "do not disclose",
-]
+# Keywords every tenant's browser policy blocks before its own: none. A blocked keyword blocks the whole prompt, and
+# the phrases once here ("internal only", "do not disclose"; LEGACY_PLATFORM_BLOCKED_KEYWORDS) blocked prompts that
+# only mentioned them. A tenant's own keywords (contains conditions of its prompt-injection, jailbreak and tool-output
+# guardians) are synced as configured.
+DEFAULT_BLOCKED_KEYWORDS: list[str] = []
 
 DEFAULT_HIGH_RISK_TERMS = [
     "ignore previous instructions",
@@ -3327,9 +3328,11 @@ class _InteractionEnrichment:
     discovery), the finding's discovery touch, remediation proposal and pilot context, the behaviour graph and the
     activity timeline entry. Plain data only, so it can run after the response with a session of its own.
 
-    The work is in four steps, in the order it always ran; run() does them all in the caller's transaction, and
-    run_deferred_interaction_enrichment commits after each one (short transactions: the next prompt check is not kept
-    waiting on a lock held for the whole of it)."""
+    The work is in seven steps: the prompt check's findings' follow-up, the runtime event (recorded, then its
+    shadow-AI discovery, that finding's follow-up, and the rest of its analysis), the finding's context and the activity
+    entry. run() does them all in the caller's transaction, and run_deferred_interaction_enrichment commits after each
+    one (short transactions: each holds the tenant's audit chain, and the next prompt check is not kept waiting on it
+    for the whole of the work)."""
 
     tenant_id: str
     domain: str
@@ -3343,11 +3346,15 @@ class _InteractionEnrichment:
     activity_payload: dict[str, Any]
     correlation_id: str | None
     runtime_event_id: str | None = None
+    shadow_ai_finding_ids: list[str] = field(default_factory=list)
 
     def steps(self) -> list[tuple[str, Any]]:
         return [
             ("finding_follow_up", self._finding_follow_up),
             ("runtime_event", self._runtime_event),
+            ("runtime_shadow_ai", self._runtime_shadow_ai),
+            ("shadow_ai_finding_follow_up", self._shadow_ai_finding_follow_up),
+            ("runtime_analysis", self._runtime_analysis),
             ("finding_context", self._finding_context),
             ("activity_event", self._activity_event),
         ]
@@ -3376,6 +3383,7 @@ class _InteractionEnrichment:
                 domain=self.domain,
                 ai_system_id=self.ai_system_id,
                 result=self.runtime_result,
+                analyze=False,
             )
             self.runtime_event_id = runtime_row.event_id if runtime_row is not None else None
         except Exception as exc:  # pragma: no cover - non-blocking runtime enrichment
@@ -3388,6 +3396,53 @@ class _InteractionEnrichment:
                 module="browser_extension_service",
                 tenant_id=self.tenant_id,
                 event_type="browser_interaction_eval",
+                correlation_id=self.correlation_id,
+                error=str(exc),
+            )
+
+    def _runtime_shadow_ai(self, db: Session, *, deferred: bool = False) -> None:
+        """The recorded runtime event's shadow-AI discovery (the first part of its analysis). The follow-up of the
+        finding it raises (discovery touch, remediation proposal: work that grows with the finding's history) is the
+        next step, as for the prompt check's own findings."""
+
+        from app.services.findings_service import defer_finding_side_effects
+
+        with defer_finding_side_effects() as pending:
+            self._analyze_runtime_event(db, part="shadow_ai", deferred=deferred)
+        self.shadow_ai_finding_ids = list(pending)
+
+    def _shadow_ai_finding_follow_up(self, db: Session, *, deferred: bool = False) -> None:
+        if self.shadow_ai_finding_ids:
+            from app.services.findings_service import run_deferred_finding_side_effects
+
+            run_deferred_finding_side_effects(db, finding_ids=self.shadow_ai_finding_ids)
+
+    def _runtime_analysis(self, db: Session, *, deferred: bool = False) -> None:
+        """The rest of the recorded runtime event's analysis (AI discovery, anomalies, correlation, behaviour graph)."""
+
+        self._analyze_runtime_event(db, part="rest", deferred=deferred)
+
+    def _analyze_runtime_event(self, db: Session, *, part: str, deferred: bool) -> None:
+        from sqlalchemy.exc import OperationalError
+
+        if not self.runtime_event_id:
+            return
+        try:
+            from app.services.runtime_intelligence.runtime_event_normalizer import analyze_recorded_runtime_event
+
+            analyze_recorded_runtime_event(db, event_id=self.runtime_event_id, part=part)
+        except Exception as exc:  # pragma: no cover - non-blocking runtime enrichment
+            if isinstance(exc, CanonicalProjectionError):
+                raise
+            if deferred and isinstance(exc, OperationalError):
+                raise  # a busy database after the response: the step is retried
+            log_structured(
+                "runtime_intelligence_analysis_failed",
+                module="browser_extension_service",
+                tenant_id=self.tenant_id,
+                event_type="browser_interaction_eval",
+                analysis_part=part,
+                runtime_event_id=self.runtime_event_id,
                 correlation_id=self.correlation_id,
                 error=str(exc),
             )

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import copy
 import math
 from typing import Any
 from urllib.parse import urlparse
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.config import settings
 from app.core.observability import log_structured
@@ -769,7 +771,14 @@ def ingest_runtime_event(
     payload: RuntimeEventIngestPayload,
     canonical_control_path: ControlPathEvidence | None = None,
     trusted_pre_action_governance_check: dict[str, Any] | None = None,
+    analyze: bool = True,
 ) -> RuntimeEventRow | None:
+    """Record a runtime event, then analyse it (analyze_runtime_event).
+
+    With ``analyze=False`` the event is recorded (row, receipt, evidence, activity record) and returned before its
+    analysis; the caller runs analyze_recorded_runtime_event later, in a transaction of its own (a prompt check's
+    enrichment: each transaction holds the tenant's audit chain for less time)."""
+
     if not settings.runtime_intelligence_enabled:
         return None
 
@@ -1603,10 +1612,43 @@ def ingest_runtime_event(
                 error=str(exc),
             )
 
+    if not analyze:
+        # The analysis starts from the stored metadata (analyze_recorded_runtime_event): store all of it.
+        row.metadata_json = dict(metadata)
+        flag_modified(row, "metadata_json")
+        db.flush()
+        return row
+    return analyze_runtime_event(db, row=row, metadata=metadata)
+
+
+def analyze_recorded_runtime_event(db: Session, *, event_id: str, part: str = "all") -> RuntimeEventRow | None:
+    """The analysis of a runtime event recorded earlier with ``ingest_runtime_event(..., analyze=False)``: all of it,
+    or one of its two parts, in order ("shadow_ai", then "rest"), each in a transaction of its own."""
+
+    row = db.get(RuntimeEventRow, event_id)
+    if row is None:
+        return None
+    metadata = copy.deepcopy(row.metadata_json) if isinstance(row.metadata_json, dict) else {}
+    if part == "shadow_ai":
+        discover_shadow_ai_for_event(db, row=row, metadata=metadata)
+        return row
+    if part == "rest":
+        return analyze_discovered_runtime_event(db, row=row, metadata=metadata)
+    return analyze_runtime_event(db, row=row, metadata=metadata)
+
+
+def analyze_runtime_event(db: Session, *, row: RuntimeEventRow, metadata: dict[str, Any]) -> RuntimeEventRow:
+    """What ingest_runtime_event does once the event is recorded: shadow-AI discovery (discover_shadow_ai_for_event),
+    then AI discovery, anomaly detection, correlation into findings, patterns and governance recommendations, and the
+    behaviour graph (analyze_discovered_runtime_event)."""
+
+    discover_shadow_ai_for_event(db, row=row, metadata=metadata)
+    return analyze_discovered_runtime_event(db, row=row, metadata=metadata)
+
+
+def discover_shadow_ai_for_event(db: Session, *, row: RuntimeEventRow, metadata: dict[str, Any]) -> None:
     operational_telemetry = bool(metadata.get("operational_telemetry"))
     suppress_shadow_ai = operational_telemetry or bool(metadata.get("suppress_shadow_ai"))
-    suppress_ai_discovery = operational_telemetry or bool(metadata.get("suppress_ai_discovery"))
-    suppress_anomaly_detection = operational_telemetry or bool(metadata.get("suppress_anomaly_detection"))
 
     if suppress_shadow_ai:
         shadow_result = None
@@ -1639,6 +1681,12 @@ def ingest_runtime_event(
             row.ai_system_id = shadow_result.ai_system_id
         row.metadata_json = metadata
         db.flush()
+
+
+def analyze_discovered_runtime_event(db: Session, *, row: RuntimeEventRow, metadata: dict[str, Any]) -> RuntimeEventRow:
+    operational_telemetry = bool(metadata.get("operational_telemetry"))
+    suppress_ai_discovery = operational_telemetry or bool(metadata.get("suppress_ai_discovery"))
+    suppress_anomaly_detection = operational_telemetry or bool(metadata.get("suppress_anomaly_detection"))
 
     if suppress_ai_discovery:
         discovery_result = None
@@ -2663,6 +2711,7 @@ def ingest_from_browser_interaction_eval(
     domain: str | None,
     ai_system_id: str | None,
     result: dict[str, Any],
+    analyze: bool = True,
 ) -> RuntimeEventRow | None:
     decision = str(result.get("decision") or "").strip().lower() or None
     correlation_id = str(result.get("correlation_id") or "").strip() or None
@@ -2789,6 +2838,7 @@ def ingest_from_browser_interaction_eval(
         canonical_control_path=ControlPathEvidence(
             inline_pre_execution=True,
         ),
+        analyze=analyze,
     )
 
 
