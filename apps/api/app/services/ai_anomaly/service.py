@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import desc, select
+from sqlalchemy import and_, case, desc, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db.models.ai_iam import AgentIdentity
@@ -78,18 +78,22 @@ def _event_metadata(event: RuntimeEvent) -> dict[str, Any]:
     return dict(event.metadata_json or {}) if isinstance(event.metadata_json, dict) else {}
 
 
+def _app_name_from(*values: Any) -> str:
+    for value in values:
+        candidate = _safe_str(value)
+        if candidate:
+            return candidate.lower()
+    return "unknown_ai_app"
+
+
 def _event_app_name(event: RuntimeEvent, metadata: dict[str, Any]) -> str:
-    for value in (
+    return _app_name_from(
         metadata.get("domain"),
         event.app_id,
         metadata.get("tool_name"),
         metadata.get("provider"),
         metadata.get("model_provider"),
-    ):
-        candidate = _safe_str(value)
-        if candidate:
-            return candidate.lower()
-    return "unknown_ai_app"
+    )
 
 
 def _event_tool_name(metadata: dict[str, Any]) -> str | None:
@@ -105,37 +109,143 @@ def _event_decision(metadata: dict[str, Any]) -> str:
     return _safe_str(metadata.get("decision") or metadata.get("final_decision")).lower() or "unknown"
 
 
-def _find_historical_runtime_events(
+@dataclass(frozen=True)
+class _UserBaseline:
+    """What the time, volume, app and tool checks need from a user's last 14 days of runtime events.
+
+    Counted in the database: the events themselves (each with its full metadata, tens of kilobytes) are never loaded,
+    so the check costs about the same for a quiet user as for one with thousands of events, and the enrichment step
+    that runs it (holding the tenant's audit chain) stays short."""
+
+    total: int
+    last_hour: int
+    same_hour_of_day: int
+    app_seen: bool
+    tool_seen: bool
+
+
+# The baseline counts events of one hour of the day (UTC) over the window with one range per day; past this many days
+# (events dated far ahead of the one checked) the hours are read and counted here instead.
+_MAX_HOUR_RANGES = 64
+# Least history (events in the window) for the time-of-day check, and for the new-app / new-tool checks.
+_TIME_ANOMALY_MIN_HISTORY = 30
+_APP_ANOMALY_MIN_HISTORY = 12
+# The user's latest events looked at first for the app and tool (the latest one, then the latest 25): almost always
+# one of them already used both, and reading their app fields means reading their metadata (tens of kilobytes each).
+# Only when none did is the whole window read.
+_RECENT_APP_SAMPLES = (1, 25)
+
+
+def _history_filter(*, tenant_id: str, user_id: str, since: datetime, exclude_event_id: str) -> list[Any]:
+    return [
+        RuntimeEvent.tenant_id == tenant_id,
+        RuntimeEvent.user_id == user_id,
+        RuntimeEvent.created_at >= since,
+        RuntimeEvent.event_id != exclude_event_id,
+    ]
+
+
+def _same_hour_of_day_count(
+    db: Session,
+    *,
+    where: list[Any],
+    since: datetime,
+    latest: datetime,
+    hour: int,
+) -> int:
+    first_day = since.replace(hour=hour, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    days = (latest - first_day).days + 2
+    if days > _MAX_HOUR_RANGES:
+        return sum(
+            1
+            for created_at in db.scalars(select(RuntimeEvent.created_at).where(*where))
+            if _to_utc(created_at).hour == hour
+        )
+    ranges = []
+    for offset in range(days):
+        start = first_day + timedelta(days=offset)
+        ranges.append(and_(RuntimeEvent.created_at >= start, RuntimeEvent.created_at < start + timedelta(hours=1)))
+    return int(db.scalar(select(func.count()).select_from(RuntimeEvent).where(*where, or_(*ranges))) or 0)
+
+
+def _apps_and_tools_used(db: Session, *, where: list[Any], latest_only: int | None = None) -> tuple[set[str], set[str]]:
+    """App names and tool names (as _event_app_name and _event_tool_name give them) of the events matching ``where``,
+    or of the ``latest_only`` most recent of them."""
+
+    metadata = RuntimeEvent.metadata_json
+    fields = (
+        metadata["domain"],
+        RuntimeEvent.app_id,
+        metadata["tool_name"],
+        metadata["provider"],
+        metadata["model_provider"],
+    )
+    if latest_only:
+        # The latest events by id first, then their fields: only those events' metadata is read.
+        latest = select(RuntimeEvent.event_id).where(*where).order_by(RuntimeEvent.created_at.desc()).limit(latest_only)
+        statement = select(*fields).where(RuntimeEvent.event_id.in_(latest.scalar_subquery())).distinct()
+    else:
+        statement = select(*fields).where(*where).distinct()
+    apps: set[str] = set()
+    tools: set[str] = set()
+    for domain, app_id, tool_name, provider, model_provider in db.execute(statement).all():
+        apps.add(_app_name_from(domain, app_id, tool_name, provider, model_provider))
+        tool = _safe_str(tool_name)
+        if tool:
+            tools.add(tool)
+    return apps, tools
+
+
+def _user_baseline(
     db: Session,
     *,
     tenant_id: str,
     user_id: str,
     since: datetime,
+    now: datetime,
     exclude_event_id: str,
-) -> list[RuntimeEvent]:
-    rows = db.scalars(
-        select(RuntimeEvent).where(
-            RuntimeEvent.tenant_id == tenant_id,
-            RuntimeEvent.user_id == user_id,
-            RuntimeEvent.created_at >= since,
-        )
-    ).all()
-    return [row for row in rows if _safe_str(row.event_id) != exclude_event_id]
+    app_name: str,
+    tool_name: str | None,
+) -> _UserBaseline:
+    where = _history_filter(tenant_id=tenant_id, user_id=user_id, since=since, exclude_event_id=exclude_event_id)
+    one_hour_start = now - timedelta(hours=1)
+    total, last_hour, latest = db.execute(
+        select(
+            func.count(),
+            func.count(case((RuntimeEvent.created_at >= one_hour_start, 1))),
+            func.max(RuntimeEvent.created_at),
+        ).where(*where)
+    ).one()
+    total = int(total or 0)
+    if not total:
+        return _UserBaseline(0, 0, 0, False, False)
+
+    same_hour = 0
+    if total >= _TIME_ANOMALY_MIN_HISTORY:
+        same_hour = _same_hour_of_day_count(db, where=where, since=since, latest=_to_utc(latest), hour=now.hour)
+
+    app_seen = tool_seen = False
+    if total >= _APP_ANOMALY_MIN_HISTORY:
+        for latest_only in (*_RECENT_APP_SAMPLES, None):
+            apps, tools = _apps_and_tools_used(db, where=where, latest_only=latest_only)
+            app_seen, tool_seen = app_name in apps, bool(tool_name) and tool_name in tools
+            if (app_seen or not app_name) and (tool_seen or not tool_name):
+                break
+    return _UserBaseline(total, int(last_hour or 0), same_hour, app_seen, tool_seen)
 
 
 def _time_and_volume_anomalies(
     *,
     event: RuntimeEvent,
-    history: list[RuntimeEvent],
+    baseline: _UserBaseline,
 ) -> list[dict[str, Any]]:
-    if not history:
+    if not baseline.total:
         return []
     anomalies: list[dict[str, Any]] = []
     now = _to_utc(event.created_at)
-    total_hist = len(history)
-    by_hour = Counter(_to_utc(row.created_at).hour for row in history)
-    current_hour_ratio = by_hour.get(now.hour, 0) / max(1, total_hist)
-    if total_hist >= 30 and current_hour_ratio <= 0.02:
+    total_hist = baseline.total
+    current_hour_ratio = baseline.same_hour_of_day / max(1, total_hist)
+    if total_hist >= _TIME_ANOMALY_MIN_HISTORY and current_hour_ratio <= 0.02:
         anomalies.append(
             {
                 "type": "time_anomaly",
@@ -145,8 +255,7 @@ def _time_and_volume_anomalies(
             }
         )
 
-    one_hour_start = now - timedelta(hours=1)
-    current_hour_count = sum(1 for row in history if _to_utc(row.created_at) >= one_hour_start) + 1
+    current_hour_count = baseline.last_hour + 1
     avg_hourly = total_hist / max(1.0, (max(1.0, (now - (_to_utc(now) - timedelta(days=14))).total_seconds()) / 3600.0))
     if current_hour_count >= max(12, int(avg_hourly * 4.0)):
         severity = "high" if current_hour_count < 30 else "critical"
@@ -165,20 +274,14 @@ def _app_and_tool_anomalies(
     *,
     event: RuntimeEvent,
     metadata: dict[str, Any],
-    history: list[RuntimeEvent],
+    baseline: _UserBaseline,
 ) -> list[dict[str, Any]]:
-    if len(history) < 12:
+    if baseline.total < _APP_ANOMALY_MIN_HISTORY:
         return []
     app_name = _event_app_name(event, metadata)
     tool_name = _event_tool_name(metadata)
-    seen_apps = {_event_app_name(row, _event_metadata(row)) for row in history}
-    seen_tools = {
-        _event_tool_name(_event_metadata(row))
-        for row in history
-        if _event_tool_name(_event_metadata(row))
-    }
     anomalies: list[dict[str, Any]] = []
-    if app_name and app_name not in seen_apps:
+    if app_name and not baseline.app_seen:
         anomalies.append(
             {
                 "type": "app_anomaly",
@@ -187,7 +290,7 @@ def _app_and_tool_anomalies(
                 "confidence": 0.74,
             }
         )
-    if tool_name and tool_name not in seen_tools:
+    if tool_name and not baseline.tool_seen:
         anomalies.append(
             {
                 "type": "tool_anomaly",
@@ -424,17 +527,19 @@ def detect_and_enforce_runtime_anomalies(
     metadata = _event_metadata(event)
     anomalies: list[dict[str, Any]] = []
     if _safe_str(event.user_id):
-        history = _find_historical_runtime_events(
+        now = _to_utc(event.created_at)
+        baseline = _user_baseline(
             db,
             tenant_id=event.tenant_id,
             user_id=_safe_str(event.user_id),
-            since=_to_utc(event.created_at) - timedelta(days=14),
+            since=now - timedelta(days=14),
+            now=now,
             exclude_event_id=_safe_str(event.event_id),
+            app_name=_event_app_name(event, metadata),
+            tool_name=_event_tool_name(metadata),
         )
-        anomalies.extend(_time_and_volume_anomalies(event=event, history=history))
-        anomalies.extend(_app_and_tool_anomalies(event=event, metadata=metadata, history=history))
-    else:
-        history = []
+        anomalies.extend(_time_and_volume_anomalies(event=event, baseline=baseline))
+        anomalies.extend(_app_and_tool_anomalies(event=event, metadata=metadata, baseline=baseline))
 
     data_anomaly = _data_extraction_anomaly(event=event, metadata=metadata)
     if data_anomaly:
