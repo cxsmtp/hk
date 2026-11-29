@@ -224,3 +224,80 @@ def test_seeded_secrets_are_absent_from_every_table_after_upload_paste_and_promp
         assert stored["content_sha256"]
 
     assert _leaks(test_env["engine"]) == []
+
+
+def _transfer_payload(correlation_id: str, **extra) -> dict:
+    return {
+        "correlation_id": correlation_id,
+        "copy_context": {
+            "source_url": "https://chatgpt.com/",
+            "source_domain": "chatgpt.com",
+            "source_surface_type": "ai_tool",
+            "source_classification_hint": "unknown",
+            "copied_text_hash": f"hash-{correlation_id}",
+            "copied_text_preview_redacted": "config for the demo",
+            "timestamp": "2026-11-29T10:00:00Z",
+        },
+        "paste_context": {
+            "destination_url": "https://chatgpt.com/",
+            "destination_domain": "chatgpt.com",
+            "destination_surface_type": "ai_tool",
+            "destination_input_context": "chat_box",
+            "timestamp": "2026-11-29T10:00:01Z",
+        },
+        "policy_version": "pv-test",
+        "platform_mode": "enforce",
+        **extra,
+    }
+
+
+def test_server_dlp_reads_the_full_pasted_text_not_only_the_preview(test_env) -> None:
+    client: TestClient = test_env["client"]
+    headers = _owner(client)
+    for correlation_id, extra in (("paste-preview-only", {}), ("paste-full-text", {"pasted_text": FILE_TEXT})):
+        response = client.post("/runtime-control/data-transfer-check", headers=headers, json=_transfer_payload(correlation_id, **extra))
+        assert response.status_code == 200, response.text
+    with test_env["SessionLocal"]() as db:
+        by_correlation = {
+            (row.payload or {}).get("correlation_id"): row.payload or {}
+            for row in db.scalars(
+                select(MonitoringSignal).where(MonitoringSignal.signal_type == "runtime_control.data_transfer_check")
+            ).all()
+        }
+    # The secret is only in the full pasted text (the preview is clean): the server detectors see it only when the
+    # extension sends the text for evaluation.
+    assert by_correlation["paste-preview-only"]["contains_sensitive"] is False
+    assert by_correlation["paste-full-text"]["contains_sensitive"] is True
+    assert "sensitive_entity:api_key" in by_correlation["paste-full-text"]["input_signal_types"]
+    assert _leaks(test_env["engine"]) == []
+
+
+def test_image_without_extractable_text_is_reported_as_unverified(test_env) -> None:
+    client: TestClient = test_env["client"]
+    headers = _owner(client)
+    not_an_image = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64).decode("ascii")
+    response = client.post(
+        "/runtime-control/data-transfer-check",
+        headers=headers,
+        json=_transfer_payload(
+            "image-unverified",
+            file_meta=[{"name": "screenshot.png", "size": 72, "type": "image/png", "mime_type": "image/png", "content_b64": not_an_image}],
+        ),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["content_unverified"] is True
+    with test_env["engine"].connect() as conn:
+        for table in Base.metadata.sorted_tables:
+            for row in conn.execute(select(table)).mappings():
+                assert not_an_image[:40] not in json.dumps({k: str(v) for k, v in row.items()})
+
+    text_file = client.post(
+        "/runtime-control/data-transfer-check",
+        headers=headers,
+        json=_transfer_payload(
+            "text-verified",
+            file_meta=[{"name": "notes.txt", "size": 12, "type": "text/plain", "text_preview": "hello world"}],
+        ),
+    )
+    assert text_file.status_code == 200, text_file.text
+    assert text_file.json()["content_unverified"] is False

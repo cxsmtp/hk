@@ -778,4 +778,13 @@ def detection_signal_types(detection_result: dict[str, Any]) -> list[str]:
         signals.add("sensitive_data_detected")
     if (detection_result.get("ocr") or {}).get("files_with_text"):
         signals.add("ocr_text_extracted")
+    if file_content_unverified(detection_result):
+        signals.add("file_content_unverified")
     return sorted(signals)
+
+
+def file_content_unverified(detection_result: dict[str, Any]) -> bool:
+    """True when a file was sent but its text could not be read (no OCR text, not sent, too large)."""
+
+    ocr = (detection_result or {}).get("ocr") or {}
+    return int(ocr.get("files_processed") or 0) > int(ocr.get("files_with_text") or 0)
