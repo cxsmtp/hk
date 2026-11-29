@@ -6,7 +6,7 @@
 - ai_account_observations: what the browser extension saw per person, app and account: email domain, a salted hash of
   the local part (never the address), plan / workspace type, detection method and classification.
 
-down_revision is 0109_m365_agent_access.
+down_revision is 0110_google_zoho_agent_access.
 """
 
 from alembic import op
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 
 
 revision = "0111_account_identity"
-down_revision = "0109_m365_agent_access"
+down_revision = "0110_google_zoho_agent_access"
 branch_labels = None
 depends_on = None
 

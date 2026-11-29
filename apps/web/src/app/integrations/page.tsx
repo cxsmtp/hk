@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";
 import { ConnectorControlRoom } from "@/components/integrations/connector-control-room";
+import { DriveAgentAccessSection } from "@/components/integrations/drive-agent-access";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
@@ -790,6 +791,7 @@ export default function IntegrationsPage() {
         loadError={loadError}
         setupPanel={setupPanel}
       />
+      <DriveAgentAccessSection />
     </AppShell>
   );
 }

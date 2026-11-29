@@ -420,6 +420,9 @@ def test_migration_0104_follows_0103_and_0105_follows_it():
     assert script.get_revision("0106_installation_licence").down_revision == "0105_compliance_packs"
     assert script.get_revision("0107_data_subject_requests").down_revision == "0106_installation_licence"
     assert script.get_revision("0108_quickscan").down_revision == "0107_data_subject_requests"
+    assert script.get_revision("0109_m365_agent_access").down_revision == "0108_quickscan"
+    assert script.get_revision("0110_google_zoho_agent_access").down_revision == "0109_m365_agent_access"
+    assert script.get_revision("0111_account_identity").down_revision == "0110_google_zoho_agent_access"
 
 
 def test_policy_row_created_concurrently_is_read_not_failed(tmp_path):
