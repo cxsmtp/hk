@@ -31,6 +31,10 @@ const tasks = [
     entryPoints: ["src/options.ts"],
     outfile: "dist/options.js",
   },
+  {
+    entryPoints: ["src/blocked-page.ts"],
+    outfile: "dist/blocked-page.js",
+  },
 ];
 
 for (const task of tasks) {

@@ -7,9 +7,11 @@ const targetRoot = path.resolve(process.argv[2] || extensionRoot);
 const requiredFiles = [
   "manifest.json",
   "options.html",
+  "blocked.html",
   "dist/service-worker.js",
   "dist/content-script.js",
   "dist/options.js",
+  "dist/blocked-page.js",
   "build-info.json",
 ];
 

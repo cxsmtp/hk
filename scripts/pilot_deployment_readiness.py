@@ -13,9 +13,11 @@ from urllib.parse import urlparse
 REQUIRED_EXTENSION_FILES = (
     "manifest.json",
     "options.html",
+    "blocked.html",
     "dist/service-worker.js",
     "dist/content-script.js",
     "dist/options.js",
+    "dist/blocked-page.js",
     "build-info.json",
 )
 
