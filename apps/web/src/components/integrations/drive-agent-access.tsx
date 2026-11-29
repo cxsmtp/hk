@@ -17,6 +17,7 @@ import {
   breadthLabel,
   canExecuteRevoke,
   formatWhen,
+  connectionState,
   googleFormProblem,
   grantPrincipalLabel,
   executePayload,
@@ -38,6 +39,13 @@ import {
 } from "@/lib/drive-agent-access";
 import { driveAgentAccessApi } from "@/lib/drive-agent-access-api";
 import { cn } from "@/lib/utils";
+
+const CONNECTION_TONE = {
+  ok: riskTone("low"),
+  warn: riskTone("medium"),
+  bad: riskTone("high"),
+  none: NEUTRAL_TONE,
+} as const;
 
 const SLUGS: DriveProviderSlug[] = ["google-drive", "zoho-workdrive"];
 const FIELD = "w-full rounded-md border border-[#1e2433] bg-[#0e1018] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500";
@@ -105,7 +113,7 @@ export function DriveAgentAccessSection() {
                   <HardDrive className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
                   <span className="truncate text-sm font-semibold text-slate-100">{meta.title}</span>
                 </div>
-                <Chip className={view?.connected ? riskTone("low") : NEUTRAL_TONE}>{view?.connected ? "Connected" : "Not connected"}</Chip>
+                <Chip className={CONNECTION_TONE[connectionState(view).tone]}>{connectionState(view).label}</Chip>
               </div>
               <p className="mt-2 text-xs leading-5 text-slate-400">{meta.subtitle}</p>
               {view?.connected ? (
