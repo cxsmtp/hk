@@ -8,12 +8,12 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models.discovery import DiscoveryApplication
 from app.db.models.finding import Finding
 from app.db.models.policy import PolicyPack, PolicyVersion
 from app.db.models.runtime_intelligence import RuntimeEvent
 from app.db.models.shadow_ai import ShadowAIEntity, ShadowAISignal
 from app.db.models.user import User
+from app.services.discovery_service import tenant_discovery_app_groups
 from app.services.simple_pdf import SimplePdfDocument
 
 
@@ -181,7 +181,6 @@ def build_executive_report(
     findings: list[Finding],
     runtime_events: list[RuntimeEvent],
 ) -> dict[str, Any]:
-    discovery_query = select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == tenant_id)
     shadow_entity_query = select(ShadowAIEntity).where(ShadowAIEntity.tenant_id == tenant_id)
     shadow_signal_query = select(ShadowAISignal).where(ShadowAISignal.tenant_id == tenant_id)
     user_ids = sorted(
@@ -197,7 +196,6 @@ def build_executive_report(
         }
     )
     if ai_system_id:
-        discovery_query = discovery_query.where(DiscoveryApplication.ai_system_id == ai_system_id)
         shadow_entity_query = shadow_entity_query.where(ShadowAIEntity.linked_ai_system_id == ai_system_id)
         runtime_event_ids = sorted({str(row.event_id) for row in runtime_events if str(row.event_id or "").strip()})
         if runtime_event_ids:
@@ -207,7 +205,13 @@ def build_executive_report(
     users = db.scalars(select(User).where(User.id.in_(user_ids) if user_ids else User.id == "__none__")).all()
     user_lookup = {str(row.id): str(row.email or "").strip() for row in users}
     policy_lookup = _policy_lookup(db, tenant_id=tenant_id, findings=findings)
-    discovery_apps = db.scalars(discovery_query).all()
+    # One per AI app (discovery_service.tenant_discovery_app_groups): host records older releases kept beside an app's
+    # catalogue record count once, with the stricter decision; Hawk AI's own plumbing is not an app.
+    discovery_apps = [
+        group
+        for group in tenant_discovery_app_groups(db, tenant_id=tenant_id, ai_system_id=ai_system_id)
+        if not _is_system_telemetry_label(group.name)
+    ]
     shadow_entities = db.scalars(shadow_entity_query).all()
     shadow_signals = db.scalars(shadow_signal_query).all()
 
@@ -364,12 +368,8 @@ def build_executive_report(
                 machine_id=str(row.machine_id or "").strip() or None,
             )
         )
-    for row in discovery_apps:
-        label = str(row.tool_name or row.tool_key or "unknown")
-        if _is_system_telemetry_label(label):
-            continue
-        bucket = app_usage_counts[label]
-        bucket["count"] += 1
+    for group in discovery_apps:
+        app_usage_counts[group.name]["count"] += 1
     top_apps_tools = sorted(
         (
             {
@@ -388,14 +388,13 @@ def build_executive_report(
     top_shadow_apps = sorted(
         [
             {
-                "name": str(row.tool_name or row.tool_key or "unknown"),
-                "status": str(row.status or "discovered"),
-                "risk_tier": str(row.provisional_risk_tier or "unknown"),
-                "vendor": str(row.vendor or "unknown"),
-                "last_seen": (_to_datetime(row.last_seen_at) or datetime.min.replace(tzinfo=timezone.utc)).isoformat(),
+                "name": group.name,
+                "status": group.status,
+                "risk_tier": str(group.risk_tier or "unknown"),
+                "vendor": group.vendor,
+                "last_seen": group.last_seen_at.isoformat(),
             }
-            for row in discovery_apps
-            if not _is_system_telemetry_label(row.tool_name or row.tool_key)
+            for group in discovery_apps
         ],
         key=lambda row: row["last_seen"],
         reverse=True,
@@ -455,10 +454,11 @@ def build_executive_report(
                 "total_discovered": len(discovery_apps) + len(shadow_entities),
                 "discovery_applications_count": len(discovery_apps),
                 "shadow_entities_count": len(shadow_entities),
-                "high_risk_count": sum(
+                "high_risk_count": sum(1 for group in discovery_apps if str(group.risk_tier or "").lower() in {"high", "critical"})
+                + sum(
                     1
-                    for row in [*discovery_apps, *shadow_entities]
-                    if str(getattr(row, "provisional_risk_tier", "") or "").strip().lower() in {"high", "critical"}
+                    for row in shadow_entities
+                    if str(row.provisional_risk_tier or "").strip().lower() in {"high", "critical"}
                 ),
                 "top_shadow_apps": top_shadow_apps,
                 "top_shadow_entities": top_shadow_entities,
