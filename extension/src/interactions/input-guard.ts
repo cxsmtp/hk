@@ -16,6 +16,8 @@ export type InputGuardEvaluation = {
 
 export type InputGuardAction = InputGuardEvaluation & {
   resumeSubmission: () => void;
+  /** The composer the prompt was read from (for redact-and-send), when known. */
+  promptField?: HTMLElement | null;
 };
 
 type InstallInputGuardOptions = {
@@ -27,6 +29,11 @@ type InstallInputGuardOptions = {
    * the submission is never let through natively. The local checks stay a fast pre-filter for obvious blocks.
    */
   requireServerConfirmation?: boolean;
+  /**
+   * A prompt this returns true for is never let through natively, even when the local checks pass: redact-and-send
+   * has spans to replace, or a personal-account block is up.
+   */
+  mustIntercept?: (promptText: string) => boolean;
 };
 
 const PROMPT_FIELD_SELECTOR = [
@@ -111,8 +118,13 @@ export function createPromptDraftCache(maxAgeMs = PROMPT_DRAFT_CACHE_MAX_AGE_MS)
   };
 }
 
-function shouldUseNaturalSubmission(evaluation: InputGuardEvaluation, requireServerConfirmation = false): boolean {
+function shouldUseNaturalSubmission(
+  evaluation: InputGuardEvaluation,
+  requireServerConfirmation = false,
+  mustIntercept?: (promptText: string) => boolean,
+): boolean {
   if (requireServerConfirmation) return false;
+  if (mustIntercept && mustIntercept(evaluation.promptText)) return false;
   return evaluation.decision === "allow" && evaluation.fileMeta.length === 0;
 }
 
@@ -225,20 +237,25 @@ function collectFileMeta(): Array<Record<string, unknown>> {
   return out;
 }
 
+let lastPromptField: HTMLElement | null = null;
+
 function extractPromptText(promptDraftCache?: PromptDraftCache): string {
   const activePromptField = findPromptFieldFromNode(document.activeElement as HTMLElement | null);
   const activeValue = readPromptValue(activePromptField);
   if (activeValue) {
+    lastPromptField = activePromptField;
     promptDraftCache?.update(activeValue);
     return activeValue;
   }
 
   const candidates = Array.from(document.querySelectorAll<HTMLElement>(PROMPT_FIELD_SELECTOR));
   let best = "";
+  lastPromptField = null;
   for (const node of candidates) {
     const value = readPromptValue(node);
     if (value.length > best.length) {
       best = value;
+      lastPromptField = node;
     }
   }
   if (best) {
@@ -482,6 +499,7 @@ export function installInputGuard(options: InstallInputGuardOptions): () => void
     if (bypass) return;
     const promptText = extractPromptText(promptDraftCache);
     if (!promptText.trim()) return;
+    const promptField = lastPromptField;
     const fileMeta = collectFileMeta();
     const evaluation = runLightweightInputChecks({
       promptText,
@@ -501,6 +519,7 @@ export function installInputGuard(options: InstallInputGuardOptions): () => void
 
     await options.onDecision({
       ...evaluation,
+      promptField,
       resumeSubmission: () => {
         promptDraftCache.clear();
         resumeSubmission();
@@ -533,7 +552,7 @@ export function installInputGuard(options: InstallInputGuardOptions): () => void
       policy: options.policy,
       fileMeta,
     });
-    if (shouldUseNaturalSubmission(evaluation, Boolean(options.requireServerConfirmation))) {
+    if (shouldUseNaturalSubmission(evaluation, Boolean(options.requireServerConfirmation), options.mustIntercept)) {
       notifyNaturalSubmission(evaluation);
       return;
     }
@@ -559,7 +578,7 @@ export function installInputGuard(options: InstallInputGuardOptions): () => void
       policy: options.policy,
       fileMeta,
     });
-    if (shouldUseNaturalSubmission(evaluation, Boolean(options.requireServerConfirmation))) {
+    if (shouldUseNaturalSubmission(evaluation, Boolean(options.requireServerConfirmation), options.mustIntercept)) {
       notifyNaturalSubmission(evaluation);
       return;
     }
@@ -581,7 +600,7 @@ export function installInputGuard(options: InstallInputGuardOptions): () => void
       policy: options.policy,
       fileMeta,
     });
-    if (shouldUseNaturalSubmission(evaluation, Boolean(options.requireServerConfirmation))) {
+    if (shouldUseNaturalSubmission(evaluation, Boolean(options.requireServerConfirmation), options.mustIntercept)) {
       notifyNaturalSubmission(evaluation);
       return;
     }

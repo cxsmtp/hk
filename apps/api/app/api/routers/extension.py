@@ -139,6 +139,8 @@ class ExtensionInteractionRulesResponse(BaseModel):
     backend_confirmation_timeout_ms: int = 800
     file_confirmation_timeout_ms: int = 2500
     unknown_content_action: Literal["allow", "warn", "block"] = "warn"
+    # Redact-and-send: scoped rules with decision "redact" for the browser (empty domains: every AI destination).
+    redaction: dict[str, Any] = Field(default_factory=lambda: {"enabled": False, "domains": []})
 
 
 class ExtensionProviderEnforcementHintResponse(BaseModel):
@@ -175,6 +177,8 @@ class ExtensionPolicySyncResponse(BaseModel):
     # Discovery list from the canonical provider catalogue (the extension no longer hard-codes AI domains).
     ai_domains: list[str] = Field(default_factory=list)
     ai_domain_hints: list[str] = Field(default_factory=list)
+    # Personal vs corporate AI accounts: corporate domains, allowed workspace ids, per-app action.
+    account_policy: dict[str, Any] = Field(default_factory=dict)
 
 
 class BrowserTelemetryEventRequest(BaseModel):
@@ -505,6 +509,8 @@ class BrowserInteractionEvalResponse(BaseModel):
     evidence_node_id: str
     finding_id: str | None = None
     runtime_event_id: str | None = None
+    # With decision "redact" (only for a client that sent redaction_supported): the entity types to replace.
+    redact_entity_types: list[str] = Field(default_factory=list)
 
 
 def _as_iso(value: Any) -> str | None:
@@ -770,6 +776,7 @@ def extension_policy_sync(
         intent_aware_action_control=dict(payload.intent_aware_action_control or {}),
         ai_domains=list(payload.ai_domains or []),
         ai_domain_hints=list(payload.ai_domain_hints or []),
+        account_policy=dict(payload.account_policy or {}),
     )
 
 
