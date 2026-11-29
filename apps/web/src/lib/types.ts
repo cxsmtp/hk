@@ -3313,6 +3313,10 @@ export type DiscoveryApplication = {
   findings_open: number;
   recommended_action: string;
   metadata_json: Record<string, unknown>;
+  /** The hosts the app was seen on: attributes of its one record (chat.deepseek.com for DeepSeek). */
+  hosts?: string[];
+  /** Records an older release kept beside this one for the same app; merged here, folded in on a decision. */
+  merged_application_ids?: string[];
   created_at: string;
   updated_at: string;
 };

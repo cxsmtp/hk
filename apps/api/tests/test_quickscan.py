@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -138,6 +139,16 @@ def run_scan(env, headers) -> dict:
 
 def check(run: dict, check_id: str) -> dict:
     return next(c for c in run["checks"] if c["id"] == check_id)
+
+
+def apply_fix(env, run_id: str, headers: dict, body: dict):
+    """Fix now as the console does it: the dry run, then confirm=true with the preview's id."""
+
+    plain = {k: v for k, v in body.items() if k not in {"confirm", "previewId"}}
+    preview = env["client"].post(f"/quickscan/runs/{run_id}/fixes/preview", headers=headers, json=plain)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["previewId"], preview.json()
+    return env["client"].post(f"/quickscan/runs/{run_id}/fixes", headers=headers, json={**plain, "confirm": True, "previewId": preview.json()["previewId"]})
 
 
 # --- Permissions ------------------------------------------------------------------------------------------------------
@@ -431,14 +442,14 @@ def test_end_to_end_fail_fix_now_extension_sync_rescan_pass(env):
         assert "chat.deepseek.com" not in build_extension_policy_sync(db, tenant_id=tid).blocked_domains
     assert env["client"].post(f"/quickscan/runs/{first['id']}/fixes", headers=owner["h"], json=body).status_code == 400
 
-    applied = env["client"].post(f"/quickscan/runs/{first['id']}/fixes", headers=owner["h"], json={**body, "confirm": True})
+    applied = apply_fix(env, first["id"], owner["h"], body)
     assert applied.status_code == 201, applied.text
     assert applied.json()["outcome"]["status"] == "blocked"
 
     # DLP: block card numbers.
     dlp = {"checkId": "data.sensitive", "action": "enforce_dlp", "target": "credit_card", "mode": "block", "confirm": True}
     assert env["client"].post(f"/quickscan/runs/{first['id']}/fixes/preview", headers=owner["h"], json=dlp).json()["mode"] == "block"
-    applied_dlp = env["client"].post(f"/quickscan/runs/{first['id']}/fixes", headers=owner["h"], json=dlp)
+    applied_dlp = apply_fix(env, first["id"], owner["h"], dlp)
     assert applied_dlp.status_code == 201, applied_dlp.text
     assert applied_dlp.json()["outcome"]["createdPack"] is True
 
@@ -489,7 +500,7 @@ def test_redact_mode_and_existing_policy_gets_a_new_version(env):
         db.commit()
         pack_id = pack.id
     run = run_scan(env, owner["h"])
-    fix = env["client"].post(f"/quickscan/runs/{run['id']}/fixes", headers=owner["h"], json={"checkId": "data.sensitive", "action": "enforce_dlp", "target": "credit_card", "mode": "redact", "confirm": True})
+    fix = apply_fix(env, run["id"], owner["h"], {"checkId": "data.sensitive", "action": "enforce_dlp", "target": "credit_card", "mode": "redact"})
     assert fix.status_code == 201, fix.text
     outcome = fix.json()["outcome"]
     assert outcome["createdPack"] is False and outcome["policyPackId"] == pack_id and outcome["policyVersion"] == "1.0.1"
@@ -541,7 +552,7 @@ def test_baseline_policy_fix(env):
     run = run_scan(env, owner["h"])
     posture = check(run, "policy.posture")
     assert posture["fixes"] == [{"action": "enable_baseline_policy", "target": "baseline", "label": "Turn on the baseline policy"}]
-    applied = env["client"].post(f"/quickscan/runs/{run['id']}/fixes", headers=owner["h"], json={"checkId": "policy.posture", "action": "enable_baseline_policy", "target": "baseline", "confirm": True})
+    applied = apply_fix(env, run["id"], owner["h"], {"checkId": "policy.posture", "action": "enable_baseline_policy", "target": "baseline"})
     assert applied.status_code == 201, applied.text
     assert check(run_scan(env, owner["h"]), "policy.posture")["status"] == "pass"
 
@@ -565,7 +576,7 @@ def test_extension_markers_count_and_built_in_blocks_still_offer_a_policy(env):
     assert all(i["blockedWithoutPolicy"] and not i["controlled"] for i in data["items"])
     assert {f["target"] for f in data["fixes"] if f["action"] == "enforce_dlp"} == {"credit_card", "phone"}
 
-    applied = env["client"].post(f"/quickscan/runs/{run['id']}/fixes", headers=owner["h"], json={"checkId": "data.sensitive", "action": "enforce_dlp", "target": "credit_card", "mode": "block", "confirm": True})
+    applied = apply_fix(env, run["id"], owner["h"], {"checkId": "data.sensitive", "action": "enforce_dlp", "target": "credit_card", "mode": "block"})
     assert applied.status_code == 201, applied.text
     after = check(run_scan(env, owner["h"]), "data.sensitive")
     card = next(i for i in after["items"] if i["category"] == "credit_card")
@@ -574,7 +585,8 @@ def test_extension_markers_count_and_built_in_blocks_still_offer_a_policy(env):
 
 def test_an_app_seen_by_host_and_by_provider_is_one_row_and_one_decision(env):
     """Discovery keeps chat.deepseek.com (the host the extension and DNS saw) next to deepseek_chat (the provider
-    catalogue's record): the scan lists DeepSeek once, by its product name, and blocking it blocks both records."""
+    catalogue's record), as older releases did: the scan lists DeepSeek once, by its product name, and blocking it
+    leaves one record, keyed by the catalogue entry, with the host as an attribute."""
 
     owner = member(env, "owner@acme.test")
     tid = owner["tenant"]
@@ -592,12 +604,16 @@ def test_an_app_seen_by_host_and_by_provider_is_one_row_and_one_decision(env):
     assert deepseek["label"] == "DeepSeek" and "chat.deepseek.com" in deepseek["domains"]
     assert {"action": "block_app", "target": "deepseek_chat", "label": "Block DeepSeek"} in apps["fixes"]
 
-    body = {"checkId": "shadow.apps", "action": "block_app", "target": "deepseek_chat", "confirm": True}
-    applied = env["client"].post(f"/quickscan/runs/{run['id']}/fixes", headers=owner["h"], json=body)
+    body = {"checkId": "shadow.apps", "action": "block_app", "target": "deepseek_chat"}
+    applied = apply_fix(env, run["id"], owner["h"], body)
     assert applied.status_code == 201, applied.text
     with env["db"]() as db:
-        rows = {a.tool_key: a.status for a in db.scalars(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == tid)).all()}
-        assert rows["deepseek_chat"] == "blocked" and rows["chat_deepseek_com"] == "blocked" and rows["openai_chatgpt"] == "discovered"
+        records = db.scalars(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == tid)).all()
+        rows = {a.tool_key: a.status for a in records}
+        assert rows == {"deepseek_chat": "blocked", "openai_chatgpt": "discovered", "chatgpt_com": "discovered"}
+        deepseek_row = next(a for a in records if a.tool_key == "deepseek_chat")
+        assert "chat.deepseek.com" in deepseek_row.metadata_json["observed_domains"]
+        assert deepseek_row.metadata_json["merged_records"][0]["tool_key"] == "chat_deepseek_com"
         assert "chat.deepseek.com" in build_extension_policy_sync(db, tenant_id=tid).blocked_domains
     # Hawk AI's own plumbing (a drift alert's finding names ai_tool "monitoring_signal_ingest") is never a shadow AI app.
     with env["db"]() as db:
@@ -628,3 +644,149 @@ def test_a_risk_estimate_alone_never_blocks_a_site_in_the_extension(env):
     assert "banned-ai.example" in sync.critical_domains
     # Every customer's extension gets the default keywords: no project code name from a demo or test among them.
     assert not any("aurora" in keyword.lower() for keyword in sync.interaction_rules["blocked_keywords"])
+
+
+# --- Approve from QuickScan, the preview id, plain-language previews ---------------------------------------------------
+
+
+#: Internal names a person confirming a fix must never be shown (field names, settings keys, sync lists).
+INTERNAL_WORDING = re.compile(r"\b[a-z0-9]+(?:_[a-z0-9]+)+\b|interaction_rules|sensitive_patterns|guardian")
+
+
+def test_approve_an_app_from_quickscan_is_the_discovery_decision_the_extension_honours(env):
+    """Approve on QuickScan is Approve on the Discovery page: the app's one discovery record becomes approved (with its
+    AI system registered and an approval request opened), the extension's policy sync allows its sites, and the
+    Shadow AI check counts the app as decided."""
+
+    from app.db.models.ai_system import AISystem
+    from app.services import ai_system_approval_service as approvals
+
+    owner = member(env, "owner@acme.test")
+    tid = owner["tenant"]
+    seed_exposure(env, tid)
+    first = run_scan(env, owner["h"])
+    apps = check(first, "shadow.apps")
+    assert apps["status"] == "fail"
+    offers = [f for f in apps["fixes"] if f["target"] == "deepseek_chat"]
+    assert [f["action"] for f in offers] == ["approve_app", "warn_app", "block_app"]
+    assert offers[0]["label"] == "Approve DeepSeek"
+
+    body = {"checkId": "shadow.apps", "action": "approve_app", "target": "deepseek_chat"}
+    preview = env["client"].post(f"/quickscan/runs/{first['id']}/fixes/preview", headers=owner["h"], json=body).json()
+    assert preview["mutates"] is True and preview["confirmRequired"] is True and preview["mayApply"] is True
+    assert preview["label"] == "Approve DeepSeek" and preview["previewId"] and preview["expiresAt"]
+    assert preview["extensionSync"] == {"approved_domains": ["chat.deepseek.com", "deepseek.com"]}
+    text = " ".join(preview["changes"])
+    assert "approved" in text and "Discovery page" in text and "chat.deepseek.com and deepseek.com" in text
+    assert "high risk" in text and "personal accounts" in text
+    assert not INTERNAL_WORDING.search(text), text
+    with env["db"]() as db:
+        assert db.scalar(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == tid)).status == "discovered"
+
+    applied = env["client"].post(f"/quickscan/runs/{first['id']}/fixes", headers=owner["h"], json={**body, "confirm": True, "previewId": preview["previewId"]})
+    assert applied.status_code == 201, applied.text
+    outcome = applied.json()["outcome"]
+    assert outcome["status"] == "approved" and outcome["aiSystemId"] and outcome["approvalRequestId"]
+    assert outcome["changes"] == preview["changes"]
+    assert applied.json()["params"]["previewId"] == preview["previewId"]
+
+    with env["db"]() as db:
+        rows = db.scalars(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == tid)).all()
+        assert [(r.tool_key, r.status) for r in rows] == [("deepseek_chat", "approved")]
+        system = db.get(AISystem, outcome["aiSystemId"])
+        assert system is not None and system.metadata_json["discovery_application_id"] == rows[0].id
+        assert approvals.pending_request_for(db, tid, system.id).id == outcome["approvalRequestId"]
+        sync = build_extension_policy_sync(db, tenant_id=tid)
+        assert {"chat.deepseek.com", "deepseek.com"} <= set(sync.approved_domains)
+        assert "chat.deepseek.com" not in sync.warn_domains and "chat.deepseek.com" not in sync.blocked_domains
+        audit = db.scalar(select(AuditLog).where(AuditLog.tenant_id == tid, AuditLog.action == "quickscan.fix.applied"))
+        assert audit.payload["fix_action"] == "approve_app" and audit.payload["preview_id"] == preview["previewId"]
+        assert db.scalar(select(AuditLog).where(AuditLog.tenant_id == tid, AuditLog.action == "discovery.application.promote")) is not None
+
+    # The Discovery page shows the same record, approved.
+    listed = env["client"].get("/discovery/applications", headers=owner["h"]).json()["items"]
+    assert [(i["tool_key"], i["status"]) for i in listed] == [("deepseek_chat", "approved")]
+
+    second = run_scan(env, owner["h"])
+    after = check(second, "shadow.apps")
+    assert after["status"] == "pass" and after["evidence"]["uncontrolled"] == 0
+    assert next(i for i in after["items"] if i["key"] == "deepseek_chat")["decision"] == "approved"
+    assert not after["fixes"]
+    assert second["pillars"]["shadow"]["score"] > first["pillars"]["shadow"]["score"]
+
+
+def test_a_fix_needs_its_own_fresh_unused_preview(env):
+    owner = member(env, "owner@acme.test")
+    tid = owner["tenant"]
+    seed_exposure(env, tid)
+    run = run_scan(env, owner["h"])
+    url = f"/quickscan/runs/{run['id']}/fixes"
+    block = {"checkId": "shadow.apps", "action": "block_app", "target": "deepseek_chat"}
+    warn = {"checkId": "shadow.apps", "action": "warn_app", "target": "deepseek_chat"}
+    preview = env["client"].post(f"{url}/preview", headers=owner["h"], json=block).json()
+    warn_preview = env["client"].post(f"{url}/preview", headers=owner["h"], json=warn).json()
+
+    # No preview id, an unknown one, or the preview of another fix: refused, nothing changes.
+    missing = env["client"].post(url, headers=owner["h"], json={**block, "confirm": True})
+    assert missing.status_code == 400 and "preview" in missing.json()["error"].lower()
+    assert env["client"].post(url, headers=owner["h"], json={**block, "confirm": True, "previewId": "nope"}).status_code == 409
+    assert env["client"].post(url, headers=owner["h"], json={**block, "confirm": True, "previewId": warn_preview["previewId"]}).status_code == 409
+    # Confirmation is still required with a preview.
+    assert env["client"].post(url, headers=owner["h"], json={**block, "previewId": preview["previewId"]}).status_code == 400
+    # Another tenant cannot use this tenant's preview (nor see the run).
+    bob = member(env, "bob@globex.test", slug="globex")
+    assert env["client"].post(url, headers=bob["h"], json={**block, "confirm": True, "previewId": preview["previewId"]}).status_code == 404
+
+    # An expired preview (older than 15 minutes) is refused.
+    with env["db"]() as db:
+        row = db.get(qs.QuickScanFixPreview, preview["previewId"])
+        assert row.used_at is None and row.changes == preview["changes"]
+        row.expires_at = NOW - dt.timedelta(minutes=1)
+        db.commit()
+    expired = env["client"].post(url, headers=owner["h"], json={**block, "confirm": True, "previewId": preview["previewId"]})
+    assert expired.status_code == 409 and "expired" in expired.json()["error"]
+    with env["db"]() as db:
+        assert db.scalar(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == tid)).status == "discovered"
+        assert db.scalars(select(QuickScanFix).where(QuickScanFix.tenant_id == tid)).all() == []
+
+    # A fresh preview works once; using it again is refused.
+    fresh = env["client"].post(f"{url}/preview", headers=owner["h"], json=block).json()
+    first_use = env["client"].post(url, headers=owner["h"], json={**block, "confirm": True, "previewId": fresh["previewId"]})
+    assert first_use.status_code == 201, first_use.text
+    again = env["client"].post(url, headers=owner["h"], json={**block, "confirm": True, "previewId": fresh["previewId"]})
+    assert again.status_code == 409 and "used" in again.json()["error"]
+    with env["db"]() as db:
+        used = db.get(qs.QuickScanFixPreview, fresh["previewId"])
+        assert used.used_at is not None and used.fix_id == first_use.json()["id"]
+        assert len(db.scalars(select(QuickScanFix).where(QuickScanFix.tenant_id == tid)).all()) == 1
+
+    # Guidance has nothing to confirm and stores no preview.
+    guidance = env["client"].post(f"{url}/preview", headers=owner["h"], json={"checkId": "browser.coverage", "action": "show_deploy", "target": "all"}).json()
+    assert guidance["previewId"] is None
+
+
+def test_previews_are_plain_language(env):
+    """What a person confirms names apps, sites and kinds of data, never internal field or setting names (the
+    rehearsal showed interaction_rules.sensitive_patterns)."""
+
+    owner = member(env, "owner@acme.test")
+    seed_exposure(env, owner["tenant"])
+    run = run_scan(env, owner["h"])
+    bodies = [
+        {"checkId": "shadow.apps", "action": "approve_app", "target": "deepseek_chat"},
+        {"checkId": "shadow.apps", "action": "warn_app", "target": "deepseek_chat"},
+        {"checkId": "shadow.apps", "action": "block_app", "target": "deepseek_chat"},
+        {"checkId": "data.sensitive", "action": "enforce_dlp", "target": "credit_card", "mode": "block"},
+        {"checkId": "data.sensitive", "action": "enforce_dlp", "target": "credit_card", "mode": "redact"},
+        {"checkId": "policy.posture", "action": "enable_baseline_policy", "target": "baseline"},
+        {"checkId": "browser.coverage", "action": "show_deploy", "target": "all"},
+    ]
+    for body in bodies:
+        preview = env["client"].post(f"/quickscan/runs/{run['id']}/fixes/preview", headers=owner["h"], json=body)
+        assert preview.status_code == 200, (body, preview.text)
+        lines = [*preview.json()["changes"], *preview.json()["instructions"]]
+        assert lines, body
+        for line in lines:
+            assert not INTERNAL_WORDING.search(line), (body["action"], line)
+    dlp = env["client"].post(f"/quickscan/runs/{run['id']}/fixes/preview", headers=owner["h"], json=bodies[3]).json()
+    assert any("payment card numbers" in line for line in dlp["changes"])

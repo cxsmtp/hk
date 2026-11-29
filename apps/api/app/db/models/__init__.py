@@ -64,7 +64,7 @@ from app.db.models.access import ComplianceAttestation, CompliancePolicy, FirstR
 from app.db.models.activation import ActivationState
 from app.db.models.data_subject import DataSubjectRequest, DataSubjectRequestEvent, DataSubjectRequestSettings
 from app.db.models.account_identity import AIAccountObservation, TenantAccountPolicy
-from app.db.models.quickscan import QuickScanFix, QuickScanRun
+from app.db.models.quickscan import QuickScanFix, QuickScanFixPreview, QuickScanRun
 from app.db.models.drive_agent_access import DriveAgentAccessConnection
 from app.db.models.agent_access import AgentAccessAction, AgentAccessGrant
 from app.db.models.m365_agent_access import M365AgentAccessConnection
@@ -333,6 +333,7 @@ __all__ = [
     "TenantAccountPolicy",
     "QuickScanRun",
     "QuickScanFix",
+    "QuickScanFixPreview",
     "AgentAccessGrant",
     "DriveAgentAccessConnection",
     "AgentAccessAction",

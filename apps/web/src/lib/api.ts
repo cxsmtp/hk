@@ -953,8 +953,9 @@ export const api = {
   quickScanReport: (id: string, format: "html" | "json") => requestBlob(`/quickscan/runs/${encodeURIComponent(id)}/report?format=${format}`),
   previewQuickScanFix: (id: string, body: Record<string, unknown>) =>
     request<QuickScanFixPreview>(`/quickscan/runs/${encodeURIComponent(id)}/fixes/preview`, { method: "POST", body: JSON.stringify(body) }),
-  applyQuickScanFix: (id: string, body: Record<string, unknown>) =>
-    request<QuickScanFix>(`/quickscan/runs/${encodeURIComponent(id)}/fixes`, { method: "POST", body: JSON.stringify({ ...body, confirm: true }) }),
+  /** Confirm a previewed fix: the preview's id (15 minutes, one use) and confirm: true. */
+  applyQuickScanFix: (id: string, body: Record<string, unknown>, previewId: string) =>
+    request<QuickScanFix>(`/quickscan/runs/${encodeURIComponent(id)}/fixes`, { method: "POST", body: JSON.stringify({ ...body, confirm: true, previewId }) }),
   // Settings → Hands-off and the self-check (app/api/routers/hands_off.py); the emailed links need no sign-in.
   getHandsOff: () => request<HandsOffView>("/hands-off"),
   saveHandsOff: (body: { handsOff: Partial<Omit<HandsOffSettings, "statusTo">> & { statusTo?: string | string[] } }) =>

@@ -22,7 +22,13 @@ from app.db.models.simulation import SimulationRun
 from app.services.ai_iam_service import collect_delegation_descendant_agent_ids, revoke_agent_delegations
 from app.services.audit_service import write_audit_log
 from app.services.crq_service import compute_remediation_crq
-from app.services.discovery_service import tool_key_for_name
+from app.services.discovery_service import (
+    catalog_entry_for_name,
+    catalog_record_for_name,
+    discovery_key_for_name,
+    is_internal_tool_name,
+    normalize_host_for_discovery,
+)
 from app.services.evidence_service import create_evidence_node, link_evidence_nodes
 from app.services.action_integrity.execution_authority import install_generic_seam_authority, invoke_final_seam
 from app.services.action_integrity.canonical_v2 import domain_hash
@@ -1002,21 +1008,18 @@ def _apply_source_quarantine(
     context: dict[str, Any],
 ) -> tuple[dict[str, Any], bool]:
     target_hint = _normalize_text(context.get("domain"), fallback=remediation.target_id)
-    normalized_tool_key = tool_key_for_name(target_hint)
     app = db.scalar(
         select(DiscoveryApplication).where(
             DiscoveryApplication.tenant_id == tenant_id,
             DiscoveryApplication.id == remediation.target_id,
         )
     )
-    if app is None and target_hint:
-        app = db.scalar(
-            select(DiscoveryApplication).where(
-                DiscoveryApplication.tenant_id == tenant_id,
-                DiscoveryApplication.tool_key == normalized_tool_key,
-            )
-        )
-    if app is None and target_hint:
+    internal = is_internal_tool_name(target_hint)
+    normalized_tool_key = ""
+    if app is None and target_hint and not internal:
+        # The app's one record, keyed by its catalogue entry (chat.deepseek.com is DeepSeek's record).
+        app, normalized_tool_key = catalog_record_for_name(db, tenant_id=tenant_id, tool_name=target_hint)
+    if app is None and target_hint and not internal:
         app = db.scalar(
             select(DiscoveryApplication).where(
                 DiscoveryApplication.tenant_id == tenant_id,
@@ -1024,14 +1027,19 @@ def _apply_source_quarantine(
             )
         )
     created_shadow_source = False
-    if app is None and target_hint:
+    if app is None and target_hint and not internal:
+        entry = catalog_entry_for_name(target_hint)
+        metadata: dict[str, Any] = {"source": "remediation_auto_discovery", "created_by_remediation": remediation.id}
+        host = normalize_host_for_discovery(target_hint)
+        if host:
+            metadata["observed_domains"] = [host]
         app = DiscoveryApplication(
             tenant_id=tenant_id,
-            tool_key=normalized_tool_key,
-            tool_name=target_hint,
-            vendor="Unknown",
+            tool_key=normalized_tool_key or discovery_key_for_name(target_hint),
+            tool_name=entry.canonical_name if entry is not None else target_hint,
+            vendor=entry.vendor if entry is not None else "Unknown",
             status="discovered",
-            metadata_json={"source": "remediation_auto_discovery", "created_by_remediation": remediation.id},
+            metadata_json=metadata,
         )
         db.add(app)
         db.flush()
