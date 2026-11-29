@@ -38,7 +38,7 @@ import {
   submitDataTransferJustification,
   type BrowserTelemetryEvent,
 } from "./telemetry";
-import { classifyDiscoveryEligibility, domainFromUrl } from "./discovery-heuristics";
+import { classifyDiscoveryEligibility, discoveryOptionsFromPolicy, domainFromUrl } from "./discovery-heuristics";
 import { endpointDataTransferPayload, endpointInteractionPayload } from "./endpoint-payload";
 
 const POLICY_ALARM = "policy-sync";
@@ -469,6 +469,8 @@ function shouldFlushTelemetryImmediately(payload: Record<string, unknown>): bool
 async function maybeEmitDomainDiscoveryFromTab(tab: chrome.tabs.Tab): Promise<void> {
   const domain = domainFromUrl(tab.url);
   if (!domain) return;
+  // The AI-domain list comes from the server's catalogue through policy sync (cached copy here).
+  const cachedForDiscovery = await getCachedPolicy().catch(() => null);
   const discovery = classifyDiscoveryEligibility(
     {
       domain,
@@ -478,6 +480,7 @@ async function maybeEmitDomainDiscoveryFromTab(tab: chrome.tabs.Tab): Promise<vo
     {
       policyManagedDomains: POLICY_MANAGED_DOMAINS,
       scopedDomains: CONTENT_SCRIPT_SCOPED_DOMAINS,
+      ...discoveryOptionsFromPolicy(cachedForDiscovery),
     }
   );
   if (!discovery.eligible) return;

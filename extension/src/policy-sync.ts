@@ -131,6 +131,9 @@ export type ExtensionPolicy = {
   interaction_rules: InteractionRules;
   browser_automation_control: BrowserAutomationPolicy;
   intent_aware_action_control: IntentAwareActionControlPolicy;
+  // Discovery list from the server's canonical AI catalogue (suffix-matched domains) and keyword hints.
+  ai_domains?: string[];
+  ai_domain_hints?: string[];
 };
 
 function normalizePolicyPayload(payload: ExtensionPolicy): ExtensionPolicy {
@@ -153,6 +156,12 @@ function normalizePolicyPayload(payload: ExtensionPolicy): ExtensionPolicy {
     blocked_domains: sanitizeBlockedDomains(Array.isArray(payload?.blocked_domains) ? payload.blocked_domains : []),
     warn_domains: Array.isArray(payload?.warn_domains) ? payload.warn_domains : [],
     critical_domains: sanitizeBlockedDomains(Array.isArray(payload?.critical_domains) ? payload.critical_domains : []),
+    ai_domains: Array.isArray(payload?.ai_domains)
+      ? Array.from(new Set(payload.ai_domains.map((item) => normalizeDomain(String(item || ""))).filter(Boolean)))
+      : [],
+    ai_domain_hints: Array.isArray(payload?.ai_domain_hints)
+      ? Array.from(new Set(payload.ai_domain_hints.map((item) => String(item || "").trim().toLowerCase()).filter(Boolean)))
+      : [],
     interaction_rules: {
       input_checks_enabled: Boolean(rules.input_checks_enabled),
       output_checks_enabled: Boolean(rules.output_checks_enabled),
