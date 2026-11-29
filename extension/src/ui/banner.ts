@@ -6,6 +6,15 @@ const MONITORING_NOTICE_ID = "ai-control-plane-monitoring-banner";
 const MEETING_NOTETAKER_ID = "ai-control-plane-meeting-notetaker-banner";
 const PROTECTION_INACTIVE_ID = "ai-control-plane-protection-inactive-banner";
 
+/**
+ * The policy version as people should see it, or "" when there is none to name: the API sends "none" (and older
+ * builds "unknown") while no policy is active, which reads as a fault in a notice shown to an employee.
+ */
+export function displayPolicyVersion(version: string | null | undefined): string {
+  const text = String(version || "").trim();
+  return text && !["none", "unknown", "null", "undefined"].includes(text.toLowerCase()) ? text : "";
+}
+
 function removeNode(id: string): void {
   const existing = document.getElementById(id);
   if (existing) existing.remove();
@@ -226,9 +235,8 @@ export function showBlockActionBanner(input: {
 
   const details = document.createElement("div");
   details.style.fontSize = "13px";
-  details.textContent = `${input.reason} ${
-    input.policyVersion ? `(Policy: ${input.policyVersion})` : ""
-  }`.trim();
+  const policyVersion = displayPolicyVersion(input.policyVersion);
+  details.textContent = `${input.reason} ${policyVersion ? `(Policy: ${policyVersion})` : ""}`.trim();
 
   const actions = document.createElement("div");
   actions.style.display = "flex";

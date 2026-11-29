@@ -1,3 +1,5 @@
+import { displayPolicyVersion } from "./banner";
+
 const INTERSTITIAL_ID = "ai-control-plane-block-interstitial";
 
 export function clearBlockInterstitial(): void {
@@ -49,7 +51,9 @@ export function showBlockInterstitial(input: {
   reason.style.color = "#334155";
 
   const policy = document.createElement("p");
-  policy.textContent = `Policy version: ${input.policyVersion || "unknown"}`;
+  policy.textContent = displayPolicyVersion(input.policyVersion)
+    ? `Policy version: ${displayPolicyVersion(input.policyVersion)}`
+    : "No company policy version is active yet: Hawk AI's built-in protections apply.";
   policy.style.margin = "0 0 16px";
   policy.style.fontSize = "13px";
   policy.style.color = "#64748b";

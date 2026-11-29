@@ -77,6 +77,8 @@ const HIGH_CONFIDENCE_SECRET_PATTERNS = [
 const PHONE_WITH_CONTEXT_PATTERN =
   /\b(?:phone|mobile|contact|whatsapp|call|sms|mock\s*number|number)\b[^\n\r]{0,48}(?:\+?\d[\d\s().-]{8,}\d)\b/i;
 const LONG_PHONE_PATTERN = /(?<!\d)\+?\d[\d\s().-]{8,}\d(?!\d)/g;
+// A payment card number: 13 to 19 digits, optionally grouped by spaces or dashes, that passes the Luhn check.
+const CARD_CANDIDATE_PATTERN = /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g;
 const PROMPT_DRAFT_CACHE_MAX_AGE_MS = 5 * 60 * 1000;
 
 function toLower(value: string): string {
@@ -270,9 +272,30 @@ function domainMatches(candidate: string, expected: string): boolean {
   return c === e || c.endsWith(`.${e}`);
 }
 
+function luhnValid(value: string): boolean {
+  const digits = value.replace(/\D/g, "");
+  if (digits.length < 13 || digits.length > 19) return false;
+  let sum = 0;
+  for (let i = 0; i < digits.length; i += 1) {
+    let digit = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+  }
+  return sum % 10 === 0;
+}
+
+function looksLikePaymentCard(prompt: string): boolean {
+  return (prompt.match(CARD_CANDIDATE_PATTERN) || []).some((value) => luhnValid(value));
+}
+
 function looksLikePhoneNumberLeak(prompt: string): boolean {
-  if (PHONE_WITH_CONTEXT_PATTERN.test(prompt)) return true;
-  const matches = prompt.match(LONG_PHONE_PATTERN) || [];
+  // A card number is a card, not a phone number: take it out before looking for phone numbers.
+  const text = prompt.replace(CARD_CANDIDATE_PATTERN, (value) => (luhnValid(value) ? " " : value));
+  if (PHONE_WITH_CONTEXT_PATTERN.test(text)) return true;
+  const matches = text.match(LONG_PHONE_PATTERN) || [];
   return matches.some((value) => {
     const digits = value.replace(/\D/g, "");
     return digits.length >= 10;
@@ -397,6 +420,20 @@ export function runLightweightInputChecks(input: {
   if (highConfidenceSecretHit) {
     reasonCodes.push("high_confidence_secret_pattern");
     inputSignalTypes.push("sensitive_data_pattern", "secret_or_credential_detected");
+    return {
+      tier: "clear_positive",
+      decision: "block",
+      reasonCodes: Array.from(new Set(reasonCodes)),
+      inputSignalTypes: Array.from(new Set(inputSignalTypes)),
+      redactedPreview: redactPrompt(prompt),
+      promptText: prompt,
+      fileMeta: input.fileMeta,
+    };
+  }
+
+  if (looksLikePaymentCard(prompt)) {
+    reasonCodes.push("payment_card_number");
+    inputSignalTypes.push("sensitive_data_pattern", "sensitive_entity:credit_card");
     return {
       tier: "clear_positive",
       decision: "block",
