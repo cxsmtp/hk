@@ -5,7 +5,7 @@ from datetime import datetime
 from time import sleep
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -27,9 +27,12 @@ from app.services.extension_health import (
     protection_inactive,
 )
 from app.services.browser_extension_service import (
+    DEFERRED_ENRICHMENT_KEY,
     build_extension_policy_sync,
     create_extension_removal_authorization,
     evaluate_browser_interaction_and_record,
+    prompt_check_in_flight,
+    schedule_deferred_interaction_enrichment,
     log_extension_policy_sync_access,
     process_extension_status_report,
     process_browser_telemetry_event,
@@ -136,7 +139,7 @@ class ExtensionInteractionRulesResponse(BaseModel):
     high_risk_terms: list[str]
     hold_for_backend_on_ambiguous: bool
     backend_allow_confirmation_enabled: bool
-    backend_confirmation_timeout_ms: int = 800
+    backend_confirmation_timeout_ms: int = 1500
     file_confirmation_timeout_ms: int = 2500
     unknown_content_action: Literal["allow", "warn", "block"] = "warn"
     # Redact-and-send: scoped rules with decision "redact" for the browser (empty domains: every AI destination).
@@ -1041,10 +1044,26 @@ def extension_status_report(
     return ExtensionStatusReportResponse.model_validate(result)
 
 
+def _schedule_interaction_enrichment(background_tasks: BackgroundTasks, db: Session, result: dict) -> None:
+    """The prompt check answers once its decision is recorded (audit log, evidence node, finding: committed above); the
+    rest of what it records (runtime event, remediation, discovery, activity timeline) is written after the response,
+    so the extension holding the prompt is not kept waiting for it."""
+
+    enrichment = result.pop(DEFERRED_ENRICHMENT_KEY, None) if isinstance(result, dict) else None
+    if enrichment is not None:
+        bind = db.get_bind()
+        # The request's session is done (committed; the response is built from `result`): its connection goes back to
+        # the pool now, not when the request's dependencies close, which can be after its background task. Otherwise
+        # requests queued behind the enrichment thread each held a connection and new requests waited for the pool.
+        db.close()
+        background_tasks.add_task(schedule_deferred_interaction_enrichment, enrichment, bind=bind)
+
+
 @router.post("/telemetry/browser/interaction-eval", response_model=BrowserInteractionEvalResponse)
 def browser_interaction_eval(
     request: Request,
     payload: BrowserInteractionEvalRequest,
+    background_tasks: BackgroundTasks,
     ctx: TenantContext = Depends(require_permission("deployments.view")),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -1054,46 +1073,49 @@ def browser_interaction_eval(
     data = payload.model_dump(mode="json")
     if not data.get("correlation_id"):
         data["correlation_id"] = getattr(request.state, "correlation_id", None)
-    try:
+    with prompt_check_in_flight():
         try:
-            result = _run_extension_write_with_sqlite_retry(
-                db,
-                lambda: evaluate_browser_interaction_and_record(
+            try:
+                result = _run_extension_write_with_sqlite_retry(
+                    db,
+                    lambda: evaluate_browser_interaction_and_record(
+                        db,
+                        tenant_id=ctx.tenant.id,
+                        actor_user_id=current_user.id,
+                        payload=data,
+                        persist_allow_decisions=False,
+                        defer_enrichment=True,
+                    ),
+                    busy_detail="Database busy while evaluating browser interaction. Retry in a few seconds.",
+                    max_attempts=2,
+                    retry_backoff_seconds=0.03,
+                    sqlite_busy_timeout_ms=max(100, int(settings.sqlite_interaction_eval_busy_timeout_ms or 400)),
+                )
+            except HTTPException as exc:
+                if exc.status_code != status.HTTP_503_SERVICE_UNAVAILABLE:
+                    raise
+                db.rollback()
+                log_structured(
+                    "browser_interaction_eval_degraded_no_write",
+                    level="warning",
+                    tenant_id=ctx.tenant.id,
+                    actor_user_id=current_user.id,
+                    detail=str(exc.detail),
+                    correlation_id=data.get("correlation_id"),
+                )
+                result = evaluate_browser_interaction_and_record(
                     db,
                     tenant_id=ctx.tenant.id,
                     actor_user_id=current_user.id,
                     payload=data,
+                    persist_artifacts=False,
                     persist_allow_decisions=False,
-                ),
-                busy_detail="Database busy while evaluating browser interaction. Retry in a few seconds.",
-                max_attempts=2,
-                retry_backoff_seconds=0.03,
-                sqlite_busy_timeout_ms=max(100, int(settings.sqlite_interaction_eval_busy_timeout_ms or 400)),
-            )
-        except HTTPException as exc:
-            if exc.status_code != status.HTTP_503_SERVICE_UNAVAILABLE:
-                raise
+                    degradation_reason="sqlite_busy_fastpath",
+                )
+        except ValueError as exc:
             db.rollback()
-            log_structured(
-                "browser_interaction_eval_degraded_no_write",
-                level="warning",
-                tenant_id=ctx.tenant.id,
-                actor_user_id=current_user.id,
-                detail=str(exc.detail),
-                correlation_id=data.get("correlation_id"),
-            )
-            result = evaluate_browser_interaction_and_record(
-                db,
-                tenant_id=ctx.tenant.id,
-                actor_user_id=current_user.id,
-                payload=data,
-                persist_artifacts=False,
-                persist_allow_decisions=False,
-                degradation_reason="sqlite_busy_fastpath",
-            )
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    _schedule_interaction_enrichment(background_tasks, db, result)
     return BrowserInteractionEvalResponse.model_validate(result)
 
 
@@ -1101,6 +1123,7 @@ def browser_interaction_eval(
 def desktop_interaction_eval(
     request: Request,
     payload: DesktopInteractionEvalRequest,
+    background_tasks: BackgroundTasks,
     ctx: TenantContext = Depends(require_permission("deployments.view")),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -1126,44 +1149,47 @@ def desktop_interaction_eval(
             "prompt_storage_mode": data.get("prompt_storage_mode") or "redacted_preview_only",
         }
     )
-    try:
+    with prompt_check_in_flight():
         try:
-            result = _run_extension_write_with_sqlite_retry(
-                db,
-                lambda: evaluate_browser_interaction_and_record(
+            try:
+                result = _run_extension_write_with_sqlite_retry(
+                    db,
+                    lambda: evaluate_browser_interaction_and_record(
+                        db,
+                        tenant_id=ctx.tenant.id,
+                        actor_user_id=current_user.id,
+                        payload=data,
+                        persist_allow_decisions=False,
+                        defer_enrichment=True,
+                    ),
+                    busy_detail="Database busy while evaluating desktop AI app interaction. Retry in a few seconds.",
+                    max_attempts=2,
+                    retry_backoff_seconds=0.03,
+                    sqlite_busy_timeout_ms=max(100, int(settings.sqlite_interaction_eval_busy_timeout_ms or 400)),
+                )
+            except HTTPException as exc:
+                if exc.status_code != status.HTTP_503_SERVICE_UNAVAILABLE:
+                    raise
+                db.rollback()
+                log_structured(
+                    "desktop_interaction_eval_degraded_no_write",
+                    level="warning",
+                    tenant_id=ctx.tenant.id,
+                    actor_user_id=current_user.id,
+                    detail=str(exc.detail),
+                    correlation_id=data.get("correlation_id"),
+                )
+                result = evaluate_browser_interaction_and_record(
                     db,
                     tenant_id=ctx.tenant.id,
                     actor_user_id=current_user.id,
                     payload=data,
+                    persist_artifacts=False,
                     persist_allow_decisions=False,
-                ),
-                busy_detail="Database busy while evaluating desktop AI app interaction. Retry in a few seconds.",
-                max_attempts=2,
-                retry_backoff_seconds=0.03,
-                sqlite_busy_timeout_ms=max(100, int(settings.sqlite_interaction_eval_busy_timeout_ms or 400)),
-            )
-        except HTTPException as exc:
-            if exc.status_code != status.HTTP_503_SERVICE_UNAVAILABLE:
-                raise
+                    degradation_reason="sqlite_busy_fastpath",
+                )
+        except ValueError as exc:
             db.rollback()
-            log_structured(
-                "desktop_interaction_eval_degraded_no_write",
-                level="warning",
-                tenant_id=ctx.tenant.id,
-                actor_user_id=current_user.id,
-                detail=str(exc.detail),
-                correlation_id=data.get("correlation_id"),
-            )
-            result = evaluate_browser_interaction_and_record(
-                db,
-                tenant_id=ctx.tenant.id,
-                actor_user_id=current_user.id,
-                payload=data,
-                persist_artifacts=False,
-                persist_allow_decisions=False,
-                degradation_reason="sqlite_busy_fastpath",
-            )
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    _schedule_interaction_enrichment(background_tasks, db, result)
     return BrowserInteractionEvalResponse.model_validate(result)

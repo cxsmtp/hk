@@ -186,7 +186,7 @@ describe("policy helpers", () => {
     expect(serverConfirmationRequired(makePolicy({}, "discovery"))).toBe(false);
     expect(serverConfirmationRequired(makePolicy({ backend_allow_confirmation_enabled: false }))).toBe(false);
     expect(serverConfirmationBudgetMs(makePolicy())).toBe(800);
-    expect(serverConfirmationBudgetMs(makePolicy({ backend_confirmation_timeout_ms: undefined }))).toBe(800);
+    expect(serverConfirmationBudgetMs(makePolicy({ backend_confirmation_timeout_ms: undefined }))).toBe(1500);
     expect(fileConfirmationBudgetMs(makePolicy())).toBe(2500);
   });
 
