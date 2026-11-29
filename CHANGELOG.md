@@ -6,6 +6,7 @@ Every release, newest first: the version shown bottom-left in the console (HK-xx
 
 - **Prompts stay fast under steady use.** On PostgreSQL, when several people send prompts back to back, confirmations now usually take under 0.3 seconds instead of up to 1.2 seconds, and no longer slow down as the day's activity grows. The details recorded after each check are the same as before; they are read and written more efficiently.
 - **Mentioning "internal only" or "do not disclose" no longer blocks a prompt.** Questions such as "is this deck marked internal only?" are sent normally. Policies created on earlier versions get this automatically, and phrases your organisation added itself keep working as configured.
+- **Erasure records keep the pseudonym.** The audit entry for a data-erasure request now always shows the full pseudonym the person was given; before, one ending in several digits could be partly masked as if it were a phone number.
 
 ## HK-00.03.11 — 2026-11-29 19:42 UTC · [#20](https://github.com/cxsmtp/hk/pull/20)
 
