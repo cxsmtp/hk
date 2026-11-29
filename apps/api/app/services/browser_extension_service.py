@@ -113,7 +113,6 @@ UAE_BANK_CONTEXT_PATTERN = re.compile(
 )
 
 DEFAULT_BLOCKED_KEYWORDS = [
-    "project aurora",
     "internal only",
     "do not disclose",
 ]
