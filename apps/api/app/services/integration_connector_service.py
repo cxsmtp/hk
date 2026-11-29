@@ -510,24 +510,47 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="onedrive_sharepoint",
         display_name="OneDrive / SharePoint",
         category="storage",
-        # The generic connector pull cannot honestly read OneDrive / SharePoint with an app-only token (its old
-        # endpoints used /me/drive, which client credentials cannot call). The real integration is the Microsoft 365
-        # agent access inventory: app/services/m365_agent_access_service.py, /integrations/microsoft-365.
-        supports_live_pull=False,
+        # Only endpoints an app-only (client credentials) token can call: the old pull used /me/drive, which it cannot.
+        # Which apps and AI agents hold file access, their risk and revoking them is the Microsoft 365 agent access
+        # integration: app/services/m365_agent_access_service.py, /integrations/microsoft-365.
+        supports_live_pull=True,
         base_url="https://graph.microsoft.com/v1.0",
         auth_mode="bearer",
-        stub_reason=(
-            "OneDrive / SharePoint is connected under Integrations → Microsoft 365 (agent access): apps and AI agents "
-            "holding file access, their risk, and revoking them. This generic connector does not pull file data."
-        ),
         connector_spec=_spec(
             auth_method="OAuth2 client credentials (Microsoft Graph, customer app registration)",
-            scopes=("Application.Read.All", "Directory.Read.All"),
-            data_pulled=("Delegated and application file-access grants (Files.*, Sites.*) via /integrations/microsoft-365",),
-            polling_cadence_minutes=360,
-            evidence_nodes_produced=(),
+            scopes=("Sites.Read.All", "Directory.Read.All"),
+            data_pulled=(
+                "SharePoint site metadata (names and URLs, no file contents)",
+                "Delegated permission grants (app access sample; full inventory under /integrations/microsoft-365)",
+            ),
+            polling_cadence_minutes=15,
+            evidence_nodes_produced=(
+                "connector.sharepoint.site_inventory",
+                "connector.m365.delegated_grants",
+            ),
         ),
-        signal_mappings=(),
+        signal_mappings=(
+            SignalMapping(
+                signal_key="sharepoint_site_inventory",
+                signal_type="saas.sharepoint.site_inventory",
+                control_id="CTRL-DLP-001",
+                severity="low",
+                evidence_signal_type="connector.sharepoint.site_inventory",
+                drift_title="SharePoint site inventory drift",
+                endpoint="/sites?search=*&$top=5",
+                list_key="value",
+            ),
+            SignalMapping(
+                signal_key="m365_delegated_grants",
+                signal_type="saas.microsoft365.delegated_grants",
+                control_id="CTRL-RAG-001",
+                severity="med",
+                evidence_signal_type="connector.m365.delegated_grants",
+                drift_title="Microsoft 365 delegated grant drift",
+                endpoint="/oauth2PermissionGrants?$top=5",
+                list_key="value",
+            ),
+        ),
     ),
     "office_apps": ProviderDefinition(
         key="office_apps",
