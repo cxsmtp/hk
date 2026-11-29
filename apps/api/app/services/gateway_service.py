@@ -62,7 +62,7 @@ from app.services.guardians.confidence_tiering import (
     run_ambiguous_arbiter,
 )
 from app.services.guardians.threat_detectors import evaluate_threat_detectors
-from app.services.detection.default_patterns import upgrade_platform_default_pattern
+from app.services.detection.default_patterns import match_platform_default_pattern
 from app.services.detection.profile import with_tenant_profile
 from app.services.guardians.threat_registry import (
     get_threat_registry,
@@ -1014,9 +1014,12 @@ def _match_condition(payload: dict[str, Any], condition: dict[str, Any]) -> bool
 
     if operator == "regex":
         actual_s = _as_text(actual)
+        platform_default = match_platform_default_pattern(expected, actual_s)
+        if platform_default is not None:
+            return platform_default
         flags = 0 if case_sensitive else re.IGNORECASE
         try:
-            return re.search(str(upgrade_platform_default_pattern(expected)), actual_s, flags=flags) is not None
+            return re.search(str(expected), actual_s, flags=flags) is not None
         except re.error:
             return False
 
