@@ -326,3 +326,13 @@ celery_app.conf.beat_schedule["terms-copy-emails"] = {
     "schedule": terms_jobs.TERMS_COPY_EVERY_SECONDS,
     "options": {"queue": "default"},
 }
+
+# Drive agent access (Google Drive, Zoho WorkDrive; app/jobs/agent_access_jobs.py): hourly, each connection on its own
+# interval.
+from app.jobs import agent_access_jobs  # noqa: E402
+
+celery_app.conf.beat_schedule["drive-agent-access-sync"] = {
+    "task": agent_access_jobs.ENQUEUE_TASK,
+    "schedule": agent_access_jobs.ENQUEUE_EVERY_SECONDS,
+    "options": {"queue": "monitoring"},
+}
