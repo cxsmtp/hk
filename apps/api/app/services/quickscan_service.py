@@ -35,12 +35,16 @@ Score (``score_checks``): each check that ran earns 100 for pass, 50 for warn an
 the pillars that have a score, weighted by PILLARS (Browser guardrails 35, Shadow AI 35, Agent access 30). A pillar
 none of whose checks ran has no score, and the run says how much of the scan ran (``coverage``).
 
-"Fix now" (``preview_fix`` / ``apply_fix``) applies a real control through the existing services, after a preview and
-a confirmation, with an audit entry (``quickscan.fix.applied``) and a ``quickscan_fixes`` row naming the run and the
-check it came from:
+"Fix now" applies a real control through the existing services: a dry run (``preview_fix``, which for a fix that
+changes something stores a ``quickscan_fix_previews`` row and answers its ``previewId``), then ``apply_fix`` with
+``confirm=true`` and that preview id (good for 15 minutes and for one use), then an audit entry
+(``quickscan.fix.applied``) and a ``quickscan_fixes`` row naming the run and the check it came from. The preview's
+lines are plain language for the person confirming: no internal field or setting names.
 
-- ``block_app`` / ``warn_app``: the app's discovery decision (discovery_service.block_discovery_application, or
-  ``monitoring``), which the browser extension's policy sync turns into blocked / warn domains;
+- ``approve_app`` / ``warn_app`` / ``block_app``: the app's decision on its one discovery record, the same decision as
+  Approve, Keep monitoring and Block on the Discovery page (discovery_service.promote_discovery_application,
+  ``monitoring``, discovery_service.block_discovery_application), which the browser extension's policy sync turns into
+  allowed, warn or blocked sites;
 - ``enforce_dlp``: turns the category's detection on (detection settings) and adds a guardian to a new version of the
   active policy (block or redact on a match), which the gateways and the extension's sync apply;
 - ``enable_baseline_policy``: an active baseline policy pack (the default guardians) when the tenant has none;
@@ -62,7 +66,8 @@ from typing import Any, Callable, Iterable
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.db.models.quickscan import QuickScanFix, QuickScanRun
+from app.db.models.quickscan import QuickScanFix, QuickScanFixPreview, QuickScanRun
+from app.services.discovery_service import INTERNAL_TOOL_KEYS
 
 logger = logging.getLogger(__name__)
 
@@ -151,10 +156,9 @@ CATEGORY_LABELS = {
     "passport": "Passport numbers", "emirates_id": "Emirates IDs", "date_of_birth": "Dates of birth", "organization": "Organisation names",
     "ip_address": "IP addresses", "exact_data_match": "Exact data match (your records)", "source_code": "Source code",
 }
-#: Discovery records named after Hawk AI's own plumbing, not an AI app: a drift alert on a monitoring signal files a
-#: finding with ai_tool "monitoring_signal_ingest", which discovery then records like an app (the executive report
-#: leaves the same labels out). They are never counted or offered as shadow AI.
-SYSTEM_TOOL_KEYS = frozenset({"monitoring_signal_ingest", "unknown_ai_system", "unknown_tool", "unknown", "browser_extension", "hawk_extension", "extension_local", "localhost"})
+#: Discovery records named after Hawk AI's own plumbing, not an AI app (discovery_service.INTERNAL_TOOL_KEYS): never
+#: counted or offered as shadow AI.
+SYSTEM_TOOL_KEYS = INTERNAL_TOOL_KEYS
 #: Identity connectors that report OAuth grants (agent.oauth).
 IDENTITY_PROVIDERS = frozenset({"entra_id", "azure_ad", "microsoft_365", "microsoft_graph", "office365", "o365", "google_workspace", "okta"})
 #: Connectors that see network, DNS, proxy or endpoint traffic (shadow.apis).
@@ -184,6 +188,7 @@ FEATURED_PACKS = ("desc-isr", "uae-pdpl", "dpdp-india")
 
 #: Actions of "Fix now": which check they belong to, whether they change anything, and the permission the change needs.
 FIX_ACTIONS: dict[str, dict[str, Any]] = {
+    "approve_app": {"checks": ("shadow.apps",), "mutates": True, "permission": "discovery.manage", "label": "Approve this app"},
     "block_app": {"checks": ("shadow.apps",), "mutates": True, "permission": "discovery.manage", "label": "Block this app"},
     "warn_app": {"checks": ("shadow.apps",), "mutates": True, "permission": "discovery.manage", "label": "Warn on this app"},
     "enforce_dlp": {"checks": ("data.sensitive",), "mutates": True, "permission": "policies.manage", "label": "Enforce a data policy"},
@@ -195,6 +200,9 @@ FIX_ACTIONS: dict[str, dict[str, Any]] = {
 }
 DLP_MODES = ("block", "redact")
 BASELINE_PACK_NAME = "AI exposure baseline (QuickScan)"
+#: How long a fix's preview may be applied, and it may be applied once.
+PREVIEW_VALID_MINUTES = 15
+APP_ACTIONS = ("approve_app", "warn_app", "block_app")
 
 _TOKEN = re.compile(r"[^a-z0-9_:\-\.]")
 
@@ -753,23 +761,45 @@ def app_domains(name: str, metadata: dict[str, Any] | None = None, extra: Iterab
 
 
 def _shadow_apps(ctx: ScanContext) -> dict[str, dict[str, Any]]:
+    """One row per AI app seen in the window, keyed like its one discovery record (its catalogue entry: the host
+    ``chat.deepseek.com``, the product ``DeepSeek Chat`` and ``deepseek_chat`` are DeepSeek). Host records older
+    releases kept beside the catalogue record are merged here (discovery_service.group_discovery_applications) and
+    listed in ``alsoApplicationIds``; Hawk AI's own plumbing is left out."""
+
     from app.db.models.discovery import DiscoveryApplication
     from app.db.models.shadow_ai import ShadowAIEntity, ShadowAISignal
-    from app.services.discovery_service import tool_key_for_name
+    from app.services.discovery_service import catalog_entry_for_name, discovery_key_for_name, group_discovery_applications
+    from app.services.provider_catalog import entry_ai_domains
 
     apps: dict[str, dict[str, Any]] = {}
-    for row in ctx.db.scalars(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == ctx.tenant_id, DiscoveryApplication.last_seen_at >= ctx.since)).all():
-        if row.tool_key in SYSTEM_TOOL_KEYS:
+    rows = ctx.db.scalars(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == ctx.tenant_id)).all()
+    for group in group_discovery_applications(rows):
+        if group.last_seen_at < ctx.since:
             continue
-        metadata = _payload(row.metadata_json)
-        apps[row.tool_key] = {
-            "key": row.tool_key, "name": _name(row.tool_name), "label": _name(metadata.get("display_name") or row.tool_name), "vendor": _name(row.vendor, 64), "riskTier": (row.provisional_risk_tier or "").upper() or None,
-            "decision": str(row.status or "discovered"), "users": 0, "accountType": _account_type(metadata), "surfaces": [],
-            "lastSeen": _iso(row.last_seen_at), "applicationId": row.id, "domains": app_domains(row.tool_name, metadata),
+        row = group.primary
+        metadata: dict[str, Any] = {}
+        for member in reversed(group.members):
+            metadata.update(_payload(member.metadata_json))
+        entry = catalog_entry_for_name(group.key)
+        name = entry.canonical_name if entry is not None else row.tool_name
+        domains = list(group.hosts)
+        catalog_domains = entry_ai_domains(entry) if entry is not None else []
+        for domain in [*app_domains(name, _payload(row.metadata_json)), *catalog_domains]:
+            if domain not in domains:
+                domains.append(domain)
+        vendor = next((m.vendor for m in group.members if str(m.vendor or "").lower() not in {"", "unknown"}), row.vendor)
+        tiers = [(m.provisional_risk_tier or "").upper() for m in group.members if m.provisional_risk_tier]
+        apps[group.key] = {
+            "key": group.key, "name": _name(name), "label": _name(metadata.get("display_name") or name), "vendor": _name(vendor, 64),
+            "riskTier": max(tiers, key=lambda t: _TIER_ORDER.get(t, 0)) if tiers else None,
+            "decision": group.status, "users": 0, "accountType": _account_type(metadata), "surfaces": [],
+            "lastSeen": _iso(group.last_seen_at), "applicationId": row.id, "domains": domains[:8],
         }
+        if group.twins:
+            apps[group.key]["alsoApplicationIds"] = [twin.id for twin in group.twins]
     entities = ctx.db.scalars(select(ShadowAIEntity).where(ShadowAIEntity.tenant_id == ctx.tenant_id, ShadowAIEntity.last_seen >= ctx.since)).all()
     for entity in entities:
-        key = tool_key_for_name(entity.canonical_name)
+        key = discovery_key_for_name(entity.canonical_name)
         if key in SYSTEM_TOOL_KEYS:
             continue
         metadata = _payload(entity.metadata_json)
@@ -779,14 +809,16 @@ def _shadow_apps(ctx: ScanContext) -> dict[str, dict[str, Any]]:
         app = apps.get(key)
         if app is None:
             decision = str(entity.approved_status or "unknown").lower()
+            entry = catalog_entry_for_name(key)
+            name = entry.canonical_name if entry is not None else entity.canonical_name
             app = apps[key] = {
-                "key": key, "name": _name(entity.canonical_name), "label": _name(entity.vendor or entity.canonical_name), "vendor": _name(entity.vendor, 64) or None, "riskTier": (entity.provisional_risk_tier or "").upper() or None,
+                "key": key, "name": _name(name), "label": _name(name if entry is not None else (entity.vendor or entity.canonical_name)), "vendor": _name(entity.vendor or (entry.vendor if entry else None), 64) or None, "riskTier": (entity.provisional_risk_tier or "").upper() or None,
                 "decision": "approved" if decision in {"approved", "sanctioned"} else "blocked" if decision == "blocked" else "discovered",
                 "users": 0, "accountType": "unknown", "surfaces": [], "lastSeen": _iso(entity.last_seen), "applicationId": None,
-                "domains": app_domains(entity.canonical_name, metadata, signal_domains),
+                "domains": app_domains(name, metadata, signal_domains),
             }
         else:
-            for domain in app_domains(entity.canonical_name, metadata, signal_domains):
+            for domain in app_domains(app["name"], metadata, signal_domains):
                 if domain not in app["domains"]:
                     app["domains"].append(domain)
         app["users"] = max(app["users"], int(entity.unique_users or 0))
@@ -794,57 +826,10 @@ def _shadow_apps(ctx: ScanContext) -> dict[str, dict[str, Any]]:
         if app["accountType"] == "unknown":
             app["accountType"] = _account_type(metadata)
         app["surfaces"] = sorted({*app["surfaces"], *[_token(s, 16) for s in (entity.source_surfaces or []) if _token(s, 16)]})
-    return _merge_domain_records(apps)
-
-
-def _merge_domain_records(apps: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """One row per AI app. Discovery keeps a record named after the host it saw (``chat.deepseek.com``) next to the
-    provider's record (``deepseek_chat``) for the same app; counted apart, every app is listed twice and blocking one
-    leaves the other. A host-named record whose host belongs to a provider-named record is folded into it: its domains
-    and surfaces are added, its discovery record is kept in ``alsoApplicationIds`` so a decision applies to both, and
-    the stricter decision of the two shows."""
-
-    def host_named(app: dict[str, Any]) -> bool:
-        name = str(app.get("name") or "")
-        return "." in name and " " not in name
-
-    providers = [a for a in apps.values() if not host_named(a)]
-    rank = {"blocked": 3, "monitoring": 2, "approved": 1}
-    for key, app in list(apps.items()):
-        if not host_named(app):
-            continue
-        hosts = set(app.get("domains") or []) | {_host(app.get("name"))}
-        def closeness(provider: dict[str, Any]) -> int:
-            # chat.deepseek.com belongs to an app whose catalogue domain is deepseek.com (from *.deepseek.com); the
-            # closest match wins, so api.openai.com goes to the OpenAI API record, not to ChatGPT's *.openai.com.
-            best = 0
-            for h in hosts:
-                for d in provider.get("domains") or []:
-                    if h and h == d:
-                        best = max(best, 1000)
-                    elif h and h.endswith("." + d):
-                        best = max(best, len(d))
-            return best
-
-        scored = sorted((-closeness(p), i) for i, p in enumerate(providers))
-        owner = providers[scored[0][1]] if scored and scored[0][0] < 0 else None
-        if owner is None:
-            continue
-        for domain in app.get("domains") or []:
-            if domain not in owner["domains"]:
-                owner["domains"].append(domain)
-        owner["surfaces"] = sorted({*owner["surfaces"], *app.get("surfaces", [])})
-        owner["users"] = max(owner["users"], app.get("users", 0))
-        if owner.get("vendor") in (None, "", "Unknown", "unknown") and app.get("vendor") not in (None, "", "Unknown", "unknown"):
-            owner["vendor"] = app["vendor"]
-        if app.get("applicationId"):
-            owner.setdefault("alsoApplicationIds", []).append(app["applicationId"])
-        if rank.get(app.get("decision"), 0) > rank.get(owner.get("decision"), 0):
-            owner["decision"] = app["decision"]
-        if owner.get("accountType") == "unknown":
-            owner["accountType"] = app.get("accountType", "unknown")
-        del apps[key]
     return apps
+
+
+_TIER_ORDER = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4, "RESTRICTED": 5, "PROHIBITED": 6}
 
 
 def check_shadow_apps(ctx: ScanContext) -> dict[str, Any]:
@@ -877,8 +862,9 @@ def check_shadow_apps(ctx: ScanContext) -> dict[str, Any]:
         summary = f"{len(items)} AI apps seen in 30 days; {len(uncontrolled)} with no decision (not approved, blocked or warned): {top}."
     fixes = []
     for a in uncontrolled:
-        fixes.append({"action": "block_app", "target": a["key"], "label": f"Block {a.get('label') or a['name']}"})
+        fixes.append({"action": "approve_app", "target": a["key"], "label": f"Approve {a.get('label') or a['name']}"})
         fixes.append({"action": "warn_app", "target": a["key"], "label": f"Warn on {a.get('label') or a['name']}"})
+        fixes.append({"action": "block_app", "target": a["key"], "label": f"Block {a.get('label') or a['name']}"})
     return _check(
         "shadow.apps", status, "high", summary,
         evidence={"apps": len(items), "uncontrolled": len(uncontrolled), "personalAccounts": personal, "corporateAccounts": corporate, "byRiskTier": tiers, "topApps": [a["name"] for a in items[:10]]},
@@ -1402,29 +1388,70 @@ def _baseline_contract(pack_id: str) -> dict[str, Any]:
     return build_default_policy_contract(pack_id, created_by="quickscan")
 
 
-def preview_fix(db: Session, tenant_id: str, run: QuickScanRun, *, check_id: str, action: str, target: str, mode: str = "") -> dict[str, Any]:
-    """What applying the fix would change (nothing is changed)."""
+def _sites(domains: list[str]) -> str:
+    shown = list(domains[:4])
+    if len(domains) > 4:
+        shown.append(f"{len(domains) - 4} more")
+    return shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
+
+
+#: When the browser extension picks up a change: its next policy update, every few minutes.
+EXTENSION_WHEN = "after the Hawk AI browser extension's next policy update (within a few minutes)"
+
+
+def _app_changes(item: dict[str, Any], action: str) -> list[str]:
+    """What approving, warning on or blocking an app does, in plain language."""
+
+    name = item.get("label") or item["name"]
+    domains = item.get("domains") or []
+    lines: list[str] = []
+    if not item.get("applicationId"):
+        lines.append(f"{name} is added to Discovery first: it has no record there yet.")
+    if action == "approve_app":
+        lines.append(f"Mark {name} as approved for use in your organisation: the same decision as Approve on the Discovery page.")
+        lines.append(f"{name} is added to your AI systems as a draft, with an approval request under its risk tier's rules (none is opened if it is approved already).")
+        if domains:
+            lines.append(f"People can use {_sites(domains)} without a warning {EXTENSION_WHEN}.")
+        if (item.get("riskTier") or "") in HIGH_TIERS:
+            lines.append(f"{name} is rated {str(item['riskTier']).lower()} risk: approving it means accepting that risk for everyone.")
+        if item.get("accountType") == "personal":
+            lines.append("People were seen using personal accounts on it. Approving the app does not change how personal accounts are handled: that stays with your account rules.")
+    elif action == "warn_app":
+        lines.append(f"Keep {name} allowed, but warn people each time they open it: the same decision as Keep monitoring on the Discovery page.")
+        if domains:
+            lines.append(f"People see a warning on {_sites(domains)} {EXTENSION_WHEN}.")
+    else:
+        lines.append(f"Block {name}: the same decision as Block on the Discovery page.")
+        if domains:
+            lines.append(f"People can no longer open {_sites(domains)} {EXTENSION_WHEN}.")
+        lines.append(f"If {name} is registered as an AI system, it is marked as prohibited.")
+    if not domains:
+        lines.append(f"No website is known for {name} yet: the decision is saved, and the extension applies it as soon as it sees the site.")
+    return lines
+
+
+def _preview_view(row: QuickScanFixPreview) -> dict[str, Any]:
+    return {"previewId": row.id, "expiresAt": _iso(row.expires_at)}
+
+
+def preview_fix(db: Session, tenant_id: str, run: QuickScanRun, *, check_id: str, action: str, target: str, mode: str = "", actor: Any = None, record: bool = True) -> dict[str, Any]:
+    """What applying the fix would change; nothing is changed. For a fix that changes something, the preview is stored
+    (``quickscan_fix_previews``) and its ``previewId`` is what ``apply_fix`` takes, within 15 minutes and once."""
 
     check, item = _finding(run, check_id, action, target)
     meta = FIX_ACTIONS[action]
     out: dict[str, Any] = {
         "runId": run.id, "checkId": check_id, "action": action, "target": target, "label": meta["label"], "mutates": meta["mutates"],
         "permission": meta["permission"], "confirmRequired": meta["mutates"], "changes": [], "link": None, "instructions": [], "affected": [],
+        "previewId": None, "expiresAt": None,
     }
-    if action in {"block_app", "warn_app"}:
+    if action in APP_ACTIONS:
         if item is None:
             raise QuickScanError("That app is not in this run's findings.", 404)
         domains = item.get("domains") or []
-        verb = "blocked" if action == "block_app" else "warned on"
-        out["changes"] = [
-            f"Set the discovery decision for {item.get('label') or item['name']} to {'blocked' if action == 'block_app' else 'monitoring (warn)'}"
-            + (" (creates its discovery record first)" if not item.get("applicationId") else "") + ".",
-            (f"The browser extension's next policy sync lists {', '.join(domains)} as {verb} ({'blocked_domains' if action == 'block_app' else 'warn_domains'})."
-             if domains else f"No browser domain is known for {item.get('label') or item['name']}: the decision is recorded, but the extension can only enforce it once a domain is seen."),
-        ]
-        if action == "block_app":
-            out["changes"].append("A linked AI system, if any, becomes prohibited.")
-        out["extensionSync"] = {"blocked_domains" if action == "block_app" else "warn_domains": domains}
+        out["label"] = {"approve_app": "Approve", "warn_app": "Warn on", "block_app": "Block"}[action] + f" {item.get('label') or item['name']}"
+        out["changes"] = _app_changes(item, action)
+        out["extensionSync"] = {{"approve_app": "approved_domains", "warn_app": "warn_domains", "block_app": "blocked_domains"}[action]: domains}
     elif action == "enforce_dlp":
         category = _token(target)
         mode = (mode or "block").lower()
@@ -1434,30 +1461,37 @@ def preview_fix(db: Session, tenant_id: str, run: QuickScanRun, *, check_id: str
         from app.services.detection.profile import TOGGLE_KEYS, load_profile
 
         profile = load_profile(db, tenant_id)
+        label = CATEGORY_LABELS.get(category, category.replace("_", " ")).lower()
+        verb = "block prompts and files that contain" if mode == "block" else "mask"
         changes = []
         if category in TOGGLE_KEYS and not profile.enabled(category):
-            changes.append(f"Turn {CATEGORY_LABELS.get(category, category)} detection on in the detection settings.")
+            changes.append(f"Turn on detection of {label} in your detection settings.")
         if version is not None:
-            changes.append(f"Create policy version {_next_version(version.version)} of the active policy (from {version.version}) with a guardian that will {mode} {CATEGORY_LABELS.get(category, category).lower()}.")
+            changes.append(f"Save version {_next_version(version.version)} of your active policy (now {version.version}) with a new rule: {verb} {label} before they reach an AI service.")
         else:
-            changes.append(f"Create the active policy \"{BASELINE_PACK_NAME}\" (default guardians) with a guardian that will {mode} {CATEGORY_LABELS.get(category, category).lower()}.")
+            changes.append(f"Turn on a policy, \"{BASELINE_PACK_NAME}\", with Hawk AI's default rules and a new one: {verb} {label} before they reach an AI service.")
         if DLP_PATTERNS.get(category):
-            changes.append("The browser extension's next policy sync carries the category's pattern (interaction_rules.sensitive_patterns); the gateways apply the guardian to prompts, files and tool calls.")
+            changes.append(f"The browser extension checks prompts for {label} {EXTENSION_WHEN}; Hawk AI's gateways apply the rule to prompts, files and tool calls.")
         else:
-            changes.append("This category has no local pattern: the gateways' detector enforces it; the extension relies on the server's decision.")
+            changes.append(f"Hawk AI's gateways find {label} and apply the rule; the browser extension follows their decision, as it has no check of its own for this kind of data.")
+        if mode == "redact":
+            changes.append("People can still send the prompt: the matching values are masked first.")
         out["changes"] = changes
         out["mode"] = mode
     elif action == "enable_baseline_policy":
         if latest_active_policy_version(db, tenant_id) is not None:
             raise QuickScanError("An active policy exists already: nothing to turn on.", 409)
-        out["changes"] = [f"Create the active policy \"{BASELINE_PACK_NAME}\" with the default guardians (prompt injection, jailbreak and sensitive-data leakage block; default decision allow).", "The browser extension and the gateways apply it at their next sync."]
+        out["changes"] = [
+            f"Turn on a policy, \"{BASELINE_PACK_NAME}\", with Hawk AI's default rules: block prompt injection, jailbreak attempts and leaks of sensitive data, and allow everything else.",
+            "The browser extension and Hawk AI's gateways apply it at their next policy update (within a few minutes).",
+        ]
     elif action == "show_deploy":
         affected = [i for i in check.get("items") or []]
         out["affected"] = affected
         out["instructions"] = [
-            "Force-install the Hawk AI extension with your browser policy (Chrome/Edge ExtensionInstallForcelist, or your MDM).",
-            "Block its removal (ExtensionSettings installation_mode \"force_installed\") so it cannot be turned off.",
-            "Sign the extension in to this workspace; a device counts as covered once it sends a healthy heartbeat.",
+            "Install the Hawk AI extension on every managed browser with your browser management or MDM (in Chrome and Edge, the force-install extension policy).",
+            "Set it so people cannot remove or turn it off.",
+            "Sign the extension in to this workspace; a device counts as covered once it reports a healthy check-in.",
         ]
         out["link"] = {"href": "/deploy", "label": "Deployments → browser extension"}
     elif action == "open_revoke":
@@ -1466,89 +1500,159 @@ def preview_fix(db: Session, tenant_id: str, run: QuickScanRun, *, check_id: str
         out["affected"] = check.get("items") or []
     elif action == "route_via_gateway":
         out["link"] = {"href": "/integrations", "label": "Integrations → LLM gateway"}
-        out["instructions"] = ["Point the applications' OpenAI-compatible base URL at the Hawk AI LLM gateway, and block direct egress to the hosts below at your proxy or firewall."]
+        out["instructions"] = ["Point your applications at the Hawk AI LLM gateway instead of calling the AI provider directly, and block direct traffic to the hosts below at your proxy or firewall."]
         out["affected"] = [i for i in check.get("items") or [] if i.get("kind") == "api_host" and i.get("ungoverned")]
     elif action == "rotate_key":
-        out["instructions"] = ["Revoke and rotate the key at its provider now (it must be treated as compromised).", "Remove it from the repository history and store keys in a secrets manager.", "The key itself is never shown or stored by Hawk AI: only its fingerprint and location."]
+        out["instructions"] = ["Revoke and replace the key at its provider now: treat it as compromised.", "Remove it from the repository history and keep keys in a secrets manager.", "Hawk AI never shows or stores the key itself: only its fingerprint and where it was found."]
         out["affected"] = [item] if item else []
         out["link"] = {"href": "/control-coverage/source-control/github-repository-boundary", "label": "GitHub"}
+    if meta["mutates"] and record:
+        now = _now()
+        row = QuickScanFixPreview(
+            id=str(uuid.uuid4()), tenant_id=tenant_id, run_id=run.id, check_id=check_id, action=action, target=target[:255],
+            mode=str(out.get("mode") or ""), changes=list(out["changes"]), requested_by=getattr(actor, "id", None),
+            created_at=now, expires_at=now + dt.timedelta(minutes=PREVIEW_VALID_MINUTES),
+        )
+        db.add(row)
+        db.flush()
+        out.update(_preview_view(row))
     return out
 
 
-def apply_fix(db: Session, tenant_id: str, run: QuickScanRun, *, check_id: str, action: str, target: str, mode: str = "", confirm: bool = False, actor: Any = None) -> QuickScanFix:
-    """Apply the fix (after ``preview_fix`` and a confirmation); the caller commits."""
+def _claim_preview(db: Session, tenant_id: str, run: QuickScanRun, preview_id: str, *, check_id: str, action: str, target: str, mode: str) -> QuickScanFixPreview:
+    """The stored dry run this apply confirms: same run, finding, fix and target (and mode), not expired, never used.
+    Claimed with a conditional update, so two applies of one preview cannot both pass."""
+
+    from sqlalchemy import update
+
+    if not preview_id:
+        raise QuickScanError("Preview the change first, then confirm it with the preview's id (previewId).", 400)
+    row = db.scalar(select(QuickScanFixPreview).where(QuickScanFixPreview.id == preview_id[:36], QuickScanFixPreview.tenant_id == tenant_id))
+    wanted_mode = (mode or "block").lower() if action == "enforce_dlp" else ""
+    if row is None or row.run_id != run.id or row.check_id != check_id or row.action != action or row.target != target[:255] or (row.mode or "") != wanted_mode:
+        raise QuickScanError("No matching preview for this fix: preview the change again.", 409)
+    if row.used_at is not None:
+        raise QuickScanError("This preview was used already: preview the change again.", 409)
+    expires = _utc(row.expires_at)
+    if expires is None or _now() > expires:
+        raise QuickScanError("This preview has expired (previews last 15 minutes): preview the change again.", 409)
+    claimed = db.execute(
+        update(QuickScanFixPreview)
+        .where(QuickScanFixPreview.id == row.id, QuickScanFixPreview.used_at.is_(None))
+        .values(used_at=_now())
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:
+        raise QuickScanError("This preview was used already: preview the change again.", 409)
+    db.refresh(row)
+    return row
+
+
+def apply_fix(db: Session, tenant_id: str, run: QuickScanRun, *, check_id: str, action: str, target: str, mode: str = "", confirm: bool = False, preview_id: str = "", actor: Any = None) -> QuickScanFix:
+    """Apply a previewed fix: ``confirm=True`` and the id of its preview (15 minutes, one use). The caller commits."""
 
     from app.services.audit_service import write_audit_log
 
-    preview = preview_fix(db, tenant_id, run, check_id=check_id, action=action, target=target, mode=mode)
-    if not preview["mutates"]:
+    meta = FIX_ACTIONS.get(action)
+    _finding(run, check_id, action, target)
+    if meta is not None and not meta["mutates"]:
         raise QuickScanError("This fix is guidance only: follow the steps in the preview.", 409)
     if not confirm:
         raise QuickScanError("Confirm the change first (confirm: true).", 400)
+    claimed = _claim_preview(db, tenant_id, run, preview_id, check_id=check_id, action=action, target=target, mode=mode)
+    # The fix is checked again now (an active policy may have appeared since), without storing another preview.
+    preview = preview_fix(db, tenant_id, run, check_id=check_id, action=action, target=target, mode=claimed.mode or mode, record=False)
     _check_row, item = _finding(run, check_id, action, target)
     actor_id = getattr(actor, "id", None)
     fix = QuickScanFix(
         id=str(uuid.uuid4()), tenant_id=tenant_id, run_id=run.id, check_id=check_id, target=target[:255], action=action,
-        params={"mode": preview.get("mode")} if action == "enforce_dlp" else {}, outcome={},
+        params={"previewId": claimed.id, **({"mode": preview.get("mode")} if action == "enforce_dlp" else {})}, outcome={},
         applied_by=actor_id, applied_by_email=str(getattr(actor, "email", "") or ""), applied_at=_now(),
     )
-    if action in {"block_app", "warn_app"}:
+    if action in APP_ACTIONS:
         fix.outcome = _apply_app_decision(db, tenant_id, item or {}, action, run_id=run.id, fix_id=fix.id, actor_id=actor_id)
     elif action == "enforce_dlp":
         fix.outcome = _apply_dlp(db, tenant_id, _token(target), preview["mode"], run_id=run.id, fix_id=fix.id, actor=actor)
     elif action == "enable_baseline_policy":
         fix.outcome = _apply_baseline(db, tenant_id, run_id=run.id, fix_id=fix.id)
-    fix.outcome = {**fix.outcome, "changes": preview["changes"]}
+    fix.outcome = {**fix.outcome, "changes": list(claimed.changes or preview["changes"])}
     db.add(fix)
+    claimed.fix_id = fix.id
     db.flush()
     write_audit_log(
         db, tenant_id=tenant_id, actor_user_id=actor_id, actor_type="human", action="quickscan.fix.applied",
         resource_type="quickscan_run", resource_id=run.id,
-        payload={"outcome": "changed", "reason": f"QuickScan fix from run {run.id}, finding {check_id}: {action} {target}.", "fix_id": fix.id, "check_id": check_id, "fix_action": action, "target": target[:128], **({"mode": preview["mode"]} if action == "enforce_dlp" else {})},
+        payload={
+            "outcome": "changed", "reason": f"QuickScan fix from run {run.id}, finding {check_id}: {action} {target}.", "fix_id": fix.id,
+            "preview_id": claimed.id, "check_id": check_id, "fix_action": action, "target": target[:128],
+            **({"mode": preview["mode"]} if action == "enforce_dlp" else {}),
+        },
     )
     return fix
 
 
 def _apply_app_decision(db: Session, tenant_id: str, item: dict[str, Any], action: str, *, run_id: str, fix_id: str, actor_id: str | None) -> dict[str, Any]:
+    """Approve, warn on or block the app on its one discovery record, through the services the Discovery page uses, so
+    the decision is the same record the extension's policy sync reads. Host records older releases kept beside it are
+    folded in first (discovery_service.consolidate_discovery_application)."""
+
     from app.db.models.discovery import DiscoveryApplication
     from app.services.audit_service import write_audit_log
-    from app.services.discovery_service import block_discovery_application, get_discovery_application, tool_key_for_name
+    from app.services.discovery_service import (
+        block_discovery_application,
+        catalog_entry_for_name,
+        catalog_metadata_for_key,
+        catalog_record_for_name,
+        consolidate_discovery_application,
+        promote_discovery_application,
+        resolve_discovery_application,
+    )
 
-    app = get_discovery_application(db, tenant_id=tenant_id, application_id=item["applicationId"]) if item.get("applicationId") else None
+    app = resolve_discovery_application(db, tenant_id=tenant_id, application_id=item["applicationId"]) if item.get("applicationId") else None
     if app is None:
-        key = tool_key_for_name(item.get("name") or item.get("key") or "")
-        app = db.scalar(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == tenant_id, DiscoveryApplication.tool_key == key))
+        app, _key = catalog_record_for_name(db, tenant_id=tenant_id, tool_name=item.get("key") or item.get("name") or "")
     created = False
     if app is None:
-        app = DiscoveryApplication(tenant_id=tenant_id, tool_key=tool_key_for_name(item.get("name") or item["key"]), tool_name=item.get("name") or item["key"], vendor=item.get("vendor") or "unknown", status="discovered", provisional_risk_tier=item.get("riskTier"), metadata_json={})
+        entry = catalog_entry_for_name(item["key"])
+        app = DiscoveryApplication(
+            tenant_id=tenant_id, tool_key=item["key"], tool_name=entry.canonical_name if entry else (item.get("name") or item["key"]),
+            vendor=item.get("vendor") or (entry.vendor if entry else "unknown"), status="discovered", provisional_risk_tier=item.get("riskTier") if (item.get("riskTier") or "") in {"LOW", "MEDIUM", "HIGH", "CRITICAL"} else None,
+            metadata_json={"source": "quickscan", **catalog_metadata_for_key(item["key"])},
+        )
         db.add(app)
         db.flush()
         created = True
+    merged_from = [str(x) for x in item.get("alsoApplicationIds") or []]
+    app = consolidate_discovery_application(db, tenant_id=tenant_id, application=app, actor_user_id=actor_id)
     metadata = dict(app.metadata_json or {})
     domains = item.get("domains") or []
-    if domains and not metadata.get("domain"):
-        metadata["domain"] = domains[0]
+    observed = [str(d) for d in metadata.get("observed_domains") or []]
+    for domain in domains:
+        if domain not in observed and domain not in (metadata.get("catalog_domains") or []):
+            observed.append(domain)
+    if observed:
+        metadata["observed_domains"] = observed[-50:]
     metadata["quickscan"] = {"run_id": run_id, "fix_id": fix_id, "decision": action}
     app.metadata_json = metadata
-    # The same app's host-named discovery record (folded into this row by _merge_domain_records) gets the same decision,
-    # so Discovery and the extension's sync never show one record blocked and its twin still open.
-    targets = [app]
-    for extra_id in item.get("alsoApplicationIds") or []:
-        extra = get_discovery_application(db, tenant_id=tenant_id, application_id=extra_id)
-        if extra is not None and extra.id != app.id:
-            extra_meta = dict(extra.metadata_json or {})
-            extra_meta["quickscan"] = {"run_id": run_id, "fix_id": fix_id, "decision": action}
-            extra.metadata_json = extra_meta
-            targets.append(extra)
-    for target in targets:
-        if action == "block_app":
-            block_discovery_application(db, tenant_id=tenant_id, application=target, reason=f"QuickScan fix {fix_id} (run {run_id})", actor_user_id=actor_id)
-        else:
-            before = target.status
-            target.status = "monitoring"
-            write_audit_log(db, tenant_id=tenant_id, actor_user_id=actor_id, actor_type="human", action="discovery.application.warn", resource_type="discovery_application", resource_id=target.id, payload={"reason": f"QuickScan fix {fix_id} (run {run_id})", "from": before, "to": "monitoring"})
+    reason = f"QuickScan fix {fix_id} (run {run_id})"
+    approval_request_id = None
+    if action == "block_app":
+        app = block_discovery_application(db, tenant_id=tenant_id, application=app, reason=reason, actor_user_id=actor_id)
+    elif action == "approve_app":
+        app = promote_discovery_application(db, tenant_id=tenant_id, application=app, action="approve", provisional_risk_tier=None, actor_user_id=actor_id)
+        from app.services import ai_system_approval_service as approvals
+
+        pending = approvals.pending_request_for(db, tenant_id, app.ai_system_id) if app.ai_system_id else None
+        approval_request_id = pending.id if pending is not None else None
+    else:
+        before = app.status
+        app.status = "monitoring"
+        write_audit_log(db, tenant_id=tenant_id, actor_user_id=actor_id, actor_type="human", action="discovery.application.warn", resource_type="discovery_application", resource_id=app.id, payload={"reason": reason, "from": before, "to": "monitoring"})
     db.flush()
-    return {"applicationId": app.id, "status": app.status, "domain": metadata.get("domain"), "createdApplication": created, "alsoApplied": [t.id for t in targets[1:]]}
+    return {
+        "applicationId": app.id, "status": app.status, "domain": metadata.get("domain"), "createdApplication": created, "mergedRecords": merged_from,
+        "aiSystemId": app.ai_system_id, **({"approvalRequestId": approval_request_id} if action == "approve_app" else {}),
+    }
 
 
 def _new_version(db: Session, tenant_id: str, *, guardian: dict[str, Any] | None = None, run_id: str, fix_id: str) -> dict[str, Any]:
