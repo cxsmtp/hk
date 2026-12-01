@@ -4,7 +4,7 @@ name: Release images
 # master) and every version tag, once the API tests, the console's checks, the browser tests and the image smoke test
 # have passed, it builds every image deploy/compose.yaml runs, for linux/amd64 and linux/arm64, and publishes them to
 # the GitHub container registry:
-#   ghcr.io/<owner>/<repo>-api, -web, -proxy, -updater   :latest and :<version> (from main), :sha-<commit>, :<semver> (tags)
+#   ghcr.io/<owner>/<repo>-api, -web, -proxy, -updater, -installer   :latest and :<version> (from main), :sha-<commit>, :<semver> (tags)
 # Each image carries the list of the files it ships, with their SHA-256 (integrity.json, written by its Dockerfile's
 # integrity stage). The list is read from the amd64 and the arm64 image and must be the same; then the list and the
 # image are signed with a GitHub build attestation (Sigstore, public log). Hawk AI checks its own files and that
@@ -121,6 +121,7 @@ jobs:
           - { image: web, dockerfile: infra/Dockerfile.web, target: runtime, root: /workspace, check: '' }
           - { image: proxy, dockerfile: infra/Dockerfile.proxy, target: runtime, root: /, check: '' }
           - { image: updater, dockerfile: infra/Dockerfile.updater, target: runtime, root: /app, check: '' }
+          - { image: installer, dockerfile: infra/Dockerfile.installer, target: runtime, root: /app, check: 'docker compose version && bash --version' }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -171,6 +172,9 @@ jobs:
           - { image: web, dockerfile: infra/Dockerfile.web, target: runtime, manifest: /workspace/integrity.json, same: true }
           - { image: proxy, dockerfile: infra/Dockerfile.proxy, target: runtime, manifest: /integrity.json, same: false }
           - { image: updater, dockerfile: infra/Dockerfile.updater, target: runtime, manifest: /app/integrity.json, same: true }
+          # The installer: deploy/ and the docker CLI with compose, for machines with only a container engine (Podman on
+          # macOS or Windows). Its list holds deploy/, VERSION and its script only, the same on both platforms.
+          - { image: installer, dockerfile: infra/Dockerfile.installer, target: runtime, manifest: /app/integrity.json, same: true }
     permissions:
       contents: read
       packages: write

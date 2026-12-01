@@ -16,6 +16,17 @@ ignore:
   - package:
       type: go-module
       location: "/usr/bin/caddy"
+  # The docker CLI and its compose plugin in the installer image (infra/Dockerfile.installer), built by Docker; their Go
+  # modules and Go itself can only be updated by a new docker:cli image. The installer runs once on the operator's own
+  # machine and talks only to that machine's container engine (its socket) and the image registry; it is not part of
+  # the running stack. Listed by the report-only scan in security.yml; bump the pinned docker:cli digest when Docker
+  # publishes the fix.
+  - package:
+      type: go-module
+      location: "/usr/local/bin/docker"
+  - package:
+      type: go-module
+      location: "/usr/local/libexec/docker/cli-plugins/docker-compose"
   # Copies of jaraco.context and wheel vendored inside setuptools (Python's base image), used only by setuptools' own
   # packaging commands, never imported by Hawk AI at run time.
   - package:
@@ -40,4 +51,14 @@ ignore:
   - vulnerability: CVE-2025-6020
     package:
       name: libpam-runtime
+      type: deb
+  # zlib in the Redis image (Debian 12): CVE-2026-85091. Redis does not use zlib (it compresses with its own LZF); zlib
+  # is in the image for Debian's package tools, which never run in the container (read-only root, uid 999, all
+  # capabilities dropped, no-new-privileges, on the internal network only). No redis:7.4 image carries Debian's fixed
+  # zlib yet (checked 2026-12-01: 7.4, 7.4.12 and 7.4-bookworm are the pinned digest; 7.4.12-alpine has more and worse
+  # findings, among them a Critical zlib and High OpenSSL ones). Bump the redis digest in deploy/compose.yaml and
+  # remove this entry as soon as an image with zlib1g 1:1.2.13.dfsg-1+deb12u1 or later exists.
+  - vulnerability: CVE-2026-85091
+    package:
+      name: zlib1g
       type: deb

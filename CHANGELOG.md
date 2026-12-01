@@ -2,7 +2,12 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.12 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+## HK-00.03.13 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+
+- **Install with one command, from a published image.** A new installer image (hk-installer) installs or updates Hawk AI on a machine that has only a container engine, including Podman on macOS and Windows: one `podman run` with the engine's socket and a volume pulls the release's images, creates the secrets and starts everything, with no copy of the code. Running a newer installer image updates Hawk AI; settings, secrets and data are kept. The updater image of each release also carries that release's installer and compose file.
+- **Hawk AI's emails no longer look like they carry a card number.** The separators inside every email Hawk AI sends (alerts, backups, sign-in and support emails) are now made of letters only. Before, about one email in ten had a separator of random digits that passed the card-number check, so a mail gateway's data-loss scanner could hold or flag it.
+
+## HK-00.03.12 — 2026-11-29 22:27 UTC · [#21](https://github.com/cxsmtp/hk/pull/21)
 
 - **Prompts stay fast under steady use.** On PostgreSQL, when several people send prompts back to back, confirmations now usually take under 0.3 seconds instead of up to 1.2 seconds, and no longer slow down as the day's activity grows. The details recorded after each check are the same as before; they are read and written more efficiently.
 - **Mentioning "internal only" or "do not disclose" no longer blocks a prompt.** Questions such as "is this deck marked internal only?" are sent normally. Policies created on earlier versions get this automatically, and phrases your organisation added itself keep working as configured.
