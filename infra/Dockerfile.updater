@@ -9,6 +9,9 @@ RUN python -m pip uninstall -y pip setuptools wheel 2>/dev/null || python -m pip
 WORKDIR /app
 COPY apps/updater/hawk_updater /app/hawk_updater
 COPY VERSION /app/VERSION
+# The installer and the compose file of this version: an install needs only this image, not a checkout
+# (podman/docker run --rm --entrypoint tar <image> -C /app -c deploy VERSION | tar -x).
+COPY deploy/compose.yaml deploy/install.sh deploy/postgres-hba.conf deploy/.env.example /app/deploy/
 
 # ---- The file list: every file the updater ships, with its SHA-256 (/settings/guide/updates) -------------------------------
 FROM --platform=$BUILDPLATFORM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c AS integrity
@@ -18,7 +21,8 @@ COPY infra/scripts/integrity.py /tool/infra/scripts/integrity.py
 COPY apps/api/app/services/integrity/manifest.py /tool/apps/api/app/services/integrity/manifest.py
 COPY apps/updater/hawk_updater /app/hawk_updater
 COPY VERSION /app/VERSION
-RUN python /tool/infra/scripts/integrity.py write /app --image updater --commit "$HAWK_COMMIT" --repository "$HAWK_REPOSITORY" --tree hawk_updater --file VERSION
+COPY deploy/compose.yaml deploy/install.sh deploy/postgres-hba.conf deploy/.env.example /app/deploy/
+RUN python /tool/infra/scripts/integrity.py write /app --image updater --commit "$HAWK_COMMIT" --repository "$HAWK_REPOSITORY" --tree hawk_updater --tree deploy --file VERSION
 
 FROM base AS runtime
 COPY --from=integrity /app/integrity.json /app/integrity.json
