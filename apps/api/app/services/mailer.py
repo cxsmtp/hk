@@ -34,8 +34,10 @@ import html
 import logging
 import os
 import re
+import secrets
 import smtplib
 import ssl
+import string
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
 from email.message import EmailMessage
@@ -451,6 +453,20 @@ def brand_name() -> str:
         return "Hawk AI"
 
 
+_BOUNDARY_LETTERS = string.ascii_letters
+
+
+def letter_boundaries(message: EmailMessage) -> EmailMessage:
+    """Give every multipart part a boundary of letters only. Python's default boundary is "=" * 15 followed by up to 19
+    random digits; about one in ten passes the card-number checksum, so a DLP scanner (ours or a customer's mail
+    gateway) would report the email as carrying a card number."""
+
+    for part in message.walk():
+        if part.is_multipart():
+            part.set_boundary("hawk-" + "".join(secrets.choice(_BOUNDARY_LETTERS) for _ in range(32)))
+    return message
+
+
 def system_email(*, subject: str, lines: list[str], facts: list[tuple[str, str]] = (), buttons: list[tuple[str, str]] = (), footer: str = "", app_name: str | None = None) -> EmailMessage:
     """CxMissionZero's systemEmail: plain text and the same simple HTML, headed with the product name."""
 
@@ -500,7 +516,7 @@ def system_email(*, subject: str, lines: list[str], facts: list[tuple[str, str]]
     message["Subject"] = subject
     message.set_content(text)
     message.add_alternative(body, subtype="html")
-    return message
+    return letter_boundaries(message)
 
 
 # ---- Talking to the mail server -----------------------------------------------------------------------------------
@@ -599,7 +615,7 @@ def send(message: EmailMessage, to: str, *, smtp: Smtp | None = None) -> None:
     try:
         client = _connect(smtp)
         try:
-            client.send_message(message, from_addr=address, to_addrs=[to])
+            client.send_message(letter_boundaries(message), from_addr=address, to_addrs=[to])
         finally:
             _close(client)
     except MailError:
@@ -641,7 +657,7 @@ def send_mail(
     try:
         client = _connect(smtp)
         try:
-            refused = client.send_message(message, from_addr=smtp.from_address or smtp.user, to_addrs=recipients)
+            refused = client.send_message(letter_boundaries(message), from_addr=smtp.from_address or smtp.user, to_addrs=recipients)
         finally:
             _close(client)
     except MailError:
