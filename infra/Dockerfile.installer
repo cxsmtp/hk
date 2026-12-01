@@ -1,0 +1,31 @@
+# Hawk AI's installer (infra/installer/hawk-install.sh): installs or updates Hawk AI on a machine that has only a
+# container engine (Podman on macOS or Windows included), with nothing to download but this image:
+#
+#   podman run --rm -it -v /run/podman/podman.sock:/var/run/docker.sock -v hawk-ai:/hawk ghcr.io/cxsmtp/hk-installer
+#
+# It carries this release's deploy/ folder and the docker CLI with its compose plugin, which drive the engine through
+# the socket it is given. It runs once and exits; it is not part of the running stack.
+
+FROM docker:29.9.3-cli@sha256:5a7af0dcb0e46c803efe9b45371dd21cb500e5b4453250394ac6f06d49b6e6f1 AS base
+# Only the docker CLI and its compose plugin are used: buildx is removed.
+RUN apk upgrade --no-cache && apk add --no-cache bash openssl && rm -f /usr/local/libexec/docker/cli-plugins/docker-buildx
+COPY deploy/compose.yaml deploy/install.sh deploy/postgres-hba.conf deploy/.env.example /app/deploy/
+COPY VERSION /app/VERSION
+COPY infra/installer/hawk-install.sh /app/hawk-install.sh
+
+# ---- The file list: every file the installer ships, with its SHA-256 --------------------------------------------------
+FROM --platform=$BUILDPLATFORM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c AS integrity
+ARG HAWK_COMMIT=""
+ARG HAWK_REPOSITORY=""
+COPY infra/scripts/integrity.py /tool/infra/scripts/integrity.py
+COPY apps/api/app/services/integrity/manifest.py /tool/apps/api/app/services/integrity/manifest.py
+COPY deploy/compose.yaml deploy/install.sh deploy/postgres-hba.conf deploy/.env.example /app/deploy/
+COPY VERSION /app/VERSION
+COPY infra/installer/hawk-install.sh /app/hawk-install.sh
+RUN python /tool/infra/scripts/integrity.py write /app --image installer --commit "$HAWK_COMMIT" --repository "$HAWK_REPOSITORY" --tree deploy --file VERSION --file hawk-install.sh
+
+FROM base AS runtime
+COPY --from=integrity /app/integrity.json /app/integrity.json
+# Root inside the container: it writes the secrets for the uids the services run as (999, 1000). It reaches only the
+# engine socket and the volume it is given, and exits when the install is done.
+ENTRYPOINT ["bash", "/app/hawk-install.sh"]

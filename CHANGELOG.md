@@ -4,7 +4,7 @@ Every release, newest first: the version shown bottom-left in the console (HK-xx
 
 ## HK-00.03.13 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
 
-- **Install from the published images, without a copy of the code.** The updater image of each release now carries that release's installer and compose file, so a server needs only the container engine and access to the image registry: the installer is taken out of the image and run, and it pulls the release's images.
+- **Install with one command, from a published image.** A new installer image (hk-installer) installs or updates Hawk AI on a machine that has only a container engine, including Podman on macOS and Windows: one `podman run` with the engine's socket and a volume pulls the release's images, creates the secrets and starts everything, with no copy of the code. Running a newer installer image updates Hawk AI; settings, secrets and data are kept. The updater image of each release also carries that release's installer and compose file.
 - **Hawk AI's emails no longer look like they carry a card number.** The separators inside every email Hawk AI sends (alerts, backups, sign-in and support emails) are now made of letters only. Before, about one email in ten had a separator of random digits that passed the card-number check, so a mail gateway's data-loss scanner could hold or flag it.
 
 ## HK-00.03.12 — 2026-11-29 22:27 UTC · [#21](https://github.com/cxsmtp/hk/pull/21)

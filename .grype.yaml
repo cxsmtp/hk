@@ -16,6 +16,17 @@ ignore:
   - package:
       type: go-module
       location: "/usr/bin/caddy"
+  # The docker CLI and its compose plugin in the installer image (infra/Dockerfile.installer), built by Docker; their Go
+  # modules and Go itself can only be updated by a new docker:cli image. The installer runs once on the operator's own
+  # machine and talks only to that machine's container engine (its socket) and the image registry; it is not part of
+  # the running stack. Listed by the report-only scan in security.yml; bump the pinned docker:cli digest when Docker
+  # publishes the fix.
+  - package:
+      type: go-module
+      location: "/usr/local/bin/docker"
+  - package:
+      type: go-module
+      location: "/usr/local/libexec/docker/cli-plugins/docker-compose"
   # Copies of jaraco.context and wheel vendored inside setuptools (Python's base image), used only by setuptools' own
   # packaging commands, never imported by Hawk AI at run time.
   - package:
