@@ -41,3 +41,13 @@ ignore:
     package:
       name: libpam-runtime
       type: deb
+  # zlib in the Redis image (Debian 12): CVE-2026-85091. Redis does not use zlib (it compresses with its own LZF); zlib
+  # is in the image for Debian's package tools, which never run in the container (read-only root, uid 999, all
+  # capabilities dropped, no-new-privileges, on the internal network only). No redis:7.4 image carries Debian's fixed
+  # zlib yet (checked 2026-12-01: 7.4, 7.4.12 and 7.4-bookworm are the pinned digest; 7.4.12-alpine has more and worse
+  # findings, among them a Critical zlib and High OpenSSL ones). Bump the redis digest in deploy/compose.yaml and
+  # remove this entry as soon as an image with zlib1g 1:1.2.13.dfsg-1+deb12u1 or later exists.
+  - vulnerability: CVE-2026-85091
+    package:
+      name: zlib1g
+      type: deb
