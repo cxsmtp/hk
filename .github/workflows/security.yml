@@ -144,7 +144,7 @@ jobs:
         run: |
           set -euo pipefail
           : > "$RUNNER_TEMP/none.yaml"
-          images=$(grep -hoE '[a-z0-9./-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' infra/Dockerfile.api infra/Dockerfile.web infra/Dockerfile.proxy infra/Dockerfile.updater deploy/compose.yaml | sort -u)
+          images=$(grep -hoE '[a-z0-9./-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' infra/Dockerfile.api infra/Dockerfile.web infra/Dockerfile.proxy infra/Dockerfile.updater infra/Dockerfile.installer deploy/compose.yaml | sort -u)
           for image in $images; do
             echo "::group::$image"
             grype "registry:$image" --platform linux/amd64 --config "$RUNNER_TEMP/none.yaml" --only-fixed || true
