@@ -5,7 +5,9 @@ import {
   domainMatches,
   getCachedPolicy,
   getSettings,
+  readBundledServerConfig,
   refreshAccessToken,
+  resetBundledServerConfigForTests,
   sanitizeBlockedDomains,
   signInWithCredentials,
   STORAGE_KEYS,
@@ -462,5 +464,110 @@ describe("policy-sync settings fallback", () => {
     expect(settings.browserProfile).toBe("brave-user");
     expect(settings.enterpriseManaged).toBe(false);
     expect(settings.policyLocked).toBe(false);
+  });
+});
+
+
+describe("policy-sync server address from a downloaded package", () => {
+  const tokens = {
+    access_token: "a",
+    refresh_token: "r",
+    token_type: "bearer",
+    expires_in: 900,
+    tenants: [{ id: "tenant-1", role: "owner", name: "Demo" }],
+  };
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const html = (status = 404) =>
+    new Response("<!DOCTYPE html><html><body>Not found</body></html>", { status, headers: { "Content-Type": "text/html" } });
+
+  function stubChrome(local = createStorage()) {
+    vi.stubGlobal("chrome", {
+      storage: { local, session: createStorage() },
+      runtime: { getURL: (path: string) => `chrome-extension://hawk/${path}` },
+    });
+    return local;
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    resetBundledServerConfigForTests();
+  });
+
+  it("uses the bundled server address when nothing is set", async () => {
+    resetBundledServerConfigForTests();
+    stubChrome();
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === "chrome-extension://hawk/hawk-server.json") {
+        return json({ backendUrl: "https://hawk.example.com/api/", fallbackBackendUrls: ["http://hawk.example.com:3080/api", "not a url"] });
+      }
+      throw new Error(`unexpected ${url}`);
+    }));
+    expect(await readBundledServerConfig()).toEqual({
+      backendUrl: "https://hawk.example.com/api",
+      fallbackBackendUrls: ["http://hawk.example.com:3080/api"],
+    });
+    expect((await getSettings()).backendUrl).toBe("https://hawk.example.com/api");
+  });
+
+  it("keeps an address the person saved over the bundled one", async () => {
+    resetBundledServerConfigForTests();
+    stubChrome(createStorage({ [STORAGE_KEYS.backendUrl]: "http://localhost:3080/api" }));
+    const fetchMock = vi.fn(async () => json({ backendUrl: "https://hawk.example.com/api" }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await getSettings()).backendUrl).toBe("http://localhost:3080/api");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("adds /api when the address typed answers with the console's web page", async () => {
+    resetBundledServerConfigForTests();
+    const local = stubChrome();
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      seen.push(url);
+      if (url.endsWith("hawk-server.json")) return new Response("", { status: 404 });
+      if (url === "http://localhost:8333/auth/login") return html();
+      if (url === "http://localhost:8333/api/auth/login") return json(tokens);
+      throw new Error(`unexpected ${url}`);
+    }));
+    const session = await signInWithCredentials({ backendUrl: "http://localhost:8333/", email: "a@b.c", password: "x" });
+    expect(session.backendUrl).toBe("http://localhost:8333/api");
+    expect(local.store.get(STORAGE_KEYS.backendUrl)).toBe("http://localhost:8333/api");
+    expect(seen).toContain("http://localhost:8333/auth/login");
+  });
+
+  it("falls back to the package's plain-http address when HTTPS is refused", async () => {
+    resetBundledServerConfigForTests();
+    stubChrome();
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("hawk-server.json")) {
+        return json({ backendUrl: "https://localhost:8333/api", fallbackBackendUrls: ["http://localhost:3080/api"] });
+      }
+      if (url === "https://localhost:8333/api/auth/login") throw new TypeError("Failed to fetch");
+      if (url === "http://localhost:3080/api/auth/login") return json(tokens);
+      throw new Error(`unexpected ${url}`);
+    }));
+    const session = await signInWithCredentials({ backendUrl: "https://localhost:8333/api", email: "a@b.c", password: "x" });
+    expect(session.backendUrl).toBe("http://localhost:3080/api");
+  });
+
+  it("explains a web-page answer instead of showing its HTML", async () => {
+    resetBundledServerConfigForTests();
+    stubChrome();
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.endsWith("hawk-server.json") ? new Response("", { status: 404 }) : html())));
+    await expect(signInWithCredentials({ backendUrl: "http://localhost:8333/api", email: "a@b.c", password: "x" }))
+      .rejects.toThrow(/web page, not the Hawk AI API/);
+  });
+
+  it("says where it could not connect when every address fails", async () => {
+    resetBundledServerConfigForTests();
+    stubChrome();
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("hawk-server.json")) return new Response("", { status: 404 });
+      throw new TypeError("Failed to fetch");
+    }));
+    await expect(signInWithCredentials({ backendUrl: "https://localhost:8333", email: "a@b.c", password: "x" }))
+      .rejects.toThrow(/Could not reach Hawk AI at https:\/\/localhost:8333/);
   });
 });
