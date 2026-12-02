@@ -40,6 +40,8 @@ LICENCE_OPEN = frozenset(
         "/downloads/browser-extension.crx",
         "/downloads/extension-updates.xml",
         "/downloads/chrome-policy",
+        # The extension's AI site catalogue (data only), which the extension reads before anyone signs in.
+        "/downloads/extension-catalogue",
     }
 )
 
