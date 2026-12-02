@@ -2281,5 +2281,24 @@
     "notes": "AI Exposure QuickScan (2026-11-29): source and unit tests (tests/quickscan.test.mjs) and API tests (apps/api/tests/test_quickscan.py); not rendered in a browser yet.",
     "desktop": "not-observed",
     "mobile": "not-observed"
+  },
+  {
+    "route": "/downloads",
+    "file": "apps/web/src/app/downloads/page.tsx",
+    "owner": "W1",
+    "local_views": [],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-observed",
+      "unavailable": "not-observed",
+      "stale": "not-observed"
+    },
+    "notes": "Public downloads (2026-12-02), linked from the sign-in page: the browser extension's .zip for Load unpacked and, when signed, the managed-install browser policy. Covered by apps/web/tests/downloads.test.mjs, apps/web/e2e/first-run.spec.ts and apps/api/tests/test_downloads.py; not yet observed at desktop and mobile widths by hand.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
   }
 ]

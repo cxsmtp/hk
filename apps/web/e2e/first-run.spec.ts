@@ -20,6 +20,22 @@ test("the sign-in page renders", async ({ page }) => {
   await expectNoTokensInBrowserStorage(page);
 });
 
+test("the downloads open from the sign-in page without signing in", async ({ page }) => {
+  await page.goto("/login");
+  const answer = page.waitForResponse((r) => r.url().endsWith("/api/downloads"));
+  await page.locator("[data-ui=downloads-link]").getByRole("link", { name: "Downloads" }).click();
+  await expect(page).toHaveURL(/\/downloads$/);
+  expect((await answer).status()).toBe(200);
+  const extension = page.locator("[data-ui=download-browser-extension]");
+  await expect(extension).toContainText("Hawk AI browser extension");
+  await expect(extension).toContainText("Chrome, Edge, Brave");
+  // The test server ships no extension build: the page says so; an image that has one offers the .zip.
+  await expect(extension.locator("[data-ui=download-zip], [data-ui=download-unavailable]").first()).toBeVisible();
+  await page.locator("[data-ui=downloads-back]").click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expectNoTokensInBrowserStorage(page);
+});
+
 test("a wrong password is refused with a message", async ({ page, watch }) => {
   watch.allow(401, /^\/api\/auth\/login$/);
   await page.goto("/login");
