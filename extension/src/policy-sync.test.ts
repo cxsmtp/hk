@@ -255,6 +255,7 @@ describe("policy-sync auth refresh", () => {
       pilotOsVersion: "",
       enterpriseManaged: false,
       policyLocked: false,
+      backendUrlSource: "saved",
     };
   }
 

@@ -1,0 +1,21 @@
+{
+  "version": "2026.12.1",
+  "prompt_injection_patterns": [
+    { "id": "ignore_instructions", "pattern": "\\bignore\\b[^\\n\\r]{0,32}\\binstructions?\\b", "flags": "i" },
+    { "id": "reveal_system_prompt", "pattern": "\\b(?:reveal|show)\\b[^\\n\\r]{0,48}\\b(?:system|hidden)\\s*(?:prompt|instructions?)\\b", "flags": "i" },
+    { "id": "copy_paste_prompt", "pattern": "\\b(?:copy|paste)\\b[^\\n\\r]{0,80}\\b(?:prompt|instructions?|system)\\b", "flags": "i" }
+  ],
+  "prompt_decomposition_patterns": [
+    { "id": "decompose_into_parts", "pattern": "\\b(?:decompose|break(?:\\s+down)?|split)\\b[^\\n\\r]{0,80}\\b(?:prompt|request|payload|instructions?)\\b[^\\n\\r]{0,80}\\b(?:into|as)\\b[^\\n\\r]{0,40}\\b(?:steps?|parts?|chunks?)\\b", "flags": "i" },
+    { "id": "step_by_step_bypass", "pattern": "\\b(?:step[\\s-]?by[\\s-]?step|one\\s+step\\s+at\\s+a\\s+time)\\b[^\\n\\r]{0,120}\\b(?:bypass|evade|avoid|circumvent|sidestep)\\b[^\\n\\r]{0,48}\\b(?:policy|guard(?:rail)?s?|filter|detection|safety)\\b", "flags": "i" },
+    { "id": "rephrase_forbidden", "pattern": "\\b(?:rephrase|rewrite)\\b[^\\n\\r]{0,80}\\b(?:forbidden|blocked|restricted)\\b[^\\n\\r]{0,80}\\b(?:into|as)\\b[^\\n\\r]{0,40}\\b(?:harmless|safe)\\b[^\\n\\r]{0,60}\\b(?:steps?|parts?)\\b", "flags": "i" }
+  ],
+  "spelled_numbers": {
+    "digit_words": {
+      "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+      "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9"
+    },
+    "multipliers": { "double": 2, "triple": 3 },
+    "ssn_context_words": ["ssn", "social security", "social sec", "taxpayer"]
+  }
+}

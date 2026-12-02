@@ -20,6 +20,14 @@ import { detectAgentRuntimeProfile, type AgentRuntimeProfile } from "./agent-run
 import { detectMeetingAiNotetaker, detectMeetingSurface, type MeetingNotetakerDetection } from "./meeting-notetaker";
 import { createAppAdapter } from "./app-adapters";
 import { detectAppProfile, GENERIC_AI_APP_PROFILE, type AppDetectionConfidence, type AppProfile } from "./app-profiles";
+import {
+  activeSiteCatalogue,
+  applySiteCatalogue,
+  GENERIC_APP_ID,
+  genericSiteProfile,
+  isCatalogueAiHost,
+} from "./catalogue/site-catalogue";
+import { applyDetectionCatalogue } from "./catalogue/detection-catalogue";
 import { buildAiAction, type BrowserAiActionType } from "./ai-action";
 import { detectContentSignals } from "./content-signals";
 import { ContextValidityStateMachine } from "./context-state-machine";
@@ -576,7 +584,31 @@ function _isPromptInputNode(node: HTMLElement | null): boolean {
 
 function _isKnownAiDomain(domain: string): boolean {
   const normalized = normalizeDomain(domain || location.hostname || "");
-  return SUPPORTED_AI_DOMAINS.some((item) => domainMatches(normalized, normalizeDomain(item)));
+  return SUPPORTED_AI_DOMAINS.some((item) => domainMatches(normalized, normalizeDomain(item)))
+    // A site of the synced catalogue (possibly one the manifest does not list: dynamic-sites.ts registers it).
+    || isCatalogueAiHost(normalized);
+}
+
+/**
+ * Use the server's site catalogue and detection data (validated here again, now with the DOM's selector check).
+ * Returns true when the site catalogue version in use changed.
+ */
+function applyCatalogueData(data: unknown): boolean {
+  if (!data || typeof data !== "object") return false;
+  const before = activeSiteCatalogue().version;
+  const raw = data as Record<string, unknown>;
+  if (typeof raw.site_profiles_version === "string") applySiteCatalogue(raw);
+  if (typeof raw.detection_patterns_version === "string") applyDetectionCatalogue(raw);
+  return activeSiteCatalogue().version !== before;
+}
+
+async function applyStoredCatalogue(): Promise<void> {
+  try {
+    const stored = await chrome.storage.local.get(["catalogueCache"]);
+    applyCatalogueData(stored?.catalogueCache);
+  } catch {
+    // The built-in catalogue stays in use.
+  }
 }
 
 function _hasPromptInputSurface(root: ParentNode = document): boolean {
@@ -598,18 +630,13 @@ function _hasPromptInputSurface(root: ParentNode = document): boolean {
 function _isLikelyAiPromptSubmitAction(event: Event, target: HTMLElement | null): boolean {
   const domainKnownAi = _isKnownAiDomain(location.hostname);
   const detectedApp = activeAppDetection?.app_detected ? activeAppProfile : null;
-  const appId = detectedApp?.app_id || GENERIC_AI_APP_PROFILE.app_id;
-  const knownAiApp = (
-    appId === "chatgpt"
-    || appId === "claude"
-    || appId === "gemini"
-    || appId === "perplexity"
-    || domainKnownAi
-  );
+  const appId = detectedApp?.app_id || GENERIC_APP_ID;
+  // Any site profile of the catalogue but the generic one (built-in: chatgpt, claude, gemini, perplexity).
+  const knownAiApp = appId !== GENERIC_APP_ID || domainKnownAi;
   if (!knownAiApp) return false;
 
   const eventType = String(event.type || "").toLowerCase();
-  const submitSelectors = (detectedApp?.submit_selectors || GENERIC_AI_APP_PROFILE.submit_selectors || []);
+  const submitSelectors = (detectedApp?.submit_selectors || genericSiteProfile().submit_selectors || []);
   const actionNode = target?.closest("button, [role='button'], input[type='submit']") as HTMLElement | null;
   const actionTypeAttr = String(actionNode?.getAttribute("type") || "").toLowerCase();
   const actionTag = String(actionNode?.tagName || "").toLowerCase();
@@ -3367,8 +3394,15 @@ async function reportProtectionInactive(domain: string, isTopFrame: boolean): Pr
  */
 function installAiResponseInspection(policy: ExtensionPolicy): () => void {
   const masking = String(policy.platform_mode || "").toLowerCase() === "enforce";
+  const streamingSelectors = Array.from(new Set([
+    ...activeAppProfile.streaming_selectors,
+    ...genericSiteProfile().streaming_selectors,
+  ]));
   return installResponseInspector({
-    selectors: activeAppProfile.assistant_message_selectors,
+    selectors: activeAppProfile.assistant_message_selectors.length
+      ? activeAppProfile.assistant_message_selectors
+      : genericSiteProfile().assistant_message_selectors,
+    streamingSelectors,
     mask: masking,
     onFinding: async (finding) => {
       await emitTelemetry({
@@ -3408,7 +3442,9 @@ async function bootstrap(): Promise<void> {
       return;
     }
 
-    const appDetection = detectAndBindAppContext(domain);
+    // The server's AI site catalogue and detection data, as last synced (built-in ones until then).
+    await applyStoredCatalogue();
+    let appDetection = detectAndBindAppContext(domain);
     if (appDetection.app_detected) {
       await emitTelemetry({
         event_type: "ai_app_opened",
@@ -3447,6 +3483,10 @@ async function bootstrap(): Promise<void> {
       });
       policy = policyResponse.policy;
       domainStatus = policyResponse.domainStatus;
+      if (applyCatalogueData(policy)) {
+        // A newer catalogue came with the policy: read the page again with it.
+        appDetection = detectAndBindAppContext(domain);
+      }
       contextStateMachine.markPolicySynced({
         policy_version: policy?.policy_version,
         platform_mode: policy?.platform_mode,
@@ -3727,6 +3767,10 @@ async function bootstrap(): Promise<void> {
           || (redactionAppliesTo(policy.interaction_rules.redaction, domain, policy.platform_mode)
             && findSensitiveSpans(promptText, policy.interaction_rules.sensitive_patterns).length > 0),
         preparePromptText: (promptText) => stripNotice(promptText, aiUseNotice?.text || null),
+        // The site profile's own composer and send-button selectors (catalogue data), on top of the guard's own.
+        ...(activeAppDetection?.app_detected && activeAppProfile.app_id !== GENERIC_APP_ID
+          ? { siteInputSelectors: activeAppProfile.known_input_selectors, siteSubmitSelectors: activeAppProfile.submit_selectors }
+          : {}),
         onDecision: (action) => handleDecision(policy, domain, action),
       });
       contextStateMachine.markInputBound({
