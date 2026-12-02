@@ -8,6 +8,11 @@ infra/artifacts
 infra/artifacts/**
 apps/web/node_modules
 apps/web/.next*
+# The extension's build output: the image builds its own (infra/Dockerfile.api, stage "extension").
+extension/dist
+extension/release
+extension/test-results
+extension/playwright-report
 apps/api/.venv
 apps/api/.runtime
 **/__pycache__

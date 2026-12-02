@@ -20,6 +20,27 @@ RUN --mount=type=secret,id=ca,required=false \
       pip wheel --require-hashes --no-deps --no-cache-dir --wheel-dir /wheels-ner -r /tmp/requirements-ner.lock && rm -f /tmp/ca.pem; \
     elif [ -n "$HAWK_NER_MODEL" ]; then echo "HAWK_NER_MODEL: only en_core_web_sm is pinned" >&2; exit 1; fi
 
+# ---- The browser extension (extension/), offered on the sign-in page's Downloads (app/services/extension_downloads.py) -----
+# Built once, on the machine that builds (BUILDPLATFORM): the amd64 and arm64 images get the same files, as their file
+# lists must be (/settings/guide/updates). Output: /extension-release/{release.json, package/, hawk-ai-extension.crx}.
+# Signing (.github/workflows/release.yml, publish only): the RSA key in the EXTENSION_SIGNING_KEY Actions secret is
+# mounted as the build secret "extension_signing_key", read by extension/scripts/package-release.mjs and never written
+# to a layer; HAWK_EXTENSION_ID is the ID that key must give (it also keys the build cache to the key). Without the
+# secret (pull requests, forks, local builds) the extension is not signed and the API offers the .zip only.
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS extension
+WORKDIR /workspace/extension
+COPY extension/package.json extension/package-lock.json ./
+RUN --mount=type=secret,id=ca,required=false \
+    if [ -s /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi && \
+    npm ci --ignore-scripts --no-audit --no-fund
+COPY extension ./
+ARG HAWK_EXTENSION_ID=""
+RUN --mount=type=secret,id=extension_signing_key,required=false \
+    key=""; if [ -s /run/secrets/extension_signing_key ]; then key=/run/secrets/extension_signing_key; fi && \
+    node scripts/package-release.mjs --out /extension-release ${key:+--key "$key"} ${HAWK_EXTENSION_ID:+--expect-id "$HAWK_EXTENSION_ID"} \
+    && test -f /extension-release/release.json \
+    && if [ -n "$key" ]; then ! grep -rqsF "$(sed -n 2p "$key")" /extension-release; fi
+
 FROM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c AS api-base
 
 WORKDIR /workspace/apps/api
@@ -47,6 +68,8 @@ COPY apps/api /workspace/apps/api
 COPY packages /workspace/packages
 COPY docs/evidence /workspace/docs/evidence
 COPY infra/scripts /workspace/infra/scripts
+# The browser extension (stage "extension"): HAWK_EXTENSION_RELEASE_DIR, read by app/services/extension_downloads.py.
+COPY --from=extension /extension-release /workspace/extension-release
 # The version shown in the console and on /health, the terms of use people accept (/settings/guide/install), the licence and
 # the version log.
 COPY VERSION TERMS.md LICENSE CHANGELOG.md /workspace/
@@ -76,7 +99,7 @@ ARG HAWK_COMMIT=""
 ARG HAWK_REPOSITORY=""
 USER root
 RUN python /workspace/infra/scripts/integrity.py write /workspace --image api --commit "$HAWK_COMMIT" --repository "$HAWK_REPOSITORY" \
-      --tree apps/api --tree packages --tree docs/evidence --tree infra/scripts \
+      --tree apps/api --tree packages --tree docs/evidence --tree infra/scripts --tree extension-release \
       --file VERSION --file TERMS.md --file LICENSE --file CHANGELOG.md
 
 FROM api-base AS runtime
