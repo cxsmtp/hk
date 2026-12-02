@@ -11,6 +11,7 @@
 //   mod-97 with a country code written next to it, or for an SSN the allocation rules plus the 3-2-4 grouping or an
 //   SSN context word nearby.
 
+import { activeDetectionCatalogue, type SpelledNumberWords } from "./catalogue/detection-catalogue";
 import { cardBrand, luhnValid } from "./redaction";
 
 export type SpelledEntityType = "credit_card" | "us_ssn" | "emirates_id" | "iban";
@@ -23,16 +24,13 @@ export type SpelledNumberFinding = {
   reasons: string[];
 };
 
-const DIGIT_WORDS: Record<string, string> = {
-  zero: "0", one: "1", two: "2", three: "3", four: "4",
-  five: "5", six: "6", seven: "7", eight: "8", nine: "9",
-};
-const MULTIPLIERS: Record<string, number> = { double: 2, triple: 3 };
+// The digit words, multipliers ("double", "triple") and SSN context words are data: the server's detection catalogue
+// (catalogue/detection-catalogue.ts), with catalogue/detection-patterns.default.json as the built-in lists. The
+// thresholds and the validators below stay code.
 const MIN_DIGITS = 9;
 const MAX_GAP_WORDS = 3;
 const MAX_GAP_CHARS = 40;
 const MAX_SCAN_CHARS = 60_000;
-const SSN_CONTEXT_WORDS = ["ssn", "social security", "social sec", "taxpayer"];
 
 export const IBAN_LENGTHS: Record<string, number> = {
   AD: 24, AE: 23, AL: 28, AT: 20, AZ: 28, BA: 20, BE: 16, BG: 22, BH: 22, BR: 29, BY: 28,
@@ -92,14 +90,14 @@ function tokenize(text: string): Token[] {
   return out;
 }
 
-function digitOf(token: Token | undefined): string | null {
+function digitOf(token: Token | undefined, words: SpelledNumberWords): string | null {
   if (!token) return null;
-  if (token.kind === "word") return DIGIT_WORDS[token.text.toLowerCase()] ?? null;
+  if (token.kind === "word") return words.digitWords.get(token.text.toLowerCase()) ?? null;
   if (token.kind === "digits" && token.text.length === 1) return token.text;
   return null;
 }
 
-function itemsOf(text: string, tokens: Token[]): Item[] {
+function itemsOf(text: string, tokens: Token[], words: SpelledNumberWords): Item[] {
   const items: Item[] = [];
   let index = 0;
   while (index < tokens.length) {
@@ -107,16 +105,16 @@ function itemsOf(text: string, tokens: Token[]): Item[] {
     const lower = token.text.toLowerCase();
     if (token.kind === "digits") {
       items.push({ digits: token.text, start: token.start, end: token.end, fromWord: false });
-    } else if (token.kind === "word" && lower in DIGIT_WORDS) {
-      items.push({ digits: DIGIT_WORDS[lower], start: token.start, end: token.end, fromWord: true });
-    } else if (token.kind === "word" && lower in MULTIPLIERS) {
+    } else if (token.kind === "word" && words.digitWords.has(lower)) {
+      items.push({ digits: words.digitWords.get(lower)!, start: token.start, end: token.end, fromWord: true });
+    } else if (token.kind === "word" && words.multipliers.has(lower)) {
       // "double four", "triple-seven": the next digit, repeated.
       let target = index + 1;
       if (target < tokens.length && tokens[target].text === "-" && tokens[target].start === token.end) target += 1;
       const next = tokens[target];
-      const digit = digitOf(next);
+      const digit = digitOf(next, words);
       if (digit !== null && next && !text.slice(token.end, next.start).replace(/[ -]/g, "")) {
-        items.push({ digits: digit.repeat(MULTIPLIERS[lower]), start: token.start, end: next.end, fromWord: true });
+        items.push({ digits: digit.repeat(words.multipliers.get(lower)!), start: token.start, end: next.end, fromWord: true });
         index = target + 1;
         continue;
       }
@@ -125,7 +123,7 @@ function itemsOf(text: string, tokens: Token[]): Item[] {
       const previous = items[items.length - 1];
       const next = tokens[index + 1];
       const joinedToPrevious = previous !== undefined && !text.slice(previous.end, token.start).trim();
-      if (joinedToPrevious && digitOf(next) !== null && !text.slice(token.end, next.start).trim()) {
+      if (joinedToPrevious && digitOf(next, words) !== null && !text.slice(token.end, next.start).trim()) {
         items.push({ digits: "0", start: token.start, end: token.end, fromWord: true });
       }
     }
@@ -142,9 +140,9 @@ function joinable(text: string, tokens: Token[], left: Item, right: Item): boole
 }
 
 /** Runs of digit items, each a list of groups (items separated only by spaces). */
-function runsOf(text: string): Item[][][] {
+function runsOf(text: string, words: SpelledNumberWords): Item[][][] {
   const tokens = tokenize(text);
-  const items = itemsOf(text, tokens);
+  const items = itemsOf(text, tokens, words);
   const runs: Item[][][] = [];
   let current: Item[][] = [];
   let previous: Item | null = null;
@@ -166,9 +164,10 @@ function runsOf(text: string): Item[][][] {
   });
 }
 
-function ssnContext(lowered: string, start: number, end: number): boolean {
+function ssnContext(lowered: string, start: number, end: number, words: SpelledNumberWords): boolean {
   const around = `${lowered.slice(Math.max(0, start - 48), start)} ${lowered.slice(end, end + 24)}`;
-  return SSN_CONTEXT_WORDS.some((word) =>
+  // The context words are letters and spaces only (checked in detection-catalogue.ts), so they are safe in a RegExp.
+  return words.ssnContextWords.some((word) =>
     word.length <= 3 ? new RegExp(`(?<![a-z])${word}(?![a-z])`).test(around) : around.includes(word),
   );
 }
@@ -188,7 +187,8 @@ export function findSpelledNumberValues(text: string): SpelledNumberFinding[] {
   if (!value) return [];
   const lowered = value.toLowerCase();
   const candidates: SpelledNumberFinding[] = [];
-  for (const run of runsOf(value)) {
+  const words = activeDetectionCatalogue().spelledNumbers;
+  for (const run of runsOf(value, words)) {
     for (let first = 0; first < run.length; first += 1) {
       let digits = "";
       const lengths: number[] = [];
@@ -212,7 +212,7 @@ export function findSpelledNumberValues(text: string): SpelledNumberFinding[] {
         }
         if (count === 9 && ssnFormatValid(digits)) {
           const grouped = lengths.length === 3 && lengths[0] === 3 && lengths[1] === 2 && lengths[2] === 4;
-          if (grouped || ssnContext(lowered, start, end)) {
+          if (grouped || ssnContext(lowered, start, end, words)) {
             candidates.push({
               entityType: "us_ssn", start, end, digitCount: count,
               reasons: ["obfuscated", "allocation_rules", grouped ? "ssn_grouping" : "context"],

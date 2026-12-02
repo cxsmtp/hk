@@ -184,6 +184,11 @@ class ExtensionPolicySyncResponse(BaseModel):
     account_policy: dict[str, Any] = Field(default_factory=dict)
     # The organisational AI use notice: {"enabled": bool, "text": str} (organisation name already in the text).
     ai_use_notice: dict[str, Any] = Field(default_factory=dict)
+    # The extension's catalogue as data (app/services/extension_catalogue.py): AI site profiles, detection patterns.
+    site_profiles_version: str = ""
+    site_profiles: list[dict[str, Any]] = Field(default_factory=list)
+    detection_patterns_version: str = ""
+    detection_patterns: dict[str, Any] = Field(default_factory=dict)
 
 
 class BrowserTelemetryEventRequest(BaseModel):
@@ -350,6 +355,12 @@ class ExtensionHealthInstanceResponse(BaseModel):
     # False when the extension is installed but not protecting (not signed in, no policy).
     protection_active: bool | None = None
     protection_inactive_reason: str | None = None
+    # The catalogue versions the extension uses (synced, or its built-in ones before the first sync).
+    site_profiles_version: str | None = None
+    site_profiles_source: str | None = None
+    detection_patterns_version: str | None = None
+    dynamic_sites_registered: int | None = None
+    dynamic_sites_missing_permission: int | None = None
 
 
 class ExtensionTamperEventResponse(BaseModel):
@@ -572,7 +583,19 @@ def _extension_health_instance(
         policy_version=_health_payload_text(payload, "policy_version"),
         platform_mode=_health_payload_text(payload, "platform_mode"),
         last_error=_health_payload_text(payload, "last_error"),
+        site_profiles_version=_health_payload_text(payload, "site_profiles_version"),
+        site_profiles_source=_health_payload_text(payload, "site_profiles_source"),
+        detection_patterns_version=_health_payload_text(payload, "detection_patterns_version"),
+        dynamic_sites_registered=_health_payload_int(payload, "dynamic_sites_registered"),
+        dynamic_sites_missing_permission=_health_payload_int(payload, "dynamic_sites_missing_permission"),
     )
+
+
+def _health_payload_int(payload: dict[str, Any], key: str) -> int | None:
+    value = payload.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
 
 
 def _extension_tamper_event(
@@ -783,6 +806,10 @@ def extension_policy_sync(
         ai_domain_hints=list(payload.ai_domain_hints or []),
         account_policy=dict(payload.account_policy or {}),
         ai_use_notice=dict(payload.ai_use_notice or {}),
+        site_profiles_version=payload.site_profiles_version,
+        site_profiles=list(payload.site_profiles or []),
+        detection_patterns_version=payload.detection_patterns_version,
+        detection_patterns=dict(payload.detection_patterns or {}),
     )
 
 

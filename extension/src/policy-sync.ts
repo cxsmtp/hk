@@ -1,6 +1,7 @@
 import { normalizeAccountPolicy, type AccountPolicy } from "./account-identity";
 import type { BrowserRedactionPolicy } from "./redaction";
 import { buildBlockedSiteRules, managedRuleIds } from "./blocked-site-rules";
+import { safeKeywordList, safePatternList } from "./catalogue/pattern-safety";
 export type PlatformMode = "discovery" | "enforce";
 export type UnknownDomainBehavior = "discover" | "warn" | "block";
 export type BrowserType = "chrome" | "edge" | "brave";
@@ -149,6 +150,23 @@ export type ExtensionPolicy = {
   account_policy?: AccountPolicy;
   /** The organisational AI use notice appended to prompts on AI chat sites (organisation name already in the text). */
   ai_use_notice?: AiUseNoticePolicy;
+  /** The AI site catalogue (data, validated in catalogue/site-catalogue.ts when used). */
+  site_profiles_version?: string;
+  site_profiles?: unknown[];
+  /** Detection patterns and word lists (data, validated in catalogue/detection-catalogue.ts when used). */
+  detection_patterns_version?: string;
+  detection_patterns?: Record<string, unknown>;
+};
+
+/** The catalogue part of a policy sync, or of the public GET /downloads/extension-catalogue. */
+export type CatalogueData = {
+  site_profiles_version?: string;
+  site_profiles?: unknown[];
+  detection_patterns_version?: string;
+  detection_patterns?: Record<string, unknown>;
+  /** "policy" (signed-in policy sync) or "public" (the server's public catalogue, no sign-in). */
+  source?: "policy" | "public";
+  fetched_at?: string;
 };
 
 export type AiUseNoticePolicy = { enabled: boolean; text: string };
@@ -236,9 +254,11 @@ function normalizePolicyPayload(payload: ExtensionPolicy): ExtensionPolicy {
     interaction_rules: {
       input_checks_enabled: Boolean(rules.input_checks_enabled),
       output_checks_enabled: Boolean(rules.output_checks_enabled),
-      sensitive_patterns: Array.isArray(rules.sensitive_patterns) ? rules.sensitive_patterns : [],
-      blocked_keywords: Array.isArray(rules.blocked_keywords) ? rules.blocked_keywords : [],
-      high_risk_terms: Array.isArray(rules.high_risk_terms) ? rules.high_risk_terms : [],
+      // Tenant patterns and keywords are data: limited in count and length, and a pattern that could backtrack
+      // catastrophically (or does not compile) is left out (catalogue/pattern-safety.ts).
+      sensitive_patterns: safePatternList(rules.sensitive_patterns),
+      blocked_keywords: safeKeywordList(rules.blocked_keywords),
+      high_risk_terms: safeKeywordList(rules.high_risk_terms),
       hold_for_backend_on_ambiguous: Boolean(rules.hold_for_backend_on_ambiguous),
       backend_allow_confirmation_enabled: Boolean((rules as any).backend_allow_confirmation_enabled),
       backend_confirmation_timeout_ms: clampBudgetMs((rules as any).backend_confirmation_timeout_ms, DEFAULT_CONFIRMATION_BUDGET_MS),
@@ -397,7 +417,14 @@ export type ExtensionSettings = {
   pilotOsVersion: string;
   enterpriseManaged: boolean;
   policyLocked: boolean;
+  /**
+   * Where backendUrl came from: the administrator's managed policy (chrome.storage.managed api_base_url), saved in this
+   * browser (options page or sign-in), the downloaded package (hawk-server.json), or the built-in default.
+   */
+  backendUrlSource: BackendUrlSource;
 };
+
+export type BackendUrlSource = "managed" | "saved" | "package" | "default";
 
 type AuthTokensResponse = {
   access_token?: string;
@@ -438,6 +465,8 @@ export const STORAGE_KEYS = {
   cachedPolicy: "cachedPolicy",
   lastSyncAt: "lastSyncAt",
   dynamicRuleIds: "dynamicRuleIds",
+  // The latest site catalogue and detection data from the server (policy sync, or the public catalogue).
+  catalogueCache: "catalogueCache",
 } as const;
 
 type AuthTokenPair = {
@@ -710,6 +739,13 @@ export async function getSettings(): Promise<ExtensionSettings> {
   const managedDeviceType = firstManagedValue(managed, ["device_type", "pilot_device_type", "pilotDeviceType"]);
   const managedOsVersion = firstManagedValue(managed, ["os_version", "pilot_os_version", "pilotOsVersion"]);
   const pilotDeviceType = String(managedDeviceType || stored[STORAGE_KEYS.pilotDeviceType] || "laptop").trim().toLowerCase();
+  const backendUrlSource: BackendUrlSource = managedBackendUrl
+    ? "managed"
+    : stored[STORAGE_KEYS.backendUrl]
+      ? "saved"
+      : bundled?.backendUrl
+        ? "package"
+        : "default";
   return {
     backendUrl: String(managedBackendUrl || stored[STORAGE_KEYS.backendUrl] || bundled?.backendUrl || "http://localhost:8000").replace(/\/+$/, ""),
     accessToken: tokens.accessToken,
@@ -725,6 +761,7 @@ export async function getSettings(): Promise<ExtensionSettings> {
     pilotOsVersion: String(managedOsVersion || stored[STORAGE_KEYS.pilotOsVersion] || "").trim(),
     enterpriseManaged,
     policyLocked,
+    backendUrlSource,
   };
 }
 
@@ -1000,10 +1037,80 @@ export async function syncPolicyNow(): Promise<ExtensionPolicy | null> {
   }
 
   const payload = normalizePolicyPayload(await response.json() as ExtensionPolicy);
+  const catalogue = catalogueFromPayload(payload, "policy");
   await chrome.storage.local.set({
     [STORAGE_KEYS.cachedPolicy]: payload,
     [STORAGE_KEYS.lastSyncAt]: new Date().toISOString(),
+    ...(catalogue ? { [STORAGE_KEYS.catalogueCache]: catalogue } : {}),
   });
   await updateDynamicBlockRules(payload);
   return payload;
+}
+
+const MAX_CATALOGUE_BYTES = 512 * 1024;
+
+/** The catalogue fields of a policy sync or public catalogue answer (kept as data; validated where they are used). */
+export function catalogueFromPayload(payload: unknown, source: "policy" | "public"): CatalogueData | null {
+  if (!payload || typeof payload !== "object") return null;
+  const raw = payload as Record<string, unknown>;
+  const hasSites = typeof raw.site_profiles_version === "string" && Array.isArray(raw.site_profiles);
+  const hasDetection = typeof raw.detection_patterns_version === "string"
+    && !!raw.detection_patterns && typeof raw.detection_patterns === "object" && !Array.isArray(raw.detection_patterns);
+  if (!hasSites && !hasDetection) return null;
+  const out: CatalogueData = { source, fetched_at: new Date().toISOString() };
+  if (hasSites) {
+    out.site_profiles_version = raw.site_profiles_version as string;
+    out.site_profiles = raw.site_profiles as unknown[];
+  }
+  if (hasDetection) {
+    out.detection_patterns_version = raw.detection_patterns_version as string;
+    out.detection_patterns = raw.detection_patterns as Record<string, unknown>;
+  }
+  try {
+    if (JSON.stringify(out).length > MAX_CATALOGUE_BYTES) return null;
+  } catch {
+    return null;
+  }
+  return out;
+}
+
+export async function getCachedCatalogue(): Promise<CatalogueData | null> {
+  try {
+    const stored = await chrome.storage.local.get([STORAGE_KEYS.catalogueCache]);
+    const value = stored[STORAGE_KEYS.catalogueCache];
+    return value && typeof value === "object" ? value as CatalogueData : null;
+  } catch {
+    return null;
+  }
+}
+
+export const PUBLIC_CATALOGUE_PATH = "/downloads/extension-catalogue";
+
+/**
+ * The server's public catalogue (no sign-in): the site catalogue and detection data only, nothing tenant-specific.
+ * Fetched from the address the extension knows without anyone signing in (managed policy, saved, or the downloaded
+ * package's hawk-server.json); never from the built-in localhost default. A catalogue from a signed-in policy sync is
+ * not replaced by the public one of the same server.
+ */
+export async function refreshPublicCatalogue(): Promise<CatalogueData | null> {
+  const settings = await getSettings();
+  if (settings.backendUrlSource === "default" || !settings.backendUrl) return null;
+  const response = await fetch(`${settings.backendUrl}${PUBLIC_CATALOGUE_PATH}`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    credentials: "omit",
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error(`Catalogue fetch failed: ${response.status}`);
+  const text = await response.text();
+  if (text.length > MAX_CATALOGUE_BYTES) throw new Error("Catalogue too large");
+  const catalogue = catalogueFromPayload(JSON.parse(text), "public");
+  if (!catalogue) return null;
+  const existing = await getCachedCatalogue();
+  if (existing?.source === "policy" && settings.tenantId && (settings.accessToken || settings.refreshToken)) {
+    // Signed in: the policy sync's catalogue (which may carry the tenant's own changes later) stays in use.
+    return existing;
+  }
+  await chrome.storage.local.set({ [STORAGE_KEYS.catalogueCache]: catalogue });
+  return catalogue;
 }

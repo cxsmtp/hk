@@ -22,6 +22,7 @@ from app.api.routers import downloads as downloads_router
 from app.core.config import settings
 from app.main import app
 from app.services import activation_service
+from app.services import extension_catalogue
 from app.services import extension_downloads as ext
 
 VERSION = "0.1.9"
@@ -122,7 +123,7 @@ def unpacked(response) -> tuple[dict, dict]:
 def test_every_download_answers_without_signing_in_and_sets_no_cookie(env, signing_key):
     make_release(env, key=signing_key)
     client = client_for("https://localhost:8333")
-    for path in ("/downloads", "/downloads/browser-extension.zip", "/downloads/browser-extension.crx", "/downloads/extension-updates.xml", "/downloads/chrome-policy"):
+    for path in ("/downloads", "/downloads/browser-extension.zip", "/downloads/browser-extension.crx", "/downloads/extension-updates.xml", "/downloads/chrome-policy", "/downloads/extension-catalogue"):
         response = client.get(path, headers=PROXY)
         assert response.status_code == 200, (path, response.text)
         assert "set-cookie" not in response.headers, path
@@ -133,7 +134,7 @@ def test_the_downloads_stay_open_while_the_installation_is_deactivated(env, sign
     monkeypatch.setattr(activation_service, "licence_active", lambda now=None: False)
     client = client_for("https://localhost:8333")
     assert client.get("/auth/me").status_code == 503
-    for path in ("/downloads", "/downloads/browser-extension.zip", "/downloads/browser-extension.crx", "/downloads/extension-updates.xml", "/downloads/chrome-policy"):
+    for path in ("/downloads", "/downloads/browser-extension.zip", "/downloads/browser-extension.crx", "/downloads/extension-updates.xml", "/downloads/chrome-policy", "/downloads/extension-catalogue"):
         assert client.get(path, headers=PROXY).status_code == 200, path
 
 
@@ -320,7 +321,16 @@ def test_the_chrome_policy_for_this_server(env, signing_key):
     assert policy["extensionId"] == extension_id
     assert policy["updateUrl"] == update_url
     assert policy["extensionInstallForcelist"] == f"{extension_id};{update_url}"
-    assert policy["extensionSettings"] == {extension_id: {"installation_mode": "force_installed", "update_url": update_url, "override_update_url": True}}
+    assert policy["extensionSettings"] == {
+        extension_id: {
+            "installation_mode": "force_installed",
+            "update_url": update_url,
+            "override_update_url": True,
+            # The catalogue's AI sites, exempt from any runtime_blocked_hosts of the organisation's own.
+            "runtime_allowed_hosts": extension_catalogue.catalogue_hosts(),
+        }
+    }
+    assert "*://chatgpt.com" in policy["extensionSettings"][extension_id]["runtime_allowed_hosts"]
     # The keys extension/src/policy-sync.ts reads from chrome.storage.managed.
     assert policy["managedStorage"] == {"api_base_url": "https://localhost:8333/api", "enterprise_managed": True, "policy_locked": True}
 
@@ -349,6 +359,7 @@ def test_the_chrome_policy_for_this_server(env, signing_key):
     assert len({payload["PayloadUUID"] for payload in profile["PayloadContent"]}) == len(profile["PayloadContent"])
 
     assert f"ExtensionInstallForcelist -array '{extension_id};{update_url}'" in snippets["macosDefaults"]
+    assert "<key>runtime_allowed_hosts</key><array><string>*://chatgpt.com</string>" in snippets["macosDefaults"]
     assert f"com.google.Chrome.extensions.{extension_id}' api_base_url -string 'https://localhost:8333/api'" in snippets["macosDefaults"]
 
     linux = json.loads(snippets["linuxJson"])
@@ -358,6 +369,15 @@ def test_the_chrome_policy_for_this_server(env, signing_key):
     admin = snippets["googleAdmin"]
     assert any(extension_id in step and update_url in step for step in admin["steps"])
     assert admin["policyForExtensions"] == {"api_base_url": {"Value": "https://localhost:8333/api"}, "enterprise_managed": {"Value": True}, "policy_locked": {"Value": True}}
+
+
+def test_the_extension_catalogue_is_public_data(env):
+    # No release needed: the catalogue is data the extension reads before anyone signs in.
+    response = client_for("http://localhost:3080").get("/downloads/extension-catalogue", headers=PROXY)
+    assert response.status_code == 200 and "set-cookie" not in response.headers
+    body = response.json()
+    assert body == extension_catalogue.catalogue_payload()
+    assert sorted(body) == ["detection_patterns", "detection_patterns_version", "site_profiles", "site_profiles_version"]
 
 
 def test_the_policy_notes_the_self_signed_certificate(env, signing_key, monkeypatch):
@@ -373,7 +393,7 @@ def test_no_answer_carries_a_secret(env, signing_key, monkeypatch):
     client = client_for("https://localhost:8333")
     private_lines = [line for line in signing_key["pem"].strip().splitlines()[1:-1] if len(line) >= 32]
     secrets = [*private_lines, str(settings.secret_key), str(settings.connector_secrets_key), str(settings.onprem_bundle_signing_secret)]
-    for path in ("/downloads", "/downloads/browser-extension.zip", "/downloads/browser-extension.crx", "/downloads/extension-updates.xml", "/downloads/chrome-policy"):
+    for path in ("/downloads", "/downloads/browser-extension.zip", "/downloads/browser-extension.crx", "/downloads/extension-updates.xml", "/downloads/chrome-policy", "/downloads/extension-catalogue"):
         response = client.get(path, headers=PROXY)
         bodies = [response.content]
         if path.endswith(".zip"):

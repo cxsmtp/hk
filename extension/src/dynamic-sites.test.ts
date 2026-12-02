@@ -1,0 +1,154 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { resolveSiteCatalogue } from "./catalogue/site-catalogue";
+import {
+  CONTENT_SCRIPT_FILE,
+  DYNAMIC_SCRIPT_ID,
+  patternCovers,
+  requestMissingHostPermissions,
+  syncDynamicContentScripts,
+  uncoveredHostPatterns,
+} from "./dynamic-sites";
+import manifestJson from "../manifest.json";
+
+const manifest = manifestJson as unknown as chrome.runtime.Manifest;
+const MANIFEST_MATCHES = (manifestJson.content_scripts as Array<{ matches: string[] }>).flatMap((script) => script.matches);
+
+function site(appId: string, hosts: string[]) {
+  return {
+    app_id: appId,
+    name: appId,
+    host_patterns: hosts,
+    known_input_selectors: ["textarea"],
+    submit_selectors: ["button[type='submit']"],
+  };
+}
+
+const catalogue = resolveSiteCatalogue({
+  site_profiles_version: "2027.03.1",
+  site_profiles: [
+    site("deepseek", ["https://chat.deepseek.com/*"]),
+    site("mistral", ["https://chat.mistral.ai/*"]),
+    // Already in the manifest: never registered a second time.
+    site("slackai", ["https://acme.slack.com/*"]),
+  ],
+});
+
+type Registered = chrome.scripting.RegisteredContentScript;
+
+function stubChrome(granted: string[], existing: Registered[] = []) {
+  const registered = [...existing];
+  const api = {
+    permissions: {
+      contains: vi.fn(async ({ origins }: { origins: string[] }) => origins.every((origin) => granted.includes(origin))),
+      request: vi.fn(async () => true),
+    },
+    scripting: {
+      getRegisteredContentScripts: vi.fn(async ({ ids }: { ids: string[] }) => registered.filter((script) => ids.includes(script.id))),
+      registerContentScripts: vi.fn(async (scripts: Registered[]) => {
+        registered.push(...scripts);
+      }),
+      updateContentScripts: vi.fn(async (scripts: Registered[]) => {
+        for (const script of scripts) registered.splice(registered.findIndex((item) => item.id === script.id), 1, script);
+      }),
+      unregisterContentScripts: vi.fn(async ({ ids }: { ids: string[] }) => {
+        for (const id of ids) registered.splice(registered.findIndex((item) => item.id === id), 1);
+      }),
+    },
+    runtime: { getManifest: () => manifest },
+  };
+  vi.stubGlobal("chrome", api);
+  return { api, registered };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("which hosts need a runtime registration", () => {
+  it("knows what the manifest covers", () => {
+    expect(patternCovers("https://*.slack.com/*", "https://acme.slack.com/*")).toBe(true);
+    expect(patternCovers("https://*.slack.com/*", "https://slack.com/*")).toBe(true);
+    expect(patternCovers("https://chatgpt.com/*", "https://chatgpt.com/*")).toBe(true);
+    expect(patternCovers("https://chatgpt.com/*", "https://chat.deepseek.com/*")).toBe(false);
+    expect(patternCovers("http://localhost/*", "https://localhost/*")).toBe(false);
+  });
+
+  it("leaves the manifest's sites to the manifest", () => {
+    expect(uncoveredHostPatterns(catalogue, MANIFEST_MATCHES)).toEqual(["https://chat.deepseek.com/*", "https://chat.mistral.ai/*"]);
+    // The built-in catalogue is all in the manifest: nothing to register.
+    expect(uncoveredHostPatterns(resolveSiteCatalogue(null), MANIFEST_MATCHES)).toEqual([]);
+  });
+
+  it("asks for optional https host permissions only", () => {
+    expect((manifestJson as Record<string, unknown>).optional_host_permissions).toEqual(["https://*/*"]);
+    expect(manifestJson.permissions).toContain("scripting");
+  });
+});
+
+describe("registering the content script for new AI sites", () => {
+  it("registers the same content script for the hosts the extension may run on", async () => {
+    const { api, registered } = stubChrome(["https://chat.deepseek.com/*"]);
+    const state = await syncDynamicContentScripts(catalogue, manifest);
+    expect(state).toEqual({
+      wanted: ["https://chat.deepseek.com/*", "https://chat.mistral.ai/*"],
+      registered: ["https://chat.deepseek.com/*"],
+      missing: ["https://chat.mistral.ai/*"],
+    });
+    expect(api.scripting.registerContentScripts).toHaveBeenCalledTimes(1);
+    expect(registered).toEqual([{
+      id: DYNAMIC_SCRIPT_ID,
+      matches: ["https://chat.deepseek.com/*"],
+      js: [CONTENT_SCRIPT_FILE],
+      allFrames: true,
+      runAt: "document_idle",
+      persistAcrossSessions: true,
+    }]);
+  });
+
+  it("updates the registration when a host is granted, and leaves it alone when nothing changed", async () => {
+    const { api, registered } = stubChrome(
+      ["https://chat.deepseek.com/*", "https://chat.mistral.ai/*"],
+      [{ id: DYNAMIC_SCRIPT_ID, matches: ["https://chat.deepseek.com/*"], js: [CONTENT_SCRIPT_FILE] }],
+    );
+    await syncDynamicContentScripts(catalogue, manifest);
+    expect(api.scripting.updateContentScripts).toHaveBeenCalledTimes(1);
+    expect(registered[0].matches).toEqual(["https://chat.deepseek.com/*", "https://chat.mistral.ai/*"]);
+    await syncDynamicContentScripts(catalogue, manifest);
+    expect(api.scripting.updateContentScripts).toHaveBeenCalledTimes(1);
+    expect(api.scripting.registerContentScripts).not.toHaveBeenCalled();
+  });
+
+  it("removes the registration when no granted host is left", async () => {
+    const { api, registered } = stubChrome([], [{ id: DYNAMIC_SCRIPT_ID, matches: ["https://chat.deepseek.com/*"], js: [CONTENT_SCRIPT_FILE] }]);
+    const state = await syncDynamicContentScripts(catalogue, manifest);
+    expect(state.registered).toEqual([]);
+    expect(api.scripting.unregisterContentScripts).toHaveBeenCalledWith({ ids: [DYNAMIC_SCRIPT_ID] });
+    expect(registered).toEqual([]);
+  });
+
+  it("registers nothing for the built-in catalogue", async () => {
+    const { api } = stubChrome(["https://chatgpt.com/*"]);
+    const state = await syncDynamicContentScripts(resolveSiteCatalogue(null), manifest);
+    expect(state.wanted).toEqual([]);
+    expect(api.scripting.registerContentScripts).not.toHaveBeenCalled();
+    expect(api.permissions.contains).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed registration instead of throwing", async () => {
+    const { api } = stubChrome(["https://chat.deepseek.com/*"]);
+    api.scripting.registerContentScripts.mockRejectedValueOnce(new Error("Duplicate script ID"));
+    const state = await syncDynamicContentScripts(catalogue, manifest);
+    expect(state.registered).toEqual([]);
+    expect(state.error).toContain("Duplicate script ID");
+  });
+
+  it("asks the person for the missing hosts from the Options page", async () => {
+    const { api } = stubChrome([]);
+    expect(await requestMissingHostPermissions(["https://chat.mistral.ai/*"])).toBe(true);
+    expect(api.permissions.request).toHaveBeenCalledWith({ origins: ["https://chat.mistral.ai/*"] });
+    expect(await requestMissingHostPermissions([])).toBe(true);
+    expect(api.permissions.request).toHaveBeenCalledTimes(1);
+  });
+});
