@@ -136,6 +136,7 @@ async function signIn(): Promise<void> {
     password,
     tenantId: tenantId || undefined,
   });
+  byId<HTMLInputElement>("backendUrl").value = session.backendUrl;
   byId<HTMLInputElement>("tenantId").value = session.tenantId;
   byId<HTMLInputElement>("accessToken").value = sessionLabel(Boolean(session.accessToken));
   byId<HTMLInputElement>("refreshToken").value = sessionLabel(Boolean(session.refreshToken));

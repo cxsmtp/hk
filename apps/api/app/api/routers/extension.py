@@ -182,6 +182,8 @@ class ExtensionPolicySyncResponse(BaseModel):
     ai_domain_hints: list[str] = Field(default_factory=list)
     # Personal vs corporate AI accounts: corporate domains, allowed workspace ids, per-app action.
     account_policy: dict[str, Any] = Field(default_factory=dict)
+    # The organisational AI use notice: {"enabled": bool, "text": str} (organisation name already in the text).
+    ai_use_notice: dict[str, Any] = Field(default_factory=dict)
 
 
 class BrowserTelemetryEventRequest(BaseModel):
@@ -780,6 +782,7 @@ def extension_policy_sync(
         ai_domains=list(payload.ai_domains or []),
         ai_domain_hints=list(payload.ai_domain_hints or []),
         account_policy=dict(payload.account_policy or {}),
+        ai_use_notice=dict(payload.ai_use_notice or {}),
     )
 
 

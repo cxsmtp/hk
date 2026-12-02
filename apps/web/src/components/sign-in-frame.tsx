@@ -7,10 +7,10 @@ import { brandingImage, useBranding } from "@/lib/settings-console";
 
 /**
  * The frame of the pages shown before the console (sign in, forgotten password, a new password, joining, single
- * sign-on coming back): the organisation's name and logo above one centred card, the full height of the window
+ * sign-on coming back, the downloads): the organisation's name and logo above one centred card, the full height of the window
  * (100dvh, so iOS Safari's address bar does not push the card off the screen), clear of the notch and the home bar.
  */
-export function SignInFrame({ children }: { children: ReactNode }) {
+export function SignInFrame({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   const brand = useBranding();
   const logo = brandingImage(brand.logo);
   return (
@@ -29,7 +29,7 @@ export function SignInFrame({ children }: { children: ReactNode }) {
           {brand.tagline ? <span className="block text-[11px] uppercase tracking-[0.16em] text-slate-500">{brand.tagline}</span> : null}
         </span>
       </div>
-      <div className="flex w-full max-w-md flex-col items-center">{children}</div>
+      <div className={`flex w-full ${wide ? "max-w-3xl" : "max-w-md"} flex-col items-center`}>{children}</div>
     </main>
   );
 }

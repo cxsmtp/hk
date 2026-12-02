@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from app.services.detection.normalize import Normalized
 
-STRUCTURED_RULESET_VERSION = "2026.11.1"
+STRUCTURED_RULESET_VERSION = "2026.12.1"
 
 
 @dataclass(frozen=True)
@@ -514,6 +514,23 @@ def _detect_secrets(norm: Normalized, low: str, out: list[Finding]) -> None:
         out.append(Finding("api_key", start, end, conf, "high_entropy_token", None, ctx, reasons=(f"entropy_{entropy:.1f}",)))
 
 
+def _detect_spelled_numbers(norm: Normalized, low: str, out: list[Finding]) -> None:
+    """Cards, SSNs, Emirates IDs and IBANs spelled out in words or split up by filler (spelled_numbers.py), reported as
+    the same types with "obfuscated" in their reasons."""
+
+    from app.services.detection.spelled_numbers import find_spelled_number_values
+
+    confidence = {"credit_card": 0.95, "us_ssn": 0.9, "emirates_id": 0.97, "iban": 0.97}
+    for found in find_spelled_number_values(norm.folded):
+        ctx = _context_hit(low, found.start, found.end, found.entity_type)
+        conf = confidence[found.entity_type] + (0.03 if ctx else 0.0)
+        out.append(
+            Finding(found.entity_type, found.start, found.end, _clamp(conf), "spelled_out_number", None, ctx, reasons=found.reasons)
+        )
+
+
+_SPELLED_NUMBER_TYPES = frozenset({"credit_card", "us_ssn", "emirates_id", "iban"})
+
 _DETECTORS = (
     ("credit_card", _detect_cards),
     ("iban", _detect_ibans),
@@ -526,6 +543,7 @@ _DETECTORS = (
     ("ip_address", _detect_ips),
     ("date_of_birth", _detect_dob),
     ("secrets", _detect_secrets),
+    ("spelled_numbers", _detect_spelled_numbers),
 )
 
 STRUCTURED_ENTITY_TYPES = (
@@ -562,7 +580,8 @@ def detect_structured(norm: Normalized, *, enabled: frozenset[str] | None = None
     findings: list[Finding] = []
     for group, detector in _DETECTORS:
         if enabled is not None and group not in enabled and not (group == "secrets" and enabled & {"api_key", "private_key", "credential"}):
-            continue
+            if not (group == "spelled_numbers" and enabled & _SPELLED_NUMBER_TYPES):
+                continue
         detector(norm, low, findings)
     if enabled is not None:
         findings = [f for f in findings if f.entity_type in enabled]

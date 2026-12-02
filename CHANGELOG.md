@@ -2,7 +2,14 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.13 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+## HK-00.03.14 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+
+- **Numbers spelled out in words are caught.** Card numbers, social security numbers, Emirates IDs and IBANs written in words or split up with filler text (for example "one two three; four five; six seven eight nine") are now detected in the browser and on the server, the same as typed digits. Everyday sentences that mention a few numbers are not flagged.
+- **AI answers are checked on the page.** On ChatGPT, Claude, Gemini and the other supported AI sites, card numbers, ID numbers, bank accounts and keys that appear in an AI's answer are hidden on the page with a short Hawk AI note. Only the kind and number of items are reported, never the values.
+- **Organisational AI use notice.** Administrators can turn on a notice on the Policies page that tells the AI not to reveal or generate sensitive data and to refuse harmful or unlawful requests. When on, it is added to every prompt on the supported AI chat sites and handed to apps using the Hawk AI gateway as their system message. It is off until an administrator turns it on, and every change is recorded in the audit log.
+- **Download the browser extension from the sign-in page.** A Downloads page, linked from the sign-in page and open without signing in, offers the extension already set to the server it was downloaded from. IT teams also get the browser policy (Windows, macOS, Google Admin) that installs it for everyone and keeps it up to date automatically from your own Hawk AI server, once the extension is signed in the release pipeline.
+
+## HK-00.03.13 — 2026-12-01 10:22 UTC · [#22](https://github.com/cxsmtp/hk/pull/22)
 
 - **Install with one command, from a published image.** A new installer image (hk-installer) installs or updates Hawk AI on a machine that has only a container engine, including Podman on macOS and Windows: one `podman run` with the engine's socket and a volume pulls the release's images, creates the secrets and starts everything, with no copy of the code. Running a newer installer image updates Hawk AI; settings, secrets and data are kept. The updater image of each release also carries that release's installer and compose file.
 - **Hawk AI's emails no longer look like they carry a card number.** The separators inside every email Hawk AI sends (alerts, backups, sign-in and support emails) are now made of letters only. Before, about one email in ten had a separator of random digits that passed the card-number check, so a mail gateway's data-loss scanner could hold or flag it.
