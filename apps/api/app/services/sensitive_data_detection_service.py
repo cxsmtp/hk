@@ -640,6 +640,9 @@ def _validated_entities(scan: dlp_engine.DLPScan) -> list[dict[str, Any]]:
             context["context_word"] = True
         if finding.encoded:
             context["encoded"] = finding.encoded
+        if "obfuscated" in finding.reasons:
+            # Spelled out in words or split up by filler ("one two three; four five; ..."): same type, flagged.
+            context["obfuscated"] = True
         rows.append(
             _entity_row(entity_type=finding.entity_type, value=value, confidence=finding.confidence, source="validated", context=context)
         )
@@ -801,6 +804,8 @@ def detection_signal_types(detection_result: dict[str, Any]) -> list[str]:
         entity_type = _normalize_text((entity or {}).get("entity_type")).lower()
         if entity_type:
             signals.add(f"sensitive_entity:{entity_type}")
+        if ((entity or {}).get("context") or {}).get("obfuscated"):
+            signals.add("obfuscated_number")
     for category in detection_result.get("document_categories") or []:
         name = _normalize_text((category or {}).get("category")).lower()
         if name:

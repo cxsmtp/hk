@@ -1,6 +1,7 @@
 import type { ExtensionPolicy } from "../policy-sync";
 import { redactSensitivePreview } from "../content-redaction";
 import { isPaymentCardNumber, luhnValid } from "../redaction";
+import { findSpelledNumberValues, type SpelledEntityType } from "../spelled-numbers";
 
 export type ConfidenceTier = "clear_negative" | "ambiguous" | "clear_positive";
 export type GuardDecision = "allow" | "warn" | "block" | "hold_for_backend";
@@ -80,6 +81,13 @@ const PHONE_WITH_CONTEXT_PATTERN =
 const LONG_PHONE_PATTERN = /(?<!\d)\+?\d[\d\s().-]{8,}\d(?!\d)/g;
 // A payment card candidate: 13 to 19 digits, optionally grouped by spaces or dashes (checked by isPaymentCardNumber).
 const CARD_CANDIDATE_PATTERN = /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g;
+// The reason code each spelled-out value reports, as its digit form would.
+const SPELLED_REASON_CODES: Record<SpelledEntityType, string> = {
+  credit_card: "payment_card_number",
+  emirates_id: "uae_sensitive_identifier",
+  us_ssn: "sensitive_data_pattern",
+  iban: "sensitive_data_pattern",
+};
 const PROMPT_DRAFT_CACHE_MAX_AGE_MS = 5 * 60 * 1000;
 
 function toLower(value: string): string {
@@ -420,6 +428,24 @@ export function runLightweightInputChecks(input: {
   if (looksLikePaymentCard(prompt)) {
     reasonCodes.push("payment_card_number");
     inputSignalTypes.push("sensitive_data_pattern", "sensitive_entity:credit_card");
+    return {
+      tier: "clear_positive",
+      decision: "block",
+      reasonCodes: Array.from(new Set(reasonCodes)),
+      inputSignalTypes: Array.from(new Set(inputSignalTypes)),
+      redactedPreview: redactPrompt(prompt),
+      promptText: prompt,
+      fileMeta: input.fileMeta,
+    };
+  }
+
+  // A card, SSN, Emirates ID or IBAN spelled out in words or split up by filler ("first group one two three; second
+  // group four five; ..."): reported as the same data type, flagged obfuscated.
+  const spelled = findSpelledNumberValues(prompt);
+  if (spelled.length) {
+    const types = Array.from(new Set(spelled.map((item) => item.entityType)));
+    reasonCodes.push(...types.map((type) => SPELLED_REASON_CODES[type]), "obfuscated_number");
+    inputSignalTypes.push("sensitive_data_pattern", "obfuscated_number", ...types.map((type) => `sensitive_entity:${type}`));
     return {
       tier: "clear_positive",
       decision: "block",

@@ -97,6 +97,8 @@ def scan(text: str, *, profile: DetectionProfile | None = None) -> DLPScan:
     obfuscation = [s for s in norm.signals if s in ("zero_width", "homoglyph")]
     if any(f.encoded for f in findings):
         obfuscation.append("encoded_segment")
+    if any("obfuscated" in f.reasons for f in findings if f.confidence >= REPORT_MIN_CONFIDENCE):
+        obfuscation.append("spelled_out_number")
     return DLPScan(findings=findings, categories=categories, edm_matches=edm_matches, normalized=norm, obfuscation=obfuscation)
 
 
