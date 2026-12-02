@@ -2,7 +2,12 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.14 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+## HK-00.03.15 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+
+- **The extension learns from your server.** The list of AI sites, where each site's text box, send button and answers are, and the detection word lists now come from your Hawk AI server, so new AI sites and changes to a site's page no longer wait for an extension update. Everything received is checked first; anything that fails the checks is replaced by the extension's own built-in copy. On a new AI site, each person allows Hawk AI once from the extension's options (Chrome has no policy that grants this). The extension's status report and the AI Tools Usage page show which version of the site list each browser uses.
+- **The extension shows where its server address came from** (your IT policy, saved by you, or the downloaded package), and finds its server from the downloaded package before anyone signs in.
+
+## HK-00.03.14 — 2026-12-02 07:40 UTC · [#23](https://github.com/cxsmtp/hk/pull/23)
 
 - **Numbers spelled out in words are caught.** Card numbers, social security numbers, Emirates IDs and IBANs written in words or split up with filler text (for example "one two three; four five; six seven eight nine") are now detected in the browser and on the server, the same as typed digits. Everyday sentences that mention a few numbers are not flagged.
 - **AI answers are checked on the page.** On ChatGPT, Claude, Gemini and the other supported AI sites, card numbers, ID numbers, bank accounts and keys that appear in an AI's answer are hidden on the page with a short Hawk AI note. Only the kind and number of items are reported, never the values.
