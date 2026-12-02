@@ -29,6 +29,7 @@ BROWSER_EXTENSION_SOURCE_SYSTEM = "browser_extension"
 BROWSER_EXTENSION_OBSERVATION_TYPES = (
     "browser.ai_app_opened",
     "browser.ai_domain_visit",
+    "browser.ai_response_sensitive_data",
     "browser.backend_unreachable",
     "browser.browser_automation_action",
     "browser.browser_automation_blocked",
