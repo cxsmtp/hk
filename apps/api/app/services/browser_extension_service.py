@@ -78,6 +78,7 @@ from app.services.governance_resolution import resolve_ai_system_status
 from app.services.hmair.hypothesis_service import HypothesisConflict, create_hypothesis
 from app.services.platform_mode_service import PLATFORM_MODE_DISCOVERY, get_tenant_platform_mode
 from app.services.account_identity_service import policy_for_extension as account_policy_for_extension
+from app.services.ai_use_notice_service import notice_for_extension
 from app.services.account_identity_service import record_account_observation
 from app.services.policy_scope_service import browser_redaction_scope
 from app.services.sensitive_data_detection_service import redactable_entity_types
@@ -167,6 +168,10 @@ BROWSER_EVENT_SEVERITY = {
     "browser_automation_blocked": "critical",
     "file_upload_detected": "med",
     "output_flagged": "high",
+    # An AI reply on the page held a card, SSN, national ID, IBAN or secret (kinds and counts only; masked in enforce).
+    "ai_response_sensitive_data": "high",
+    # Whether the organisational AI use notice was added to a prompt (applied, already_present, not_applied).
+    "ai_use_notice": "low",
     "clipboard_copy_detected": "low",
     "clipboard_paste_detected": "med",
     "clipboard_cut_detected": "med",
@@ -241,6 +246,8 @@ class PolicySyncPayload:
     ai_domain_hints: list[str] | None = None
     # Personal vs corporate AI accounts (app/services/account_identity_service.py).
     account_policy: dict[str, Any] = field(default_factory=dict)
+    # The organisational AI use notice appended to prompts (app/services/ai_use_notice_service.py): enabled and text.
+    ai_use_notice: dict[str, Any] = field(default_factory=dict)
 
 
 EXTENSION_REMOVAL_AUTH_SIGNAL_TYPE = "browser.extension_removal_authorization"
@@ -1178,6 +1185,7 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
         ai_domains=catalog_ai_domains(),
         ai_domain_hints=list(EXTENSION_AI_DOMAIN_HINTS),
         account_policy=account_policy_for_extension(db, tenant_id=tenant_id),
+        ai_use_notice=notice_for_extension(db, tenant_id=tenant_id),
     )
 
 

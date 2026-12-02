@@ -147,7 +147,17 @@ export type ExtensionPolicy = {
   ai_domain_hints?: string[];
   /** Personal vs corporate AI accounts (corporate domains, allowed workspaces, per-app action). */
   account_policy?: AccountPolicy;
+  /** The organisational AI use notice appended to prompts on AI chat sites (organisation name already in the text). */
+  ai_use_notice?: AiUseNoticePolicy;
 };
+
+export type AiUseNoticePolicy = { enabled: boolean; text: string };
+
+export function normalizeAiUseNotice(value: unknown): AiUseNoticePolicy {
+  const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const text = String(raw.text || "").replace(/\r\n/g, "\n").trim();
+  return { enabled: Boolean(raw.enabled) && Boolean(text), text };
+}
 
 export const DEFAULT_CONFIRMATION_BUDGET_MS = 1500;
 export const DEFAULT_FILE_CONFIRMATION_BUDGET_MS = 2500;
@@ -237,6 +247,7 @@ function normalizePolicyPayload(payload: ExtensionPolicy): ExtensionPolicy {
       redaction: normalizeRedactionPolicy((rules as any).redaction),
     },
     account_policy: normalizeAccountPolicy((payload as any)?.account_policy),
+    ai_use_notice: normalizeAiUseNotice((payload as any)?.ai_use_notice),
     browser_automation_control: {
       policy_id: String(browserPolicy.policy_id || "browser_automation_control_default"),
       name: String(browserPolicy.name || "Browser Automation Control"),

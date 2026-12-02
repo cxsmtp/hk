@@ -1,6 +1,8 @@
 import { installInputGuard, type InputGuardAction } from "./interactions/input-guard";
 import { installDataTransferHooks } from "./interactions/data-transfer-hooks";
 import { installOutputGuard } from "./interactions/output-guard";
+import { installResponseInspector } from "./interactions/response-inspector";
+import { aiUseNoticeFor, applyNoticeToField, stripNotice } from "./ai-use-notice";
 import { classifyDiscoveryEligibility, discoveryOptionsFromPolicy } from "./discovery-heuristics";
 import {
   classifyDomainStatus,
@@ -2443,7 +2445,40 @@ function isDetachedSubmissionError(error: unknown): boolean {
   return message.includes("form") && message.includes("not connected");
 }
 
+// The organisational AI use notice for this page (null when off or not an AI chat site), set at bootstrap.
+let aiUseNotice: { text: string; policyVersion: string; platformMode: string } | null = null;
+
+/**
+ * Append the organisational AI use notice to the composer just before the prompt goes. The send never waits on it:
+ * when the editor refuses the change the prompt goes as typed, and the miss is recorded (kinds of outcome only).
+ */
+function applyAiUseNotice(action: InputGuardAction): void {
+  if (!aiUseNotice) return;
+  const notice = aiUseNotice;
+  const field = action.promptField && action.promptField.isConnected
+    ? action.promptField
+    : ((document.activeElement as HTMLElement | null)?.closest?.("textarea, [contenteditable='true'], [role='textbox']") as HTMLElement | null) || null;
+  const outcome = applyNoticeToField(field, notice.text);
+  void emitTelemetry({
+    event_type: "ai_use_notice",
+    action_taken: outcome.status,
+    input_signal_types: outcome.status === "applied"
+      ? ["ai_use_notice_applied"]
+      : outcome.status === "already_present"
+        ? ["ai_use_notice_already_present"]
+        : ["ai_use_notice_not_applied", `ai_use_notice_failed:${outcome.reason}`],
+    prompt_preview_redacted: "",
+    policy_version: notice.policyVersion,
+    platform_mode: notice.platformMode,
+  }).catch(() => undefined);
+}
+
 function safelyResumeSubmission(action: InputGuardAction, domain: string): void {
+  try {
+    applyAiUseNotice(action);
+  } catch {
+    // The notice never stands in the way of the send.
+  }
   try {
     action.resumeSubmission();
   } catch (error) {
@@ -2540,6 +2575,7 @@ const REDACTABLE_LOCAL_REASONS = new Set([
   "pii_phone_number",
   "uae_sensitive_identifier",
   "sensitive_data_pattern",
+  "obfuscated_number",
 ]);
 
 // A personal-account block on this page: prompts are refused while it is up (the overlay alone could be removed).
@@ -3324,6 +3360,36 @@ async function reportProtectionInactive(domain: string, isTopFrame: boolean): Pr
   });
 }
 
+/**
+ * AI replies on a supported AI site: cards, SSNs, national IDs, IBANs and secrets in an answer are masked on the page
+ * in enforce mode (reported only in discovery mode, which never changes the page), and reported as kinds and counts.
+ * The reply text never leaves the page.
+ */
+function installAiResponseInspection(policy: ExtensionPolicy): () => void {
+  const masking = String(policy.platform_mode || "").toLowerCase() === "enforce";
+  return installResponseInspector({
+    selectors: activeAppProfile.assistant_message_selectors,
+    mask: masking,
+    onFinding: async (finding) => {
+      await emitTelemetry({
+        event_type: "ai_response_sensitive_data",
+        action_taken: finding.masked ? "response_redacted" : "response_observed",
+        input_signal_types: [
+          "ai_response_sensitive_data",
+          ...finding.categories.map((category) => `response_sensitive:${category.toLowerCase()}`),
+          ...(finding.obfuscatedCount ? ["obfuscated_number"] : []),
+        ],
+        prompt_preview_redacted: "",
+        response_sensitive_counts: finding.counts,
+        response_message_key: finding.messageKey,
+        response_text_length: finding.textLength,
+        policy_version: policy.policy_version,
+        platform_mode: policy.platform_mode,
+      });
+    },
+  });
+}
+
 async function bootstrap(): Promise<void> {
   const removeBootstrapGuard = installBootstrapGuard();
   try {
@@ -3644,15 +3710,23 @@ async function bootstrap(): Promise<void> {
       { once: true },
     );
 
+    const noticeText = aiUseNoticeFor(policy, domain);
+    aiUseNotice = noticeText
+      ? { text: noticeText, policyVersion: policy.policy_version, platformMode: policy.platform_mode }
+      : null;
+
     if (policy.interaction_rules.input_checks_enabled) {
       installInputGuard({
         domain,
         policy,
         requireServerConfirmation: serverConfirmationRequired(policy),
+        // A prompt that gets the AI use notice is never let through natively: the notice is added just before it goes.
         mustIntercept: (promptText) =>
           personalAccountBlock.active
+          || Boolean(aiUseNotice)
           || (redactionAppliesTo(policy.interaction_rules.redaction, domain, policy.platform_mode)
             && findSensitiveSpans(promptText, policy.interaction_rules.sensitive_patterns).length > 0),
+        preparePromptText: (promptText) => stripNotice(promptText, aiUseNotice?.text || null),
         onDecision: (action) => handleDecision(policy, domain, action),
       });
       contextStateMachine.markInputBound({
@@ -3686,6 +3760,10 @@ async function bootstrap(): Promise<void> {
         },
       });
     }
+
+    if (policy.interaction_rules.input_checks_enabled && _isKnownAiDomain(domain)) {
+      installAiResponseInspection(policy);
+    }
   } finally {
     removeBootstrapGuard();
     clearHoldBanner();
@@ -3703,6 +3781,11 @@ export const __contentScriptTestHooks = {
   shouldEmitAgentRuntimeDiscovery,
   applyAccountVerdict,
   toUserFacingPolicyMessage,
+  applyAiUseNotice,
+  setAiUseNotice: (value: typeof aiUseNotice) => {
+    aiUseNotice = value;
+  },
+  safelyResumeSubmission,
   resetAccountState: () => {
     personalAccountBlock = { active: false, message: "" };
     lastAccountFingerprint = "";

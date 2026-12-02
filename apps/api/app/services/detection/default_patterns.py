@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 
+from app.services.detection.spelled_numbers import find_spelled_number_values
 from app.services.detection.structured import card_brand, digits_of, luhn_valid
 
 # Values, not words: an SSN, a private-key block, well-known key prefixes, or a credential assignment
@@ -62,17 +63,22 @@ def is_platform_default_sensitive_pattern(value: object) -> bool:
 
 
 def contains_payment_card(text: str) -> bool:
-    """A Luhn-valid 13-19 digit number with a known card network prefix (not a timestamp, id or reference)."""
+    """A Luhn-valid 13-19 digit number with a known card network prefix (not a timestamp, id or reference), written in
+    digits or spelled out ("four one one one ...", spelled_numbers.py)."""
 
     for match in _CARD_CANDIDATE_RE.finditer(text or ""):
         digits = digits_of(match.group(0))
         if 13 <= len(digits) <= 19 and len(set(digits)) > 1 and luhn_valid(digits) and card_brand(digits):
             return True
-    return False
+    return any(found.entity_type == "credit_card" for found in find_spelled_number_values(text or ""))
 
 
 def contains_sensitive_value(text: str) -> bool:
-    return bool(_SENSITIVE_VALUE_RE.search(text or "")) or contains_payment_card(text or "")
+    """A value from SENSITIVE_VALUE_PATTERN, a payment card, or a card, SSN, Emirates ID or IBAN spelled out in words
+    or split up by filler (validated as the digits would be)."""
+
+    value = text or ""
+    return bool(_SENSITIVE_VALUE_RE.search(value)) or contains_payment_card(value) or bool(find_spelled_number_values(value))
 
 
 def match_platform_default_pattern(expected: object, text: str) -> bool | None:
