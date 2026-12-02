@@ -167,6 +167,8 @@ BROWSER_EVENT_SEVERITY = {
     "browser_automation_blocked": "critical",
     "file_upload_detected": "med",
     "output_flagged": "high",
+    # An AI reply on the page held a card, SSN, national ID, IBAN or secret (kinds and counts only; masked in enforce).
+    "ai_response_sensitive_data": "high",
     "clipboard_copy_detected": "low",
     "clipboard_paste_detected": "med",
     "clipboard_cut_detected": "med",
