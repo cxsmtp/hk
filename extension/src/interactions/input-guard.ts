@@ -1,6 +1,7 @@
 import type { ExtensionPolicy } from "../policy-sync";
 import { redactSensitivePreview } from "../content-redaction";
 import { isPaymentCardNumber, luhnValid } from "../redaction";
+import { findSpelledNumberValues, type SpelledEntityType } from "../spelled-numbers";
 
 export type ConfidenceTier = "clear_negative" | "ambiguous" | "clear_positive";
 export type GuardDecision = "allow" | "warn" | "block" | "hold_for_backend";
@@ -35,6 +36,11 @@ type InstallInputGuardOptions = {
    * has spans to replace, or a personal-account block is up.
    */
   mustIntercept?: (promptText: string) => boolean;
+  /**
+   * The text the checks read, from what is in the composer: the organisational AI use notice, appended at send time,
+   * is taken out so that a resend still holding it is checked as the person wrote it.
+   */
+  preparePromptText?: (promptText: string) => string;
 };
 
 const PROMPT_FIELD_SELECTOR = [
@@ -80,6 +86,13 @@ const PHONE_WITH_CONTEXT_PATTERN =
 const LONG_PHONE_PATTERN = /(?<!\d)\+?\d[\d\s().-]{8,}\d(?!\d)/g;
 // A payment card candidate: 13 to 19 digits, optionally grouped by spaces or dashes (checked by isPaymentCardNumber).
 const CARD_CANDIDATE_PATTERN = /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g;
+// The reason code each spelled-out value reports, as its digit form would.
+const SPELLED_REASON_CODES: Record<SpelledEntityType, string> = {
+  credit_card: "payment_card_number",
+  emirates_id: "uae_sensitive_identifier",
+  us_ssn: "sensitive_data_pattern",
+  iban: "sensitive_data_pattern",
+};
 const PROMPT_DRAFT_CACHE_MAX_AGE_MS = 5 * 60 * 1000;
 
 function toLower(value: string): string {
@@ -431,6 +444,24 @@ export function runLightweightInputChecks(input: {
     };
   }
 
+  // A card, SSN, Emirates ID or IBAN spelled out in words or split up by filler ("first group one two three; second
+  // group four five; ..."): reported as the same data type, flagged obfuscated.
+  const spelled = findSpelledNumberValues(prompt);
+  if (spelled.length) {
+    const types = Array.from(new Set(spelled.map((item) => item.entityType)));
+    reasonCodes.push(...types.map((type) => SPELLED_REASON_CODES[type]), "obfuscated_number");
+    inputSignalTypes.push("sensitive_data_pattern", "obfuscated_number", ...types.map((type) => `sensitive_entity:${type}`));
+    return {
+      tier: "clear_positive",
+      decision: "block",
+      reasonCodes: Array.from(new Set(reasonCodes)),
+      inputSignalTypes: Array.from(new Set(inputSignalTypes)),
+      redactedPreview: redactPrompt(prompt),
+      promptText: prompt,
+      fileMeta: input.fileMeta,
+    };
+  }
+
   if (looksLikePhoneNumberLeak(prompt)) {
     reasonCodes.push("pii_phone_number");
     inputSignalTypes.push("sensitive_data_pattern", "pii:phone");
@@ -498,6 +529,10 @@ export function runLightweightInputChecks(input: {
 export function installInputGuard(options: InstallInputGuardOptions): () => void {
   let bypass = false;
   const promptDraftCache = createPromptDraftCache();
+  const readPromptForChecks = (): string => {
+    const raw = extractPromptText(promptDraftCache);
+    return options.preparePromptText ? options.preparePromptText(raw) : raw;
+  };
 
   const rememberPromptDraftFromNode = (node: HTMLElement | null): void => {
     const promptField = findPromptFieldFromNode(node);
@@ -520,7 +555,7 @@ export function installInputGuard(options: InstallInputGuardOptions): () => void
 
   const handlePotentialSubmit = async (triggerElement: HTMLElement | null): Promise<void> => {
     if (bypass) return;
-    const promptText = extractPromptText(promptDraftCache);
+    const promptText = readPromptForChecks();
     if (!promptText.trim()) return;
     const promptField = lastPromptField;
     const fileMeta = collectFileMeta();
@@ -566,7 +601,7 @@ export function installInputGuard(options: InstallInputGuardOptions): () => void
     const button = target.closest("button, [role='button']") as HTMLElement | null;
     if (!button) return;
     if (!looksLikeSubmitButton(button)) return;
-    const promptText = extractPromptText(promptDraftCache);
+    const promptText = readPromptForChecks();
     if (!promptText.trim()) return;
     const fileMeta = collectFileMeta();
     const evaluation = runLightweightInputChecks({
@@ -592,7 +627,7 @@ export function installInputGuard(options: InstallInputGuardOptions): () => void
     if (!promptField) return;
     rememberPromptDraftFromNode(promptField);
     if (event.key !== "Enter" || event.shiftKey) return;
-    const promptText = extractPromptText(promptDraftCache);
+    const promptText = readPromptForChecks();
     if (!promptText.trim()) return;
     const fileMeta = collectFileMeta();
     const evaluation = runLightweightInputChecks({
@@ -614,7 +649,7 @@ export function installInputGuard(options: InstallInputGuardOptions): () => void
     if (bypass) return;
     const form = event.target as HTMLFormElement | null;
     if (!(form instanceof HTMLFormElement)) return;
-    const promptText = extractPromptText(promptDraftCache);
+    const promptText = readPromptForChecks();
     if (!promptText.trim()) return;
     const fileMeta = collectFileMeta();
     const evaluation = runLightweightInputChecks({

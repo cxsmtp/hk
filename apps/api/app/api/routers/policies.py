@@ -38,6 +38,7 @@ from app.services.policy_service import (
     resolve_user_business_context,
 )
 from app.services.agentic_action_integrity_service import bind_or_verify_approval, scan_approval_request
+from app.services.ai_use_notice_service import AIUseNoticeError, MAX_NOTICE_CHARS, get_notice_settings, update_notice_settings
 
 
 router = APIRouter(prefix="/policies", tags=["policies"])
@@ -469,6 +470,46 @@ def _extract_scoped_rules(row: PolicyVersion) -> list[dict[str, Any]]:
         if isinstance(scoped_rules, list):
             return [dict(item) for item in scoped_rules if isinstance(item, dict)]
     return []
+
+
+class AIUseNoticeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    # None keeps the current text; the default text (or an empty one while off) means the platform default.
+    text: str | None = Field(default=None, max_length=MAX_NOTICE_CHARS)
+    include_organisation_name: bool = True
+
+
+@router.get("/ai-use-notice")
+def read_ai_use_notice(
+    ctx: TenantContext = Depends(require_permission("policies.view")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """The organisational AI use notice: off by default; added to prompts by the extension and to gateway calls."""
+    return get_notice_settings(db, tenant_id=ctx.tenant.id)
+
+
+@router.put("/ai-use-notice")
+def write_ai_use_notice(
+    body: AIUseNoticeBody,
+    ctx: TenantContext = Depends(require_permission("policies.manage")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    payload = body.model_dump(exclude_none=True)
+    try:
+        result = update_notice_settings(
+            db,
+            tenant_id=ctx.tenant.id,
+            payload=payload,
+            actor_user_id=ctx.user.id if ctx.user is not None else None,
+            actor_email=str(getattr(ctx.user, "email", "") or ""),
+        )
+        db.commit()
+    except AIUseNoticeError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+    return result
 
 
 @router.get("/business-purpose/sector-packs")

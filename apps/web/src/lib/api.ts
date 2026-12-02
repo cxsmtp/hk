@@ -1,6 +1,7 @@
 import { clearSession, getSession, sessionHeaders } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/api-url";
 import type { AccountObservationList, AccountPolicyResponse } from "@/lib/account-identity";
+import type { AiUseNoticeBody, AiUseNoticeSettings } from "@/lib/ai-use-notice";
 import type { AcmeStatus, HttpsCertificateReport, HttpsMode, HttpsStatus, UploadFile } from "@/lib/https-settings";
 import type { BackupEncryption, BackupFile, BackupInfo, BackupKeyShown, BackupNotice, BackupsStatus, Readiness } from "@/lib/backups-settings";
 import type { Integrity, IntegrityState, UpdateSettings, UpdatesStatus } from "@/lib/updates-settings";
@@ -2002,6 +2003,9 @@ export const api = {
   getAccountIdentityPolicy: () => request<AccountPolicyResponse>("/account-identity/policy"),
   saveAccountIdentityPolicy: (body: Record<string, unknown>) =>
     request<AccountPolicyResponse>("/account-identity/policy", { method: "PUT", body: JSON.stringify(body) }),
+  getAiUseNotice: () => request<AiUseNoticeSettings>("/policies/ai-use-notice"),
+  saveAiUseNotice: (body: AiUseNoticeBody) =>
+    request<AiUseNoticeSettings>("/policies/ai-use-notice", { method: "PUT", body: JSON.stringify(body) }),
   listAccountObservations: (query = "") =>
     request<AccountObservationList>(`/account-identity/observations${query ? `?${query}` : ""}`),
   listSimulationDefinitions: () => request<ListEnvelope<SimulationDefinition>>("/simulations/definitions"),

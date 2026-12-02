@@ -23,6 +23,8 @@ export type BrowserEventType =
   | "browser_automation_blocked"
   | "file_upload_detected"
   | "output_flagged"
+  | "ai_response_sensitive_data"
+  | "ai_use_notice"
   | "clipboard_copy_detected"
   | "clipboard_paste_detected"
   | "clipboard_cut_detected"

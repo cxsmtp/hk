@@ -2148,3 +2148,50 @@ def test_provider_failure_destroys_request_mapping_and_sanitizes_error(test_env,
     assert response.status_code == 502
     assert "Alice Smith" not in response.text and "P12345678" not in response.text
     assert any(destroyed)
+
+
+def test_chat_call_starts_its_system_prompt_with_the_ai_use_notice_when_it_is_on(test_env, monkeypatch) -> None:
+    """The LLM gateway calls the model itself: the organisational AI use notice goes first in the system prompt."""
+
+    client: TestClient = test_env["client"]
+    session_local: sessionmaker = test_env["SessionLocal"]
+    user = _register_owner(client, email="llm-gateway-notice@example.com")
+    headers = _headers(user["access_token"], user["tenant_id"])
+    ai_system_id = _create_ai_system(client, headers=headers, session_local=session_local)
+    policy_version_id = _create_policy_version(client, headers=headers)
+    captured: list[str] = []
+
+    class _CapturingProvider:
+        model = "gpt-mock"
+
+        def generate_text(self, system_prompt: str, user_prompt: str) -> str:
+            del user_prompt
+            captured.append(system_prompt)
+            return "Compliant response."
+
+    monkeypatch.setattr(
+        "app.services.llm_gateway_service._load_provider",
+        lambda provider, model: (_CapturingProvider(), provider, model or "gpt-mock"),
+    )
+
+    def chat(request_id: str) -> None:
+        response = client.post(
+            "/llm-gateway/chat/complete",
+            headers=headers,
+            json={
+                "tenant_id": user["tenant_id"], "ai_system_id": ai_system_id, "policy_version_id": policy_version_id,
+                "provider": "openai", "model": "gpt-mock", "actor_type": "human", "actor_id": "notice-caller",
+                "request_id": request_id, "system_prompt": "You answer HR questions.",
+                "messages": [{"role": "user", "content": "Summarise our travel policy"}],
+                "context_summary": "notice", "attachments_meta": [], "tool_context": [],
+            },
+        )
+        assert response.status_code == 200, response.text
+
+    chat("notice-off")
+    assert captured[-1].startswith("You answer HR questions.")
+    saved = client.put("/policies/ai-use-notice", headers=headers, json={"enabled": True, "include_organisation_name": False})
+    assert saved.status_code == 200, saved.text
+    chat("notice-on")
+    assert captured[-1].startswith("Organisational AI use notice: your organisation.")
+    assert captured[-1].endswith("You answer HR questions.")
