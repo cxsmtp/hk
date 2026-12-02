@@ -197,6 +197,9 @@ class Settings(BaseSettings):
     # First run (/settings/guide/install, app/services/first_run_service.py): the API's own data folder (0700) holds the
     # generated first administrator's password (0600) until they choose their own; it is never in a backup.
     hawk_data_dir: str = ".runtime/data"
+    # The browser extension the image ships (infra/Dockerfile.api, stage "extension"): release.json, the unpacked package
+    # and, when the release was signed, the .crx (app/services/extension_downloads.py; GET /downloads).
+    hawk_extension_release_dir: str = "/workspace/extension-release"
     # Make the first administrator when the API starts on an empty database (deploy/compose.yaml turns it on).
     first_run_access: bool = False
 
