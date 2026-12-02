@@ -12,6 +12,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services.ai_use_notice_service import prepend_system_notice, system_notice as ai_use_system_notice
 from app.core.control_engine import AIAction, evaluate_control_engine, map_generic_decision
 from app.core.config import settings
 from app.core.observability import get_correlation_id
@@ -1648,6 +1649,12 @@ def _gateway_chat_complete_impl(
         tool_calls=list(tool_context or []),
     )
     outbound_system_prompt = system_prompt or "You are a governed enterprise AI assistant."
+    if _response_schema is None:
+        # The organisational AI use notice goes first in the system prompt of a chat call (not of a structured document
+        # task, whose answer must follow its JSON schema). Off unless the tenant turned it on.
+        outbound_system_prompt = prepend_system_notice(
+            outbound_system_prompt, ai_use_system_notice(db, tenant_id=tenant_id)
+        ) or outbound_system_prompt
     if masking_policy.enabled:
         outbound_system_prompt = (
             f"{outbound_system_prompt}\n\n{REVERSIBLE_MASKING_SYSTEM_INSTRUCTION}"

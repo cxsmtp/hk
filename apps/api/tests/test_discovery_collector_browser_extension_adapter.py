@@ -110,9 +110,9 @@ def test_adapter_declares_exact_current_extension_api_normalized_vocabulary() ->
     }
     expected.add("browser.interaction.eval")
 
-    assert len(raw_event_types) == 36
+    assert len(raw_event_types) == 37
     assert set(BROWSER_EXTENSION_OBSERVATION_TYPES) == expected
-    assert len(BROWSER_EXTENSION_OBSERVATION_TYPES) == len(expected) == 37
+    assert len(BROWSER_EXTENSION_OBSERVATION_TYPES) == len(expected) == 38
     assert '"shadow_ai.browser_unknown_domain"' in browser_service_source
     assert '"shadow_ai.browser_agent_runtime_discovered"' in browser_service_source
     assert 'else f"browser.{event_type}"' in browser_service_source

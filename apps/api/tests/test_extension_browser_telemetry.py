@@ -715,6 +715,7 @@ def test_extension_policy_sync_shape(test_env) -> None:
         "account_policy",
         "ai_domain_hints",
         "ai_domains",
+        "ai_use_notice",
         "approved_domains",
         "blocked_domains",
         "browser_automation_control",
@@ -729,6 +730,8 @@ def test_extension_policy_sync_shape(test_env) -> None:
         "warn_domains",
     ]
     assert payload["tenant_id"] == owner["tenant_id"]
+    # The organisational AI use notice is off until an administrator turns it on.
+    assert payload["ai_use_notice"] == {"enabled": False, "text": ""}
     assert payload["account_policy"]["corporate_domains"] == []
     assert payload["interaction_rules"]["redaction"] == {"enabled": False, "domains": []}
     assert payload["platform_mode"] in {"discovery", "enforce"}
