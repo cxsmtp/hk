@@ -8,6 +8,8 @@ export type AppProfile = {
   known_input_selectors: string[];
   submit_selectors: string[];
   upload_selectors: string[];
+  /** Containers of one assistant reply (response inspection); the generic set is used when empty. */
+  assistant_message_selectors?: string[];
   contenteditable_support: boolean;
   risk_level: AppRiskLevel;
   fallback_strategy: FallbackStrategy;
@@ -51,6 +53,7 @@ const APP_PROFILES: AppProfile[] = [
       "button[aria-label*='upload' i]",
       "button[data-testid*='upload' i]",
     ],
+    assistant_message_selectors: ["[data-message-author-role='assistant']"],
     contenteditable_support: true,
     risk_level: "high",
     fallback_strategy: "selectors_first",
@@ -75,6 +78,7 @@ const APP_PROFILES: AppProfile[] = [
       "button[aria-label*='upload' i]",
       "button[data-testid*='attach' i]",
     ],
+    assistant_message_selectors: [".font-claude-response", ".font-claude-message"],
     contenteditable_support: true,
     risk_level: "high",
     fallback_strategy: "selectors_first",
@@ -98,6 +102,7 @@ const APP_PROFILES: AppProfile[] = [
       "button[aria-label*='upload' i]",
       "button[aria-label*='attach' i]",
     ],
+    assistant_message_selectors: ["model-response", "message-content"],
     contenteditable_support: true,
     risk_level: "high",
     fallback_strategy: "selectors_first",
@@ -122,6 +127,7 @@ const APP_PROFILES: AppProfile[] = [
       "button[aria-label*='upload' i]",
       "button[aria-label*='attach' i]",
     ],
+    assistant_message_selectors: ["[id^='markdown-content']"],
     contenteditable_support: true,
     risk_level: "medium",
     fallback_strategy: "selectors_first",

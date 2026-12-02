@@ -117,7 +117,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { image: api, dockerfile: infra/Dockerfile.api, target: runtime, root: /workspace, check: 'python /workspace/infra/scripts/integrity.py check /workspace' }
+          - { image: api, dockerfile: infra/Dockerfile.api, target: runtime, root: /workspace, check: 'python /workspace/infra/scripts/integrity.py check /workspace && test -f /workspace/extension-release/release.json && test -f /workspace/extension-release/package/manifest.json' }
           - { image: web, dockerfile: infra/Dockerfile.web, target: runtime, root: /workspace, check: '' }
           - { image: proxy, dockerfile: infra/Dockerfile.proxy, target: runtime, root: /, check: '' }
           - { image: updater, dockerfile: infra/Dockerfile.updater, target: runtime, root: /app, check: '' }
@@ -209,6 +209,29 @@ jobs:
             type=sha
           labels: |
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
+      # The browser extension the API image ships is signed here (infra/Dockerfile.api, stage "extension"): a CRX3 signed
+      # with the RSA key in the EXTENSION_SIGNING_KEY secret, which fixes its extension ID, so every release updates the
+      # installed extension (GET /downloads/extension-updates.xml). The key reaches the build as a BuildKit secret file
+      # only (never a build argument or a layer) and is deleted after the build. No secret (forks): not signed, and the
+      # API offers the unpacked .zip only. The ID (public) is passed too: the build fails if the key gives another one.
+      - id: extension
+        if: matrix.image == 'api'
+        env:
+          EXTENSION_SIGNING_KEY: ${{ secrets.EXTENSION_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/extension-signing-key.pem"
+          : > "$key"
+          if [ -z "${EXTENSION_SIGNING_KEY:-}" ]; then
+            echo "::notice::EXTENSION_SIGNING_KEY is not set: the browser extension is not signed (the .zip for Load unpacked only, no automatic updates)."
+            echo "id=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s\n' "$EXTENSION_SIGNING_KEY" > "$key"
+          id=$(openssl pkey -in "$key" -pubout -outform DER | sha256sum | cut -c1-32 | tr '0-9a-f' 'a-p')
+          echo "Browser extension ID: $id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
       - id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
@@ -219,11 +242,38 @@ jobs:
           build-args: |
             HAWK_COMMIT=${{ github.sha }}
             HAWK_REPOSITORY=${{ github.repository }}
+            HAWK_EXTENSION_ID=${{ steps.extension.outputs.id }}
+          secret-files: ${{ matrix.image == 'api' && format('extension_signing_key={0}/extension-signing-key.pem', runner.temp) || '' }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+      - name: Delete the extension signing key
+        if: always() && matrix.image == 'api'
+        run: rm -f "$RUNNER_TEMP/extension-signing-key.pem"
+      # The browser extension as shipped (release.json, the unpacked package, the signed .crx), kept with the run.
+      - name: The browser extension, from the API image
+        if: matrix.image == 'api'
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          EXPECTED_ID: ${{ steps.extension.outputs.id }}
+        run: |
+          set -euo pipefail
+          index=$(docker buildx imagetools inspect --raw "$IMAGE@$DIGEST")
+          digest=$(echo "$index" | jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest')
+          id=$(docker create --platform linux/amd64 "$IMAGE@$digest")
+          docker cp "$id:/workspace/extension-release" browser-extension
+          docker rm "$id" > /dev/null
+          jq '{version, build_hash, signed, extension_id, crx}' browser-extension/release.json
+          test "$(jq -r '.extension_id // ""' browser-extension/release.json)" = "$EXPECTED_ID"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.image == 'api'
+        with:
+          name: browser-extension
+          path: browser-extension/
+          retention-days: 90
       # The file list each image is checked against: read from each platform's image, compared, then signed.
       - name: The file list, from amd64 and arm64
         env:

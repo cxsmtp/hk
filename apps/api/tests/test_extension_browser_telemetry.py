@@ -715,6 +715,7 @@ def test_extension_policy_sync_shape(test_env) -> None:
         "account_policy",
         "ai_domain_hints",
         "ai_domains",
+        "ai_use_notice",
         "approved_domains",
         "blocked_domains",
         "browser_automation_control",
@@ -729,6 +730,8 @@ def test_extension_policy_sync_shape(test_env) -> None:
         "warn_domains",
     ]
     assert payload["tenant_id"] == owner["tenant_id"]
+    # The organisational AI use notice is off until an administrator turns it on.
+    assert payload["ai_use_notice"] == {"enabled": False, "text": ""}
     assert payload["account_policy"]["corporate_domains"] == []
     assert payload["interaction_rules"]["redaction"] == {"enabled": False, "domains": []}
     assert payload["platform_mode"] in {"discovery", "enforce"}
@@ -2489,3 +2492,34 @@ def test_browser_telemetry_persists_when_runtime_projection_flush_fails(test_env
     )
 
     assert response.status_code == 200, response.text
+
+
+def test_ai_response_sensitive_data_is_recorded_with_kinds_and_counts_only(test_env) -> None:
+    """The extension masked a card in a ChatGPT reply: the event carries kinds and counts, never the reply text."""
+
+    client: TestClient = test_env["client"]
+    owner = _register_owner(client, email="ai-response-sensitive@example.com")
+    headers = _headers(owner["access_token"], owner["tenant_id"])
+    response = client.post(
+        "/telemetry/browser",
+        headers=headers,
+        json={
+            "event_type": "ai_response_sensitive_data",
+            "domain": "chatgpt.com",
+            "action_taken": "response_redacted",
+            "platform_mode": "enforce",
+            "prompt_preview_redacted": "",
+            "input_signal_types": ["ai_response_sensitive_data", "response_sensitive:card", "obfuscated_number"],
+            "response_sensitive_counts": {"CARD": 1},
+            "response_message_key": "m-1",
+            "response_text_length": 120,
+            "correlation_id": "ai-response-sensitive-1",
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["finding_id"]
+    assert browser_extension_service._decision_for_browser_event("ai_response_sensitive_data", "response_redacted") == "redact"
+    finding = client.get(f"/findings/{body['finding_id']}", headers=headers)
+    assert finding.status_code == 200, finding.text
+    assert finding.json()["severity"] == "high"

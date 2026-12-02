@@ -18,6 +18,7 @@ from app.core.observability import log_structured
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.session import SessionLocal, get_db
+from app.services.ai_use_notice_service import system_notice
 from app.services.gateway_service import get_guardian_enforcement_matrix, llm_intercept, mcp_authorize
 from app.services.agentic_action_integrity_service import scan_mcp_tool
 from app.services.instruction_tool_provenance import InstructionToolProvenanceService
@@ -458,7 +459,9 @@ def gateway_llm_intercept(
         )
         db.commit()
         _log_gateway_decision("gateway.llm.intercept", tenant_id=ctx.tenant.id, ai_system_id=payload.ai_system_id, request_id=req_id, result=result)
-        return result
+        # The gateway decides; it does not call the model. When the organisational AI use notice is on, the calling app
+        # sends it as the system message of the call it makes (null when the notice is off).
+        return {**result, "system_notice": system_notice(db, tenant_id=ctx.tenant.id)}
     except ValueError as exc:
         db.rollback()
         _log_gateway_refusal("gateway.llm.intercept", tenant_id=ctx.tenant.id, ai_system_id=payload.ai_system_id, request_id=req_id, code="not_found", level=logging.INFO)

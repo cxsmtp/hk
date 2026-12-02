@@ -147,7 +147,17 @@ export type ExtensionPolicy = {
   ai_domain_hints?: string[];
   /** Personal vs corporate AI accounts (corporate domains, allowed workspaces, per-app action). */
   account_policy?: AccountPolicy;
+  /** The organisational AI use notice appended to prompts on AI chat sites (organisation name already in the text). */
+  ai_use_notice?: AiUseNoticePolicy;
 };
+
+export type AiUseNoticePolicy = { enabled: boolean; text: string };
+
+export function normalizeAiUseNotice(value: unknown): AiUseNoticePolicy {
+  const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const text = String(raw.text || "").replace(/\r\n/g, "\n").trim();
+  return { enabled: Boolean(raw.enabled) && Boolean(text), text };
+}
 
 export const DEFAULT_CONFIRMATION_BUDGET_MS = 1500;
 export const DEFAULT_FILE_CONFIRMATION_BUDGET_MS = 2500;
@@ -237,6 +247,7 @@ function normalizePolicyPayload(payload: ExtensionPolicy): ExtensionPolicy {
       redaction: normalizeRedactionPolicy((rules as any).redaction),
     },
     account_policy: normalizeAccountPolicy((payload as any)?.account_policy),
+    ai_use_notice: normalizeAiUseNotice((payload as any)?.ai_use_notice),
     browser_automation_control: {
       policy_id: String(browserPolicy.policy_id || "browser_automation_control_default"),
       name: String(browserPolicy.name || "Browser Automation Control"),
@@ -398,6 +409,7 @@ type AuthTokensResponse = {
 };
 
 export type SignInResult = {
+  backendUrl: string;
   tenantId: string;
   accessToken: string;
   refreshToken: string;
@@ -551,6 +563,41 @@ function firstManagedValue(managed: Record<string, unknown>, keys: string[]): un
   return undefined;
 }
 
+export type BundledServerConfig = { backendUrl: string; fallbackBackendUrls: string[] };
+
+let bundledServerConfigCache: Promise<BundledServerConfig | null> | null = null;
+
+function cleanBackendUrl(value: unknown): string {
+  const text = String(value || "").trim().replace(/\/+$/, "");
+  return /^https?:\/\/[^\s]+$/i.test(text) ? text : "";
+}
+
+/** The server a downloaded package came from: hawk-server.json, written into the package by GET /downloads/browser-extension.zip. */
+export function readBundledServerConfig(): Promise<BundledServerConfig | null> {
+  if (!bundledServerConfigCache) {
+    bundledServerConfigCache = (async () => {
+      try {
+        const getURL = (globalThis as { chrome?: { runtime?: { getURL?: (path: string) => string } } }).chrome?.runtime?.getURL;
+        if (typeof getURL !== "function") return null;
+        const response = await fetch(getURL("hawk-server.json"), { cache: "no-store" });
+        if (!response.ok) return null;
+        const body = await response.json() as { backendUrl?: unknown; fallbackBackendUrls?: unknown };
+        const backendUrl = cleanBackendUrl(body.backendUrl);
+        if (!backendUrl) return null;
+        const fallbacks = Array.isArray(body.fallbackBackendUrls) ? body.fallbackBackendUrls.map(cleanBackendUrl).filter(Boolean) : [];
+        return { backendUrl, fallbackBackendUrls: fallbacks.filter((url) => url !== backendUrl) };
+      } catch {
+        return null;
+      }
+    })();
+  }
+  return bundledServerConfigCache;
+}
+
+export function resetBundledServerConfigForTests(): void {
+  bundledServerConfigCache = null;
+}
+
 async function readManagedSettings(): Promise<Record<string, unknown>> {
   if (!hasManagedStorageApi()) return {};
   try {
@@ -655,6 +702,7 @@ export async function getSettings(): Promise<ExtensionSettings> {
   }
   await scrubLegacyReusablePasswords();
   const managedBackendUrl = firstManagedValue(managed, ["api_base_url", "apiBaseUrl", "backend_url", "backendUrl"]);
+  const bundled = managedBackendUrl || stored[STORAGE_KEYS.backendUrl] ? null : await readBundledServerConfig();
   const managedTenantId = firstManagedValue(managed, ["tenant_id", "tenantId"]);
   const managedBrowser = firstManagedValue(managed, ["browser", "browser_type", "browserType"]);
   const managedBrowserProfile = firstManagedValue(managed, ["browser_profile", "browserProfile"]);
@@ -663,7 +711,7 @@ export async function getSettings(): Promise<ExtensionSettings> {
   const managedOsVersion = firstManagedValue(managed, ["os_version", "pilot_os_version", "pilotOsVersion"]);
   const pilotDeviceType = String(managedDeviceType || stored[STORAGE_KEYS.pilotDeviceType] || "laptop").trim().toLowerCase();
   return {
-    backendUrl: String(managedBackendUrl || stored[STORAGE_KEYS.backendUrl] || "http://localhost:8000").replace(/\/+$/, ""),
+    backendUrl: String(managedBackendUrl || stored[STORAGE_KEYS.backendUrl] || bundled?.backendUrl || "http://localhost:8000").replace(/\/+$/, ""),
     accessToken: tokens.accessToken,
     refreshToken: tokens.refreshToken,
     tenantId: String(managedTenantId || stored[STORAGE_KEYS.tenantId] || ""),
@@ -817,19 +865,54 @@ export async function signInWithCredentials(input: {
   if (!backendUrl) throw new Error("Backend URL is required");
   if (!email || !password) throw new Error("Email and password are required");
 
-  const response = await fetch(`${backendUrl}/auth/login`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ email, password }),
-  });
+  // The address as typed, then with /api added (the console and the API share one address; /api is the API), then the
+  // plain-http address a downloaded package names for a server whose HTTPS certificate the browser does not trust.
+  const candidates = [backendUrl];
+  if (!/\/api$/i.test(backendUrl)) candidates.push(`${backendUrl}/api`);
+  const bundled = await readBundledServerConfig();
+  if (bundled && (bundled.backendUrl === backendUrl || candidates.includes(bundled.backendUrl))) {
+    for (const url of bundled.fallbackBackendUrls) if (!candidates.includes(url)) candidates.push(url);
+  }
+  let response: Response | null = null;
+  let workingUrl = backendUrl;
+  let networkError: unknown = null;
+  for (const candidate of candidates) {
+    let attempt: Response;
+    try {
+      attempt = await fetch(`${candidate}/auth/login`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ email, password }),
+      });
+    } catch (error) {
+      networkError = error;
+      continue;
+    }
+    const isHtml = String(attempt.headers.get("content-type") || "").toLowerCase().includes("text/html");
+    if (!attempt.ok && isHtml && candidate !== candidates[candidates.length - 1]) {
+      // The console's own page, not the API: try the next address.
+      continue;
+    }
+    response = attempt;
+    workingUrl = candidate;
+    break;
+  }
+  if (!response) {
+    throw new Error(
+      `Could not reach Hawk AI at ${backendUrl}${networkError ? ` (${String(networkError)})` : ""}. Check the address; a server with its own (self-signed) certificate needs its plain-http address, for example http://localhost:3080/api.`,
+    );
+  }
   if (!response.ok) {
     let detail = "";
     try {
       detail = (await response.text() || "").trim();
     } catch {
       detail = "";
+    }
+    if (/^\s*</.test(detail)) {
+      detail = "the address answered with a web page, not the Hawk AI API: check that the Backend URL ends with /api";
     }
     const suffix = detail ? ` - ${detail.slice(0, 300)}` : "";
     throw new Error(`Sign in failed: ${response.status}${suffix}`);
@@ -850,7 +933,7 @@ export async function signInWithCredentials(input: {
   }
 
   await chrome.storage.local.set({
-    [STORAGE_KEYS.backendUrl]: backendUrl,
+    [STORAGE_KEYS.backendUrl]: workingUrl,
     [STORAGE_KEYS.tenantId]: tenantId,
     [STORAGE_KEYS.authEmail]: email,
     [STORAGE_KEYS.actorRole]: actorRole,
@@ -858,6 +941,7 @@ export async function signInWithCredentials(input: {
   await saveTokens(accessToken, refreshToken);
 
   return {
+    backendUrl: workingUrl,
     tenantId,
     accessToken,
     refreshToken,

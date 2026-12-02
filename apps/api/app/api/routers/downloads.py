@@ -1,0 +1,123 @@
+"""Downloads, open to everyone (no sign-in; the licence gate lets them through too): the sign-in page's Downloads
+(apps/web/src/app/downloads/page.tsx) and the browsers that install and update the extension by policy.
+
+- GET /downloads: what can be downloaded (today the browser extension: version, ID when signed, files and sizes, links).
+- GET /downloads/browser-extension.zip: the extension for "Load unpacked", set up for this server (hawk-server.json,
+  host permissions for this address).
+- GET /downloads/browser-extension.crx: the signed package (404 when the release was not signed).
+- GET /downloads/extension-updates.xml: Chrome's update feed for it (gupdate), pointing at this server's .crx.
+- GET /downloads/chrome-policy: the browser policy that installs it from this server and keeps it up to date, with
+  ready-to-paste Windows registry, macOS profile and commands, Linux file and Google Admin console steps.
+
+Nothing secret is in any answer: the package, its public key and ID, and this server's own address
+(app/services/extension_downloads.py). Each address may ask so many times a minute.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+
+from app.services import extension_downloads as ext
+from app.services.rate_limit_service import TenantRateLimiter
+
+router = APIRouter(tags=["downloads"])
+
+#: Per client address and minute. The update feed and the .crx are asked by every managed browser, often from behind one
+#: company address, so they allow more.
+LIMIT_PER_MINUTE = 120
+FEED_LIMIT_PER_MINUTE = 1200
+limiter = TenantRateLimiter()
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+def _client(request: Request) -> str:
+    return str(request.client.host) if request.client else "unknown"
+
+
+def _refused(status: int, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"error": message, "detail": message}, headers=NO_STORE)
+
+
+def _limited(request: Request, route: str, per_minute: int) -> JSONResponse | None:
+    allowed, retry_after = limiter.check_and_consume(route_key=route, tenant_id=_client(request), qps_limit=per_minute, window_seconds=60.0)
+    if allowed:
+        return None
+    response = _refused(429, "Too many downloads from this address. Wait a minute, then try again.")
+    response.headers["Retry-After"] = str(max(1, int(retry_after + 0.999)))
+    return response
+
+
+def _origin_and_release(request: Request, *, need_release: bool = True, need_signed: bool = False):
+    origin = ext.request_origin(request)
+    release = ext.load_release()
+    if release is None and (need_release or need_signed):
+        raise ext.DownloadUnavailable(404, ext.MISSING_MESSAGE)
+    if need_signed and not (release and release.signed):
+        raise ext.DownloadUnavailable(404, ext.UNSIGNED_MESSAGE)
+    return origin, release
+
+
+@router.get(ext.DOWNLOADS_PATH)
+def list_downloads(request: Request):
+    if (refused := _limited(request, "downloads", LIMIT_PER_MINUTE)) is not None:
+        return refused
+    try:
+        origin, release = _origin_and_release(request, need_release=False)
+        return JSONResponse(content=ext.downloads(release, origin), headers=NO_STORE)
+    except ext.DownloadUnavailable as error:
+        return _refused(error.status, error.message)
+
+
+@router.get(ext.ZIP_PATH)
+def browser_extension_zip(request: Request):
+    if (refused := _limited(request, "downloads.zip", LIMIT_PER_MINUTE)) is not None:
+        return refused
+    try:
+        origin, release = _origin_and_release(request)
+        body = ext.build_zip(release, origin)
+    except ext.DownloadUnavailable as error:
+        return _refused(error.status, error.message)
+    return Response(
+        content=body,
+        media_type="application/zip",
+        headers={**NO_STORE, "Content-Disposition": f'attachment; filename="{ext.zip_name(release)}"'},
+    )
+
+
+@router.get(ext.CRX_PATH)
+def browser_extension_crx(request: Request):
+    if (refused := _limited(request, "downloads.crx", FEED_LIMIT_PER_MINUTE)) is not None:
+        return refused
+    try:
+        _, release = _origin_and_release(request, need_signed=True)
+    except ext.DownloadUnavailable as error:
+        return _refused(error.status, error.message)
+    return FileResponse(
+        release.crx_file,
+        media_type="application/x-chrome-extension",
+        filename=f"hawk-ai-extension-{release.version}.crx",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@router.get(ext.UPDATES_PATH)
+def extension_updates(request: Request):
+    if (refused := _limited(request, "downloads.updates", FEED_LIMIT_PER_MINUTE)) is not None:
+        return refused
+    try:
+        origin, release = _origin_and_release(request, need_signed=True)
+    except ext.DownloadUnavailable as error:
+        return _refused(error.status, error.message)
+    return Response(content=ext.update_xml(release, origin), media_type="application/xml", headers={"Cache-Control": "no-cache"})
+
+
+@router.get(ext.POLICY_PATH)
+def chrome_policy(request: Request):
+    if (refused := _limited(request, "downloads.policy", LIMIT_PER_MINUTE)) is not None:
+        return refused
+    try:
+        origin, release = _origin_and_release(request, need_signed=True)
+        return JSONResponse(content=ext.chrome_policy(release, origin), headers=NO_STORE)
+    except ext.DownloadUnavailable as error:
+        return _refused(error.status, error.message)

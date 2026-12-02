@@ -1,6 +1,7 @@
 import { clearSession, getSession, sessionHeaders } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/api-url";
 import type { AccountObservationList, AccountPolicyResponse } from "@/lib/account-identity";
+import type { AiUseNoticeBody, AiUseNoticeSettings } from "@/lib/ai-use-notice";
 import type { AcmeStatus, HttpsCertificateReport, HttpsMode, HttpsStatus, UploadFile } from "@/lib/https-settings";
 import type { BackupEncryption, BackupFile, BackupInfo, BackupKeyShown, BackupNotice, BackupsStatus, Readiness } from "@/lib/backups-settings";
 import type { Integrity, IntegrityState, UpdateSettings, UpdatesStatus } from "@/lib/updates-settings";
@@ -19,6 +20,7 @@ import type { TermsAcceptPayload, TermsAcceptance, TermsAcceptances, TermsState,
 import type { SignInPerson, SignInSettings, TwoStepChallenge, TwoStepSetup, TwoStepState } from "@/lib/sign-in";
 import type { IamJoinSettings, IamRole, IamView, JoinLink } from "@/lib/iam";
 import type { AdminLicence, LicenceImported, LicenceStatus, LicenceView } from "@/lib/licence";
+import type { ChromePolicy, DownloadsList } from "@/lib/downloads";
 import type { QuickScanComparison, QuickScanFix, QuickScanFixPreview, QuickScanRun, QuickScanRunList } from "@/lib/quickscan";
 import type {
   AIDiscoveryAnomalyEvent,
@@ -784,6 +786,9 @@ export const api = {
   getLicenceStatus: () => request<LicenceView>("/licence/status"),
   downloadLicenceRequest: () => requestBlob("/licence/request"),
   importLicence: (file: File) => uploadLicence(file),
+  // Downloads, open to everyone (/downloads): the browser extension and its browser policy for a managed install.
+  downloads: () => request<DownloadsList>("/downloads", undefined, false),
+  chromePolicy: () => request<ChromePolicy>("/downloads/chrome-policy", undefined, false),
   // Settings → HTTPS (/settings/guide/https).
   getHttps: () => request<HttpsStatus>("/https"),
   setHttpsMode: (mode: HttpsMode, confirm = false) =>
@@ -1998,6 +2003,9 @@ export const api = {
   getAccountIdentityPolicy: () => request<AccountPolicyResponse>("/account-identity/policy"),
   saveAccountIdentityPolicy: (body: Record<string, unknown>) =>
     request<AccountPolicyResponse>("/account-identity/policy", { method: "PUT", body: JSON.stringify(body) }),
+  getAiUseNotice: () => request<AiUseNoticeSettings>("/policies/ai-use-notice"),
+  saveAiUseNotice: (body: AiUseNoticeBody) =>
+    request<AiUseNoticeSettings>("/policies/ai-use-notice", { method: "PUT", body: JSON.stringify(body) }),
   listAccountObservations: (query = "") =>
     request<AccountObservationList>(`/account-identity/observations${query ? `?${query}` : ""}`),
   listSimulationDefinitions: () => request<ListEnvelope<SimulationDefinition>>("/simulations/definitions"),

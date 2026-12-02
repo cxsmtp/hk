@@ -474,6 +474,11 @@ export default function LoginPage() {
           </form>
         </CardContent>
       </Card>
+      {/* Open to everyone (/downloads): the browser extension, with no need to sign in first. */}
+      <p className="mt-4 text-center text-sm text-slate-400" data-ui="downloads-link">
+        <Link className="text-sky-300 hover:underline" href="/downloads">Downloads</Link>
+        {" · "}the browser extension for Chrome, Edge and Brave
+      </p>
     </SignInFrame>
   );
 }

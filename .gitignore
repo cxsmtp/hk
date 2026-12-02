@@ -30,6 +30,8 @@ coverage/
 !apps/web/src/app/validation/coverage/
 !apps/web/src/app/validation/coverage/page.tsx
 dist/
+# The browser extension's release package (extension/scripts/package-release.mjs; the API image builds its own).
+extension/release/
 .DS_Store
 ._*
 
