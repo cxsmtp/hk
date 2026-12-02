@@ -8,6 +8,7 @@
 
 import { rewritePromptField, type FieldRewriteOutcome } from "./redaction";
 import { normalizeAiUseNotice, SUPPORTED_AI_DOMAINS, type ExtensionPolicy } from "./policy-sync";
+import { isCatalogueAiHost } from "./catalogue/site-catalogue";
 
 export type NoticeOutcome =
   | { status: "applied" }
@@ -24,7 +25,8 @@ function hostMatches(domain: string, expected: string): boolean {
 export function aiUseNoticeFor(policy: Pick<ExtensionPolicy, "ai_use_notice"> | null | undefined, domain: string): string | null {
   const notice = normalizeAiUseNotice(policy?.ai_use_notice);
   if (!notice.enabled) return null;
-  return SUPPORTED_AI_DOMAINS.some((item) => hostMatches(domain, item)) ? notice.text : null;
+  const aiSite = SUPPORTED_AI_DOMAINS.some((item) => hostMatches(domain, item)) || isCatalogueAiHost(domain);
+  return aiSite ? notice.text : null;
 }
 
 function escapeRegExp(value: string): string {

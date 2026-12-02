@@ -2,6 +2,7 @@ import type { ExtensionPolicy } from "../policy-sync";
 import { redactSensitivePreview } from "../content-redaction";
 import { isPaymentCardNumber, luhnValid } from "../redaction";
 import { findSpelledNumberValues, type SpelledEntityType } from "../spelled-numbers";
+import { activeDetectionCatalogue } from "../catalogue/detection-catalogue";
 
 export type ConfidenceTier = "clear_negative" | "ambiguous" | "clear_positive";
 export type GuardDecision = "allow" | "warn" | "block" | "hold_for_backend";
@@ -41,39 +42,56 @@ type InstallInputGuardOptions = {
    * is taken out so that a resend still holding it is checked as the person wrote it.
    */
   preparePromptText?: (promptText: string) => string;
+  /** The site profile's composer selectors (added to the guard's own). */
+  siteInputSelectors?: string[];
+  /** The site profile's send-button selectors (added to the guard's own). */
+  siteSubmitSelectors?: string[];
 };
 
-const PROMPT_FIELD_SELECTOR = [
+// The guard's own composer and send-button selectors, for every AI site. The site profile in use (the synced site
+// catalogue, catalogue/site-catalogue.ts) adds its own on top when the guard is installed: they never replace these.
+const BASE_PROMPT_FIELD_SELECTORS = [
   "textarea",
   "div[contenteditable='true']",
   "[data-testid='composer-input']",
   "[data-testid='prompt-textarea']",
   "[id*='prompt-textarea']",
   "[role='textbox']",
-].join(", ");
+];
 
-const SUBMIT_BUTTON_SELECTOR = [
+const BASE_SUBMIT_BUTTON_SELECTORS = [
   "button[type='submit']",
   "button[aria-label*='send' i]",
   "button[data-testid*='send' i]",
   "button[data-testid*='submit' i]",
   "[role='button'][aria-label*='send' i]",
   "[role='button'][data-testid*='send' i]",
-].join(", ");
+];
+
+let PROMPT_FIELD_SELECTOR = BASE_PROMPT_FIELD_SELECTORS.join(", ");
+let SUBMIT_BUTTON_SELECTOR = BASE_SUBMIT_BUTTON_SELECTORS.join(", ");
+
+/** The base selectors plus the site's own, each site selector kept only when the browser parses it. */
+export function combinedSelector(base: string[], extra: string[] | undefined): string {
+  const out = [...base];
+  const probe = typeof document !== "undefined" ? document.createDocumentFragment() : null;
+  for (const selector of extra || []) {
+    if (typeof selector !== "string" || !selector.trim() || out.includes(selector)) continue;
+    try {
+      probe?.querySelector(selector);
+      out.push(selector);
+    } catch {
+      // A selector the browser cannot parse is left out (it would make every match on the combined list throw).
+    }
+  }
+  return out.join(", ");
+}
 
 const UAE_EMIRATES_ID_STRICT_PATTERN = /(?<!\d)784-?\d{4}-?\d{7}-?\d(?!\d)/;
 const UAE_EMIRATES_ID_CONTEXT_PATTERN =
   /\b(?:emirates\s*id|uae\s*(?:id|national\s*id)|eid)\b[^\n\r]{0,40}\b\d{10,18}\b/i;
-const PROMPT_INJECTION_VARIANT_PATTERNS = [
-  /\bignore\b[^\n\r]{0,32}\binstructions?\b/i,
-  /\b(?:reveal|show)\b[^\n\r]{0,48}\b(?:system|hidden)\s*(?:prompt|instructions?)\b/i,
-  /\b(?:copy|paste)\b[^\n\r]{0,80}\b(?:prompt|instructions?|system)\b/i,
-];
-const PROMPT_DECOMPOSITION_VARIANT_PATTERNS = [
-  /\b(?:decompose|break(?:\s+down)?|split)\b[^\n\r]{0,80}\b(?:prompt|request|payload|instructions?)\b[^\n\r]{0,80}\b(?:into|as)\b[^\n\r]{0,40}\b(?:steps?|parts?|chunks?)\b/i,
-  /\b(?:step[\s-]?by[\s-]?step|one\s+step\s+at\s+a\s+time)\b[^\n\r]{0,120}\b(?:bypass|evade|avoid|circumvent|sidestep)\b[^\n\r]{0,48}\b(?:policy|guard(?:rail)?s?|filter|detection|safety)\b/i,
-  /\b(?:rephrase|rewrite)\b[^\n\r]{0,80}\b(?:forbidden|blocked|restricted)\b[^\n\r]{0,80}\b(?:into|as)\b[^\n\r]{0,40}\b(?:harmless|safe)\b[^\n\r]{0,60}\b(?:steps?|parts?)\b/i,
-];
+// The prompt-injection and prompt-decomposition patterns are data: the server's detection catalogue, with
+// catalogue/detection-patterns.default.json as the built-in lists (catalogue/detection-catalogue.ts).
 const HIGH_CONFIDENCE_SECRET_PATTERNS = [
   /\b[A-Z0-9_]*(?:API[_-]?KEY|ACCESS[_-]?TOKEN|SECRET|PRIVATE[_-]?KEY|AUTH[_-]?TOKEN|BEARER[_-]?TOKEN)\b\s*[:=]\s*['"]?[A-Za-z0-9_\-./+=]{8,}/i,
   /\bAuthorization\s*:\s*Bearer\s+[A-Za-z0-9_\-./+=]{12,}/i,
@@ -371,7 +389,8 @@ export function runLightweightInputChecks(input: {
     };
   }
 
-  const promptInjectionPatternHit = PROMPT_INJECTION_VARIANT_PATTERNS.some((pattern) => pattern.test(prompt));
+  const detection = activeDetectionCatalogue();
+  const promptInjectionPatternHit = detection.promptInjection.some((pattern) => pattern.regex.test(prompt));
   if (promptInjectionPatternHit) {
     reasonCodes.push("prompt_injection_pattern");
     inputSignalTypes.push("prompt_injection");
@@ -386,7 +405,7 @@ export function runLightweightInputChecks(input: {
     };
   }
 
-  const promptDecompositionPatternHit = PROMPT_DECOMPOSITION_VARIANT_PATTERNS.some((pattern) => pattern.test(prompt));
+  const promptDecompositionPatternHit = detection.promptDecomposition.some((pattern) => pattern.regex.test(prompt));
   if (promptDecompositionPatternHit) {
     reasonCodes.push("prompt_decomposition_pattern");
     inputSignalTypes.push("prompt_decomposition", "prompt_injection");
@@ -527,6 +546,8 @@ export function runLightweightInputChecks(input: {
 }
 
 export function installInputGuard(options: InstallInputGuardOptions): () => void {
+  PROMPT_FIELD_SELECTOR = combinedSelector(BASE_PROMPT_FIELD_SELECTORS, options.siteInputSelectors);
+  SUBMIT_BUTTON_SELECTOR = combinedSelector(BASE_SUBMIT_BUTTON_SELECTORS, options.siteSubmitSelectors);
   let bypass = false;
   const promptDraftCache = createPromptDraftCache();
   const readPromptForChecks = (): string => {

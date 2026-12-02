@@ -7,6 +7,7 @@
 // so the framework that renders the reply (React, Angular) keeps a consistent tree. The notice is one element appended
 // at the end of the message.
 
+import { GENERIC_AI_APP_PROFILE } from "../app-profiles";
 import { describeRedaction, findSensitiveSpans, type RedactionCategory, type SensitiveSpan } from "../redaction";
 
 /** The kinds of values a reply is checked for (no emails or phone numbers: replies quote those legitimately). */
@@ -19,17 +20,23 @@ export const RESPONSE_CATEGORIES: ReadonlySet<RedactionCategory> = new Set<Redac
   "PRIVATE_KEY",
 ]);
 
-/** Containers of one assistant answer on the common AI apps, used when the site adapter gives none. */
-export const GENERIC_ASSISTANT_MESSAGE_SELECTORS = [
-  "[data-message-author-role='assistant']",
-  "[data-role='assistant']",
-  "[data-author='assistant']",
-  "[data-testid*='bot-message']",
-  "[data-content='ai-message']",
-  ".font-claude-response",
-  ".font-claude-message",
-  "model-response",
-];
+/**
+ * Containers of one assistant answer on the common AI apps, used when the site adapter gives none: the built-in generic
+ * profile of the site catalogue (catalogue/site-profiles.default.json; the synced catalogue may replace it).
+ */
+export const GENERIC_ASSISTANT_MESSAGE_SELECTORS = [...GENERIC_AI_APP_PROFILE.assistant_message_selectors];
+/** Present on or in a reply while it is still being written (Claude's data-is-streaming), from the same profile. */
+export const GENERIC_STREAMING_SELECTORS = [...GENERIC_AI_APP_PROFILE.streaming_selectors];
+
+/** The attributes whose change can end a streaming marker ("[data-is-streaming='true']" -> data-is-streaming). */
+export function streamingAttributes(selectors: string[]): string[] {
+  const names = new Set<string>();
+  for (const selector of selectors) {
+    for (const match of selector.matchAll(/\[\s*([A-Za-z_][A-Za-z0-9_:-]*)/g)) names.add(match[1].toLowerCase());
+    if (/\.[A-Za-z_-]/.test(selector.replace(/\[[^\]]*\]/g, ""))) names.add("class");
+  }
+  return Array.from(names);
+}
 
 export const DEFAULT_RESPONSE_SETTLE_MS = 1500;
 export const RESPONSE_NOTICE_ATTRIBUTE = "data-hawk-ai-response-notice";
@@ -51,6 +58,8 @@ export type ResponseFinding = {
 export type ResponseInspectorOptions = {
   /** Assistant message containers for this site (from its adapter). */
   selectors?: string[];
+  /** Streaming markers for this site (the generic set when empty): a reply holding one is read once it is gone. */
+  streamingSelectors?: string[];
   /** Mask the values in the displayed reply (enforce mode); otherwise only report them. */
   mask: boolean;
   onFinding: (finding: ResponseFinding) => void | Promise<void>;
@@ -206,6 +215,17 @@ function upsertNotice(root: Element, counts: Partial<Record<RedactionCategory, n
 export function installResponseInspector(options: ResponseInspectorOptions): () => void {
   const selectors = options.selectors?.length ? options.selectors : GENERIC_ASSISTANT_MESSAGE_SELECTORS;
   const selector = selectors.join(", ");
+  const streamingList = options.streamingSelectors?.length ? options.streamingSelectors : GENERIC_STREAMING_SELECTORS;
+  const streaming = streamingList.join(", ");
+  const isStreaming = (root: Element): boolean => {
+    if (!streaming) return false;
+    try {
+      return Boolean(root.closest(streaming) || root.querySelector(streaming));
+    } catch {
+      return false;
+    }
+  };
+  const streamingAttributeFilter = streamingAttributes(streamingList);
   const settleMs = Math.max(50, Number(options.settleMs ?? DEFAULT_RESPONSE_SETTLE_MS));
   const observeRoot = options.root || document.body;
   const timers = new Map<Element, number>();
@@ -227,7 +247,7 @@ export function installResponseInspector(options: ResponseInspectorOptions): () 
     timers.delete(root);
     if (!root.isConnected) return;
     // Still streaming (Claude marks its message while it writes): wait for the end.
-    if (root.closest("[data-is-streaming='true']") || root.querySelector("[data-is-streaming='true']")) {
+    if (isStreaming(root)) {
       schedule(root);
       return;
     }
@@ -296,7 +316,12 @@ export function installResponseInspector(options: ResponseInspectorOptions): () 
     }
     for (const root of roots) schedule(root);
   });
-  observer.observe(observeRoot, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["data-is-streaming"] });
+  observer.observe(observeRoot, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    ...(streamingAttributeFilter.length ? { attributes: true, attributeFilter: streamingAttributeFilter } : {}),
+  });
   // Replies already on the page (a reopened conversation).
   for (const element of safeQueryAll(observeRoot, selector)) {
     const root = messageRootFor(element, selector);

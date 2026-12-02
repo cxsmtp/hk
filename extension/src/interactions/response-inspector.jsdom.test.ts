@@ -6,6 +6,7 @@ import { getAllAppProfiles } from "../app-profiles";
 import {
   RESPONSE_NOTICE_ATTRIBUTE,
   installResponseInspector,
+  streamingAttributes,
   type ResponseFinding,
 } from "./response-inspector";
 
@@ -138,6 +139,27 @@ describe("AI response inspection", () => {
     wrapper.setAttribute("data-is-streaming", "false");
     await settle(SETTLE_MS * 2);
     expect(wrapper.querySelector("p")!.textContent).toBe("[CARD-1]");
+    expect(findings).toHaveLength(1);
+  });
+
+  it("waits for a streaming marker given by the site catalogue (a class)", async () => {
+    expect(streamingAttributes([".result-streaming", "[data-state='writing']"])).toEqual(["class", "data-state"]);
+    stop = installResponseInspector({
+      selectors: [".answer"],
+      streamingSelectors: [".result-streaming"],
+      mask: true,
+      settleMs: SETTLE_MS,
+      onFinding: (f) => { findings.push(f); },
+    });
+    const answer = document.createElement("div");
+    answer.className = "answer result-streaming";
+    answer.innerHTML = `<p>${CARD}</p>`;
+    document.body.appendChild(answer);
+    await settle(SETTLE_MS * 3);
+    expect(findings).toHaveLength(0);
+    answer.classList.remove("result-streaming");
+    await settle(SETTLE_MS * 2);
+    expect(answer.querySelector("p")!.textContent).toBe("[CARD-1]");
     expect(findings).toHaveLength(1);
   });
 });

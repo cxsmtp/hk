@@ -8,6 +8,8 @@
 - GET /downloads/extension-updates.xml: Chrome's update feed for it (gupdate), pointing at this server's .crx.
 - GET /downloads/chrome-policy: the browser policy that installs it from this server and keeps it up to date, with
   ready-to-paste Windows registry, macOS profile and commands, Linux file and Google Admin console steps.
+- GET /downloads/extension-catalogue: the extension's AI site profiles and detection patterns, as data
+  (app/services/extension_catalogue.py), for a browser nobody has signed in to yet.
 
 Nothing secret is in any answer: the package, its public key and ID, and this server's own address
 (app/services/extension_downloads.py). Each address may ask so many times a minute.
@@ -110,6 +112,13 @@ def extension_updates(request: Request):
     except ext.DownloadUnavailable as error:
         return _refused(error.status, error.message)
     return Response(content=ext.update_xml(release, origin), media_type="application/xml", headers={"Cache-Control": "no-cache"})
+
+
+@router.get(ext.CATALOGUE_PATH)
+def extension_catalogue(request: Request):
+    if (refused := _limited(request, "downloads.catalogue", FEED_LIMIT_PER_MINUTE)) is not None:
+        return refused
+    return JSONResponse(content=ext.public_catalogue(), headers={"Cache-Control": "no-cache"})
 
 
 @router.get(ext.POLICY_PATH)

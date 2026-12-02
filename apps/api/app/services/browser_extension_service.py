@@ -79,6 +79,7 @@ from app.services.hmair.hypothesis_service import HypothesisConflict, create_hyp
 from app.services.platform_mode_service import PLATFORM_MODE_DISCOVERY, get_tenant_platform_mode
 from app.services.account_identity_service import policy_for_extension as account_policy_for_extension
 from app.services.ai_use_notice_service import notice_for_extension
+from app.services import extension_catalogue
 from app.services.account_identity_service import record_account_observation
 from app.services.policy_scope_service import browser_redaction_scope
 from app.services.sensitive_data_detection_service import redactable_entity_types
@@ -248,6 +249,11 @@ class PolicySyncPayload:
     account_policy: dict[str, Any] = field(default_factory=dict)
     # The organisational AI use notice appended to prompts (app/services/ai_use_notice_service.py): enabled and text.
     ai_use_notice: dict[str, Any] = field(default_factory=dict)
+    # The extension's catalogue as data (app/services/extension_catalogue.py): AI site profiles and detection patterns.
+    site_profiles_version: str = ""
+    site_profiles: list[dict[str, Any]] = field(default_factory=list)
+    detection_patterns_version: str = ""
+    detection_patterns: dict[str, Any] = field(default_factory=dict)
 
 
 EXTENSION_REMOVAL_AUTH_SIGNAL_TYPE = "browser.extension_removal_authorization"
@@ -1186,6 +1192,7 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
         ai_domain_hints=list(EXTENSION_AI_DOMAIN_HINTS),
         account_policy=account_policy_for_extension(db, tenant_id=tenant_id),
         ai_use_notice=notice_for_extension(db, tenant_id=tenant_id),
+        **extension_catalogue.catalogue_payload(db, tenant_id=tenant_id),
     )
 
 
@@ -1410,6 +1417,12 @@ def _safe_trimmed_text(value: Any, *, max_len: int = 255) -> str | None:
     if not token:
         return None
     return token[:max_len]
+
+
+def _safe_small_int(value: Any, *, maximum: int = 10_000) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return max(0, min(maximum, value))
 
 
 def _bounded_runtime_strings(value: Any, *, max_items: int = 32, max_len: int = 255) -> list[str]:
@@ -2911,6 +2924,16 @@ def process_extension_status_report(
         # Installed but not protecting (not signed in, no policy): reported so coverage is not claimed for it.
         "protection_active": payload.get("protection_active") if isinstance(payload.get("protection_active"), bool) else None,
         "protection_inactive_reason": _safe_trimmed_text(payload.get("protection_inactive_reason"), max_len=64),
+        # Which AI site catalogue and detection data the extension uses (synced versions, or its built-in ones), and
+        # the AI sites added since its release that it runs on, or that still wait for a permission grant.
+        "site_profiles_version": _safe_trimmed_text(payload.get("site_profiles_version"), max_len=40),
+        "site_profiles_source": _safe_trimmed_text(payload.get("site_profiles_source"), max_len=16),
+        "detection_patterns_version": _safe_trimmed_text(payload.get("detection_patterns_version"), max_len=40),
+        "detection_patterns_source": _safe_trimmed_text(payload.get("detection_patterns_source"), max_len=16),
+        "catalogue_origin": _safe_trimmed_text(payload.get("catalogue_origin"), max_len=16),
+        "dynamic_sites_registered": _safe_small_int(payload.get("dynamic_sites_registered")),
+        "dynamic_sites_missing_permission": _safe_small_int(payload.get("dynamic_sites_missing_permission")),
+        "backend_url_source": _safe_trimmed_text(payload.get("backend_url_source"), max_len=16),
         "suppress_shadow_ai": True,
         "suppress_ai_discovery": True,
         "suppress_anomaly_detection": True,

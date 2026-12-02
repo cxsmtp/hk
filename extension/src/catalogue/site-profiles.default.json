@@ -1,0 +1,157 @@
+{
+  "version": "2026.12.1",
+  "profiles": [
+    {
+      "app_id": "chatgpt",
+      "name": "ChatGPT",
+      "host_patterns": ["https://chatgpt.com/*", "https://chat.openai.com/*", "https://platform.openai.com/*"],
+      "known_input_selectors": [
+        "#prompt-textarea",
+        "[data-testid='prompt-textarea']",
+        "textarea[placeholder*='message' i]",
+        "[contenteditable='true'][role='textbox']"
+      ],
+      "submit_selectors": [
+        "button[data-testid='send-button']",
+        "button[aria-label*='send' i]",
+        "button[type='submit']"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='upload' i]",
+        "button[data-testid*='upload' i]"
+      ],
+      "assistant_message_selectors": ["[data-message-author-role='assistant']"],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "high",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "claude",
+      "name": "Claude",
+      "host_patterns": ["https://claude.ai/*", "https://console.anthropic.com/*"],
+      "known_input_selectors": [
+        "textarea[placeholder*='reply' i]",
+        "[data-testid*='composer' i]",
+        "[contenteditable='true'][role='textbox']",
+        "div[contenteditable='true']"
+      ],
+      "submit_selectors": [
+        "button[aria-label*='send' i]",
+        "button[type='submit']",
+        "button[data-testid*='send' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='upload' i]",
+        "button[data-testid*='attach' i]"
+      ],
+      "assistant_message_selectors": [".font-claude-response", ".font-claude-message"],
+      "streaming_selectors": ["[data-is-streaming='true']"],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "high",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "gemini",
+      "name": "Gemini",
+      "host_patterns": ["https://gemini.google.com/*", "https://aistudio.google.com/*", "https://notebooklm.google.com/*"],
+      "known_input_selectors": [
+        "textarea",
+        "[role='textbox']",
+        "div[contenteditable='true']"
+      ],
+      "submit_selectors": [
+        "button[aria-label*='send' i]",
+        "button[type='submit']",
+        "[role='button'][aria-label*='send' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='upload' i]",
+        "button[aria-label*='attach' i]"
+      ],
+      "assistant_message_selectors": ["model-response", "message-content"],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "high",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "perplexity",
+      "name": "Perplexity",
+      "host_patterns": ["https://perplexity.ai/*", "https://www.perplexity.ai/*"],
+      "known_input_selectors": [
+        "textarea",
+        "div[contenteditable='true']",
+        "[role='textbox']",
+        "input[type='text']"
+      ],
+      "submit_selectors": [
+        "button[type='submit']",
+        "button[aria-label*='ask' i]",
+        "button[aria-label*='send' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='upload' i]",
+        "button[aria-label*='attach' i]"
+      ],
+      "assistant_message_selectors": ["[id^='markdown-content']"],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "medium",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "generic_ai_app",
+      "name": "Generic AI App",
+      "host_patterns": [],
+      "known_input_selectors": [
+        "textarea",
+        "[contenteditable='true']",
+        "[role='textbox']",
+        "input[type='text']"
+      ],
+      "submit_selectors": [
+        "button[type='submit']",
+        "button[aria-label*='send' i]",
+        "button[aria-label*='submit' i]",
+        "[role='button'][aria-label*='send' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='upload' i]",
+        "button[aria-label*='attach' i]"
+      ],
+      "assistant_message_selectors": [
+        "[data-message-author-role='assistant']",
+        "[data-role='assistant']",
+        "[data-author='assistant']",
+        "[data-testid*='bot-message']",
+        "[data-content='ai-message']",
+        ".font-claude-response",
+        ".font-claude-message",
+        "model-response"
+      ],
+      "streaming_selectors": ["[data-is-streaming='true']"],
+      "page_hint_selectors": [
+        "textarea",
+        "[contenteditable='true']",
+        "[role='textbox']",
+        "button[type='submit']",
+        "button[aria-label*='send' i]",
+        "button[data-testid*='send' i]",
+        "input[type='file']"
+      ],
+      "contenteditable_support": true,
+      "risk_level": "medium",
+      "fallback_strategy": "keyword_and_dom"
+    }
+  ]
+}
