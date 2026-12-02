@@ -2,14 +2,19 @@ import {
   classifyDomainStatus,
   domainMatches,
   fetchWithTenantAuth,
+  getCachedCatalogue,
   getCachedPolicy,
   getSettings,
+  refreshPublicCatalogue,
   STORAGE_KEYS,
   SUPPORTED_AI_DOMAINS,
   syncPolicyNow,
   type ExtensionPolicy,
 } from "./policy-sync";
 import { getExtensionBuildHash } from "./build-info";
+import { domainOfHostPattern, resolveSiteCatalogue } from "./catalogue/site-catalogue";
+import { resolveDetectionCatalogue } from "./catalogue/detection-catalogue";
+import { syncDynamicContentScripts, type DynamicSiteState } from "./dynamic-sites";
 import { blockedDomainsFromRules, blockedHostForUrl, blockedPageUrl } from "./blocked-site-rules";
 import {
   blockedDataTransferResult,
@@ -88,6 +93,57 @@ const CONTENT_SCRIPT_SCOPED_DOMAINS = new Set(
   [...SUPPORTED_AI_DOMAINS, ...POLICY_MANAGED_DOMAINS, ...MEETING_SURFACE_DOMAINS, "app.slack.com", "localhost", "127.0.0.1"]
     .map((value) => value.replace(/^www\./, ""))
 );
+
+// Catalogue sites whose content script is registered at runtime (dynamic-sites.ts): handled by the content script.
+let dynamicSiteState: DynamicSiteState | null = null;
+let dynamicScopedDomains = new Set<string>();
+
+function isContentScriptScoped(domain: string): boolean {
+  if (CONTENT_SCRIPT_SCOPED_DOMAINS.has(domain)) return true;
+  for (const scoped of dynamicScopedDomains) {
+    if (domain === scoped || domain.endsWith(`.${scoped}`)) return true;
+  }
+  return false;
+}
+
+/** The catalogue versions in use (the synced ones, or the built-in ones before the first sync), for the status report. */
+async function catalogueStatus(): Promise<Record<string, unknown>> {
+  const cached = await getCachedCatalogue();
+  const sites = resolveSiteCatalogue(cached);
+  const detection = resolveDetectionCatalogue(cached);
+  return {
+    site_profiles_version: sites.version,
+    site_profiles_source: sites.source,
+    site_profiles_fallbacks: sites.fallbacks.slice(0, 20),
+    detection_patterns_version: detection.version,
+    detection_patterns_source: detection.source,
+    detection_patterns_fallbacks: detection.fallbacks,
+    catalogue_origin: cached?.source || "builtin",
+    dynamic_sites_registered: dynamicSiteState?.registered.length ?? 0,
+    dynamic_sites_missing_permission: dynamicSiteState?.missing.length ?? 0,
+  };
+}
+
+/** Register the content script for the catalogue's new AI sites the extension has permission for. */
+async function refreshDynamicSites(): Promise<DynamicSiteState> {
+  const sites = resolveSiteCatalogue(await getCachedCatalogue());
+  dynamicSiteState = await syncDynamicContentScripts(sites);
+  dynamicScopedDomains = new Set(dynamicSiteState.registered.map(domainOfHostPattern).map((value) => value.replace(/^www\./, "")));
+  if (dynamicSiteState.error) lastExtensionError = `dynamic_sites_failed:${dynamicSiteState.error}`;
+  return dynamicSiteState;
+}
+
+/**
+ * The public catalogue from the server address the extension knows without a sign-in (managed policy, saved, or the
+ * downloaded package's hawk-server.json): a browser nobody has signed in to yet still gets the current AI sites.
+ */
+async function safeRefreshPublicCatalogue(): Promise<void> {
+  try {
+    await refreshPublicCatalogue();
+  } catch {
+    // The server may be older (no public catalogue) or unreachable: the cached or built-in catalogue stays in use.
+  }
+}
 
 const discoveryEmissionCache = new Map<string, number>();
 let lastExtensionError: string | null = null;
@@ -272,6 +328,7 @@ async function safeSyncPolicyNow(): Promise<void> {
   } catch (error) {
     lastExtensionError = `policy_sync_failed:${String(error)}`;
   }
+  await refreshDynamicSites().catch(() => undefined);
 }
 
 async function syncAttestedEndpointIdentity(): Promise<boolean> {
@@ -386,6 +443,9 @@ async function reportExtensionStatus(trigger: string): Promise<void> {
         telemetry_queue_depth: queueDepth,
         policy_version: policy?.policy_version,
         platform_mode: policy?.platform_mode,
+        // Which AI site catalogue and detection data this browser uses (synced versions, or the built-in ones).
+        ...(await catalogueStatus()),
+        backend_url_source: settings.backendUrlSource,
         last_error: lastExtensionError,
         active_domain: lastObservedTab.domain || null,
         active_url: stripSensitiveUrlParts(lastObservedTab.url),
@@ -495,7 +555,7 @@ async function maybeEmitDomainDiscoveryFromTab(tab: chrome.tabs.Tab): Promise<vo
 
   lastObservedTab = { domain, url: tab.url || null };
 
-  if (CONTENT_SCRIPT_SCOPED_DOMAINS.has(domain)) {
+  if (isContentScriptScoped(domain)) {
     return;
   }
 
@@ -549,6 +609,9 @@ async function initializeExtensionRuntime(): Promise<void> {
   await chrome.alarms.create(TELEMETRY_ALARM, { periodInMinutes: 1 });
   await chrome.alarms.create(HEALTH_ALARM, { periodInMinutes: 2 });
   await syncAttestedEndpointIdentity();
+  // The server address is known without a sign-in (managed policy, saved, or the downloaded package): fetch the public
+  // catalogue first, then the signed-in policy when there is a session (it carries the catalogue too).
+  await safeRefreshPublicCatalogue();
   await safeSyncPolicyNow();
   scheduleTelemetryFlush();
   scheduleHealthReport("startup", true);
@@ -580,7 +643,11 @@ chrome.runtime.onStartup.addListener(() => {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === POLICY_ALARM) {
-    void safeSyncPolicyNow();
+    void (async () => {
+      const settings = await getSettings();
+      if (!settings.tenantId || (!settings.accessToken && !settings.refreshToken)) await safeRefreshPublicCatalogue();
+      await safeSyncPolicyNow();
+    })();
     return;
   }
   if (alarm.name === TELEMETRY_ALARM) {
@@ -626,8 +693,32 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   });
 });
 
+// A host permission granted or taken back (Options page button, chrome://extensions site access): register again.
+if (typeof chrome !== "undefined" && chrome.permissions?.onAdded) {
+  chrome.permissions.onAdded.addListener(() => {
+    void refreshDynamicSites().then(() => scheduleHealthReport("permissions_changed", true)).catch(() => undefined);
+  });
+  chrome.permissions.onRemoved.addListener(() => {
+    void refreshDynamicSites().then(() => scheduleHealthReport("permissions_changed", true)).catch(() => undefined);
+  });
+}
+
 chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
   const type = String(message?.type || "");
+
+  if (type === "GET_SITE_ACCESS" || type === "SYNC_DYNAMIC_SITES") {
+    void (async () => {
+      try {
+        if (type === "SYNC_DYNAMIC_SITES") await safeRefreshPublicCatalogue();
+        const state = await refreshDynamicSites();
+        const status = await catalogueStatus();
+        sendResponse({ ok: true, ...state, siteProfilesVersion: status.site_profiles_version, siteProfilesSource: status.site_profiles_source });
+      } catch (error) {
+        sendResponse({ ok: false, error: String(error) });
+      }
+    })();
+    return true;
+  }
 
   if (type === "ENDPOINT_AGENT_EVALUATE") {
     void evaluateWithEndpointAgent((message.payload || {}) as Record<string, unknown>)
@@ -669,6 +760,7 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
       try {
         const policy = await syncPolicyNow();
         lastExtensionError = null;
+        await refreshDynamicSites().catch(() => undefined);
         scheduleHealthReport("manual_sync", true);
         sendResponse({ ok: true, policy });
       } catch (error) {
@@ -876,6 +968,9 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
         lastHealthReportStatus: stored[HEALTH_LAST_STATUS_KEY] || null,
         policy: stored[STORAGE_KEYS.cachedPolicy] || null,
         backendUrl: stored[STORAGE_KEYS.backendUrl] || "",
+        effectiveBackendUrl: settings.backendUrl,
+        backendUrlSource: settings.backendUrlSource,
+        catalogue: await catalogueStatus(),
         tenantId: stored[STORAGE_KEYS.tenantId] || "",
         hasRefreshToken: Boolean(settings.refreshToken),
         tokenStorage: "session",

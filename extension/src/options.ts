@@ -1,4 +1,56 @@
-import { normalizeBrowserType, signInWithCredentials, STORAGE_KEYS, getSettings } from "./policy-sync";
+import { normalizeBrowserType, signInWithCredentials, STORAGE_KEYS, getSettings, type BackendUrlSource } from "./policy-sync";
+import { requestMissingHostPermissions } from "./dynamic-sites";
+
+const BACKEND_URL_SOURCE_TEXT: Record<BackendUrlSource, string> = {
+  managed: "Server address set by your administrator (managed browser policy).",
+  saved: "Server address saved in this browser.",
+  package: "Server address from the downloaded Hawk AI package.",
+  default: "No server address set yet: enter your Hawk AI server's address.",
+};
+
+// The catalogue hosts still waiting for permission, read when the page opens: the button's click must ask Chrome
+// straight away (no message round trip first), or Chrome refuses to show the prompt.
+let missingSiteHosts: string[] = [];
+
+type SiteAccess = { ok: boolean; wanted?: string[]; registered?: string[]; missing?: string[]; siteProfilesVersion?: string; error?: string };
+
+function showSiteAccess(access: SiteAccess | null): void {
+  const text = byId<HTMLParagraphElement>("siteAccessText");
+  const button = byId<HTMLButtonElement>("allowSitesButton");
+  missingSiteHosts = access?.ok ? access.missing || [] : [];
+  button.hidden = missingSiteHosts.length === 0;
+  if (!access?.ok) {
+    text.textContent = "The AI site list is not available right now.";
+    return;
+  }
+  const version = access.siteProfilesVersion ? ` (catalogue ${access.siteProfilesVersion})` : "";
+  const registered = access.registered?.length || 0;
+  if (missingSiteHosts.length) {
+    const hosts = missingSiteHosts.map((pattern) => pattern.replace(/^https:\/\//, "").replace(/\/\*$/, "")).join(", ");
+    text.textContent = `Your Hawk AI server lists ${missingSiteHosts.length} AI site(s) this extension cannot protect yet: ${hosts}. Allow them so Hawk AI checks prompts there too${version}.`;
+  } else if (registered) {
+    text.textContent = `Hawk AI also protects ${registered} AI site(s) added by your server since this version was released${version}.`;
+  } else {
+    text.textContent = `Hawk AI covers every AI site your server lists${version}.`;
+  }
+}
+
+async function loadSiteAccess(sync = false): Promise<void> {
+  try {
+    const access = await chrome.runtime.sendMessage({ type: sync ? "SYNC_DYNAMIC_SITES" : "GET_SITE_ACCESS" }) as SiteAccess;
+    showSiteAccess(access);
+  } catch {
+    showSiteAccess(null);
+  }
+}
+
+function allowNewSites(): void {
+  // Called directly from the click: chrome.permissions.request needs the user gesture.
+  void requestMissingHostPermissions(missingSiteHosts).then(async (granted) => {
+    setStatus(granted ? "Hawk AI may now run on the new AI sites." : "The new AI sites were not allowed.");
+    await loadSiteAccess(true);
+  });
+}
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -44,6 +96,7 @@ async function loadSettingsIntoForm(): Promise<void> {
     policy: { policy_version?: string; platform_mode?: string } | null;
   };
   byId<HTMLInputElement>("backendUrl").value = settings.backendUrl;
+  byId<HTMLDivElement>("backendUrlSource").textContent = BACKEND_URL_SOURCE_TEXT[settings.backendUrlSource] || "";
   byId<HTMLInputElement>("tenantId").value = settings.tenantId;
   byId<HTMLInputElement>("accessToken").value = sessionLabel(Boolean(settings.accessToken));
   byId<HTMLInputElement>("refreshToken").value = sessionLabel(Boolean(settings.refreshToken));
@@ -148,6 +201,8 @@ async function signIn(): Promise<void> {
 
 document.addEventListener("DOMContentLoaded", () => {
   void loadSettingsIntoForm().catch((error) => setStatus(`Failed to load settings: ${String(error)}`));
+  void loadSiteAccess();
+  byId<HTMLButtonElement>("allowSitesButton").addEventListener("click", allowNewSites);
   byId<HTMLButtonElement>("signInButton").addEventListener("click", () => {
     void signIn().catch((error) => setStatus(`Sign in failed: ${String(error)}`));
   });
