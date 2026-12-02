@@ -720,15 +720,23 @@ def test_extension_policy_sync_shape(test_env) -> None:
         "blocked_domains",
         "browser_automation_control",
         "critical_domains",
+        "detection_patterns",
+        "detection_patterns_version",
         "intent_aware_action_control",
         "interaction_rules",
         "platform_mode",
         "policy_version",
         "provider_enforcement_hints",
+        "site_profiles",
+        "site_profiles_version",
         "tenant_id",
         "unknown_domain_behavior",
         "warn_domains",
     ]
+    # The extension's catalogue, as data (app/services/extension_catalogue.py).
+    assert payload["site_profiles_version"] and payload["detection_patterns_version"]
+    assert {profile["app_id"] for profile in payload["site_profiles"]} >= {"chatgpt", "claude", "gemini", "perplexity", "generic_ai_app"}
+    assert set(payload["detection_patterns"]) == {"prompt_injection_patterns", "prompt_decomposition_patterns", "spelled_numbers"}
     assert payload["tenant_id"] == owner["tenant_id"]
     # The organisational AI use notice is off until an administrator turns it on.
     assert payload["ai_use_notice"] == {"enabled": False, "text": ""}

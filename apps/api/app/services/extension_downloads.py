@@ -40,6 +40,7 @@ from fastapi import Request
 
 from app.core.config import settings
 from app.core.session_cookies import _api_prefix
+from app.services import extension_catalogue
 
 CRX_FILE = "hawk-ai-extension.crx"
 SERVER_FILE = "hawk-server.json"
@@ -48,6 +49,7 @@ ZIP_PATH = "/downloads/browser-extension.zip"
 CRX_PATH = "/downloads/browser-extension.crx"
 UPDATES_PATH = "/downloads/extension-updates.xml"
 POLICY_PATH = "/downloads/chrome-policy"
+CATALOGUE_PATH = "/downloads/extension-catalogue"
 MAX_PACKAGE_FILES = 500
 MAX_PACKAGE_BYTES = 32 * 1024 * 1024
 _EXTENSION_ID = re.compile(r"^[a-p]{32}$")
@@ -420,7 +422,29 @@ def windows_reg(extension_id: str, update_url: str, storage: dict[str, Any], bro
 
 
 def extension_settings(extension_id: str, update_url: str) -> dict[str, Any]:
-    return {extension_id: {"installation_mode": "force_installed", "update_url": update_url, "override_update_url": True}}
+    """The extension's ExtensionSettings entry: force-installed from this server, and runtime_allowed_hosts with the AI
+    sites of the catalogue (app/services/extension_catalogue.py). An organisation that keeps extensions off some sites
+    with runtime_blocked_hosts would otherwise keep Hawk AI off an AI site that falls under it; runtime_allowed_hosts
+    exempts these hosts for this extension only. It grants nothing by itself: the extension still runs on an AI site
+    added after its release only once its optional host permission is granted (the Options page button "Allow Hawk AI
+    on new AI sites"; extension/src/dynamic-sites.ts)."""
+
+    return {
+        extension_id: {
+            "installation_mode": "force_installed",
+            "update_url": update_url,
+            "override_update_url": True,
+            "runtime_allowed_hosts": extension_catalogue.catalogue_hosts(),
+        }
+    }
+
+
+def public_catalogue() -> dict[str, Any]:
+    """GET /downloads/extension-catalogue: the extension's site profiles and detection patterns (the defaults, nothing
+    tenant-specific), for a browser that knows this server's address (managed policy, downloaded package) but has
+    nobody signed in yet. Signed in, the extension gets the same keys in its policy sync."""
+
+    return extension_catalogue.catalogue_payload()
 
 
 def _plist_value(value: Any, indent: str) -> list[str]:
@@ -526,6 +550,8 @@ def _plist_inline(value: dict[str, Any]) -> str:
     for key, inner in value.items():
         if isinstance(inner, bool):
             text = "<true/>" if inner else "<false/>"
+        elif isinstance(inner, list):
+            text = "<array>" + "".join(f"<string>{escape(str(item))}</string>" for item in inner) + "</array>"
         else:
             text = f"<string>{escape(str(inner))}</string>"
         parts.append(f"<key>{escape(key)}</key>{text}")
@@ -550,6 +576,8 @@ def google_admin(extension_id: str, update_url: str, storage: dict[str, Any]) ->
             f"Enter the extension ID {extension_id}, choose \"From a custom URL\", enter {update_url}, and save.",
             "Set the extension's Installation policy to \"Force install\".",
             "In \"Policy for extensions\", paste the JSON below (the extension's own settings), then save.",
+            "If you block extensions on some sites (runtime host permissions), add these AI sites to the extension's "
+            f"allowed hosts: {', '.join(extension_catalogue.catalogue_hosts())}.",
         ],
         "policyForExtensions": policy,
     }
@@ -568,6 +596,10 @@ def chrome_policy(release: Release, origin: Origin) -> dict[str, Any]:
         "The browser fetches the update feed and the .crx itself, so it must trust this server's certificate.",
         "After the policy is applied, chrome://policy (edge://policy, brave://policy) lists it; the extension installs "
         "within minutes and then checks this server for a new version every few hours.",
+        "ExtensionSettings lists the AI sites in runtime_allowed_hosts, so a runtime_blocked_hosts rule of your own never "
+        "keeps Hawk AI off them. An AI site this server adds after the extension's release also needs the extension's "
+        "optional site access once: each person clicks \"Allow Hawk AI on new AI sites\" in the extension's options "
+        "(Chrome has no policy that grants it).",
     ]
     plain = plain_http_fallback(origin)
     if plain:

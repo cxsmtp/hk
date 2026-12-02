@@ -326,6 +326,13 @@ export type BrowserExtensionHealthInstance = {
   policy_version?: string | null;
   platform_mode?: string | null;
   last_error?: string | null;
+  /** The AI site catalogue and detection data the extension uses (synced, or its built-in copy). */
+  site_profiles_version?: string | null;
+  site_profiles_source?: string | null;
+  detection_patterns_version?: string | null;
+  /** AI sites added since the extension's release that it runs on / that still wait for site access. */
+  dynamic_sites_registered?: number | null;
+  dynamic_sites_missing_permission?: number | null;
 };
 
 export type BrowserExtensionTamperEvent = {

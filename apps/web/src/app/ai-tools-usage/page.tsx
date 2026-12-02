@@ -797,7 +797,7 @@ export default function AIToolsUsagePage() {
                             <td className="px-3 py-3 text-slate-300">{valueOf(row.telemetry_queue_depth, "0")}</td>
                             <td className="px-3 py-3 text-slate-400">{row.policy_version ? "Configured" : "Unavailable"}</td>
                             <td className="px-3 py-3 text-slate-400">{valueOf(row.last_error, "—")}</td>
-                            <td className="px-3 py-3 text-xs text-slate-500"><details><summary className="cursor-pointer">Details</summary><div className="mt-1 space-y-1 font-mono"><p>Extension ID: {valueOf(row.extension_id)}</p><p>Endpoint ID: {valueOf(row.endpoint_id || row.hostname)}</p><p>Policy version: {valueOf(row.policy_version)}</p></div></details></td>
+                            <td className="px-3 py-3 text-xs text-slate-500"><details><summary className="cursor-pointer">Details</summary><div className="mt-1 space-y-1 font-mono"><p>Extension ID: {valueOf(row.extension_id)}</p><p>Endpoint ID: {valueOf(row.endpoint_id || row.hostname)}</p><p>Policy version: {valueOf(row.policy_version)}</p><p>AI site catalogue: {valueOf(row.site_profiles_version)}{row.site_profiles_source === "builtin" ? " (built-in)" : ""}</p><p>Detection data: {valueOf(row.detection_patterns_version)}</p>{row.dynamic_sites_missing_permission ? <p>New AI sites waiting for site access: {row.dynamic_sites_missing_permission}</p> : null}</div></details></td>
                           </tr>
                         ))}
                       </tbody>
