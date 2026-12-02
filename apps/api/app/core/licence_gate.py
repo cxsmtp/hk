@@ -3,7 +3,7 @@
 Once an installation's 3-day trial is over without a licence, or its licence has expired, Hawk AI stops: every
 request is refused with the message that it has been deactivated, and the console shows the deactivation page,
 where an owner or admin of the installation signs in and imports a ``.hawkai`` licence file. Only the health
-checks, the licence routes, first-run setup and signing in stay open (a token got this way reaches nothing else).
+checks, the licence routes, first-run setup, signing in and the public downloads stay open (a token got this way reaches nothing else).
 Nothing is deleted.
 """
 
@@ -33,6 +33,13 @@ LICENCE_OPEN = frozenset(
         "/auth/refresh",
         "/auth/refresh/sign-out",
         "/auth/sign-in-options",
+        # The sign-in page's Downloads and the browsers' extension updates (app/api/routers/downloads.py): public files
+        # and this server's address only, so a managed extension keeps updating and can say it is deactivated.
+        "/downloads",
+        "/downloads/browser-extension.zip",
+        "/downloads/browser-extension.crx",
+        "/downloads/extension-updates.xml",
+        "/downloads/chrome-policy",
     }
 )
 
