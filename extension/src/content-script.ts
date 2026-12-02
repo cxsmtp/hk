@@ -2,6 +2,7 @@ import { installInputGuard, type InputGuardAction } from "./interactions/input-g
 import { installDataTransferHooks } from "./interactions/data-transfer-hooks";
 import { installOutputGuard } from "./interactions/output-guard";
 import { installResponseInspector } from "./interactions/response-inspector";
+import { aiUseNoticeFor, applyNoticeToField, stripNotice } from "./ai-use-notice";
 import { classifyDiscoveryEligibility, discoveryOptionsFromPolicy } from "./discovery-heuristics";
 import {
   classifyDomainStatus,
@@ -2444,7 +2445,40 @@ function isDetachedSubmissionError(error: unknown): boolean {
   return message.includes("form") && message.includes("not connected");
 }
 
+// The organisational AI use notice for this page (null when off or not an AI chat site), set at bootstrap.
+let aiUseNotice: { text: string; policyVersion: string; platformMode: string } | null = null;
+
+/**
+ * Append the organisational AI use notice to the composer just before the prompt goes. The send never waits on it:
+ * when the editor refuses the change the prompt goes as typed, and the miss is recorded (kinds of outcome only).
+ */
+function applyAiUseNotice(action: InputGuardAction): void {
+  if (!aiUseNotice) return;
+  const notice = aiUseNotice;
+  const field = action.promptField && action.promptField.isConnected
+    ? action.promptField
+    : ((document.activeElement as HTMLElement | null)?.closest?.("textarea, [contenteditable='true'], [role='textbox']") as HTMLElement | null) || null;
+  const outcome = applyNoticeToField(field, notice.text);
+  void emitTelemetry({
+    event_type: "ai_use_notice",
+    action_taken: outcome.status,
+    input_signal_types: outcome.status === "applied"
+      ? ["ai_use_notice_applied"]
+      : outcome.status === "already_present"
+        ? ["ai_use_notice_already_present"]
+        : ["ai_use_notice_not_applied", `ai_use_notice_failed:${outcome.reason}`],
+    prompt_preview_redacted: "",
+    policy_version: notice.policyVersion,
+    platform_mode: notice.platformMode,
+  }).catch(() => undefined);
+}
+
 function safelyResumeSubmission(action: InputGuardAction, domain: string): void {
+  try {
+    applyAiUseNotice(action);
+  } catch {
+    // The notice never stands in the way of the send.
+  }
   try {
     action.resumeSubmission();
   } catch (error) {
@@ -3676,15 +3710,23 @@ async function bootstrap(): Promise<void> {
       { once: true },
     );
 
+    const noticeText = aiUseNoticeFor(policy, domain);
+    aiUseNotice = noticeText
+      ? { text: noticeText, policyVersion: policy.policy_version, platformMode: policy.platform_mode }
+      : null;
+
     if (policy.interaction_rules.input_checks_enabled) {
       installInputGuard({
         domain,
         policy,
         requireServerConfirmation: serverConfirmationRequired(policy),
+        // A prompt that gets the AI use notice is never let through natively: the notice is added just before it goes.
         mustIntercept: (promptText) =>
           personalAccountBlock.active
+          || Boolean(aiUseNotice)
           || (redactionAppliesTo(policy.interaction_rules.redaction, domain, policy.platform_mode)
             && findSensitiveSpans(promptText, policy.interaction_rules.sensitive_patterns).length > 0),
+        preparePromptText: (promptText) => stripNotice(promptText, aiUseNotice?.text || null),
         onDecision: (action) => handleDecision(policy, domain, action),
       });
       contextStateMachine.markInputBound({
@@ -3739,6 +3781,11 @@ export const __contentScriptTestHooks = {
   shouldEmitAgentRuntimeDiscovery,
   applyAccountVerdict,
   toUserFacingPolicyMessage,
+  applyAiUseNotice,
+  setAiUseNotice: (value: typeof aiUseNotice) => {
+    aiUseNotice = value;
+  },
+  safelyResumeSubmission,
   resetAccountState: () => {
     personalAccountBlock = { active: false, message: "" };
     lastAccountFingerprint = "";
