@@ -12,7 +12,7 @@ import { GUIDE_TOPICS } from "@/lib/guide";
 const appDir = join(__dirname, "..", "..", "src", "app");
 
 /** Pages shown without signing in (no console frame). */
-export const PUBLIC_ROUTES = ["/", "/login", "/login/reset", "/login/oidc/callback", "/join", "/hands-off/confirm"];
+export const PUBLIC_ROUTES = ["/", "/login", "/login/reset", "/login/oidc/callback", "/join", "/hands-off/confirm", "/downloads"];
 
 function pageRoutes(directory: string): string[] {
   const routes: string[] = [];
