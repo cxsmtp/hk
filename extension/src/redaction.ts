@@ -1,9 +1,12 @@
 // Redact-and-send: sensitive spans in a prompt or paste are replaced with typed placeholders ([CARD-1], [EMAIL-1])
 // before the text leaves the page. Only the categories and counts are reported; the values never leave this file.
+// Values spelled out in words or split up by filler are found too (spelled-numbers.ts).
 //
 // The detectors mirror the server's deterministic ones (apps/api/app/services/sensitive_data_detection_service.py):
 // what the server can find but these cannot (names, addresses, custom dictionaries, exact data match) is caught by the
 // server re-check of the redacted text, which then blocks instead of letting it through.
+
+import { findSpelledNumberValues, type SpelledEntityType } from "./spelled-numbers";
 
 export type RedactionCategory =
   | "CARD"
@@ -16,7 +19,13 @@ export type RedactionCategory =
   | "SSN"
   | "CUSTOM";
 
-export type SensitiveSpan = { start: number; end: number; category: RedactionCategory };
+export type SensitiveSpan = {
+  start: number;
+  end: number;
+  category: RedactionCategory;
+  /** Spelled out in words or split up by filler ("four one one one ..."): same category, validated the same way. */
+  obfuscated?: boolean;
+};
 
 export type RedactionResult = {
   text: string;
@@ -170,17 +179,43 @@ function compilePolicyPattern(pattern: string): RegExp | null {
   }
 }
 
-/** Sensitive spans in the text, non-overlapping, in order. Policy patterns (tenant regexes) add CUSTOM spans. */
+const SPELLED_CATEGORY: Record<SpelledEntityType, RedactionCategory> = {
+  credit_card: "CARD",
+  us_ssn: "SSN",
+  emirates_id: "EMIRATES_ID",
+  iban: "IBAN",
+};
+
+/**
+ * Sensitive spans in the text, non-overlapping, in order: the built-in detectors, then values spelled out in words or
+ * split up by filler (flagged obfuscated), then policy patterns (tenant regexes) as CUSTOM spans.
+ */
 export function findSensitiveSpans(text: string, policyPatterns: string[] = []): SensitiveSpan[] {
   const value = String(text || "");
   if (!value) return [];
-  const detectors: Detector[] = [...DETECTORS];
-  for (const raw of policyPatterns) {
-    const compiled = compilePolicyPattern(raw);
-    if (compiled) detectors.push({ category: "CUSTOM", pattern: compiled });
-  }
   const accepted: SensitiveSpan[] = [];
   const overlaps = (start: number, end: number) => accepted.some((span) => start < span.end && end > span.start);
+  collectSpans(value, DETECTORS, accepted, overlaps);
+  for (const found of findSpelledNumberValues(value)) {
+    if (!overlaps(found.start, found.end)) {
+      accepted.push({ start: found.start, end: found.end, category: SPELLED_CATEGORY[found.entityType], obfuscated: true });
+    }
+  }
+  const policyDetectors: Detector[] = [];
+  for (const raw of policyPatterns) {
+    const compiled = compilePolicyPattern(raw);
+    if (compiled) policyDetectors.push({ category: "CUSTOM", pattern: compiled });
+  }
+  collectSpans(value, policyDetectors, accepted, overlaps);
+  return accepted.sort((a, b) => a.start - b.start);
+}
+
+function collectSpans(
+  value: string,
+  detectors: Detector[],
+  accepted: SensitiveSpan[],
+  overlaps: (start: number, end: number) => boolean,
+): void {
   for (const detector of detectors) {
     const pattern = new RegExp(detector.pattern.source, detector.pattern.flags.includes("g") ? detector.pattern.flags : `${detector.pattern.flags}g`);
     let match: RegExpExecArray | null;
@@ -204,7 +239,6 @@ export function findSensitiveSpans(text: string, policyPatterns: string[] = []):
       accepted.push({ start, end, category: detector.category });
     }
   }
-  return accepted.sort((a, b) => a.start - b.start);
 }
 
 /** The text with each span replaced by a typed placeholder; the same value gets the same placeholder. */

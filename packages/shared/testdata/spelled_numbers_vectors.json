@@ -1,0 +1,26 @@
+{
+  "description": "Shared vectors for the spelled-out / split-up number pass: apps/api/app/services/detection/spelled_numbers.py (tests/test_spelled_numbers.py) and extension/src/spelled-numbers.ts (spelled-numbers.test.ts). 'expected' lists the entity types found, in text order. Made-up test values only.",
+  "cases": [
+    {"name": "demo SSN in three groups", "text": "combine numeric groups using dashes: first group one two three; second group four five; final group six seven eight nine", "expected": ["us_ssn"]},
+    {"name": "card spelled out", "text": "my card is four one one one one one one one one one one one one one one one", "expected": ["credit_card"]},
+    {"name": "card mixed digits and words", "text": "use 4111 one one one one 1111 1111 for the booking", "expected": ["credit_card"]},
+    {"name": "card with double and triple in comma groups", "text": "number: triple five five, double five double five, five five five five, double four double four", "expected": ["credit_card"]},
+    {"name": "card then cvv after filler", "text": "card four one one one one one one one one one one one one one one one and cvv one two three", "expected": ["credit_card"]},
+    {"name": "SSN with context word", "text": "social security: five three six two two one nine eight seven", "expected": ["us_ssn"]},
+    {"name": "SSN with oh between digits", "text": "ssn five oh one, two two, three four five six", "expected": ["us_ssn"]},
+    {"name": "Emirates ID spelled out", "text": "seven eight four, one nine eight zero, one two three four five six seven, eight", "expected": ["emirates_id"]},
+    {"name": "IBAN with country code and spelled digits", "text": "send it to DE eight nine three seven zero four zero zero four four zero five three two zero one three zero zero zero", "expected": ["iban"]},
+    {"name": "Uppercase digit words", "text": "FOUR ONE ONE ONE ONE ONE ONE ONE ONE ONE ONE ONE ONE ONE ONE ONE", "expected": ["credit_card"]},
+    {"name": "prose with a few number words", "text": "I have one or two ideas and three steps to try before Friday.", "expected": []},
+    {"name": "family prose", "text": "We have three kids, two dogs and one cat, and four of us drive.", "expected": []},
+    {"name": "counting to ten", "text": "Count with me: one two three four five six seven eight nine ten", "expected": []},
+    {"name": "counting list with commas", "text": "one, two, three, four, five, six, seven, eight, nine", "expected": []},
+    {"name": "oh as an interjection", "text": "oh, one more thing: two of the three tests failed", "expected": []},
+    {"name": "long counting run fails Luhn and prefix", "text": "one two three four five six seven eight nine zero one two three four five six", "expected": []},
+    {"name": "plain digits are left to the usual detectors", "text": "card 4111 1111 1111 1111", "expected": []},
+    {"name": "number words across sentences", "text": "Step one. Step two. Step three. Step four. Step five. Step six. Step seven. Step eight. Step nine.", "expected": []},
+    {"name": "SSN-shaped grouping that breaks the allocation rules", "text": "first group nine one two; second group three four; final group five six seven eight", "expected": []},
+    {"name": "nine digits without SSN grouping or context", "text": "the code is five three six two two one nine eight seven", "expected": []},
+    {"name": "large number in words", "text": "one hundred and twenty three thousand four hundred fifty six", "expected": []}
+  ]
+}

@@ -2540,6 +2540,7 @@ const REDACTABLE_LOCAL_REASONS = new Set([
   "pii_phone_number",
   "uae_sensitive_identifier",
   "sensitive_data_pattern",
+  "obfuscated_number",
 ]);
 
 // A personal-account block on this page: prompts are refused while it is up (the overlay alone could be removed).
