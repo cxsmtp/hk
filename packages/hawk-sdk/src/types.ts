@@ -74,10 +74,44 @@ export type HawkGuardianResult = {
 export type HawkBackendClientOptions = {
   mode?: "backend";
   apiUrl: string;
-  tenantId: string;
+  /** Required with a person's access token; optional with an application key (`hk_app_...`), whose tenant it is. */
+  tenantId?: string;
   accessToken?: string;
+  /** A person's API token, or an AI system's application key (`hk_app_...`, made in the console). */
   apiKey?: string;
   fetchImpl?: typeof fetch;
+};
+
+export type GatewayChatMessage = {
+  role: "system" | "user" | "assistant";
+  content: string;
+};
+
+/**
+ * An OpenAI-style chat completion through the Hawk gateway (/openai-compatible/v1/chat/completions). With an
+ * application key, the AI system and policy version come from the key and can be left out.
+ */
+export type GatewayChatCompletionRequest = {
+  messages: GatewayChatMessage[];
+  model?: string;
+  ai_system_id?: string;
+  policy_version_id?: string;
+  metadata?: JsonObject;
+};
+
+export type GatewayChatCompletionResponse = {
+  id: string | null;
+  object: "chat.completion";
+  created: number;
+  model: string | null;
+  choices: Array<{
+    index: number;
+    message: { role: "assistant"; content: string };
+    finish_reason: string;
+  }>;
+  usage: JsonObject;
+  /** Hawk's decision and evidence for this call. */
+  hawk: HawkBaseResponse;
 };
 
 export type HawkEndpointClientOptions = {
