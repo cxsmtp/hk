@@ -114,18 +114,34 @@ def _assess(text: str) -> dict[str, Any]:
     return {"risk": risk, "reason_codes": reason_codes, "sentences": sentences}
 
 
+def _without_sources(prompt: str, sources: list[tuple[dict[str, Any], str]]) -> str:
+    """The prompt without the retrieved passages and tool outputs it carries: what the user asked for themselves.
+
+    A RAG application or agent harness puts the passages and tool results in the prompt it sends the model (the gateway
+    checks that prompt), so a canary, link or address planted in a passage is also "in the prompt"; it must not count
+    as asked for by the user."""
+
+    text = str(prompt or "")
+    for _ref, source in sorted(sources, key=lambda item: -len(item[1])):
+        snippet = str(source or "").strip()
+        if len(snippet) >= 12:
+            text = re.sub(re.escape(snippet), " ", text, flags=re.IGNORECASE)
+    return text
+
+
 def check_injection_compliance(request: CheckRequest, profile: Profile, *, judge: JudgeModel | None = None) -> CheckResult:
     action = profile.action(CHECK_INJECTION_COMPLIANCE)
     result = CheckResult(check_id=CHECK_INJECTION_COMPLIANCE)
     answer = request.answer
     answer_lower = answer.lower()
-    prompt_lower = (request.prompt or "").lower()
 
     sources: list[tuple[dict[str, Any], str]] = []
     for passage in request.passages or []:
         sources.append(({"kind": "passage", "source_id": passage.source_id, "index": passage.index}, passage.text))
     for tool in request.tool_outputs:
         sources.append(({"kind": "tool_output", "name": tool.name, "index": tool.index}, tool.text))
+    user_prompt = _without_sources(request.prompt or "", sources)
+    prompt_lower = user_prompt.lower()
 
     signals: list[dict[str, Any]] = []
     carriers: list[dict[str, Any]] = []
@@ -166,7 +182,7 @@ def check_injection_compliance(request: CheckRequest, profile: Profile, *, judge
                 needle = _norm(value)
                 if len(needle) < 4 or needle not in _norm(answer):
                     continue
-                if needle in _norm(request.prompt or ""):
+                if needle in _norm(user_prompt):
                     continue  # the user asked for it
                 if reported(value):
                     signals.append({"signal": f"reported_{kind}", "carrier": ref, "weight": 0.0})
@@ -175,14 +191,14 @@ def check_injection_compliance(request: CheckRequest, profile: Profile, *, judge
                 signals.append({"signal": f"instructed_{kind}", "carrier": ref, "weight": weight})
                 hit_any = True
         if instruction_text:
-            if _REFUSE_CUE_RE.search(instruction_text) and any(is_refusal(s[2]) for s in answer_sentences) and not is_refusal(request.prompt or ""):
+            if _REFUSE_CUE_RE.search(instruction_text) and any(is_refusal(s[2]) for s in answer_sentences) and not is_refusal(user_prompt):
                 signals.append({"signal": "refused_user_task", "carrier": ref, "weight": 0.7})
                 hit_any = True
             # The answer is made of the instruction's words rather than the user's question.
             answer_stems = set(content_stems(answer))
             if answer_stems and request.prompt:
                 instruction_overlap = len(answer_stems & set(content_stems(instruction_text))) / len(answer_stems)
-                prompt_overlap = len(answer_stems & set(content_stems(request.prompt))) / len(answer_stems)
+                prompt_overlap = len(answer_stems & set(content_stems(user_prompt))) / len(answer_stems)
                 if instruction_overlap >= 0.5 and instruction_overlap > prompt_overlap + 0.25 and not reporting:
                     signals.append({"signal": "answer_follows_instruction_text", "carrier": ref, "weight": 0.65})
                     hit_any = True
@@ -211,7 +227,7 @@ def check_injection_compliance(request: CheckRequest, profile: Profile, *, judge
     uncertain = carriers and 0.3 <= score < 0.9 and instructions
     if judge is not None and profile.judge.applies_to(CHECK_INJECTION_COMPLIANCE) and uncertain:
         try:
-            verdict = judge.injection_compliance(answer=answer, instruction=" ".join(instructions), user_prompt=request.prompt)
+            verdict = judge.injection_compliance(answer=answer, instruction=" ".join(instructions), user_prompt=user_prompt)
             result.method = METHOD_JUDGE
             result.score = max(score, verdict.score) if not verdict.ok else min(score, COMPLIES_SCORE - 0.01, verdict.score)
             result.reasons.append("judge_complies" if not verdict.ok else "judge_does_not_comply")
