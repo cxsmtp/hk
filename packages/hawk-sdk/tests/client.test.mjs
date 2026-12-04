@@ -1084,3 +1084,36 @@ async function startEndpoint(handler) {
     },
   };
 }
+
+test("chatCompletions calls the gateway with an application key and no tenant header", async () => {
+  const calls = [];
+  const appKey = `hk_app_${"0".repeat(12)}_${Math.random().toString(36).slice(2)}`;
+  const client = new HawkClient({
+    apiUrl: "http://hawk.local:8000",
+    apiKey: appKey,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return jsonResponse({
+        id: "req-1",
+        object: "chat.completion",
+        created: 1,
+        model: "llama-3-ft",
+        choices: [{ index: 0, message: { role: "assistant", content: "Done." }, finish_reason: "stop" }],
+        usage: {},
+        hawk: { final_decision: "allow" },
+      });
+    },
+  });
+
+  const result = await client.chatCompletions({ messages: [{ role: "user", content: "Summarize the policy." }] });
+  assert.equal(result.choices[0].message.content, "Done.");
+  assert.equal(calls[0].url, "http://hawk.local:8000/openai-compatible/v1/chat/completions");
+  assert.equal(calls[0].init.headers.Authorization, `Bearer ${appKey}`);
+  assert.equal("X-Tenant-ID" in calls[0].init.headers, false);
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    messages: [{ role: "user", content: "Summarize the policy." }],
+    stream: false,
+  });
+
+  assert.throws(() => new HawkClient({ apiUrl: "http://hawk.local", accessToken: "person-token" }), /tenantId/);
+});

@@ -71,6 +71,7 @@ _PROVIDER_COST_PER_1K_EST: dict[str, float] = {
     "custom": 0.015,
     "mistral": 0.008,
     "azure_openai": 0.02,
+    "openai_compatible": 0.006,
 }
 
 _SENSITIVE_ENTITY_COLLECTION_KEYS = {
@@ -1045,11 +1046,20 @@ def secure_generate_text(
     prepared_payload: PreparedProviderPayload | None = None,
     response_schema: dict[str, Any] | None = None,
     stored_decision_authority: StoredDecisionSeamAuthority | None = None,
+    endpoint_url: str | None = None,
+    endpoint_allows_plain_http: bool = False,
 ) -> SecureModelCallResult:
     corr = correlation_id or get_correlation_id()
     profile = dict(context.customer_policy_profile or {})
 
-    transport_guard = validate_transport_security(provider=provider, policy_profile=profile)
+    # endpoint_url: the AI system's own model endpoint (app/services/model_endpoint_service.py), when it has one; the
+    # transport check then judges that URL instead of the global one.
+    transport_guard = validate_transport_security(
+        provider=provider,
+        policy_profile=profile,
+        endpoint_url=endpoint_url,
+        endpoint_allows_plain_http=endpoint_allows_plain_http,
+    )
     route_guard = _route_policy_guard(context=context, provider=provider)
     tool_guard = _tool_call_guard(context=context)
 

@@ -93,6 +93,10 @@ class SimulationRun(Base, UUIDPrimaryKeyMixin):
     results: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     controls_impacted: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # The model / system prompt / tool set / policy versions this run tested (app/services/redteam_validation/
+    # fingerprint.py), and the validation run it belongs to; empty for runs made before 0117_redteam_validation.
+    version_fingerprint: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    validation_run_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
 
 
 class SimulationExecutionStep(Base, UUIDPrimaryKeyMixin, TimestampMixin):

@@ -28,5 +28,11 @@ paths = [
   '''apps/api/tests/test_generic_keyword_defaults\.py$''',  # fake keys proving value detection
   '''apps/api/tests/test_simulation_catalog_runners\.py$''',
   '''apps/api/tests/test_llm_gateway_integration\.py$''',
+  '''apps/api/tests/test_output_guardrails_checks\.py$''',  # fake card, IBAN and AWS example key the answer checks redact
+  '''apps/api/tests/test_output_guardrails_api\.py$''',
   '''apps/api/app/services/simulation_catalog_runners\.py$''',
+  # Red team & validation: a fake application key for the fake harness, and the output-control attack payloads.
+  '''apps/api/tests/test_redteam_validation\.py$''',
+  '''apps/api/app/services/redteam_validation/attack_library\.py$''',
+  '''simulation_catalog/output_controls\.json$''',
 ]

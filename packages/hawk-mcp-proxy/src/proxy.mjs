@@ -15,7 +15,11 @@ import {
   repositoryScopedMcpServerId,
   shouldBlockDecision,
 } from "./policy.mjs";
-import { applyToolResultInspection } from "./result-inspection.mjs";
+import {
+  applyToolResultInspection,
+  resolveResultInspectionModes,
+  resultInspectionEnforces,
+} from "./result-inspection.mjs";
 import { HawkGatewayError } from "./hawk-client.mjs";
 import {
   attachGovernanceMetadata,
@@ -146,6 +150,8 @@ export class HawkMcpProxy {
     allowedTools = null,
     resultInspectionEnabled = false,
     resultInspectionMaxBytes = DEFAULT_RESULT_INSPECTION_MAX_BYTES,
+    resultInspectionMode = null,
+    resultInspectionModes = null,
     passEnv = null,
     stderr = process.stderr,
   }) {
@@ -176,7 +182,14 @@ export class HawkMcpProxy {
       DEFAULT_TOOL_SCAN_DEADLINE_MS,
     );
     this.allowedTools = normalizeAllowedTools(allowedTools);
-    this.resultInspectionEnabled = resultInspectionEnabled === true;
+    // off | annotate (default) | redact | block, for every label or per label (src/result-inspection.mjs). A mode
+    // that changes results turns inspection on.
+    this.resultInspectionModes = resolveResultInspectionModes({
+      defaultMode: resultInspectionMode || undefined,
+      modes: resultInspectionModes || undefined,
+    });
+    this.resultInspectionEnabled = resultInspectionEnabled === true
+      || resultInspectionEnforces(this.resultInspectionModes);
     this.resultInspectionMaxBytes = normalizePositiveInteger(
       resultInspectionMaxBytes,
       DEFAULT_RESULT_INSPECTION_MAX_BYTES,
@@ -488,6 +501,7 @@ export class HawkMcpProxy {
         const inspectedMessage = applyToolResultInspection(message, {
           enabled: this.resultInspectionEnabled,
           maxBytes: this.resultInspectionMaxBytes,
+          modes: this.resultInspectionModes,
         });
         const governance = governanceStatusForDecision(pending.governanceDecision, {
           ...pending.governanceContext,

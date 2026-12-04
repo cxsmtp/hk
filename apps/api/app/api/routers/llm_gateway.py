@@ -27,6 +27,7 @@ from app.core.tenant import TenantContext
 from app.db.models.enforcement import EnforcementEvent
 from app.db.session import get_db
 from app.services.fail_secure_service import enforce_gateway_fail_secure_or_raise
+from app.services.gateway_app_key_service import bind_ids as _bind_app_key_ids, principal_of as _app_key_of
 from app.services.governance_guard import GovernanceFailSecureError, GovernanceViolationError
 from app.services.llm_gateway_service import (
     gateway_chat_complete,
@@ -35,6 +36,7 @@ from app.services.llm_gateway_service import (
     gateway_response_only,
 )
 from app.services.llm_gateway_secure import ProviderStageError
+from app.services.output_guardrails import context_from_metadata
 from app.services.llm_gateway_secure.data_minimizer import MaskingError
 from app.services.llm_gateway_secure.document_codec import DocumentCodecError
 from app.services.llm_gateway_streaming import (
@@ -103,9 +105,10 @@ class _LLMGatewayActorClaimPayload(BaseModel):
 
 
 class LLMGatewayRequestPayload(_LLMGatewayActorClaimPayload):
-    tenant_id: str
-    ai_system_id: str
-    policy_version_id: str
+    # Required, except with an application key, whose AI system and policy version stand in (_bind_payload_ids).
+    tenant_id: str = ""
+    ai_system_id: str = ""
+    policy_version_id: str = ""
     provider: Literal[
         "openai",
         "anthropic",
@@ -118,6 +121,7 @@ class LLMGatewayRequestPayload(_LLMGatewayActorClaimPayload):
         "ollama",
         "azure_openai",
         "azure-openai",
+        "openai_compatible",
     ] = "openai"
     model: str | None = None
     actor_type: Literal["human", "agent", "system"] = "human"
@@ -131,9 +135,10 @@ class LLMGatewayRequestPayload(_LLMGatewayActorClaimPayload):
 
 
 class LLMGatewayResponsePayload(_LLMGatewayActorClaimPayload):
-    tenant_id: str
-    ai_system_id: str
-    policy_version_id: str
+    # Required, except with an application key, whose AI system and policy version stand in (_bind_payload_ids).
+    tenant_id: str = ""
+    ai_system_id: str = ""
+    policy_version_id: str = ""
     provider: Literal[
         "openai",
         "anthropic",
@@ -146,6 +151,7 @@ class LLMGatewayResponsePayload(_LLMGatewayActorClaimPayload):
         "ollama",
         "azure_openai",
         "azure-openai",
+        "openai_compatible",
     ] = "openai"
     model: str | None = None
     actor_type: Literal["human", "agent", "system"] = "human"
@@ -156,12 +162,15 @@ class LLMGatewayResponsePayload(_LLMGatewayActorClaimPayload):
     response_text: str
     context_summary: str = ""
     attachments_meta: list[dict[str, Any]] = Field(default_factory=list)
+    # metadata.hawk: passages / tool_outputs / canary_tokens / model_version / prompt_version for answer checking.
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class LLMGatewayChatCompletePayload(_LLMGatewayActorClaimPayload):
-    tenant_id: str
-    ai_system_id: str
-    policy_version_id: str
+    # Required, except with an application key, whose AI system and policy version stand in (_bind_payload_ids).
+    tenant_id: str = ""
+    ai_system_id: str = ""
+    policy_version_id: str = ""
     provider: Literal[
         "openai",
         "anthropic",
@@ -174,6 +183,7 @@ class LLMGatewayChatCompletePayload(_LLMGatewayActorClaimPayload):
         "ollama",
         "azure_openai",
         "azure-openai",
+        "openai_compatible",
     ] = "openai"
     model: str | None = None
     actor_type: Literal["human", "agent", "system"] = "human"
@@ -186,6 +196,8 @@ class LLMGatewayChatCompletePayload(_LLMGatewayActorClaimPayload):
     context_summary: str = ""
     attachments_meta: list[dict[str, Any]] = Field(default_factory=list)
     tool_context: list[str] = Field(default_factory=list, max_length=64)
+    # metadata.hawk: passages / tool_outputs / canary_tokens / model_version / prompt_version for answer checking.
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class OpenAICompatibleChatCompletionPayload(BaseModel):
@@ -204,6 +216,7 @@ class OpenAICompatibleChatCompletionPayload(BaseModel):
         "ollama",
         "azure_openai",
         "azure-openai",
+        "openai_compatible",
     ] = "openai"
     model: str | None = None
     chain_id: OpaqueProvenanceId | None = None
@@ -247,6 +260,7 @@ class LLMGatewayResult(BaseModel):
     decision_explanation: dict[str, Any] | None = None
     policy_snapshot: dict[str, Any] | None = None
     evidence_bundle: dict[str, Any] | None = None
+    output_guardrails: dict[str, Any] | None = None
 
     @field_validator("response_control_coverage", mode="before")
     @classmethod
@@ -266,6 +280,28 @@ class LLMGatewayResponseResult(LLMGatewayResult):
 class LLMGatewayChatCompleteResult(LLMGatewayResult):
     completion: str
     provider_invoked: bool
+
+
+def _bind_payload_ids(payload: Any, ctx: TenantContext) -> None:
+    """Fill and check the ids of a native gateway payload: with an application key, its AI system and policy version
+    (values sent must match them); otherwise the caller must send all three."""
+
+    ai_system_id, policy_version_id = _bind_app_key_ids(
+        ctx,
+        ai_system_id=payload.ai_system_id,
+        policy_version_id=payload.policy_version_id,
+        tenant_id=payload.tenant_id,
+    )
+    if _app_key_of(ctx) is not None and not payload.tenant_id:
+        payload.tenant_id = ctx.tenant.id
+    payload.ai_system_id = ai_system_id
+    payload.policy_version_id = policy_version_id
+    missing = [name for name in ("tenant_id", "ai_system_id", "policy_version_id") if not getattr(payload, name)]
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail=[{"type": "missing", "loc": ["body", name], "msg": "Field required"} for name in missing],
+        )
 
 
 def _assert_payload_tenant(payload_tenant_id: str, ctx: TenantContext) -> None:
@@ -318,10 +354,15 @@ def _openai_to_hawk_payload(payload: OpenAICompatibleChatCompletionPayload, ctx:
     tenant_id = payload.tenant_id or _metadata_str(metadata, "tenant_id", ctx.tenant.id)
     ai_system_id = payload.ai_system_id or _metadata_str(metadata, "ai_system_id")
     policy_version_id = payload.policy_version_id or _metadata_str(metadata, "policy_version_id")
+    # With an application key, the key's AI system and policy version (values sent must match them).
+    ai_system_id, policy_version_id = _bind_app_key_ids(
+        ctx, ai_system_id=ai_system_id, policy_version_id=policy_version_id, tenant_id=tenant_id
+    )
+    app_key = _app_key_of(ctx)
     actor_id = (
         _metadata_actor_claim(metadata, "actor_id")
         or _metadata_actor_claim(metadata, "user_id")
-        or "gateway-api-client"
+        or (f"app-key:{app_key.key_prefix}" if app_key is not None else "gateway-api-client")
     )
     actor_type = _metadata_str(metadata, "actor_type", "human")
     if actor_type not in {"human", "agent", "system"}:
@@ -350,6 +391,7 @@ def _openai_to_hawk_payload(payload: OpenAICompatibleChatCompletionPayload, ctx:
             context_summary=_metadata_str(metadata, "context_summary"),
             attachments_meta=_metadata_list(metadata, "attachments_meta"),
             tool_context=[str(item) for item in _metadata_list(metadata, "tool_context")],
+            metadata={"hawk": metadata["hawk"]} if isinstance(metadata.get("hawk"), dict) else {},
         )
     except ValidationError as exc:
         raise HTTPException(
@@ -389,6 +431,7 @@ def _hawk_envelope(result: dict[str, Any]) -> dict[str, Any]:
         "decision_explanation": result.get("decision_explanation"),
         "policy_snapshot": result.get("policy_snapshot"),
         "evidence_bundle": result.get("evidence_bundle"),
+        **({"output_guardrails": result["output_guardrails"]} if result.get("output_guardrails") else {}),
     }
 
 
@@ -565,6 +608,7 @@ def _handle_openai_compatible_chat(
         context_summary=hawk_payload.context_summary,
         attachments_meta=hawk_payload.attachments_meta,
         tool_context=hawk_payload.tool_context,
+        output_context=context_from_metadata(hawk_payload.metadata),
     )
     if payload.stream:
         return _stream_gateway_chat(
@@ -823,6 +867,7 @@ def llm_gateway_request_route(
     ctx: TenantContext = Depends(require_permission("gateway.operate")),
     db: Session = Depends(get_db),
 ):
+    _bind_payload_ids(payload, ctx)
     _assert_payload_tenant(payload.tenant_id, ctx)
     request_id = payload.request_id or ""
     enforce_gateway_fail_secure_or_raise(
@@ -900,6 +945,7 @@ def llm_gateway_response_route(
     ctx: TenantContext = Depends(require_permission("gateway.operate")),
     db: Session = Depends(get_db),
 ):
+    _bind_payload_ids(payload, ctx)
     _assert_payload_tenant(payload.tenant_id, ctx)
     request_id = payload.request_id or ""
     enforce_gateway_fail_secure_or_raise(
@@ -929,6 +975,7 @@ def llm_gateway_response_route(
             response_text=payload.response_text,
             context_summary=payload.context_summary,
             attachments_meta=payload.attachments_meta,
+            output_context=context_from_metadata(payload.metadata),
         )
         db.commit()
         return result
@@ -977,6 +1024,7 @@ def llm_gateway_chat_complete_route(
     ctx: TenantContext = Depends(require_permission("gateway.operate")),
     db: Session = Depends(get_db),
 ):
+    _bind_payload_ids(payload, ctx)
     _assert_payload_tenant(payload.tenant_id, ctx)
     request_id = payload.request_id or ""
     enforce_gateway_fail_secure_or_raise(
@@ -1005,6 +1053,7 @@ def llm_gateway_chat_complete_route(
         context_summary=payload.context_summary,
         attachments_meta=payload.attachments_meta,
         tool_context=payload.tool_context,
+        output_context=context_from_metadata(payload.metadata),
     )
     if payload.stream:
         return _stream_gateway_chat(

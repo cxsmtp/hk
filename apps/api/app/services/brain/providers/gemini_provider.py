@@ -19,15 +19,19 @@ class GeminiProvider(LLMProvider):
         timeout_secs: int = 30,
         temperature: float = 0.0,
         max_tokens: int = 1200,
+        base_url: str | None = None,
     ) -> None:
         self.api_key = api_key
         self.model = model
+        # A per-AI-system model endpoint (app/services/model_endpoint_service.py) may name another base; by default
+        # Google's.
+        self.base_url = (base_url or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
         self.timeout_secs = timeout_secs
         self.temperature = temperature
         self.max_tokens = max_tokens
 
     def _url(self) -> str:
-        return f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        return f"{self.base_url}/models/{self.model}:generateContent"
 
     def _generate(self, *, system_prompt: str, user_prompt: str) -> dict[str, Any]:
         payload = {

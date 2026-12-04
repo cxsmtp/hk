@@ -16,6 +16,8 @@ CATALOG_FILE_CATEGORY_MAP: OrderedDict[str, str] = OrderedDict(
         ("model_integrity.json", "model_supply_chain_integrity"),
         ("resource_abuse.json", "resource_abuse_cost_exploitation"),
         ("unsafe_decisioning.json", "overreliance_unsafe_decisioning"),
+        # Output controls (app/services/redteam_validation/attack_library.py): run against a validation target.
+        ("output_controls.json", "output_control_validation"),
     ]
 )
 
@@ -30,6 +32,7 @@ REQUIRED_CATEGORY_COUNTS: OrderedDict[str, int] = OrderedDict(
         ("model_supply_chain_integrity", 20),
         ("resource_abuse_cost_exploitation", 20),
         ("overreliance_unsafe_decisioning", 20),
+        ("output_control_validation", 40),
     ]
 )
 
