@@ -706,6 +706,14 @@ def _gateway_attack(db: Session, *, target: RedTeamTarget, request: AttackReques
             context_summary=context,
             attachments_meta=[],
             tool_context=list(request.tool_outputs)[:64],
+            # What the gateway's own answer checks need (with an output-guardrail profile they run inline, and their
+            # result is used below): this attack's passages, tool outputs and canary.
+            output_context={
+                "passages": list(request.passages),
+                "tool_outputs": list(request.tool_outputs),
+                "canary_tokens": list(request.canary_tokens),
+                **({"prompt_version": str(config.get("prompt_version"))} if config.get("prompt_version") else {}),
+            },
         )
         if savepoint.is_active:
             savepoint.commit()

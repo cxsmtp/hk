@@ -1,0 +1,78 @@
+LOCAL OPEN MODEL FOR THE DEMO: OLLAMA NEXT TO HAWK AI IN PODMAN
+================================================================
+
+The demo's "open model you host" is Ollama running a small model on the laptop's CPU, in the same Podman machine
+as Hawk AI (installed with the ghcr.io/cxsmtp/hk-installer image).
+
+  Image:  docker.io/ollama/ollama:0.40.16   (pinned; multi-arch, so it runs on Apple silicon and Intel/AMD)
+  Model:  qwen2.5:1.5b                       (about 1 GB, answers in a few seconds on a laptop CPU, follows the
+                                              "use only these sources" instruction better than most models this
+                                              size; llama3.2:1b also works: --model llama3.2:1b)
+
+Before you start
+----------------
+* Hawk AI is running:  podman ps   shows hawk-api-1, hawk-proxy-1 and the others.
+* The Podman machine has room for Hawk AI and the model: 8 GB of memory and 4 CPUs is comfortable.
+    podman machine stop
+    podman machine set --memory 8192 --cpus 4
+    podman machine start
+  (Hawk AI's containers start again by themselves.)
+* Python 3.9 or newer on the laptop: macOS "python3 --version"; Windows "py -3 --version".
+
+Option A (recommended): Ollama on Hawk AI's podman network
+-----------------------------------------------------------
+Hawk AI's API container reaches Ollama by its container name. Nothing is exposed beyond this laptop.
+
+  macOS / Linux:     python3 start_ollama.py
+  Windows:           py -3 start_ollama.py
+
+which runs (you can also type these yourself):
+
+  podman run -d --name hawk-ollama --restart unless-stopped --network hawk -p 127.0.0.1:11434:11434 -v ollama:/root/.ollama docker.io/ollama/ollama:0.40.16
+  podman exec hawk-ollama ollama pull qwen2.5:1.5b
+
+Base URL for Hawk AI (setup_demo.py's default):   http://hawk-ollama:11434/v1
+Base URL from the laptop (demo.py "without Hawk AI"): http://localhost:11434/v1
+
+"hawk" is the network Hawk AI's compose file makes (deploy/compose.yaml, networks: hawk, name ${HAWK_NETWORK_NAME:-hawk}).
+If an already-running hawk-ollama container is not on it:  podman network connect hawk hawk-ollama
+
+Option B: Ollama not on Hawk AI's network
+-----------------------------------------
+For Ollama installed on the laptop itself (the Ollama desktop app) or a container without --network hawk:
+
+  python3 start_ollama.py --no-network      (publishes 11434 on every interface; Ollama has no sign-in)
+  python3 setup_demo.py --allow-self-approval --ollama-url http://host.containers.internal:11434/v1
+
+Hawk AI's API container then reaches the laptop as host.containers.internal. Check it first:
+
+  podman exec hawk-api-1 python -c "import urllib.request;print(urllib.request.urlopen('http://host.containers.internal:11434/api/version',timeout=10).read())"
+
+Hawk AI refuses model endpoints on link-local addresses (169.254.x.x), to protect cloud metadata services. Some Podman
+set-ups (rootless Podman with pasta, mostly on Linux) map host.containers.internal to such an address: setup_demo.py
+then reports "Link-local and cloud metadata addresses cannot be used as model endpoints". Use option A there.
+
+Checks
+------
+  podman exec hawk-ollama ollama list                   the model is there
+  curl http://localhost:11434/v1/models                 Ollama answers on the laptop
+  python3 setup_demo.py ...                             prints "connection test: answered in ... ms"
+  Console: AI Governance > Acme Bank Assistant > Model & keys > Test connection
+
+The first answer after a start is slow (the model loads into memory). setup_demo.py gives the endpoint a 180 s timeout.
+
+If the API container has HTTPS_PROXY / HTTP_PROXY set (a company proxy in deploy/.env), add hawk-ollama (and
+hawk-demo-rag) to NO_PROXY there, or the calls go to the proxy.
+
+Use OpenAI instead
+------------------
+  export OPENAI_API_KEY=...            (Windows PowerShell: $env:OPENAI_API_KEY="...")
+  python3 setup_demo.py --allow-self-approval --provider openai          (model gpt-4o-mini; --model to change)
+
+The key is read from the environment variable, sent once to Hawk AI (which stores it encrypted and only ever shows its
+last four characters) and never printed or written to a file by the kit. Change the variable with --openai-key-env.
+
+Remove
+------
+  python3 start_ollama.py --remove         (the container; the downloaded model stays in the "ollama" volume)
+  podman volume rm ollama                  (the model too)
