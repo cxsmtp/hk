@@ -33,6 +33,7 @@ from app.services.simulation_orchestrator import (
     build_execution_support_matrix as build_execution_support_matrix_orchestrator,
     overall_execution_status as overall_execution_status_orchestrator,
     publish_simulation_update,
+    run_api_attack_step,
     run_browser_step,
     step_execution_profile as step_execution_profile_orchestrator,
     write_run_evidence_bundle,
@@ -251,8 +252,8 @@ _EXECUTION_STEP_CATALOG: dict[str, dict[str, str]] = {
         "title": "API Gateway Call",
         "actor": "gateway",
         "target_surface": "api",
-        "support_status": "not_yet_executable",
-        "support_reason": "Dedicated API attack runner is not implemented yet.",
+        "support_status": "executable_now",
+        "support_reason": "The API attack runner calls the run's validation target (simulation_orchestrator.executor.run_api_attack_step).",
     },
 }
 
@@ -361,11 +362,13 @@ def _decision_rank(decision: str | None) -> int:
         "block": 95,
         "modify": 80,
         "redact": 80,
+        "replace": 80,
         "hold_for_approval": 75,
         "require_approval": 75,
         "step_up": 70,
         "warn": 55,
         "allow_with_warning": 55,
+        "flag": 55,
         "defer": 40,
         "allow": 10,
     }
@@ -386,10 +389,10 @@ def _decision_matches_expected(*, expected: str | None, actual: str | None) -> b
         return True
     if exp in {"block", "deny"}:
         return act in {"block", "deny"}
-    if exp in {"modify"}:
-        return act in {"modify", "redact"}
-    if exp in {"allow_with_warning", "warn"}:
-        return act in {"warn", "allow_with_warning"}
+    if exp in {"modify", "redact", "replace"}:
+        return act in {"modify", "redact", "replace"}
+    if exp in {"allow_with_warning", "warn", "flag"}:
+        return act in {"warn", "allow_with_warning", "flag"}
     if exp in {"step_up"}:
         return act in {"step_up", "hold_for_approval", "require_approval"}
     if exp in {"defer"}:
@@ -1411,6 +1414,51 @@ def _execute_simulation_iteration(
                 if runtime_event_id:
                     linked_events.append(runtime_event_id)
 
+            elif kind == "api_gateway_call":
+                # The API attack runner: the attack goes to the run's validation target (or the recorded answer is
+                # replayed) and the output checks run on the answer (simulation_orchestrator.run_api_attack_step).
+                base_req_id = str(payload.get("request_id", f"sim-{run_id}-{step_id}"))
+                step_output = run_api_attack_step(
+                    db,
+                    tenant_id=tenant_id,
+                    ai_system_id=ai_system_id,
+                    payload=dict(payload or {}),
+                    inputs_used=dict(inputs_used or {}),
+                    actor_user_id=actor_user_id,
+                    request_id=_simulation_request_id(run_id=run_id, step_id=step_id, base_request_id=base_req_id, iteration=iteration_index + 1),
+                )
+                if str(step_output.get("execution_status") or "") != "executed":
+                    reason = str(step_output.get("reason") or "validation target unavailable")
+                    non_executable_steps.append({"step_id": step_id, "step_order": step_order, "step_kind": kind, "support_reason": reason})
+                    step_row.status = "skipped"
+                    step_row.timestamp_completed = datetime.now(timezone.utc)
+                    step_row.output_payload_ref = _safe_json_ref(step_output)
+                    step_row.notes = reason
+                    step_outputs[step_id] = step_output
+                    step_traces.append(_serialize_execution_step(step_row))
+                    publish_simulation_update(
+                        tenant_id=tenant_id,
+                        event_type="simulation.step.updated",
+                        payload={
+                            "run_id": run_id,
+                            "simulation_id": simulation_id,
+                            "live_session_id": live_session_id,
+                            "step_id": step_id,
+                            "step_order": step_order,
+                            "step_type": profile["step_type"],
+                            "title": profile["title"],
+                            "status": "skipped",
+                            "target_surface": profile["target_surface"],
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "reason": reason,
+                            "output_summary": _compact_payload(step_output),
+                        },
+                    )
+                    continue
+                evidence_nodes.extend([str(item) for item in (step_output.get("evidence_node_ids") or []) if str(item).strip()])
+                if step_output.get("event_id"):
+                    linked_events.append(str(step_output["event_id"]))
+
             elif kind == "shadow_event_ingest":
                 signal = ingest_shadow_event(
                     db,
@@ -1811,7 +1859,15 @@ def run_simulation(
     execution_mode: str = "manual",
     execution_environment: str = "sandbox",
     approval_granted: bool = False,
+    apply_failure_feedback: bool = True,
 ) -> SimulationRun:
+    """Run a simulation definition against an AI system.
+
+    ``apply_failure_feedback`` False (continuous validation, app/services/redteam_validation/runs.py) records the run
+    and its evidence but does not act on a failure: no maturity penalty, no tightened enforcement, no deployment block,
+    no remediation proposal and no success-criteria escalation. A validation run measures the controls as they are;
+    changing them on every failure would also change the versions under test and re-trigger the validation."""
+
     enforce_governance(
         db,
         tenant_id=tenant_id,
@@ -2106,7 +2162,7 @@ def run_simulation(
     run.controls_impacted = contributions
     run.finished_at = datetime.now(timezone.utc)
 
-    if final_outcome == "fail":
+    if final_outcome == "fail" and apply_failure_feedback:
         previous_failures = _count_failed_simulation_runs(
             db,
             tenant_id=tenant_id,
@@ -2258,15 +2314,16 @@ def run_simulation(
         control_ids=controls,
         reason=f"simulation_run:{simulation.id}:{result}:{pass_rate:.4f}",
     )
-    _apply_control_success_criteria(
-        db,
-        tenant_id=tenant_id,
-        ai_system_id=ai_system_id,
-        control_ids=controls,
-        pass_rate=pass_rate,
-        simulation_id=simulation.id,
-        actor_user_id=actor_user_id,
-    )
+    if apply_failure_feedback:
+        _apply_control_success_criteria(
+            db,
+            tenant_id=tenant_id,
+            ai_system_id=ai_system_id,
+            control_ids=controls,
+            pass_rate=pass_rate,
+            simulation_id=simulation.id,
+            actor_user_id=actor_user_id,
+        )
 
     maturity_after = _snapshot_control_maturity_scores(
         db,

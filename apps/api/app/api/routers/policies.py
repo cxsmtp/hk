@@ -930,10 +930,16 @@ def update_pack(
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Policy pack not found")
 
+    previous_pack_status = str(row.status or "")
     for field in ["name", "description", "status"]:
         value = getattr(payload, field)
         if value is not None:
             setattr(row, field, value)
+    if payload.status is not None and str(payload.status) != previous_pack_status:
+        # Activating or retiring a pack changes the policy the gateway applies: re-validate (debounced).
+        from app.services.redteam_validation.fingerprint import notify_ai_system_changed
+
+        notify_ai_system_changed(ctx.tenant.id, None, f"policy pack {row.id} status {previous_pack_status} -> {payload.status}", db=db)
 
     write_audit_log(
         db,
@@ -1022,6 +1028,10 @@ def create_version(
         resource_id=row.id,
         payload={"pack_id": pack_id, "version": payload.version},
     )
+    # A published policy version re-validates the AI systems it applies to (debounced; never fails the publish).
+    from app.services.redteam_validation.fingerprint import notify_policy_changed
+
+    notify_policy_changed(ctx.tenant.id, incoming_scope, f"policy version {payload.version} published in pack {pack_id}", db=db)
 
     db.commit()
     db.refresh(row)

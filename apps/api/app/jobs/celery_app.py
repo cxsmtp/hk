@@ -346,3 +346,14 @@ celery_app.conf.beat_schedule["drive-agent-access-sync"] = {
     "schedule": agent_access_jobs.ENQUEUE_EVERY_SECONDS,
     "options": {"queue": "monitoring"},
 }
+
+# Continuous control validation (app/jobs/redteam_validation_jobs.py): every five minutes, the due validation schedules
+# and the AI systems whose versions changed (debounced).
+from app.jobs import redteam_validation_jobs  # noqa: E402
+
+celery_app.conf.task_routes[redteam_validation_jobs.RUN_DUE_TASK] = {"queue": "monitoring"}
+celery_app.conf.beat_schedule["redteam-validation-schedules"] = {
+    "task": redteam_validation_jobs.RUN_DUE_TASK,
+    "schedule": redteam_validation_jobs.RUN_DUE_EVERY_SECONDS,
+    "options": {"queue": "monitoring"},
+}
