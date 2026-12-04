@@ -2344,5 +2344,43 @@
     "notes": "Red team & validation: test targets, the control expectation matrix, schedules, run history, run detail and the regressions panel. Source-checked by apps/web/tests/redteam-validation.test.mjs and type-checked; not yet observed at desktop and mobile widths by hand.",
     "desktop": "not-observed",
     "mobile": "not-observed"
+  },
+  {
+    "route": "/protect/output-guardrails",
+    "file": "apps/web/src/app/protect/output-guardrails/page.tsx",
+    "owner": "W3",
+    "local_views": [
+      {
+        "label": "Results & drift",
+        "desktop": "not-observed",
+        "mobile": "not-observed",
+        "notes": "Type-checked; drift math, baselines, alerts and the API are covered by apps/api/tests/test_output_drift.py and the helpers by apps/web/tests/output-guardrails.test.mjs; not yet observed in a browser."
+      },
+      {
+        "label": "Try an answer",
+        "desktop": "not-observed",
+        "mobile": "not-observed",
+        "notes": "Type-checked; POST /output-guardrails/check is covered by apps/api/tests/test_output_guardrails_api.py; not yet observed in a browser."
+      },
+      {
+        "label": "Profile",
+        "desktop": "not-observed",
+        "mobile": "not-observed",
+        "notes": "Type-checked; profile CRUD is covered by apps/api/tests/test_output_guardrails_api.py; not yet observed in a browser."
+      }
+    ],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-observed",
+      "unavailable": "not-observed",
+      "stale": "not-applicable"
+    },
+    "notes": "Output guardrails: AI system picker, the application profile editor (judge off by default), a live answer check, recent results by check and decision, and drift against a pinned or default baseline with charts, verdicts and version changes. Source-checked by apps/web/tests/output-guardrails.test.mjs and type-checked; not yet observed at desktop and mobile widths by hand.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
   }
 ]
