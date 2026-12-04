@@ -785,6 +785,8 @@ export const api = {
   getLicence: () => request<LicenceStatus>("/licence", undefined, false),
   getLicenceStatus: () => request<LicenceView>("/licence/status"),
   downloadLicenceRequest: () => requestBlob("/licence/request"),
+  // Red team & validation exports (/validation/expectations/export, /validation/runs/{id}/evidence): signed files.
+  downloadValidationFile: (path: string) => requestBlob(path),
   importLicence: (file: File) => uploadLicence(file),
   // Downloads, open to everyone (/downloads): the browser extension and its browser policy for a managed install.
   downloads: () => request<DownloadsList>("/downloads", undefined, false),
