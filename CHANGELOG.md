@@ -2,7 +2,30 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.15 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+## HK-00.03.16 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+
+- **Hawk AI checks what models actually answer.** For each application you can set what it is for, its allowed and excluded topics and its approved sources. Every answer is then checked for four things:
+  - sensitive data, which is redacted or blocked;
+  - topics outside the application's purpose, which are flagged or replaced with a scope message;
+  - instructions hidden in retrieved documents or tool results that the answer follows, which are blocked;
+  - RAG claims the approved sources don't support, which are flagged, or the answer is replaced with "There isn't enough information in the approved sources to answer that."
+  
+  The checks run inside Hawk AI's gateway, including for streamed answers. They also run through a new "check this answer" call for apps and agent frameworks that call their model themselves. Every result is recorded with the model, prompt and policy version, so changes between versions can be tracked. An optional judge model, which you choose and can run yourself, can be turned on for harder cases. Nothing is sent to an outside model unless you set one up.
+- **Your own models behind the gateway.** Each AI system can send its calls to its own model:
+  - a hosted provider: OpenAI, Anthropic, Azure OpenAI or Gemini;
+  - a model you run, through any OpenAI-compatible server such as vLLM, Ollama or a fine-tuned model.
+  
+  The key is stored encrypted, and a button tests the connection. Applications can call the gateway with their own application keys. A key works only for its AI system and can be revoked, and it can't be used anywhere else in Hawk AI.
+- **Red team & validation.** On the new page under Policies you can:
+  - test each AI system the way it is actually used: through Hawk AI's gateway with its real model, or through your own application or agent harness;
+  - agree and approve what every control should allow, flag or block;
+  - re-run the tests daily, weekly, and automatically after changes to models, prompts, tools or policies.
+  
+  Each run shows what passed and what failed, and which controls stopped working compared with the previous run, with alerts and signed evidence. The tests include 40 new attacks aimed at the answer checks.
+- **Values split across table cells are caught.** A card or account number written one group per table cell is now found in answers. The new red-team tests found this gap.
+- **MCP tool results.** The MCP proxy can now redact or block secrets and injected instructions in tool results, instead of only labelling them.
+
+## HK-00.03.15 — 2026-12-02 08:33 UTC · [#24](https://github.com/cxsmtp/hk/pull/24)
 
 - **The extension learns from your server.** The list of AI sites, where each site's text box, send button and answers are, and the detection word lists now come from your Hawk AI server, so new AI sites and changes to a site's page no longer wait for an extension update. Everything received is checked first; anything that fails the checks is replaced by the extension's own built-in copy. On a new AI site, each person allows Hawk AI once from the extension's options (Chrome has no policy that grants this). The extension's status report and the AI Tools Usage page show which version of the site list each browser uses.
 - **The extension shows where its server address came from** (your IT policy, saved by you, or the downloaded package), and finds its server from the downloaded package before anyone signs in.
