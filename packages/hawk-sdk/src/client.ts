@@ -3,6 +3,8 @@ import type {
   DataTransferCheckResponse,
   DataTransferJustifyRequest,
   DataTransferJustifyResponse,
+  GatewayChatCompletionRequest,
+  GatewayChatCompletionResponse,
   HawkBaseResponse,
   HawkBackendClientOptions,
   HawkGuardedResult,
@@ -20,6 +22,8 @@ import type {
 } from "./types.js";
 
 const SDK_HEADER = "@hawk-ai/sdk/0.2.0";
+/** Application keys of AI systems (made in the console); they carry their own tenant. */
+const APP_KEY_PREFIX = "hk_app_";
 
 type BackendConfig = {
   apiUrl: string;
@@ -119,16 +123,31 @@ export class HawkClient {
     return this.postJson<DataTransferJustifyResponse>("/runtime-control/data-transfer-justify", payload);
   }
 
+  /**
+   * A chat completion through the Hawk gateway, which checks the prompt, calls the AI system's model and checks the
+   * answer. Use an application key (`apiKey: "hk_app_..."`) for apps: the key's AI system and policy version apply.
+   * A blocked call rejects with HawkApiError (status 403, the body holds Hawk's decision).
+   */
+  chatCompletions(payload: GatewayChatCompletionRequest): Promise<GatewayChatCompletionResponse> {
+    return this.postJson<GatewayChatCompletionResponse>("/openai-compatible/v1/chat/completions", {
+      ...payload,
+      stream: false,
+    });
+  }
+
   private async postJson<TResponse>(path: string, payload: unknown): Promise<TResponse> {
     const backend = this.backend;
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${backend.bearerToken}`,
+      "X-Hawk-SDK": SDK_HEADER,
+    };
+    if (backend.tenantId) {
+      headers["X-Tenant-ID"] = backend.tenantId;
+    }
     const response = await backend.fetchImpl(`${backend.apiUrl}${path}`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${backend.bearerToken}`,
-        "X-Tenant-ID": backend.tenantId,
-        "X-Hawk-SDK": SDK_HEADER,
-      },
+      headers,
       body: JSON.stringify(payload),
     });
 
@@ -144,12 +163,14 @@ function createBackendConfig(options: HawkBackendClientOptions): BackendConfig {
   if (!options.apiUrl.trim()) {
     throw new Error("HawkClient requires apiUrl");
   }
-  if (!options.tenantId.trim()) {
-    throw new Error("HawkClient requires tenantId");
-  }
   const bearerToken = options.accessToken ?? options.apiKey;
   if (!bearerToken?.trim()) {
     throw new Error("HawkClient requires accessToken or apiKey");
+  }
+  const appKey = bearerToken.startsWith(APP_KEY_PREFIX);
+  const tenantId = (options.tenantId ?? "").trim();
+  if (!tenantId && !appKey) {
+    throw new Error("HawkClient requires tenantId");
   }
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   if (!fetchImpl) {
@@ -158,7 +179,7 @@ function createBackendConfig(options: HawkBackendClientOptions): BackendConfig {
 
   return {
     apiUrl: options.apiUrl.replace(/\/+$/, ""),
-    tenantId: options.tenantId,
+    tenantId,
     bearerToken,
     fetchImpl,
   };

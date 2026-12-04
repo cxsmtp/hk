@@ -25,7 +25,7 @@ def test_revision_is_the_head_after_0114() -> None:
     config.set_main_option("script_location", str(API_ROOT / "app/db/migrations"))
     script = ScriptDirectory.from_config(config)
     assert "0116_output_guardrails" in {r.revision for r in script.walk_revisions()}
-    assert script.get_revision("0116_output_guardrails").down_revision == "0114_ai_use_notice"
+    assert script.get_revision("0116_output_guardrails").down_revision == "0115_model_endpoints_app_keys"
 
 
 def test_upgrade_creates_the_model_tables_and_downgrade_removes_them(tmp_path) -> None:
