@@ -675,6 +675,7 @@ def test_current_revision_is_the_sole_short_migration_head() -> None:
     assert [revision.revision for revision in scripts.iterate_revisions(heads[0], "0089_provider_signal_lifecycle")] == [
         "0117_redteam_validation",
         "0116_output_guardrails",
+        "0115_model_endpoints_app_keys",
         "0114_ai_use_notice",
         "0113_prompt_check_enrichment_indexes",
         "0112_quickscan_fix_previews",

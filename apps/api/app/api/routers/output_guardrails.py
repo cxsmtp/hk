@@ -25,6 +25,8 @@ from app.services.output_guardrails import CHECK_IDS, ProfileError, output_check
 from app.services.output_guardrails.service import ProfileNotFound, delete_profile, get_profile, save_profile
 from app.services.output_guardrails.store import GROUP_BY_FIELDS
 
+from app.services.gateway_app_key_service import bind_ids as bind_app_key_ids  # noqa: E402
+
 router = APIRouter(prefix="/output-guardrails", tags=["output-guardrails"])
 
 MAX_ANSWER_CHARS = 100_000
@@ -78,7 +80,8 @@ class ToolOutputBody(BaseModel):
 class CheckBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    ai_system_id: str = Field(min_length=1, max_length=64)
+    # With an application key the AI system comes from the key (a value sent here must match it).
+    ai_system_id: str = Field(default="", max_length=64)
     answer: str = Field(max_length=MAX_ANSWER_CHARS)
     prompt: str | None = Field(default=None, max_length=MAX_ANSWER_CHARS)
     passages: list[PassageBody] | None = Field(default=None, max_length=100)
@@ -181,14 +184,17 @@ def check_answer(
     """Check one model answer against the AI system's profile (the defaults when none was saved) and return each
     check's result, the overall decision and the answer to show (redacted or replaced when a check says so)."""
 
-    exists = db.scalar(select(AISystem.id).where(AISystem.id == body.ai_system_id, AISystem.tenant_id == ctx.tenant.id))
+    ai_system_id, bound_policy_version = bind_app_key_ids(ctx, ai_system_id=body.ai_system_id, policy_version_id=None)
+    if not ai_system_id:
+        raise HTTPException(status_code=422, detail="ai_system_id is required (or call with an application key).")
+    exists = db.scalar(select(AISystem.id).where(AISystem.id == ai_system_id, AISystem.tenant_id == ctx.tenant.id))
     if exists is None:
         raise _not_found()
     request_id = body.request_id or str(uuid4())
     outcome = run_output_guardrails(
         db,
         tenant_id=ctx.tenant.id,
-        ai_system_id=body.ai_system_id,
+        ai_system_id=ai_system_id,
         answer=body.answer,
         prompt=body.prompt,
         passages=None if body.passages is None else [p.model_dump() for p in body.passages],
@@ -197,7 +203,7 @@ def check_answer(
         model=body.model,
         model_version=body.model_version,
         prompt_version=body.prompt_version,
-        policy_version=body.policy_version,
+        policy_version=body.policy_version or bound_policy_version or None,
         request_id=request_id,
         source="check_api",
         require_profile=False,
@@ -205,7 +211,7 @@ def check_answer(
     if outcome is None:  # pragma: no cover - require_profile=False always runs
         raise HTTPException(status_code=500, detail="Answer checking did not run")
     db.commit()
-    return {"request_id": request_id, "ai_system_id": body.ai_system_id, **outcome.to_dict(), "recorded": outcome.recorded}
+    return {"request_id": request_id, "ai_system_id": ai_system_id, **outcome.to_dict(), "recorded": outcome.recorded}
 
 
 @router.get("/rates/{ai_system_id}")

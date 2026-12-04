@@ -5,7 +5,7 @@
 - output_check_results: one row per answer check, without text, for rates over time and across model / prompt /
   policy versions.
 
-down_revision is 0114_ai_use_notice (re-chained at merge).
+down_revision is 0115_model_endpoints_app_keys.
 """
 
 from alembic import op
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 revision = "0116_output_guardrails"
-down_revision = "0114_ai_use_notice"
+down_revision = "0115_model_endpoints_app_keys"
 branch_labels = None
 depends_on = None
 
