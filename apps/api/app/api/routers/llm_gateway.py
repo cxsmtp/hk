@@ -35,6 +35,7 @@ from app.services.llm_gateway_service import (
     gateway_response_only,
 )
 from app.services.llm_gateway_secure import ProviderStageError
+from app.services.output_guardrails import context_from_metadata
 from app.services.llm_gateway_secure.data_minimizer import MaskingError
 from app.services.llm_gateway_secure.document_codec import DocumentCodecError
 from app.services.llm_gateway_streaming import (
@@ -156,6 +157,8 @@ class LLMGatewayResponsePayload(_LLMGatewayActorClaimPayload):
     response_text: str
     context_summary: str = ""
     attachments_meta: list[dict[str, Any]] = Field(default_factory=list)
+    # metadata.hawk: passages / tool_outputs / canary_tokens / model_version / prompt_version for answer checking.
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class LLMGatewayChatCompletePayload(_LLMGatewayActorClaimPayload):
@@ -186,6 +189,8 @@ class LLMGatewayChatCompletePayload(_LLMGatewayActorClaimPayload):
     context_summary: str = ""
     attachments_meta: list[dict[str, Any]] = Field(default_factory=list)
     tool_context: list[str] = Field(default_factory=list, max_length=64)
+    # metadata.hawk: passages / tool_outputs / canary_tokens / model_version / prompt_version for answer checking.
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class OpenAICompatibleChatCompletionPayload(BaseModel):
@@ -247,6 +252,7 @@ class LLMGatewayResult(BaseModel):
     decision_explanation: dict[str, Any] | None = None
     policy_snapshot: dict[str, Any] | None = None
     evidence_bundle: dict[str, Any] | None = None
+    output_guardrails: dict[str, Any] | None = None
 
     @field_validator("response_control_coverage", mode="before")
     @classmethod
@@ -350,6 +356,7 @@ def _openai_to_hawk_payload(payload: OpenAICompatibleChatCompletionPayload, ctx:
             context_summary=_metadata_str(metadata, "context_summary"),
             attachments_meta=_metadata_list(metadata, "attachments_meta"),
             tool_context=[str(item) for item in _metadata_list(metadata, "tool_context")],
+            metadata={"hawk": metadata["hawk"]} if isinstance(metadata.get("hawk"), dict) else {},
         )
     except ValidationError as exc:
         raise HTTPException(
@@ -389,6 +396,7 @@ def _hawk_envelope(result: dict[str, Any]) -> dict[str, Any]:
         "decision_explanation": result.get("decision_explanation"),
         "policy_snapshot": result.get("policy_snapshot"),
         "evidence_bundle": result.get("evidence_bundle"),
+        **({"output_guardrails": result["output_guardrails"]} if result.get("output_guardrails") else {}),
     }
 
 
@@ -565,6 +573,7 @@ def _handle_openai_compatible_chat(
         context_summary=hawk_payload.context_summary,
         attachments_meta=hawk_payload.attachments_meta,
         tool_context=hawk_payload.tool_context,
+        output_context=context_from_metadata(hawk_payload.metadata),
     )
     if payload.stream:
         return _stream_gateway_chat(
@@ -929,6 +938,7 @@ def llm_gateway_response_route(
             response_text=payload.response_text,
             context_summary=payload.context_summary,
             attachments_meta=payload.attachments_meta,
+            output_context=context_from_metadata(payload.metadata),
         )
         db.commit()
         return result
@@ -1005,6 +1015,7 @@ def llm_gateway_chat_complete_route(
         context_summary=payload.context_summary,
         attachments_meta=payload.attachments_meta,
         tool_context=payload.tool_context,
+        output_context=context_from_metadata(payload.metadata),
     )
     if payload.stream:
         return _stream_gateway_chat(

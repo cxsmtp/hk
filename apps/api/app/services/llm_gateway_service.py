@@ -55,6 +55,7 @@ from app.services.llm_gateway_secure.document_codec import (
     validate_transform_edits_response,
 )
 from app.services.policy_service import evaluate_business_purpose_boundary
+from app.services.output_guardrails import Outcome as OutputGuardrailsOutcome, run_output_guardrails
 
 
 DECISION_PRECEDENCE = ["block", "hold_for_approval", "redact", "warn", "allow"]
@@ -598,6 +599,58 @@ def mutate_output_restricted(*, response_text: str, final_decision: str) -> str:
     if decision in {"redact", "block", "hold_for_approval"}:
         return "Response restricted by Output Guardian policy."
     return response_text
+
+
+def _inline_output_guardrails(
+    db: Session,
+    *,
+    tenant_id: str,
+    ai_system_id: str,
+    answer: str,
+    prompt: str | None,
+    output_context: dict[str, Any] | None,
+    model: str | None,
+    policy_version_id: str | None,
+    request_id: str | None,
+    source: str,
+    streaming: bool = False,
+) -> OutputGuardrailsOutcome | None:
+    """Answer checking (app/services/output_guardrails) on a gateway path: runs only when the AI system has an enabled
+    application profile; results are recorded once the enforcement event exists (``outcome.record``)."""
+
+    context = dict(output_context or {})
+    return run_output_guardrails(
+        db,
+        tenant_id=tenant_id,
+        ai_system_id=ai_system_id,
+        answer=answer,
+        prompt=prompt,
+        passages=context.get("passages"),
+        tool_outputs=context.get("tool_outputs"),
+        canary_tokens=context.get("canary_tokens"),
+        model=model,
+        model_version=context.get("model_version") or model,
+        prompt_version=context.get("prompt_version"),
+        policy_version=context.get("policy_version") or policy_version_id,
+        request_id=request_id,
+        source=source,
+        streaming=streaming,
+        require_profile=True,
+        record=False,
+    )
+
+
+def _guarded_answer(raw_response: str, outcome: OutputGuardrailsOutcome | None) -> str:
+    """The answer the checks want shown: redacted / replaced text, else the model's own (a block is enforced by the
+    final decision)."""
+
+    if outcome is not None and outcome.decision in {"redact", "replace"}:
+        return outcome.answer
+    return raw_response
+
+
+def _output_guardrails_summary(outcome: OutputGuardrailsOutcome | None) -> dict[str, Any] | None:
+    return outcome.to_dict(include_answer=False) if outcome is not None else None
 
 
 def _build_trace_payload(
@@ -1274,6 +1327,7 @@ def gateway_response_only(
     response_text: str,
     context_summary: str,
     attachments_meta: list[dict[str, Any]],
+    output_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     response_action_id = str(uuid4())
     effective_actor_type, effective_actor_id, claimed_actor_correlation_ref = (
@@ -1315,6 +1369,20 @@ def gateway_response_only(
         response_text=response_text,
         strictness_level=strictness_level,
     )
+    output_guardrails = _inline_output_guardrails(
+        db,
+        tenant_id=tenant_id,
+        ai_system_id=ai_system.id,
+        answer=response_text,
+        prompt=prompt,
+        output_context=output_context,
+        model=(model or resolved_model),
+        policy_version_id=policy_version_id,
+        request_id=client_request_id or response_action_id,
+        source="gateway_response",
+    )
+    if output_guardrails is not None:
+        post_results.extend(output_guardrails.guardian_results())
     final_decision = _aggregate_decision([item["decision"] for item in post_results])
     control_decision = evaluate_control_engine(
         AIAction(
@@ -1387,7 +1455,12 @@ def gateway_response_only(
     )
     if claimed_actor_correlation_ref:
         trace_payload["claimed_actor_correlation_ref"] = claimed_actor_correlation_ref
-    controlled_response = mutate_output_restricted(response_text=response_text, final_decision=final_decision)
+    if output_guardrails is not None:
+        trace_payload["output_guardrails"] = _output_guardrails_summary(output_guardrails)
+    controlled_response = mutate_output_restricted(
+        response_text=_guarded_answer(response_text, output_guardrails),
+        final_decision=final_decision,
+    )
 
     persisted = _persist_gateway_enforcement_event(
         db,
@@ -1435,9 +1508,12 @@ def gateway_response_only(
             "control_mode": control_mode_for_pre_action_decision(final_decision, inline=True),
         },
     )
+    if output_guardrails is not None:
+        output_guardrails.record(db, event_id=str(persisted.get("event_id") or ""))
     return {
         **persisted,
         **action_control,
+        "output_guardrails": _output_guardrails_summary(output_guardrails),
         "final_decision": final_decision,
         "guardian_results": post_results,
         "prompt_hash": prompt_hash,
@@ -1493,6 +1569,7 @@ def _gateway_chat_complete_impl(
     _response_validator: Callable[[str], Any] | None = None,
     _response_schema: dict[str, Any] | None = None,
     _stream_relay: Any | None = None,
+    output_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     # A caller request ID is correlation metadata, not an action, chain, trace,
     # receipt, or idempotency identity. Every invocation gets a fresh action ID.
@@ -1935,6 +2012,7 @@ def _gateway_chat_complete_impl(
     provider_executed = False
     post_results: list[dict[str, Any]] = []
     post_controls: list[dict[str, Any]] = []
+    output_guardrails: OutputGuardrailsOutcome | None = None
     execution_attempt_id = str(uuid4())
     if provider_invoked:
         provider_stage_failed = False
@@ -2045,6 +2123,24 @@ def _gateway_chat_complete_impl(
                     post_controls,
                     triggered_controls=[GUARDIAN_CONTROL_MAP["output_guardian"]],
                 )
+            if _response_validator is None and _response_schema is None:
+                # Answer checking on the final assembled text. Streamed: flag only (the text is already partly sent;
+                # the stream's window guard still redacts and stops sensitive data as before).
+                output_guardrails = _inline_output_guardrails(
+                    db,
+                    tenant_id=tenant_id,
+                    ai_system_id=ai_system.id,
+                    answer=raw_response,
+                    prompt=user_prompt,
+                    output_context=output_context,
+                    model=(model or resolved_model),
+                    policy_version_id=policy_version_id,
+                    request_id=client_request_id or chat_action_id,
+                    source="gateway_stream" if _stream_relay is not None else "gateway_chat",
+                    streaming=_stream_relay is not None,
+                )
+                if output_guardrails is not None:
+                    post_results.extend(output_guardrails.guardian_results())
 
     if receipt_context:
         from app.services.receipt_service import queue_post_execution_receipt
@@ -2111,7 +2207,10 @@ def _gateway_chat_complete_impl(
     )
     prompt_hash = _hash_text(effective_prompt)
     response_hash = _hash_text(raw_response) if raw_response else None
-    controlled_response = mutate_output_restricted(response_text=raw_response, final_decision=final_decision)
+    controlled_response = mutate_output_restricted(
+        response_text=_guarded_answer(raw_response, output_guardrails),
+        final_decision=final_decision,
+    )
     if _response_validator is not None and provider_executed and final_decision in {"allow", "warn"} and not secure_gateway_blocked:
         _response_validator(controlled_response)
     masking_session = prepared_provider_payload.masking_session
@@ -2192,6 +2291,8 @@ def _gateway_chat_complete_impl(
     trace_payload["reversible_masking"] = masking_facts
     if _stream_relay is not None:
         trace_payload["streaming"] = _stream_relay.trace_facts()
+    if output_guardrails is not None:
+        trace_payload["output_guardrails"] = _output_guardrails_summary(output_guardrails)
     if claimed_actor_correlation_ref:
         trace_payload["claimed_actor_correlation_ref"] = claimed_actor_correlation_ref
     if secure_gateway_trace:
@@ -2233,6 +2334,8 @@ def _gateway_chat_complete_impl(
         policy_version_id=policy_version_id,
         trace_payload=trace_payload,
     )
+    if output_guardrails is not None:
+        output_guardrails.record(db, event_id=str(persisted.get("event_id") or ""))
     if receipt_context and persisted.get("runtime_event_id"):
         from app.services.canonical_evidence_bundle_service import (
             link_bundle_to_runtime_projections,
@@ -2282,6 +2385,7 @@ def _gateway_chat_complete_impl(
         "parent_action_id": effective_parent_action_id,
         "completion": controlled_response if provider_invoked else "Request blocked by pre-request guardian policy.",
         "provider_invoked": provider_invoked,
+        "output_guardrails": _output_guardrails_summary(output_guardrails),
     }
 
 

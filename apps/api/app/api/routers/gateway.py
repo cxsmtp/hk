@@ -115,6 +115,11 @@ class LLMInterceptRequest(BaseModel):
     chain_depth: int | None = None
     parent_action_id: str | None = None
     parent_agent_id: str | None = None
+    # Answer checking of response_text (app/services/output_guardrails; runs when the AI system has a profile).
+    passages: list[dict[str, Any]] | None = Field(default=None, max_length=100)
+    tool_outputs: list[dict[str, Any] | str] | None = Field(default=None, max_length=64)
+    canary_tokens: list[str] | None = Field(default=None, max_length=32)
+    prompt_version: str | None = Field(default=None, max_length=255)
 
 
 class MCPAuthorizeRequest(BaseModel):
@@ -456,6 +461,10 @@ def gateway_llm_intercept(
             chain_depth=payload.chain_depth,
             parent_action_id=payload.parent_action_id,
             parent_agent_id=payload.parent_agent_id,
+            passages=payload.passages,
+            tool_outputs=payload.tool_outputs,
+            canary_tokens=payload.canary_tokens,
+            prompt_version=payload.prompt_version,
         )
         db.commit()
         _log_gateway_decision("gateway.llm.intercept", tenant_id=ctx.tenant.id, ai_system_id=payload.ai_system_id, request_id=req_id, result=result)
