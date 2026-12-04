@@ -2300,5 +2300,49 @@
     "notes": "Public downloads (2026-12-02), linked from the sign-in page: the browser extension's .zip for Load unpacked and, when signed, the managed-install browser policy. Covered by apps/web/tests/downloads.test.mjs, apps/web/e2e/first-run.spec.ts and apps/api/tests/test_downloads.py; not yet observed at desktop and mobile widths by hand.",
     "desktop": "not-observed",
     "mobile": "not-observed"
+  },
+  {
+    "route": "/validation/red-team",
+    "file": "apps/web/src/app/validation/red-team/page.tsx",
+    "owner": "W3",
+    "local_views": [
+      {
+        "label": "Runs & regressions",
+        "desktop": "not-observed",
+        "mobile": "not-observed",
+        "notes": "Type-checked and covered by apps/web/tests/redteam-validation.test.mjs and apps/api/tests/test_redteam_validation.py; not yet observed in a browser."
+      },
+      {
+        "label": "Expectation matrix",
+        "desktop": "not-observed",
+        "mobile": "not-observed",
+        "notes": "Type-checked; the draft / approve / export flow is covered by apps/api/tests/test_redteam_validation.py; not yet observed in a browser."
+      },
+      {
+        "label": "Test targets",
+        "desktop": "not-observed",
+        "mobile": "not-observed",
+        "notes": "Type-checked; targets and connection tests are covered by apps/api/tests/test_redteam_validation.py; not yet observed in a browser."
+      },
+      {
+        "label": "Schedules",
+        "desktop": "not-observed",
+        "mobile": "not-observed",
+        "notes": "Type-checked; schedules, change triggers and the beat task are covered by apps/api/tests/test_redteam_validation.py; not yet observed in a browser."
+      }
+    ],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-observed",
+      "unavailable": "not-observed",
+      "stale": "not-applicable"
+    },
+    "notes": "Red team & validation: test targets, the control expectation matrix, schedules, run history, run detail and the regressions panel. Source-checked by apps/web/tests/redteam-validation.test.mjs and type-checked; not yet observed at desktop and mobile widths by hand.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
   }
 ]

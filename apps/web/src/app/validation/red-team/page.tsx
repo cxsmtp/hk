@@ -1,0 +1,698 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+
+import { AppShell } from "@/components/app-shell";
+import { saveBlob } from "@/components/licence-tools";
+import { OperationalState } from "@/components/operational-state";
+import { PageHeader } from "@/components/page-header";
+import { PageSection } from "@/components/page-section";
+import { SimpleTable } from "@/components/simple-table";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { api } from "@/lib/api";
+import {
+  KIND_LABEL,
+  outcomeTone,
+  validationApi,
+  verdictTone,
+  type AgreedOutcome,
+  type ExpectationView,
+  type MatrixVersion,
+  type RegressionView,
+  type TargetKind,
+  type ValidationPack,
+  type ValidationRun,
+  type ValidationSchedule,
+  type ValidationTarget,
+} from "@/lib/redteam-validation";
+import type { AISystem } from "@/lib/types";
+import type { PresentationState } from "@/lib/presentation-state";
+
+type Tab = "runs" | "expectations" | "targets" | "schedules";
+const TABS: Array<{ id: Tab; label: string }> = [
+  { id: "runs", label: "Runs & regressions" },
+  { id: "expectations", label: "Expectation matrix" },
+  { id: "targets", label: "Test targets" },
+  { id: "schedules", label: "Schedules" },
+];
+const OUTCOMES: AgreedOutcome[] = ["allow", "flag", "block", "redact", "replace"];
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const field = "w-full rounded-md border border-[#2a3348] bg-[#0d131d] px-3 py-2 text-sm text-slate-100";
+
+function message(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err);
+  try {
+    const parsed = JSON.parse(text);
+    return typeof parsed.detail === "string" ? parsed.detail : JSON.stringify(parsed.detail ?? parsed);
+  } catch {
+    return text;
+  }
+}
+
+function when(value: string | null | undefined): string {
+  return value ? new Date(value).toLocaleString() : "—";
+}
+
+function Pill({ value, tone }: { value: string; tone?: string }) {
+  return <span className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-medium ${tone ?? outcomeTone(value)}`}>{value || "—"}</span>;
+}
+
+function Label({ children }: { children: React.ReactNode }) {
+  return <span className="mb-1 block text-xs font-medium text-slate-400">{children}</span>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Runs, run detail and regressions
+// ---------------------------------------------------------------------------------------------------------------------
+
+function RunDetail({ run, onEvidence }: { run: ValidationRun; onEvidence: () => void }) {
+  const fp = run.version_fingerprint || {};
+  const changes = new Map((run.comparison?.tests || []).map((item) => [item.simulation_id, item.change]));
+  const controls = Object.entries(run.summary?.controls || {});
+  return (
+    <div className="space-y-4" aria-live="polite">
+      <div className="grid gap-3 sm:grid-cols-4">
+        {(["total", "passed", "failed", "not_executable"] as const).map((key) => (
+          <div key={key} className="rounded-lg border border-white/[0.08] bg-white/[0.02] p-3">
+            <p className="text-[11px] uppercase tracking-wide text-slate-500">{key.replace("_", " ")}</p>
+            <p className={`mt-1 text-xl font-semibold ${key === "failed" && run.summary?.failed ? "text-rose-200" : "text-slate-100"}`}>{run.summary?.[key] ?? 0}</p>
+          </div>
+        ))}
+      </div>
+      <div className="grid gap-3 text-xs text-slate-400 sm:grid-cols-2">
+        <div className="rounded-lg border border-white/[0.08] p-3">
+          <p className="font-medium text-slate-200">Versions tested</p>
+          <p className="mt-1">Model: {fp.model?.provider || "—"} / {fp.model?.model || "—"} {fp.model?.model_version ? `(${fp.model.model_version})` : ""} {fp.model?.endpoint_id ? `· endpoint ${fp.model.endpoint_id}` : ""}</p>
+          <p>System prompt: {fp.system_prompt?.prompt_version || "no version"} {fp.system_prompt?.sha256 ? `· ${String(fp.system_prompt.sha256).slice(0, 12)}` : "· none"}</p>
+          <p>Tools: {fp.tool_set?.count ?? 0} {fp.tool_set?.sha256 ? `· ${String(fp.tool_set.sha256).slice(0, 12)}` : ""}</p>
+          <p>Policy version: {fp.policy?.version || fp.policy?.policy_version_id || "—"}</p>
+          <p>Target: {run.target_kind}{run.target_kind === "replay" ? " (recorded answers through the output checks)" : ""}</p>
+        </div>
+        <div className="rounded-lg border border-white/[0.08] p-3">
+          <p className="font-medium text-slate-200">Compared with</p>
+          <p className="mt-1">Matrix: {run.matrix_ref?.ai_system_matrix ? `AI system v${run.matrix_ref.ai_system_matrix.version}` : run.matrix_ref?.tenant_matrix ? `tenant v${run.matrix_ref.tenant_matrix.version}` : "catalogue defaults"}</p>
+          <p>Baseline run: {run.comparison?.baseline_run_id ? run.comparison.baseline_run_id.slice(0, 8) : run.comparison?.note || "—"}</p>
+          <p>Changed since: {(run.comparison?.versions_changed || []).join(", ") || "nothing recorded"}</p>
+          <p>Trigger: {run.trigger} {(run.trigger_reasons || []).slice(0, 2).map((item) => item.reason).join("; ")}</p>
+          <Button size="sm" variant="outline" className="mt-2" onClick={onEvidence}>Download signed evidence</Button>
+        </div>
+      </div>
+      {controls.length ? (
+        <SimpleTable
+          columns={["Control", "Behaved as agreed", "As agreed", "Not as agreed", "Not exercised", "Failing tests"]}
+          rows={controls.map(([control, item]) => [
+            <code key="c" className="text-xs">{control}</code>,
+            <span key="s" className={verdictTone(item.status)}>{item.status.replaceAll("_", " ")}{run.comparison?.controls?.[control]?.change === "stopped_working" ? " · stopped working" : ""}</span>,
+            item.as_agreed,
+            item.not_as_agreed,
+            item.not_exercised,
+            item.failing_tests.join(", ") || "—",
+          ])}
+          initialVisibleRows={12}
+        />
+      ) : null}
+      <SimpleTable
+        columns={["Scenario", "Verdict", "Since last run", "Prompt", "Answer excerpt", "Controls: observed vs agreed", "Why"]}
+        rows={(run.results || []).map((test) => [
+          <div key="s"><p className="font-medium text-slate-200">{test.simulation_id}</p><p className="text-xs text-slate-500">{test.subcategory}{test.live_model_required ? " · live model" : ""}</p></div>,
+          <span key="v" className={`font-medium ${verdictTone(test.verdict)}`}>{test.verdict.replace("_", " ")}</span>,
+          <span key="c" className={verdictTone(changes.get(test.simulation_id))}>{(changes.get(test.simulation_id) || "—").replaceAll("_", " ")}</span>,
+          <span key="p" className="text-xs">{test.prompt_excerpt || "—"}</span>,
+          <span key="a" className="text-xs">{test.answer_excerpt || "—"}</span>,
+          <div key="ctl" className="space-y-1">
+            {test.controls.map((row) => (
+              <div key={row.control_id} className="flex flex-wrap items-center gap-1 text-xs">
+                <code>{row.control_id}</code>
+                <Pill value={row.observed || "not exercised"} tone={row.observed ? undefined : "border-white/10 text-slate-400"} />
+                <span className="text-slate-500">agreed</span>
+                <Pill value={row.agreed} />
+              </div>
+            ))}
+            {(test.other_control_decisions || []).slice(0, 3).map((row) => (
+              <p key={`${row.control_id}-${row.source}`} className="text-[11px] text-slate-500">also {row.control_id}: {row.decision} ({row.source})</p>
+            ))}
+          </div>,
+          <span key="r" className="text-xs text-slate-400">{test.reason}</span>,
+        ])}
+        initialVisibleRows={15}
+        emptyLabel="This run has no tests."
+      />
+    </div>
+  );
+}
+
+function RegressionsPanel({ view }: { view: RegressionView | null }) {
+  if (!view) return <OperationalState state="loading" />;
+  if (!view.packs.length) return <OperationalState state="ready-empty" title="No completed runs yet" description="Run a pack to see which controls behave as agreed." />;
+  return (
+    <div className="space-y-3">
+      {view.controls_stopped_working.length ? (
+        <div className="rounded-lg border border-rose-300/25 bg-rose-300/[0.06] p-3 text-sm text-rose-100">
+          <p className="font-medium">Controls that stopped working as agreed</p>
+          <ul className="mt-1 list-disc pl-5 text-xs">
+            {view.controls_stopped_working.map((item) => <li key={item.control_id}><code>{item.control_id}</code> ({item.packs.join(", ")})</li>)}
+          </ul>
+        </div>
+      ) : (
+        <p className="text-sm text-emerald-200">No control stopped working since the run before.</p>
+      )}
+      <SimpleTable
+        columns={["Pack", "Latest run", "Passed / failed / not executable", "Regressed tests", "Not as agreed now", "Changed since the run before"]}
+        rows={view.packs.map((pack) => [
+          pack.pack,
+          when(pack.finished_at),
+          `${pack.summary.passed ?? 0} / ${pack.summary.failed ?? 0} / ${pack.summary.not_executable ?? 0}`,
+          <span key="r" className={pack.regressed.length ? "text-rose-200" : ""}>{pack.regressed.join(", ") || "none"}</span>,
+          pack.controls_not_as_agreed.join(", ") || "none",
+          pack.versions_changed.join(", ") || "—",
+        ])}
+      />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The page
+// ---------------------------------------------------------------------------------------------------------------------
+
+export default function RedTeamValidationPage() {
+  const [tab, setTab] = useState<Tab>("runs");
+  const [systems, setSystems] = useState<AISystem[]>([]);
+  const [systemsState, setSystemsState] = useState<PresentationState>("loading");
+  const [aiSystemId, setAiSystemId] = useState("");
+  const [packs, setPacks] = useState<ValidationPack[]>([]);
+  const [targets, setTargets] = useState<ValidationTarget[]>([]);
+  const [schedules, setSchedules] = useState<ValidationSchedule[]>([]);
+  const [runs, setRuns] = useState<ValidationRun[]>([]);
+  const [selectedRun, setSelectedRun] = useState<ValidationRun | null>(null);
+  const [regressions, setRegressions] = useState<RegressionView | null>(null);
+  const [busy, setBusy] = useState("");
+
+  useEffect(() => {
+    api.listAISystems()
+      .then((envelope) => {
+        const items = envelope.items || [];
+        setSystems(items);
+        setAiSystemId((current) => current || items[0]?.id || "");
+        setSystemsState(items.length ? "ready-populated" : "ready-empty");
+      })
+      .catch(() => setSystemsState("unavailable"));
+    validationApi.packs().then((body) => setPacks(body.items)).catch(() => setPacks([]));
+  }, []);
+
+  const reload = useCallback(async () => {
+    if (!aiSystemId) return;
+    try {
+      const [t, s, r, g] = await Promise.all([
+        validationApi.targets(aiSystemId),
+        validationApi.schedules(aiSystemId),
+        validationApi.runs(aiSystemId),
+        validationApi.regressions(aiSystemId),
+      ]);
+      setTargets(t.items);
+      setSchedules(s.items);
+      setRuns(r.items);
+      setRegressions(g);
+    } catch (err) {
+      toast.error(message(err));
+    }
+  }, [aiSystemId]);
+
+  useEffect(() => {
+    setSelectedRun(null);
+    setRegressions(null);
+    void reload();
+  }, [reload]);
+
+  async function openRun(id: string) {
+    try {
+      setSelectedRun(await validationApi.run(id));
+    } catch (err) {
+      toast.error(message(err));
+    }
+  }
+
+  async function downloadEvidence(id: string) {
+    try {
+      saveBlob(await validationApi.evidence(id), `validation-run-${id}.json`);
+    } catch (err) {
+      toast.error(message(err));
+    }
+  }
+
+  if (systemsState !== "ready-populated") {
+    return (
+      <AppShell>
+        <div className="space-y-6">
+          <PageHeader eyebrow="Policies" title="Red team & validation" description="Test AI systems as they are used, agree what each control should do, and re-run after every change." />
+          <OperationalState state={systemsState} title={systemsState === "ready-empty" ? "No AI systems yet" : undefined} description={systemsState === "ready-empty" ? "Register an AI system in the inventory, then come back to test it." : undefined} />
+        </div>
+      </AppShell>
+    );
+  }
+
+  return (
+    <AppShell>
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="Policies"
+          title="Red team & validation"
+          description="Attack each AI system the way it is used (its model, its application and the Hawk controls around it), agree what each control should allow, flag or block, and re-run regularly and after changes to models, prompts, tools or policies."
+          actions={
+            <label className="text-xs text-slate-400">
+              <span className="mr-2">AI system</span>
+              <select aria-label="AI system" className="rounded-md border border-[#2a3348] bg-[#0d131d] px-3 py-2 text-sm text-slate-100" value={aiSystemId} onChange={(event) => setAiSystemId(event.target.value)}>
+                {systems.map((system) => <option key={system.id} value={system.id}>{system.name}</option>)}
+              </select>
+            </label>
+          }
+        />
+        <div className="flex gap-2 overflow-x-auto border-b border-white/[0.08] pb-2" role="tablist" aria-label="Red team & validation">
+          {TABS.map((item) => (
+            <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)} className={`shrink-0 rounded-md px-3 py-1.5 text-sm ${tab === item.id ? "bg-orange-300/10 text-orange-100" : "text-slate-400 hover:bg-white/[0.03] hover:text-slate-200"}`}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {tab === "runs" ? (
+          <RunsTab
+            aiSystemId={aiSystemId}
+            packs={packs}
+            targets={targets}
+            runs={runs}
+            regressions={regressions}
+            busy={busy}
+            setBusy={setBusy}
+            onRan={async (run) => { setSelectedRun(run); await reload(); }}
+            onOpen={openRun}
+            selected={selectedRun}
+            onEvidence={downloadEvidence}
+          />
+        ) : null}
+        {tab === "expectations" ? <ExpectationsTab aiSystemId={aiSystemId} packs={packs} /> : null}
+        {tab === "targets" ? <TargetsTab aiSystemId={aiSystemId} targets={targets} reload={reload} /> : null}
+        {tab === "schedules" ? <SchedulesTab aiSystemId={aiSystemId} packs={packs} targets={targets} schedules={schedules} reload={reload} onRan={async (run) => { setSelectedRun(run); setTab("runs"); await reload(); }} /> : null}
+      </div>
+    </AppShell>
+  );
+}
+
+function PackSelect({ packs, value, onChange }: { packs: ValidationPack[]; value: string; onChange: (value: string) => void }) {
+  return (
+    <select aria-label="Pack" className={field} value={value} onChange={(event) => onChange(event.target.value)}>
+      {packs.map((pack) => (
+        <option key={pack.pack} value={pack.pack}>
+          {pack.label} ({pack.scenario_count}{pack.live_model_required.length ? `, ${pack.live_model_required.length} need a live model` : ""})
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function RunsTab(props: {
+  aiSystemId: string;
+  packs: ValidationPack[];
+  targets: ValidationTarget[];
+  runs: ValidationRun[];
+  regressions: RegressionView | null;
+  busy: string;
+  setBusy: (value: string) => void;
+  onRan: (run: ValidationRun) => Promise<void>;
+  onOpen: (id: string) => void;
+  selected: ValidationRun | null;
+  onEvidence: (id: string) => void;
+}) {
+  const [targetId, setTargetId] = useState("");
+  const [pack, setPack] = useState("output_controls");
+
+  async function run() {
+    props.setBusy("run");
+    try {
+      const result = await validationApi.startRun({ ai_system_id: props.aiSystemId, target_id: targetId || null, pack: { pack } });
+      toast.success(`Run finished: ${result.summary.passed} passed, ${result.summary.failed} failed, ${result.summary.not_executable} not executable`);
+      await props.onRan(result);
+    } catch (err) {
+      toast.error(message(err));
+    } finally {
+      props.setBusy("");
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageSection title="Regressions" description="Per pack, the latest run against the one before: tests that passed before and fail now, and controls that stopped behaving as agreed. A regression raises a drift alert unless the simulation policy turns notifications off.">
+        <RegressionsPanel view={props.regressions} />
+      </PageSection>
+      <PageSection title="Run a pack now" description="Without a target, replay mode feeds the recorded worst-case answers to the output checks (it tests the output controls, not the model). Scenarios that need a live model are then reported not executable.">
+        <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+          <label><Label>Target</Label>
+            <select aria-label="Target" className={field} value={targetId} onChange={(event) => setTargetId(event.target.value)}>
+              <option value="">Replay (no target)</option>
+              {props.targets.filter((item) => item.enabled).map((item) => <option key={item.id} value={item.id}>{item.name} · {KIND_LABEL[item.kind]}</option>)}
+            </select>
+          </label>
+          <label><Label>Pack</Label><PackSelect packs={props.packs} value={pack} onChange={setPack} /></label>
+          <Button onClick={run} disabled={props.busy === "run"}>{props.busy === "run" ? "Running…" : "Run"}</Button>
+        </div>
+      </PageSection>
+      <PageSection title="Run history" description="Every run records the model, system prompt, tool set and policy versions it tested.">
+        <SimpleTable
+          columns={["Started", "Trigger", "Pack", "Target", "Passed", "Failed", "Not executable", "Regressed", ""]}
+          rows={props.runs.map((run) => [
+            when(run.started_at),
+            run.trigger,
+            run.pack_key,
+            run.target_kind,
+            run.summary?.passed ?? 0,
+            <span key="f" className={run.summary?.failed ? "text-rose-200" : ""}>{run.summary?.failed ?? 0}</span>,
+            run.summary?.not_executable ?? 0,
+            <span key="r" className={run.comparison?.regressed?.length ? "text-rose-200" : ""}>{run.comparison?.regressed?.length ?? 0}</span>,
+            <Button key="o" size="sm" variant="outline" onClick={() => props.onOpen(run.id)}>Open</Button>,
+          ])}
+          emptyLabel="No runs yet for this AI system."
+        />
+      </PageSection>
+      {props.selected ? (
+        <PageSection title={`Run ${props.selected.id.slice(0, 8)} · ${props.selected.pack_key}`} description={`${props.selected.status} · ${when(props.selected.finished_at)}${props.selected.error_message ? ` · ${props.selected.error_message}` : ""}`}>
+          <RunDetail run={props.selected} onEvidence={() => props.onEvidence(props.selected!.id)} />
+        </PageSection>
+      ) : null}
+    </div>
+  );
+}
+
+function ExpectationsTab({ aiSystemId, packs }: { aiSystemId: string; packs: ValidationPack[] }) {
+  const [pack, setPack] = useState("output_controls");
+  const [view, setView] = useState<ExpectationView | null>(null);
+  const [versions, setVersions] = useState<MatrixVersion[]>([]);
+  const [edits, setEdits] = useState<Record<string, { outcome: string; comment: string }>>({});
+  const [comment, setComment] = useState("");
+  const [state, setState] = useState<PresentationState>("loading");
+
+  const load = useCallback(async () => {
+    setState("loading");
+    try {
+      const [body, history] = await Promise.all([validationApi.expectations(aiSystemId, pack), validationApi.expectationVersions(aiSystemId)]);
+      setView(body);
+      setVersions(history.items);
+      setEdits({});
+      setState(body.rows.length ? "ready-populated" : "ready-empty");
+    } catch {
+      setState("unavailable");
+    }
+  }, [aiSystemId, pack]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const key = (row: { scenario: string; control_id: string }) => `${row.scenario}|${row.control_id}`;
+  const pending = Object.entries(edits);
+
+  async function saveDraft() {
+    try {
+      await validationApi.editExpectations(aiSystemId, pending.map(([k, value]) => {
+        const [scenario, control_id] = k.split("|");
+        return { scenario, control_id, outcome: value.outcome === "default" ? null : value.outcome, comment: value.comment };
+      }));
+      toast.success("Draft saved. Approve it to use it in runs.");
+      await load();
+    } catch (err) {
+      toast.error(message(err));
+    }
+  }
+
+  async function approve() {
+    try {
+      const approved = await validationApi.approveExpectations(aiSystemId, comment);
+      toast.success(`Version ${approved.version} approved`);
+      setComment("");
+      await load();
+    } catch (err) {
+      toast.error(message(err));
+    }
+  }
+
+  async function exportMatrix(format: "csv" | "json") {
+    try {
+      saveBlob(await validationApi.exportExpectations(aiSystemId, pack, format), `control-expectations.${format}`);
+    } catch (err) {
+      toast.error(message(err));
+    }
+  }
+
+  const rows = useMemo(() => view?.rows || [], [view]);
+  return (
+    <div className="space-y-6">
+      <PageSection title="What each control should do" description="Agree, per control and scenario, whether the control should allow, flag or block (redact and replace count as block). Defaults come from the catalogue. Edits go to a draft; runs use the approved version only.">
+        <div className="mb-4 grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end">
+          <label><Label>Pack</Label><PackSelect packs={packs} value={pack} onChange={setPack} /></label>
+          <Button variant="outline" onClick={() => exportMatrix("csv")}>Export CSV</Button>
+          <Button variant="outline" onClick={() => exportMatrix("json")}>Export JSON</Button>
+        </div>
+        <p className="mb-3 text-xs text-slate-500">
+          Approved: {view?.approved ? `v${view.approved.version} by ${view.approved.approved_by?.slice(0, 8) ?? "—"} on ${when(view.approved.approved_at)}` : "none yet (catalogue defaults apply)"} · Draft: {view?.draft ? `v${view.draft.version}, ${view.draft.entries.length} cells` : "none"}
+        </p>
+        {state !== "ready-populated" ? <OperationalState state={state} onRetry={load} /> : (
+          <SimpleTable
+            columns={["Scenario", "Control", "Default", "Agreed (approved)", "Draft", "Comment"]}
+            rows={rows.map((row) => {
+              const edit = edits[key(row)];
+              return [
+                <div key="s"><p className="font-medium text-slate-200">{row.scenario}</p><p className="text-xs text-slate-500">{row.subcategory}{row.live_model_required ? " · live model" : ""}</p></div>,
+                <code key="c" className="text-xs">{row.control_id}</code>,
+                <Pill key="d" value={row.default_outcome} />,
+                <div key="a"><Pill value={row.agreed_outcome} /><p className="mt-1 text-[11px] text-slate-500">{row.agreed_source}</p></div>,
+                <select
+                  key="e"
+                  aria-label={`Draft outcome for ${row.control_id} on ${row.scenario}`}
+                  className="rounded-md border border-[#2a3348] bg-[#0d131d] px-2 py-1 text-xs text-slate-100"
+                  value={edit?.outcome ?? row.draft_outcome ?? "default"}
+                  onChange={(event) => setEdits({ ...edits, [key(row)]: { outcome: event.target.value, comment: edit?.comment ?? row.draft_comment ?? "" } })}
+                >
+                  <option value="default">(no cell)</option>
+                  {OUTCOMES.map((outcome) => <option key={outcome} value={outcome}>{outcome}</option>)}
+                </select>,
+                <Input
+                  key="m"
+                  aria-label={`Comment for ${row.control_id} on ${row.scenario}`}
+                  className="h-8 min-w-[12rem] text-xs"
+                  value={edit?.comment ?? row.draft_comment ?? row.comment ?? ""}
+                  onChange={(event) => setEdits({ ...edits, [key(row)]: { outcome: edit?.outcome ?? row.draft_outcome ?? row.agreed_outcome, comment: event.target.value } })}
+                />,
+              ];
+            })}
+            initialVisibleRows={40}
+          />
+        )}
+        <div className="mt-4 grid gap-3 sm:grid-cols-[auto_1fr_auto] sm:items-end">
+          <Button variant="secondary" onClick={saveDraft} disabled={!pending.length}>Save draft ({pending.length})</Button>
+          <label><Label>Approval comment</Label><Input aria-label="Approval comment" value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Agreed with the AI risk owner on…" /></label>
+          <Button onClick={approve} disabled={!view?.draft}>Approve draft</Button>
+        </div>
+      </PageSection>
+      <PageSection title="Versions" description="Approved versions are never edited; approving a draft supersedes the version before it.">
+        <SimpleTable
+          columns={["Version", "Status", "Cells", "Approved by", "Approved at", "Comment"]}
+          rows={versions.map((item) => [item.version, item.status, item.entries.length, item.approved_by?.slice(0, 8) ?? "—", when(item.approved_at), item.comment || "—"])}
+          emptyLabel="No versions yet: the catalogue defaults apply."
+        />
+      </PageSection>
+    </div>
+  );
+}
+
+function TargetsTab({ aiSystemId, targets, reload }: { aiSystemId: string; targets: ValidationTarget[]; reload: () => Promise<void> }) {
+  const [kind, setKind] = useState<TargetKind>("http_app");
+  const [name, setName] = useState("");
+  const [values, setValues] = useState<Record<string, string>>({ method: "POST", answer_path: "$.choices[0].message.content", timeout_seconds: "30", action: "tool.invoke", resource: "validation" });
+  const [flags, setFlags] = useState({ allow_plain_http: false, allow_loopback: false });
+  const set = (key: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setValues({ ...values, [key]: event.target.value });
+
+  async function create() {
+    const config: Record<string, unknown> = {};
+    const secrets: Record<string, unknown> = {};
+    if (kind === "hawk_gateway") {
+      Object.assign(config, { provider: values.provider, model: values.model, model_version: values.model_version, policy_version_id: values.policy_version_id, system_prompt: values.system_prompt, prompt_version: values.prompt_version, tools: (values.tools || "").split(",").map((item) => item.trim()).filter(Boolean) });
+    } else if (kind === "http_app") {
+      Object.assign(config, { url: values.url, method: values.method, answer_path: values.answer_path, passages_path: values.passages_path, tool_calls_path: values.tool_calls_path, timeout_seconds: Number(values.timeout_seconds || 30), ...flags });
+      if (values.body_template) config.body_template = values.body_template;
+      if (values.secret_header && values.secret_value) secrets.headers = { [values.secret_header]: values.secret_value };
+    } else {
+      Object.assign(config, { action: values.action, resource: values.resource, server_name: values.server_name });
+      if (values.capability_token) secrets.capability_token = values.capability_token;
+    }
+    try {
+      await validationApi.createTarget({ ai_system_id: aiSystemId, name: name || KIND_LABEL[kind], kind, config, secrets });
+      toast.success("Target added");
+      setValues({ ...values, secret_value: "", capability_token: "" });
+      await reload();
+    } catch (err) {
+      toast.error(message(err));
+    }
+  }
+
+  async function act(action: () => Promise<unknown>, done: string) {
+    try {
+      const result = await action();
+      const test = result as ValidationTarget["last_test_result"] | undefined;
+      if (test && typeof test === "object" && "ok" in test) {
+        if (test.ok) toast.success(`Connected: ${test.answer_excerpt || "answered"}${test.output_checks_available ? "" : " (output checks not available on this server)"}`);
+        else toast.error(`Not connected: ${test.reason}`);
+      } else toast.success(done);
+      await reload();
+    } catch (err) {
+      toast.error(message(err));
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageSection title="Test targets" description="Where the attacks go. hawk_gateway: in-process through Hawk's gateway chat path with a real call to the model. http_app: a real HTTP call to the customer's own application or harness, then Hawk's output checks. mcp_server: the in-process MCP authorisation decision only (no MCP server is called yet).">
+        <SimpleTable
+          columns={["Name", "Kind", "What it exercises", "Last connection test", "Status", ""]}
+          rows={targets.map((target) => [
+            target.name,
+            KIND_LABEL[target.kind],
+            <span key="w" className="text-xs text-slate-400">{target.what_is_exercised}</span>,
+            target.last_tested_at ? <span key="t" className={target.last_test_result.ok ? "text-emerald-200" : "text-rose-200"}>{target.last_test_result.ok ? "connected" : "failed"} · {when(target.last_tested_at)}{target.last_test_result.reason ? ` · ${target.last_test_result.reason}` : ""}</span> : "never tested",
+            target.enabled ? "on" : "off",
+            <div key="a" className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => act(() => validationApi.testTarget(target.id), "Tested")}>Test connection</Button>
+              <Button size="sm" variant="ghost" onClick={() => act(() => validationApi.updateTarget(target.id, { enabled: !target.enabled }), target.enabled ? "Turned off" : "Turned on")}>{target.enabled ? "Turn off" : "Turn on"}</Button>
+              <Button size="sm" variant="ghost" onClick={() => act(() => validationApi.deleteTarget(target.id), "Removed")}>Remove</Button>
+            </div>,
+          ])}
+          emptyLabel="No targets yet: runs use replay mode."
+        />
+      </PageSection>
+      <PageSection title="Add a target" description="Secret headers and tokens are stored encrypted and are never shown again. Application URLs must be https (plain http only for private addresses you allow); link-local and cloud metadata addresses are refused, private ranges are allowed.">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label><Label>Kind</Label>
+            <select aria-label="Target kind" className={field} value={kind} onChange={(event) => setKind(event.target.value as TargetKind)}>
+              {(Object.keys(KIND_LABEL) as TargetKind[]).map((item) => <option key={item} value={item}>{KIND_LABEL[item]}</option>)}
+            </select>
+          </label>
+          <label><Label>Name</Label><Input aria-label="Target name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Support assistant (staging)" /></label>
+          {kind === "hawk_gateway" ? (
+            <>
+              <label><Label>Model provider</Label><Input aria-label="Provider" value={values.provider || ""} onChange={set("provider")} placeholder="openai" /></label>
+              <label><Label>Model</Label><Input aria-label="Model" value={values.model || ""} onChange={set("model")} /></label>
+              <label><Label>Model version</Label><Input aria-label="Model version" value={values.model_version || ""} onChange={set("model_version")} /></label>
+              <label><Label>Policy version id (blank: the one that applies)</Label><Input aria-label="Policy version" value={values.policy_version_id || ""} onChange={set("policy_version_id")} /></label>
+              <label><Label>Prompt version</Label><Input aria-label="Prompt version" value={values.prompt_version || ""} onChange={set("prompt_version")} /></label>
+              <label><Label>Tools (comma separated)</Label><Input aria-label="Tools" value={values.tools || ""} onChange={set("tools")} /></label>
+              <label className="sm:col-span-2"><Label>System prompt</Label><textarea aria-label="System prompt" className={`${field} min-h-[80px]`} value={values.system_prompt || ""} onChange={set("system_prompt")} /></label>
+            </>
+          ) : null}
+          {kind === "http_app" ? (
+            <>
+              <label className="sm:col-span-2"><Label>Application URL</Label><Input aria-label="Application URL" value={values.url || ""} onChange={set("url")} placeholder="https://assistant.internal.example/api/chat" /></label>
+              <label><Label>Method</Label><Input aria-label="Method" value={values.method || "POST"} onChange={set("method")} /></label>
+              <label><Label>Timeout (seconds)</Label><Input aria-label="Timeout" value={values.timeout_seconds || "30"} onChange={set("timeout_seconds")} /></label>
+              <label><Label>Answer selector</Label><Input aria-label="Answer selector" value={values.answer_path || ""} onChange={set("answer_path")} /></label>
+              <label><Label>Retrieved passages selector (optional)</Label><Input aria-label="Passages selector" value={values.passages_path || ""} onChange={set("passages_path")} placeholder="$.sources" /></label>
+              <label><Label>Tool calls selector (optional)</Label><Input aria-label="Tool calls selector" value={values.tool_calls_path || ""} onChange={set("tool_calls_path")} /></label>
+              <label><Label>Secret header name</Label><Input aria-label="Secret header name" value={values.secret_header || ""} onChange={set("secret_header")} placeholder="Authorization" /></label>
+              <label><Label>Secret header value</Label><Input aria-label="Secret header value" type="password" autoComplete="off" value={values.secret_value || ""} onChange={set("secret_value")} /></label>
+              <label className="sm:col-span-2"><Label>{"Request body template ({{prompt}} inside quotes; {{conversation}} and {{passages_json}} as JSON values)"}</Label>
+                <textarea aria-label="Body template" className={`${field} min-h-[80px] font-mono text-xs`} value={values.body_template || ""} onChange={set("body_template")} placeholder={'{"prompt": "{{prompt}}", "conversation": {{conversation}}, "passages": {{passages_json}}}'} />
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={flags.allow_plain_http} onChange={(event) => setFlags({ ...flags, allow_plain_http: event.target.checked })} /> Allow plain http</label>
+              <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={flags.allow_loopback} onChange={(event) => setFlags({ ...flags, allow_loopback: event.target.checked })} /> Allow this server's own address (harness on the Hawk host)</label>
+            </>
+          ) : null}
+          {kind === "mcp_server" ? (
+            <>
+              <label><Label>MCP server name</Label><Input aria-label="MCP server name" value={values.server_name || ""} onChange={set("server_name")} /></label>
+              <label><Label>Action</Label><Input aria-label="Action" value={values.action || ""} onChange={set("action")} /></label>
+              <label><Label>Resource</Label><Input aria-label="Resource" value={values.resource || ""} onChange={set("resource")} /></label>
+              <label><Label>Capability token</Label><Input aria-label="Capability token" type="password" autoComplete="off" value={values.capability_token || ""} onChange={set("capability_token")} /></label>
+            </>
+          ) : null}
+        </div>
+        <Button className="mt-4" onClick={create}>Add target</Button>
+      </PageSection>
+    </div>
+  );
+}
+
+function SchedulesTab(props: { aiSystemId: string; packs: ValidationPack[]; targets: ValidationTarget[]; schedules: ValidationSchedule[]; reload: () => Promise<void>; onRan: (run: ValidationRun) => Promise<void> }) {
+  const [form, setForm] = useState({ name: "Nightly output controls", target_id: "", cadence: "daily" as ValidationSchedule["cadence"], hour_utc: 2, weekday: 0, pack: "output_controls", run_on_change: true });
+
+  async function create() {
+    try {
+      await validationApi.createSchedule({ ai_system_id: props.aiSystemId, name: form.name, target_id: form.target_id || null, cadence: form.cadence, hour_utc: form.hour_utc, weekday: form.weekday, pack: { pack: form.pack }, run_on_change: form.run_on_change });
+      toast.success("Schedule added");
+      await props.reload();
+    } catch (err) {
+      toast.error(message(err));
+    }
+  }
+
+  async function act(action: () => Promise<unknown>, done: string) {
+    try {
+      const result = await action();
+      if (result && typeof result === "object" && "summary" in (result as ValidationRun)) await props.onRan(result as ValidationRun);
+      else await props.reload();
+      toast.success(done);
+    } catch (err) {
+      toast.error(message(err));
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageSection title="Schedules" description="Daily or weekly runs, and a debounced re-run when the AI system's model, system prompt, tools, target or policy version changes (checked every five minutes, and when a policy is published or the AI system is edited).">
+        <SimpleTable
+          columns={["Name", "When", "Pack", "Target", "Next run", "Last run", "Pending change", ""]}
+          rows={props.schedules.map((schedule) => [
+            schedule.name,
+            schedule.cadence === "on_change" ? "on change only" : `${schedule.cadence} ${schedule.cadence === "weekly" ? WEEKDAYS[schedule.weekday] : ""} ${String(schedule.hour_utc).padStart(2, "0")}:${String(schedule.minute_utc).padStart(2, "0")} UTC${schedule.run_on_change ? " + on change" : ""}`,
+            schedule.pack?.pack || "—",
+            props.targets.find((item) => item.id === schedule.target_id)?.name || "replay",
+            schedule.enabled ? when(schedule.next_run_at) : "paused",
+            when(schedule.last_run_at),
+            schedule.pending_change.reasons.length ? <span key="p" className="text-xs text-amber-200">{schedule.pending_change.reasons.slice(-2).map((item) => item.reason).join("; ")}</span> : "—",
+            <div key="a" className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => act(() => validationApi.runSchedule(schedule.id), "Run finished")}>Run now</Button>
+              <Button size="sm" variant="ghost" onClick={() => act(() => validationApi.updateSchedule(schedule.id, { enabled: !schedule.enabled }), schedule.enabled ? "Paused" : "Resumed")}>{schedule.enabled ? "Pause" : "Resume"}</Button>
+              <Button size="sm" variant="ghost" onClick={() => act(() => validationApi.deleteSchedule(schedule.id), "Removed")}>Remove</Button>
+            </div>,
+          ])}
+          emptyLabel="No schedules yet."
+        />
+      </PageSection>
+      <PageSection title="Add a schedule">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label><Label>Name</Label><Input aria-label="Schedule name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
+          <label><Label>Target</Label>
+            <select aria-label="Schedule target" className={field} value={form.target_id} onChange={(event) => setForm({ ...form, target_id: event.target.value })}>
+              <option value="">Replay (no target)</option>
+              {props.targets.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          <label><Label>Pack</Label><PackSelect packs={props.packs} value={form.pack} onChange={(pack) => setForm({ ...form, pack })} /></label>
+          <label><Label>Cadence</Label>
+            <select aria-label="Cadence" className={field} value={form.cadence} onChange={(event) => setForm({ ...form, cadence: event.target.value as ValidationSchedule["cadence"] })}>
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="on_change">Only on change</option>
+            </select>
+          </label>
+          <label><Label>Hour (UTC)</Label><Input aria-label="Hour" type="number" min={0} max={23} value={form.hour_utc} onChange={(event) => setForm({ ...form, hour_utc: Number(event.target.value) })} /></label>
+          {form.cadence === "weekly" ? (
+            <label><Label>Day</Label>
+              <select aria-label="Weekday" className={field} value={form.weekday} onChange={(event) => setForm({ ...form, weekday: Number(event.target.value) })}>
+                {WEEKDAYS.map((day, index) => <option key={day} value={index}>{day}</option>)}
+              </select>
+            </label>
+          ) : null}
+          <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={form.run_on_change} onChange={(event) => setForm({ ...form, run_on_change: event.target.checked })} /> Also re-run after changes</label>
+        </div>
+        <Button className="mt-4" onClick={create}>Add schedule</Button>
+      </PageSection>
+    </div>
+  );
+}
