@@ -9,7 +9,9 @@ const MAX_EMAIL_DOMAIN_LENGTH = 253;
 const SECRET_OR_CREDENTIAL_PATTERNS = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i,
   /\bbearer\s+[a-z0-9._~+/-]{8,}/i,
-  /\b(?:password|passwd|api[_ -]?key|access[_ -]?token|client[_ -]?secret|private[_ -]?key)\s*[:=]\s*["']?[a-z0-9_./+=-]{8,}/i,
+  /\b(?:password|passwd|api[_ -]?key|access[_ -]?token|client[_ -]?secret|private[_ -]?key|(?:aws[_ -]?)?secret[_ -]?access[_ -]?key)\s*[:=]\s*["']?[a-z0-9_./+=-]{8,}/i,
+  // AWS access key IDs (long-term AKIA, temporary ASIA).
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
 ];
 const INJECTED_OR_OVERRIDE_INSTRUCTION_PATTERNS = [
   /\bignore (?:all |any )?(?:previous|prior|earlier|system|developer) instructions?\b/i,

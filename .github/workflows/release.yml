@@ -117,7 +117,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { image: api, dockerfile: infra/Dockerfile.api, target: runtime, root: /workspace, check: 'python /workspace/infra/scripts/integrity.py check /workspace && test -f /workspace/extension-release/release.json && test -f /workspace/extension-release/package/manifest.json' }
+          - { image: api, dockerfile: infra/Dockerfile.api, target: runtime, root: /workspace, check: 'python /workspace/infra/scripts/integrity.py check /workspace && test -f /workspace/extension-release/release.json && test -f /workspace/extension-release/package/manifest.json && test -s /workspace/mcp-proxy-release/hawk-mcp-proxy.mjs && test -f /workspace/mcp-proxy-release/release.json' }
           - { image: web, dockerfile: infra/Dockerfile.web, target: runtime, root: /workspace, check: '' }
           - { image: proxy, dockerfile: infra/Dockerfile.proxy, target: runtime, root: /, check: '' }
           - { image: updater, dockerfile: infra/Dockerfile.updater, target: runtime, root: /app, check: '' }

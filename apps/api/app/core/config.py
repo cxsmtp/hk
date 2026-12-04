@@ -200,6 +200,9 @@ class Settings(BaseSettings):
     # The browser extension the image ships (infra/Dockerfile.api, stage "extension"): release.json, the unpacked package
     # and, when the release was signed, the .crx (app/services/extension_downloads.py; GET /downloads).
     hawk_extension_release_dir: str = "/workspace/extension-release"
+    # The MCP proxy as one file (infra/Dockerfile.api, stage "mcp-proxy"): hawk-mcp-proxy.mjs and release.json
+    # (app/services/mcp_proxy_downloads.py; GET /downloads/hawk-mcp-proxy.mjs).
+    hawk_mcp_proxy_release_dir: str = "/workspace/mcp-proxy-release"
     # Make the first administrator when the API starts on an empty database (deploy/compose.yaml turns it on).
     first_run_access: bool = False
 

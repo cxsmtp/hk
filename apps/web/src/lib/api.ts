@@ -21,7 +21,8 @@ import type { TermsAcceptPayload, TermsAcceptance, TermsAcceptances, TermsState,
 import type { SignInPerson, SignInSettings, TwoStepChallenge, TwoStepSetup, TwoStepState } from "@/lib/sign-in";
 import type { IamJoinSettings, IamRole, IamView, JoinLink } from "@/lib/iam";
 import type { AdminLicence, LicenceImported, LicenceStatus, LicenceView } from "@/lib/licence";
-import type { ChromePolicy, DownloadsList } from "@/lib/downloads";
+import { mcpConfigQuery } from "@/lib/downloads";
+import type { ChromePolicy, DownloadsList, McpConfig, McpConfigParams } from "@/lib/downloads";
 import type { QuickScanComparison, QuickScanFix, QuickScanFixPreview, QuickScanRun, QuickScanRunList } from "@/lib/quickscan";
 import type {
   AIDiscoveryAnomalyEvent,
@@ -792,6 +793,8 @@ export const api = {
   // Downloads, open to everyone (/downloads): the browser extension and its browser policy for a managed install.
   downloads: () => request<DownloadsList>("/downloads", undefined, false),
   chromePolicy: () => request<ChromePolicy>("/downloads/chrome-policy", undefined, false),
+  // The MCP proxy's Claude Desktop / Cursor configuration (placeholders for the keys).
+  mcpConfig: (params: McpConfigParams) => request<McpConfig>(`/downloads/mcp-config${mcpConfigQuery(params)}`, undefined, false),
   // Settings → HTTPS (/settings/guide/https).
   getHttps: () => request<HttpsStatus>("/https"),
   setHttpsMode: (mode: HttpsMode, confirm = false) =>

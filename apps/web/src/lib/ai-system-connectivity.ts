@@ -55,7 +55,7 @@ export type ConnectionTestResult = {
   tested_at: string;
 };
 
-export type AppKeyScope = "chat_completions" | "llm_gateway" | "output_guardrails";
+export type AppKeyScope = "chat_completions" | "llm_gateway" | "output_guardrails" | "mcp";
 
 export type AppKey = {
   id: string;
@@ -91,7 +91,11 @@ export const SCOPE_LABELS: Record<AppKeyScope, string> = {
   chat_completions: "Chat completions (/openai-compatible/v1/chat/completions)",
   llm_gateway: "Gateway calls (/llm-gateway/chat/complete, /request, /response)",
   output_guardrails: "Output checks (/output-guardrails/check)",
+  mcp: "MCP proxy for Claude Desktop / Cursor (/gateway/mcp/sessions/open, /tools/scan, /authorize)",
 };
+
+/** The scopes a new key starts with: the model routes. The MCP proxy's scope is asked for by name (as the API does). */
+export const DEFAULT_APP_KEY_SCOPES: AppKeyScope[] = ["chat_completions", "llm_gateway", "output_guardrails"];
 
 /** Which fields a provider kind needs in the form. */
 export function providerNeeds(kind: ProviderKind): { baseUrl: "required" | "optional"; credential: "required" | "optional"; azure: boolean } {

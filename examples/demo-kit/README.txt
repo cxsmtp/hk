@@ -21,6 +21,7 @@ Files
   rag_app.py          the sample RAG app ("Acme Bank Assistant"): the wrapper Hawk AI protects and an http_app target
   agent_harness.py    the sample tool-using agent ("Acme Agent"), through the gateway or the check API
   demo.py             the customer stories, the red team, and a control that stops working
+  mcp_demo.py         tool calls in Claude Desktop / Cursor through the Hawk MCP proxy ("Acme Desktop Assistant")
   hawk_client.py      the small API client the scripts share
   OLLAMA-SETUP.txt    the local model, both network options, OpenAI instead
   DEMO-SCRIPT.txt     the talk track
@@ -87,9 +88,45 @@ host.containers.internal works). If the container cannot read the state file (a 
 Other options: --api for another API URL (https://localhost:8333/api with --insecure-localhost or --ca-file),
 --state-file, --model, --rag-url, --rotate-keys, --reset-matrix, --no-rag-target, --skip-endpoint-test.
 
+Tool calls in Claude Desktop (mcp_demo.py)
+------------------------------------------
+"Acme Desktop Assistant": Claude Desktop (or Cursor) runs the reference filesystem MCP server
+(@modelcontextprotocol/server-filesystem 2.4.0) through the Hawk MCP proxy. Reading and listing files is allowed;
+writing, editing and moving are blocked by Hawk's API; a file with a fake AWS key is read with the key redacted.
+Needs Node.js 22 or later (node and npx) on the laptop, and Claude Desktop (or Cursor).
+
+  export HAWK_EMAIL=you@example.com
+  python3 mcp_demo.py setup --allow-self-approval   # AI system, agent (read only), purpose, capability token,
+                                                    # app key (scope "mcp"), the demo folder, the proxy, the config
+  python3 mcp_demo.py selftest                      # the six calls through the real proxy; approves the tools once
+  python3 mcp_demo.py refresh                       # within the hour before the demo (attestation: 60 minutes)
+  python3 mcp_demo.py config [--client cursor] [--os windows]   # print the config again
+
+setup leaves:
+  ~/hawk-demo/acme-files/      welcome.txt and handover-notes.txt (fake data; the AWS documentation's example key)
+  ~/.hawk-demo/mcp-credentials.json   0600: Hawk's API address, the app key, the capability token, the agent ID
+  ~/.hawk-demo/hawk-mcp-proxy.mjs     downloaded from this Hawk AI (Downloads), checked against its SHA-256
+                                      (the repository's copy when the server offers none, or --proxy PATH)
+and prints the "mcpServers" entry to merge into Claude Desktop's config:
+  macOS    ~/Library/Application Support/Claude/claude_desktop_config.json
+  Windows  %APPDATA%\Claude\claude_desktop_config.json      (Cursor: ~/.cursor/mcp.json, %USERPROFILE%\.cursor\mcp.json)
+The entry names the credentials file, never a key. Quit Claude Desktop completely and start it again. If its tools do
+not list (Hawk has not approved the server's tool descriptions yet), run "python3 mcp_demo.py approve-tools" and restart
+Claude Desktop. selftest does that for you.
+
+Windows PowerShell: py -3 mcp_demo.py setup --allow-self-approval (folders under %USERPROFILE%; npx is started
+through "cmd /c"). The demo folder's path must not contain words Hawk's tool-call check treats as risky (admin, role,
+secret, token, write, delete, ...): setup warns when it does.
+
+Without the repository (a customer's laptop): the console's Downloads page (no sign-in) has "MCP proxy for Claude
+Desktop / Cursor": the file, its SHA-256 and a configuration generator; an administrator gives the app key (scope
+"mcp"), the agent ID and its capability token. hawk-mcp-proxy.mjs config --gateway URL prints the same configuration.
+
 Clean up
 --------
   podman rm -f hawk-demo-rag
   python3 start_ollama.py --remove
   Console: AI Governance > the two Acme systems (delete or retire them); Policies > Acme demo policy
   rm ~/.hawk-demo/demo-state.json      (Windows: del $env:USERPROFILE\.hawk-demo\demo-state.json)
+  Claude Desktop: remove the "hawk-filesystem" entry; rm -r ~/hawk-demo ~/.hawk-demo/mcp-credentials.json
+  Console: AI Governance > "Acme Desktop Assistant"; AI IAM > Agents > "Acme Desktop Assistant (Claude Desktop)"

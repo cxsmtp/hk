@@ -2,7 +2,8 @@
  * Downloads, open to everyone (the sign-in page's Downloads, /downloads): what the API offers at GET /downloads and the
  * browser policy for a managed install at GET /downloads/chrome-policy (apps/api/app/api/routers/downloads.py).
  * The list is generic: each entry has files and, for the browser extension, a managed install; more kinds of
- * downloads can be added on the API without changing this page.
+ * downloads can be added on the API without changing this page. The MCP proxy for Claude Desktop / Cursor ("mcp-proxy")
+ * also has a configuration generator (GET /downloads/mcp-config): its output never holds a key, only placeholders.
  */
 
 export type DownloadFile = {
@@ -23,17 +24,82 @@ export type DownloadItem = {
   name: string;
   description?: string;
   browsers?: string[];
+  /** The MCP proxy: the clients it is for, and its configuration generator (API path and URL). */
+  clients?: string[];
+  configPath?: string;
+  configUrl?: string;
   available: boolean;
   version: string | null;
   signed?: boolean;
   extensionId?: string | null;
   files: DownloadFile[];
   managedInstall?: { label: string; path: string; url: string; updateUrl: string } | null;
-  steps?: { unpacked?: string[]; managed?: string[] };
+  steps?: { unpacked?: string[]; managed?: string[]; install?: string[] };
   message?: string;
 };
 
 export type DownloadsList = { downloads: DownloadItem[] };
+
+export type McpClient = "claude-desktop" | "cursor";
+export type McpPlatform = "macos" | "windows";
+
+export type McpConfigParams = {
+  client?: McpClient;
+  os?: McpPlatform;
+  server?: string;
+  directory?: string;
+  proxyPath?: string;
+  agentId?: string;
+};
+
+export type McpConfigEntry = {
+  client: McpClient;
+  clientName: string;
+  os: McpPlatform;
+  /** Where the client reads its configuration, e.g. ~/Library/Application Support/Claude/claude_desktop_config.json. */
+  location: string;
+  config: { mcpServers: Record<string, { command: string; args: string[]; env?: Record<string, string> }> };
+  steps: string[];
+};
+
+export type McpConfig = {
+  server: string;
+  gateway: string;
+  serverPackage: string;
+  proxyUrl: string;
+  configs: McpConfigEntry[];
+  notes: string[];
+};
+
+export const MCP_CLIENT_LABELS: Record<McpClient, string> = { "claude-desktop": "Claude Desktop", cursor: "Cursor" };
+export const MCP_PLATFORM_LABELS: Record<McpPlatform, string> = { macos: "macOS", windows: "Windows" };
+
+/** "?server=…&client=…&os=…" for GET /downloads/mcp-config; empty values are left out (the API's defaults apply). */
+export function mcpConfigQuery(params: McpConfigParams): string {
+  const query = new URLSearchParams();
+  const pairs: [string, string | undefined][] = [
+    ["server", params.server || "filesystem"],
+    ["client", params.client],
+    ["os", params.os],
+    ["directory", params.directory?.trim()],
+    ["proxy_path", params.proxyPath?.trim()],
+    ["agent_id", params.agentId?.trim()],
+  ];
+  for (const [name, value] of pairs) {
+    if (value) query.set(name, value);
+  }
+  return `?${query.toString()}`;
+}
+
+/** The JSON to paste into the client's configuration file. */
+export function mcpConfigText(entry: McpConfigEntry): string {
+  return `${JSON.stringify(entry.config, null, 2)}\n`;
+}
+
+/** The computer the console is opened on, as a starting choice (macOS unless it looks like Windows). */
+export function guessPlatform(userAgent: string | undefined): McpPlatform {
+  return /windows/i.test(String(userAgent || "")) ? "windows" : "macos";
+}
 
 export type ChromePolicy = {
   extensionId: string;

@@ -19,6 +19,7 @@ from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.session import SessionLocal, get_db
 from app.services.ai_use_notice_service import system_notice
+from app.services.gateway_app_key_service import bind_ids as bind_app_key_ids
 from app.services.gateway_service import get_guardian_enforcement_matrix, llm_intercept, mcp_authorize
 from app.services.agentic_action_integrity_service import scan_mcp_tool
 from app.services.instruction_tool_provenance import InstructionToolProvenanceService
@@ -509,6 +510,7 @@ def gateway_open_mcp_session(
 ):
     if ctx.user is None:
         raise HTTPException(status_code=401, detail="Authenticated user required")
+    payload = _bind_mcp_ai_system(ctx, payload)
     try:
         session = open_mcp_session(
             db,
@@ -541,6 +543,16 @@ def gateway_open_mcp_session(
             status_code=503,
             detail={"code": "governance_fail_secure", "reason_code": exc.reason_code, "message": exc.message},
         ) from exc
+
+
+def _bind_mcp_ai_system(ctx: TenantContext, payload: Any) -> Any:
+    """With an application key (scope "mcp") the AI system is the key's: an empty ai_system_id becomes the key's, and
+    another one is refused (403). Without a key the payload is unchanged."""
+
+    ai_system_id, _policy = bind_app_key_ids(ctx, ai_system_id=payload.ai_system_id, policy_version_id=None)
+    if ai_system_id == payload.ai_system_id:
+        return payload
+    return payload.model_copy(update={"ai_system_id": ai_system_id})
 
 
 def _authenticated_mcp_session_user_id(ctx: TenantContext) -> str:
@@ -632,6 +644,7 @@ def gateway_mcp_authorize(
     ctx: TenantContext = Depends(require_permission("gateway.operate")),
     db: Session = Depends(get_db),
 ):
+    payload = _bind_mcp_ai_system(ctx, payload)
     req_id = payload.request_id or str(uuid4())
     enforce_gateway_fail_secure_or_raise(
         db,

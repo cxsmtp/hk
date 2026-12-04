@@ -353,7 +353,7 @@ def test_streaming_through_an_openai_compatible_endpoint(env) -> None:
 def test_app_key_is_shown_once_and_stored_hashed(env) -> None:
     key, secret = _make_key(env)
     assert secret.startswith("hk_app_") and secret.startswith(key["key_prefix"] + "_")
-    assert key["state"] == "active" and key["scopes"] == list(gateway_app_key_service.APP_KEY_SCOPES)
+    assert key["state"] == "active" and key["scopes"] == list(gateway_app_key_service.DEFAULT_APP_KEY_SCOPES)
     listing = env["client"].get(f"/ai-systems/{env['ai_system_id']}/app-keys", headers=env["headers"])
     assert listing.status_code == 200 and secret not in listing.text
     assert listing.json()["items"][0]["key_prefix"] == key["key_prefix"]

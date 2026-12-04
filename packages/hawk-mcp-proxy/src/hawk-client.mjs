@@ -3,7 +3,17 @@ const KNOWN_REASONS = new Set([
   'agent_session_required', 'mcp_session_authority_denied',
   'governance_context_blocked', 'governance_fail_secure',
   'tool_fingerprint_unapproved', 'tool_metadata_drift',
+  // Opening an MCP session (POST /gateway/mcp/sessions/open, detail.reason_code).
+  'mcp_session_owner_attestation_required', 'mcp_session_owner_attestation_expired',
+  'mcp_session_owner_attestation_invalid', 'mcp_session_token_not_found', 'mcp_session_token_expired',
+  'mcp_session_token_revoked', 'mcp_session_agent_mismatch', 'mcp_session_agent_inactive',
+  'mcp_session_persisted_purpose_required', 'mcp_session_expired', 'mcp_session_ai_system_not_found',
+  'mcp_session_context_outside_authority',
+  // Application keys (detail.code).
+  'invalid_app_key', 'app_key_revoked', 'app_key_expired', 'app_key_scope', 'app_key_route_not_allowed',
+  'app_key_binding_mismatch', 'app_key_rate_limited', 'app_key_owner_without_access', 'tenant_mismatch',
 ]);
+export const APP_KEY_PREFIX = 'hk_app_';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export class HawkGatewayError extends Error {
@@ -17,26 +27,39 @@ export class HawkGatewayError extends Error {
 }
 
 export function safeHawkReason(status, parsed) {
-  const raw = parsed?.detail?.reason_code;
-  if (typeof raw === 'string' && KNOWN_REASONS.has(raw)) return raw;
+  for (const raw of [parsed?.detail?.reason_code, parsed?.detail?.code]) {
+    if (typeof raw === 'string' && KNOWN_REASONS.has(raw)) return raw;
+  }
   return ({ 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 422: 'request_schema_invalid', 429: 'rate_limited' })[status]
     || (status >= 500 ? status === 503 ? 'service_unavailable' : 'internal_error' : 'http_error');
 }
 
 export class HawkGatewayClient {
-  constructor({ apiUrl, tenantId, accessToken, timeoutMs = 8000 }) {
+  /**
+   * Calls Hawk's API as a person (accessToken + tenantId) or with an application key (appKey, hk_app_...: the tenant
+   * and the AI system are the key's; the key needs the "mcp" scope and reaches only the MCP proxy's routes).
+   */
+  constructor({ apiUrl, tenantId, accessToken, appKey, timeoutMs = 8000 }) {
     if (!apiUrl || !apiUrl.trim()) {
       throw new Error("HAWK_API_URL is required");
     }
-    if (!tenantId || !tenantId.trim()) {
-      throw new Error("HAWK_TENANT_ID is required");
-    }
-    if (!accessToken || !accessToken.trim()) {
-      throw new Error("HAWK_ACCESS_TOKEN is required");
+    const key = typeof appKey === "string" ? appKey.trim() : "";
+    if (key) {
+      if (!key.startsWith(APP_KEY_PREFIX) || key.length > 256 || /\s/.test(key)) {
+        throw new Error("HAWK_APP_KEY must be an application key (hk_app_...)");
+      }
+    } else {
+      if (!tenantId || !tenantId.trim()) {
+        throw new Error("HAWK_TENANT_ID is required");
+      }
+      if (!accessToken || !accessToken.trim()) {
+        throw new Error("HAWK_ACCESS_TOKEN is required");
+      }
     }
     this.apiUrl = apiUrl.replace(/\/+$/, "");
-    this.tenantId = tenantId;
-    this.accessToken = accessToken;
+    this.tenantId = tenantId && tenantId.trim() ? tenantId : null;
+    this.accessToken = key || accessToken;
+    this.usesAppKey = Boolean(key);
     this.timeoutMs = timeoutMs;
   }
 
@@ -47,6 +70,11 @@ export class HawkGatewayClient {
 
   scanTool(payload, options = {}) {
     return this.#post("/gateway/mcp/tools/scan", payload, options);
+  }
+
+  /** POST /gateway/mcp/sessions/open: a persisted MCP session bound to the agent and its capability token. */
+  openSession(payload) {
+    return this.#post("/gateway/mcp/sessions/open", payload);
   }
 
   async #post(path, payload, { signal } = {}) {
@@ -66,7 +94,7 @@ export class HawkGatewayClient {
         headers: {
           "Authorization": `Bearer ${this.accessToken}`,
           "Content-Type": "application/json",
-          "X-Tenant-ID": this.tenantId,
+          ...(this.tenantId ? { "X-Tenant-ID": this.tenantId } : {}),
         },
         body: JSON.stringify(payload),
         signal: controller.signal,

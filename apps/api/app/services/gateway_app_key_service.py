@@ -49,8 +49,14 @@ APP_KEY_ROUTE_SCOPES: dict[str, str] = {
     "/llm-gateway/request": "llm_gateway",
     "/llm-gateway/response": "llm_gateway",
     "/output-guardrails/check": "output_guardrails",
+    # The MCP proxy (packages/hawk-mcp-proxy): open a session, scan the server's tools, authorize each tool call.
+    "/gateway/mcp/sessions/open": "mcp",
+    "/gateway/mcp/tools/scan": "mcp",
+    "/gateway/mcp/authorize": "mcp",
 }
-APP_KEY_SCOPES = ("chat_completions", "llm_gateway", "output_guardrails")
+APP_KEY_SCOPES = ("chat_completions", "llm_gateway", "output_guardrails", "mcp")
+#: What a key gets when it is made without scopes: the model routes. "mcp" is given only when asked for.
+DEFAULT_APP_KEY_SCOPES = ("chat_completions", "llm_gateway", "output_guardrails")
 #: What a key's context holds: nothing beyond using the gateway.
 APP_KEY_PERMISSIONS = frozenset({"gateway.operate"})
 #: The address domain of the keys' service principals (a reserved, undeliverable domain: RFC 2606).
@@ -149,7 +155,7 @@ def route_scope(method: str, path: str) -> str | None:
 
 def normalize_scopes(scopes: list[str] | None) -> list[str]:
     if not scopes:
-        return list(APP_KEY_SCOPES)
+        return list(DEFAULT_APP_KEY_SCOPES)
     out: list[str] = []
     for scope in scopes:
         value = str(scope or "").strip().lower()

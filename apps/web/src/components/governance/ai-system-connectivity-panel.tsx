@@ -22,6 +22,7 @@ import {
   providerNeeds,
   type AppKey,
   type AppKeyScope,
+  DEFAULT_APP_KEY_SCOPES,
   type ConnectionTestResult,
   type ModelEndpoint,
   type ModelEndpointInput,
@@ -254,7 +255,7 @@ function AppKeysSection({ aiSystemId, aiSystemName }: { aiSystemId: string; aiSy
   const [policyVersionId, setPolicyVersionId] = useState("");
   const [expiresInDays, setExpiresInDays] = useState("");
   const [rateLimit, setRateLimit] = useState("120");
-  const [scopes, setScopes] = useState<AppKeyScope[]>([...ALL_SCOPES]);
+  const [scopes, setScopes] = useState<AppKeyScope[]>([...DEFAULT_APP_KEY_SCOPES]);
   const [created, setCreated] = useState<{ prefix: string; secret: string } | null>(null);
   const [copied, setCopied] = useState("");
 
