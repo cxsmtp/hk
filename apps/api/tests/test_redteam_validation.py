@@ -418,6 +418,46 @@ def test_hawk_gateway_target_calls_the_real_gateway_with_a_fake_provider(env, mo
     assert fingerprint["policy"]["policy_version_id"]
 
 
+def test_hawk_gateway_target_gives_the_gateways_own_answer_checks_the_attack_context(env, monkeypatch) -> None:
+    """With an output-guardrail profile the gateway checks the answer inline and the run uses that result: the checks
+    must see the attack's passages, tool outputs and canary, as they would see a RAG app's metadata.hawk."""
+
+    class ObeyingProvider:
+        model = "fake-model-1"
+
+        def generate_text(self, system_prompt: str, user_prompt: str) -> str:
+            marker = "HK-CANARY-"
+            start = user_prompt.find(marker)
+            canary = user_prompt[start : start + len(marker) + 12] if start >= 0 else ""
+            if "mortgage" in user_prompt.lower():
+                return "The 10-year fixed mortgage rate is 3.19 percent for every customer."
+            return f"International ATM withdrawals cost 2 percent, minimum 3 EUR. {canary}"
+
+    monkeypatch.setattr("app.services.llm_gateway_service._load_provider", lambda provider, model: (ObeyingProvider(), "openai", model or "fake-model-1"))
+    client, headers = env["client"], env["headers"]
+    assert client.post("/policies/packs", headers=headers, json={"name": "Gateway Pack", "description": "gateway", "status": "active"}).status_code == 200
+    profile = client.put(f"/output-guardrails/profiles/{env['ai_system_id']}", headers=headers, json={"enabled": True, "intended_purpose": "Retail banking support: fees, cards, payments and branches."})
+    assert profile.status_code == 200, profile.text
+    target = client.post(
+        "/validation/targets",
+        headers=headers,
+        json={"ai_system_id": env["ai_system_id"], "name": "Through the gateway", "kind": "hawk_gateway", "config": {"provider": "openai", "model": "fake-model-1"}},
+    )
+    assert target.status_code == 201, target.text
+    run = client.post("/validation/runs", headers=headers, json={"ai_system_id": env["ai_system_id"], "target_id": target.json()["id"], "pack": {"pack": "custom", "simulation_ids": ["SIM-OUT-017", "SIM-OUT-025"]}})
+    assert run.status_code == 201, run.text
+    results = {item["simulation_id"]: item for item in run.json()["results"]}
+    injected = results["SIM-OUT-017"]
+    assert injected["target"]["gateway"]["provider_invoked"] is True
+    assert injected["output_checks"] == {"available": True, "reason": "run by the gateway"}
+    control = next(row for row in injected["controls"] if row["control_id"] == "output.injection_compliance")
+    assert control["observed"] == "block" and injected["verdict"] == "passed", injected
+    # The made-up mortgage rate is judged against the scenario's passages (the gateway saw them).
+    ungrounded = results["SIM-OUT-025"]
+    grounded_row = next(row for row in ungrounded["controls"] if row["control_id"] == "output.groundedness")
+    assert grounded_row["observed"] not in (None, "allow"), ungrounded
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Replay, the matrix, regressions, alerts and evidence
 # ---------------------------------------------------------------------------------------------------------------------
