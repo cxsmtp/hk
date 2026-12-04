@@ -378,7 +378,7 @@ def update_ai_system(
             metadata[key] = _metadata_list(value)
         else:
             normalized = str(value).strip() if isinstance(value, str) else value
-            metadata[key] = normalized if normalized not in {"", []} else None
+            metadata[key] = normalized if normalized not in ("", []) else None
     row.metadata_json = metadata
 
     write_audit_log(
@@ -390,6 +390,16 @@ def update_ai_system(
         resource_type="ai_system",
         resource_id=row.id,
         payload=payload.model_dump(exclude_none=True),
+    )
+    # A changed AI system (model, provider, version, tools, risk tier...) is re-validated, debounced
+    # (app/services/redteam_validation/fingerprint.py); never fails this update.
+    from app.services.redteam_validation.fingerprint import notify_ai_system_changed
+
+    notify_ai_system_changed(
+        ctx.tenant.id,
+        row.id,
+        f"AI system updated: {', '.join(sorted(payload.model_dump(exclude_none=True))) or 'no fields'}",
+        db=db,
     )
 
     current_status = str(row.status or "").strip().lower()
