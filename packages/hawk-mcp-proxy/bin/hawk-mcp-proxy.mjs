@@ -71,6 +71,10 @@ try {
     allowedTools: parsed.options["allowed-tools"] || process.env.HAWK_MCP_ALLOWED_TOOLS || null,
     resultInspectionEnabled: process.env.HAWK_MCP_RESULT_INSPECTION_ENABLED === "true",
     resultInspectionMaxBytes: process.env.HAWK_MCP_RESULT_INSPECTION_MAX_BYTES,
+    // off | annotate (default) | redact | block, for every label, and per label as label=mode pairs, e.g.
+    // HAWK_MCP_RESULT_INSPECTION_MODES="secret_or_credential=redact,injected_or_override_instruction=block".
+    resultInspectionMode: parsed.options["result-inspection-mode"] || process.env.HAWK_MCP_RESULT_INSPECTION_MODE || null,
+    resultInspectionModes: parsed.options["result-inspection-modes"] || process.env.HAWK_MCP_RESULT_INSPECTION_MODES || null,
     // The MCP server gets only a minimal environment (src/proxy.mjs CHILD_ENVIRONMENT_ALLOWLIST) and the variables
     // named here, such as the API key it needs. Hawk's own tokens can never be named.
     passEnv: [parsed.options["pass-env"], process.env.HAWK_MCP_PASS_ENV].filter(Boolean).join(","),
