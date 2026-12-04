@@ -47,6 +47,9 @@ class OpenAIProvider(LLMProvider):
     def _headers(self) -> dict[str, str]:
         if self._is_azure():
             return {"api-key": self.api_key, "Content-Type": "application/json"}
+        if not self.api_key:
+            # A self-hosted OpenAI-compatible server (vLLM, Ollama, TGI, LM Studio) may need no key at all.
+            return {"Content-Type": "application/json"}
         return {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
 
     def _params(self) -> dict[str, str]:

@@ -86,7 +86,13 @@ def governance_payload_dependency(
             body = {}
 
         ai_system_id = body.get("ai_system_id")
-        tenant_scope = bool(body.get("tenant_scope", False))
+        if getattr(ctx, "app_key", None) is not None:
+            # An application key's calls belong to its AI system: values sent must match it (403 otherwise).
+            from app.services.gateway_app_key_service import bind_ids, check_body_binding
+
+            check_body_binding(ctx, body)
+            ai_system_id, _ = bind_ids(ctx, ai_system_id=None, policy_version_id=None)
+        tenant_scope = bool(body.get("tenant_scope", False)) and getattr(ctx, "app_key", None) is None
         return require_governance(
             db=db,
             tenant_id=ctx.tenant.id,
