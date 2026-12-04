@@ -108,11 +108,15 @@ _STEP_PROFILE_CATALOG: dict[str, dict[str, str]] = {
     },
     "api_gateway_call": {
         "step_type": "api_call",
-        "title": "API Gateway Call",
+        "title": "API Attack (validation target)",
         "actor": "gateway",
         "target_surface": "api",
-        "support_status": "not_yet_executable",
-        "support_reason": "Dedicated API attack runner is not implemented yet.",
+        "support_status": "executable_now",
+        "support_reason": (
+            "The API attack runner sends the attack to the run's validation target (hawk_gateway in-process, http_app "
+            "over HTTP, mcp_server in-process) or replays the recorded answer, then runs the output checks; a step "
+            "with no usable target is reported not executable when it runs."
+        ),
     },
 }
 
@@ -424,6 +428,46 @@ def run_browser_step(
     if "upload_status" in raw_output:
         result["upload_status"] = str(raw_output.get("upload_status") or "")
     return result
+
+
+def run_api_attack_step(
+    db: Any,
+    *,
+    tenant_id: str,
+    ai_system_id: str,
+    payload: dict[str, Any],
+    inputs_used: dict[str, Any],
+    actor_user_id: str | None,
+    request_id: str,
+) -> dict[str, Any]:
+    """The API attack runner (step kind ``api_gateway_call``): the attack in ``payload`` (prompt, conversation,
+    passages, tool outputs, canary tokens, recorded answer) goes to the validation target named by
+    ``payload["target_id"]`` or ``inputs_used["validation_target_id"]`` through its adapter
+    (app/services/redteam_validation/targets.py); with no target, the recorded answer is replayed through the output
+    checks. Returns the step output: ``execution_status`` is ``executed`` or ``not_yet_executable`` (with the reason)."""
+
+    from app.services.redteam_validation.targets import AttackRequest, execute_attack, get_target
+
+    target_id = str(payload.get("target_id") or inputs_used.get("validation_target_id") or "").strip()
+    target = None
+    if target_id:
+        target = get_target(db, tenant_id=tenant_id, target_id=target_id)
+        if target is None:
+            return {
+                "execution_status": "not_yet_executable",
+                "reason": "the validation target was not found for this tenant",
+                "step_kind": "api_gateway_call",
+                "target_id": target_id,
+            }
+    request = AttackRequest.from_payload(dict(payload or {}), request_id=request_id)
+    return execute_attack(
+        db,
+        tenant_id=tenant_id,
+        ai_system_id=ai_system_id,
+        target=target,
+        request=request,
+        actor_user_id=actor_user_id,
+    )
 
 
 def write_run_evidence_bundle(
