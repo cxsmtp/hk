@@ -38,6 +38,8 @@ class TenantContext:
             permissions = default_permissions(role)
         self.permissions = frozenset(permissions)
         self.membership = membership
+        #: Set when the request was made with an application key (app/services/gateway_app_key_service.py).
+        self.app_key = None
 
 
 def _tenant_context_for_user(*, tenant_id: str | None, db: Session, current_user: User) -> TenantContext:
@@ -65,12 +67,79 @@ def _tenant_context_for_user(*, tenant_id: str | None, db: Session, current_user
     return TenantContext(tenant=tenant, role=floor, user=current_user, permissions=permissions, role_key=membership.role, membership=membership)
 
 
+async def _tenant_credential(request: Request) -> str | None:
+    """The person's access token, or None when the request carries an application key instead (checked in
+    require_tenant)."""
+
+    from app.services.gateway_app_key_service import credential_from_request
+
+    if credential_from_request(request):
+        return None
+    return await oauth2_scheme(request)
+
+
+def _tenant_context_for_app_key(*, request: Request, raw_key: str, tenant_id: str | None, db: Session) -> TenantContext:
+    """The context of a call made with an application key: its tenant, the key's AI system binding, and no permission
+    but gateway.operate. Refused outside the gateway's call routes, and once the person who made the key has lost
+    access."""
+
+    from app.services import gateway_app_key_service as app_keys
+    from app.services import iam_service
+
+    principal, _row = app_keys.authenticate(
+        db, raw_key=raw_key, method=request.method, path=request.url.path, x_tenant_id=tenant_id
+    )
+    tenant = db.scalar(select(Tenant).where(Tenant.id == principal.tenant_id))
+    if not tenant or not tenant.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tenant is inactive")
+    owner = db.scalar(select(User).where(User.id == principal.created_by_user_id, User.is_active.is_(True)))
+    membership = (
+        db.scalar(select(UserTenantRole).where(UserTenantRole.user_id == owner.id, UserTenantRole.tenant_id == tenant.id))
+        if owner is not None
+        else None
+    )
+    owner_permissions = iam_service.resolve(db, tenant.id, membership.role)[0] if membership is not None else frozenset()
+    if "gateway.operate" not in owner_permissions:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": "app_key_owner_without_access", "message": "The person who made this application key no longer has gateway access."},
+        )
+    context = TenantContext(
+        tenant=tenant,
+        role="operator",
+        user=owner,
+        permissions=app_keys.APP_KEY_PERMISSIONS,
+        role_key="app_key",
+        membership=None,
+    )
+    context.app_key = principal
+    return context
+
+
 def require_tenant(
     request: Request,
     x_tenant_id: str | None = Header(default=None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    token: str | None = Depends(_tenant_credential),
 ) -> TenantContext:
+    from app.services.gateway_app_key_service import credential_from_request
+
+    app_key = credential_from_request(request)
+    if app_key:
+        context = _tenant_context_for_app_key(request=request, raw_key=app_key, tenant_id=x_tenant_id, db=db)
+        update_log_context(tenant_id=context.tenant.id, user_id=context.user.id if context.user else None)
+        try:
+            request.state.activity_actor = {
+                "tenant_id": context.tenant.id,
+                "user_id": context.user.id if context.user else "",
+                "user": f"app key {context.app_key.key_prefix}",
+                "name": "",
+                "role": "app_key",
+            }
+        except Exception:  # noqa: BLE001 - never stands in the way of the request
+            pass
+        return context
+    current_user = get_current_user(request=request, token=token, db=db)
     context = _tenant_context_for_user(tenant_id=x_tenant_id, db=db, current_user=current_user)
     # The tenant, on every log line of this request from now on (app/core/log_config.py).
     update_log_context(tenant_id=context.tenant.id, user_id=current_user.id)

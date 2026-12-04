@@ -88,6 +88,10 @@ PROVIDER_ALIASES = {
     "llama.cpp": "oss_local",
     "azure_openai": "azure_openai",
     "azure-openai": "azure_openai",
+    # A self-hosted or fine-tuned model behind an OpenAI-compatible server (vLLM, Ollama, TGI, LM Studio). Without a
+    # per-AI-system model endpoint (app/services/model_endpoint_service.py) it goes to the global base URL.
+    "openai_compatible": "openai_compatible",
+    "openai-compatible": "openai_compatible",
 }
 
 REVERSIBLE_MASKING_SYSTEM_INSTRUCTION = (
@@ -385,14 +389,56 @@ def _resolve_provider_name(provider: str) -> str:
     return provider_name
 
 
-def _load_provider(provider: str, model_override: str | None):
+def _load_provider(provider: str, model_override: str | None, *, endpoint: Any | None = None):
+    """The provider client, the provider name the guards see, and the model.
+
+    With the AI system's own model endpoint (``endpoint``, from model_endpoint_service.endpoint_for_call), its kind,
+    URL, model and credential decide; the caller's provider and model are not used, so an application cannot steer
+    the system's calls to another model. Without one, the global settings (OPENAI_BASE_URL / LLM_BASE_URL and the
+    provider keys) as before."""
+
+    if endpoint is not None:
+        from app.services import model_endpoint_service
+
+        instance = model_endpoint_service.build_provider(endpoint)
+        resolved_name = model_endpoint_service.GATEWAY_PROVIDER_NAME[endpoint.provider_kind]
+        return instance, resolved_name, str(endpoint.model_name or "")
     resolved = _resolve_provider_name(provider)
-    provider_for_factory = "openai" if resolved in {"azure_openai", "mistral", "custom", "oss_local"} else resolved
+    provider_for_factory = (
+        "openai" if resolved in {"azure_openai", "mistral", "custom", "oss_local", "openai_compatible"} else resolved
+    )
     provider_instance = get_provider(provider_for_factory)
     if model_override and hasattr(provider_instance, "model"):
         provider_instance.model = model_override
     model_name = str(getattr(provider_instance, "model", model_override or "") or "")
     return provider_instance, resolved, model_name
+
+
+def _model_endpoint_for(db: Session, *, tenant_id: str, ai_system: AISystem) -> Any | None:
+    """The AI system's own model endpoint for this call, or None for the global provider settings (ValueError when it
+    is set but cannot be used: turned off, not supported, missing its credential, or an unsafe address)."""
+
+    from app.services import model_endpoint_service
+
+    try:
+        return model_endpoint_service.endpoint_for_call(db, tenant_id=tenant_id, ai_system_id=ai_system.id)
+    except model_endpoint_service.EndpointUnavailableError as exc:
+        raise ValueError(f"Model endpoint unavailable: {exc}") from exc
+
+
+def _load_provider_for(db: Session, *, tenant_id: str, ai_system: AISystem, provider: str, model: str | None):
+    """_load_provider with the AI system's endpoint when it has one; also returns that endpoint (or None)."""
+
+    endpoint = _model_endpoint_for(db, tenant_id=tenant_id, ai_system=ai_system)
+    if endpoint is None:
+        return (*_load_provider(provider, model), None)
+    return (*_load_provider(provider, model, endpoint=endpoint), endpoint)
+
+
+def _endpoint_effective_url(endpoint: Any) -> str:
+    from app.services import model_endpoint_service
+
+    return model_endpoint_service.effective_base_url(endpoint)
 
 
 def _resolve_context(
@@ -971,7 +1017,11 @@ def gateway_request_only(
         policy_version_id=policy_version_id,
         actor_type=effective_actor_type,
     )
-    _, resolved_provider, resolved_model = _load_provider(provider, model)
+    _, resolved_provider, resolved_model, request_endpoint = _load_provider_for(
+        db, tenant_id=tenant_id, ai_system=ai_system, provider=provider, model=model
+    )
+    if request_endpoint is not None:
+        model = resolved_model
     pre_results, pre_controls = evaluate_pre_request_guardians(
         prompt=prompt,
         context_summary=context_summary,
@@ -1577,7 +1627,12 @@ def _gateway_chat_complete_impl(
             "purpose_category": "not_applicable",
             "purpose_status": "not_applicable",
         }
-    provider_instance, resolved_provider, resolved_model = _load_provider(provider, model)
+    provider_instance, resolved_provider, resolved_model, model_endpoint = _load_provider_for(
+        db, tenant_id=tenant_id, ai_system=ai_system, provider=provider, model=model
+    )
+    if model_endpoint is not None:
+        # The endpoint's model is the one called and recorded, whatever the caller named.
+        model = resolved_model
     pre_results, pre_controls = evaluate_pre_request_guardians(
         prompt=user_prompt,
         context_summary=context_summary,
@@ -1956,7 +2011,14 @@ def _gateway_chat_complete_impl(
             delegate=provider_delegate,
             provider=resolved_provider,
             model=(model or resolved_model),
-            model_version=str(model or resolved_model or ""),
+            model_version=str(
+                (model_endpoint.model_version_label if model_endpoint is not None else "")
+                or model
+                or resolved_model
+                or ""
+            ),
+            endpoint_url=(_endpoint_effective_url(model_endpoint) if model_endpoint is not None else None),
+            endpoint_allows_plain_http=bool(model_endpoint is not None and model_endpoint.allow_plain_http),
             system_prompt=outbound_system_prompt,
             user_prompt=effective_prompt,
             context=secure_context,

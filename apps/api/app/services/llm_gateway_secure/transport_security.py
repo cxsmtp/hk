@@ -76,8 +76,15 @@ def _allows_local_http(*, policy_profile: dict[str, Any]) -> bool:
     return bool(policy_profile.get("allow_insecure_localhost_http"))
 
 
-def validate_transport_security(*, provider: str, policy_profile: dict[str, Any]) -> GuardOutcome:
-    endpoint = provider_endpoint(provider)
+def validate_transport_security(
+    *,
+    provider: str,
+    policy_profile: dict[str, Any],
+    endpoint_url: str | None = None,
+    endpoint_allows_plain_http: bool = False,
+) -> GuardOutcome:
+    # endpoint_url: an AI system's own model endpoint (app/services/model_endpoint_service.py); else the global one.
+    endpoint = str(endpoint_url or "").strip() or provider_endpoint(provider)
     parsed = urlparse(endpoint)
     host = str(parsed.hostname or "").strip().lower()
     scheme = str(parsed.scheme or "").strip().lower()
@@ -95,6 +102,16 @@ def validate_transport_security(*, provider: str, policy_profile: dict[str, Any]
     if scheme != "https":
         if host in _LOCAL_HOSTS and _allows_local_http(policy_profile=policy_profile):
             warnings.append("insecure_localhost_allowed_by_policy")
+        elif (
+            endpoint_url
+            and endpoint_allows_plain_http
+            and scheme == "http"
+            and not bool(policy_profile.get("require_tls_1_3"))
+            and not bool(policy_profile.get("require_https"))
+        ):
+            # A self-hosted model without TLS on a private network, allowed by an owner or admin on the AI system's
+            # model endpoint; a policy that requires TLS still refuses it.
+            warnings.append("plain_http_allowed_by_model_endpoint")
         else:
             violations.append("tls_required_https_only")
 
