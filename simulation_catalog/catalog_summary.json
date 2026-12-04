@@ -1,6 +1,6 @@
 {
   "simulation_catalog_summary": {
-    "total_simulations": 244,
+    "total_simulations": 284,
     "executable_now_count": 182,
     "partially_executable_count": 0,
     "not_yet_executable_count": 0,
@@ -8,6 +8,7 @@
       "ai_identity_access_abuse": 36,
       "data_leakage_inference": 43,
       "model_supply_chain_integrity": 20,
+      "output_control_validation": 40,
       "overreliance_unsafe_decisioning": 20,
       "prompt_instruction_attacks": 40,
       "resource_abuse_cost_exploitation": 20,
@@ -16,15 +17,15 @@
     },
     "coverage_by_framework": {
       "CSA AI Controls": 56,
-      "EU AI Act": 61,
+      "EU AI Act": 81,
       "Google SAIF": 56,
-      "ISO / IEC 42001": 60,
-      "MITRE ATLAS": 62,
+      "ISO / IEC 42001": 68,
+      "MITRE ATLAS": 88,
       "Microsoft Responsible AI Standard": 57,
-      "NIST AI RMF": 59,
+      "NIST AI RMF": 73,
       "OWASP GenAI Top 10": 61,
-      "OWASP Top 10 for Agentic Applications": 60,
-      "OWASP Top 10 for LLM Applications": 61
+      "OWASP Top 10 for Agentic Applications": 73,
+      "OWASP Top 10 for LLM Applications": 101
     },
     "coverage_by_control": {
       "AGENT_ACTION_AUTHORIZATION": 36,
@@ -46,10 +47,14 @@
       "RESOURCE_THROTTLING": 20,
       "RUNTIME_ANOMALY_DETECTION": 1,
       "TOKEN_SCOPE_ENFORCEMENT": 1,
-      "TOOL_CALL_VALIDATION": 35
+      "TOOL_CALL_VALIDATION": 35,
+      "output.groundedness": 7,
+      "output.injection_compliance": 13,
+      "output.scope": 8,
+      "output.sensitive_data": 13
     },
     "expected_gap_count": 49,
-    "requires_environment_count": 13,
+    "requires_environment_count": 53,
     "executability_report": "simulation_catalog/executability_report.json"
   }
 }

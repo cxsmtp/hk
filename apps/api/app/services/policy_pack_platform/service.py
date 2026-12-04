@@ -1276,6 +1276,11 @@ def _compile_policy_version(
     )
     db.add(version)
     db.flush()
+    # A compiled (applied, transitioned, re-assigned) runtime policy version re-validates the tenant's AI systems,
+    # debounced (app/services/redteam_validation/fingerprint.py); never fails the compile.
+    from app.services.redteam_validation.fingerprint import notify_ai_system_changed
+
+    notify_ai_system_changed(instance.tenant_id, None, f"policy pack {instance.id[:8]} compiled ({state})", db=db)
     return version
 
 
@@ -1667,6 +1672,9 @@ def rollback_policy_pack_instance(
     instance.rollout = {**(instance.rollout or {}), "state": "ROLLED_BACK", "rollback_by": _text(actor_ref, maximum=255)}
     runtime_pack.status = "active"
     db.flush()
+    from app.services.redteam_validation.fingerprint import notify_ai_system_changed
+
+    notify_ai_system_changed(tenant_id, None, f"policy pack {instance.id[:8]} rolled back", db=db)
     return instance
 
 
