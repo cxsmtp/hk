@@ -28,5 +28,7 @@ paths = [
   '''apps/api/tests/test_generic_keyword_defaults\.py$''',  # fake keys proving value detection
   '''apps/api/tests/test_simulation_catalog_runners\.py$''',
   '''apps/api/tests/test_llm_gateway_integration\.py$''',
+  '''apps/api/tests/test_output_guardrails_checks\.py$''',  # fake card, IBAN and AWS example key the answer checks redact
+  '''apps/api/tests/test_output_guardrails_api\.py$''',
   '''apps/api/app/services/simulation_catalog_runners\.py$''',
 ]

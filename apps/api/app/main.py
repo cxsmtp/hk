@@ -20,6 +20,7 @@ from app.api.routers import ai_system_approvals, detection, quickscan
 from app.api.routers import drive_agent_access
 from app.api.routers import downloads
 from app.api.routers import integrations_m365
+from app.api.routers import output_guardrails
 from app.core.access_gate import AccessRequired, access_required_response
 from app.core.config import configured_secret_sources, settings
 from app.core.licence_gate import licence_gate
@@ -799,6 +800,7 @@ app.include_router(policies.router)
 app.include_router(gateway.router)
 app.include_router(llm_gateway.router)
 app.include_router(llm_gateway.openai_compatible_router)
+app.include_router(output_guardrails.router)
 app.include_router(guardian_contracts_v2.router)
 app.include_router(dashboard.router)
 app.include_router(coverage.router)
