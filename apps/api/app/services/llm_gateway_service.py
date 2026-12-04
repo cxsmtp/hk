@@ -346,6 +346,40 @@ def _bounded_business_purpose_summary(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _service_actor(db: Session, *, user: User, tenant_id: str, ai_system_id: str | None) -> Any:
+    """The application key's service principal a trusted user id names (gateway_app_key_service.service_actor_for),
+    or ValueError. Its calls are recorded as actor type ``system`` and id ``service:app-key:<prefix>``: never as a
+    person, so nothing that needs a human (an approver, a person's authority) is satisfied by it."""
+
+    from app.services.gateway_app_key_service import service_actor_for
+
+    return service_actor_for(db, user=user, tenant_id=tenant_id, ai_system_id=ai_system_id)
+
+
+def _actor_authority(effective_actor_type: str, effective_actor_id: str, service_actor: Any | None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The actor and authority of a pre-action governance check: a signed-in person, an application key's service
+    principal (verified by its key; identity type ``service``, no user id), or an unverified caller."""
+
+    if service_actor is not None:
+        return (
+            {"identity_id": service_actor.actor, "identity_type": "service", "user_id": None},
+            {"authority_type": "service_principal", "authority_source": "gateway_app_key", "verified": True},
+        )
+    human = effective_actor_type == "human"
+    return (
+        {
+            "identity_id": effective_actor_id if human else None,
+            "identity_type": "human" if human else "service",
+            "user_id": effective_actor_id if human else None,
+        },
+        {
+            "authority_type": "authenticated_user" if human else "unverified_caller",
+            "authority_source": "tenant_context" if human else "legacy_service_contract",
+            "verified": human,
+        },
+    )
+
+
 def _resolve_gateway_actor(
     db: Session,
     *,
@@ -353,7 +387,10 @@ def _resolve_gateway_actor(
     trusted_actor_user_id: str | None,
     claimed_actor_type: str,
     claimed_actor_id: str,
-) -> tuple[str, str, str | None]:
+    ai_system_id: str | None = None,
+) -> tuple[str, str, str | None, Any | None]:
+    """(actor type, actor id, hashed claimed actor, the application key's service actor or None)."""
+
     trusted_user_id = str(trusted_actor_user_id or "").strip()
     claimed_type = str(claimed_actor_type or "").strip().lower()
     claimed_id = str(claimed_actor_id or "").strip()
@@ -363,6 +400,12 @@ def _resolve_gateway_actor(
         else None
     )
     if trusted_user_id:
+        service_user = db.scalar(select(User).where(User.id == trusted_user_id, User.is_service_account.is_(True)))
+        if service_user is not None:
+            service = _service_actor(db, user=service_user, tenant_id=tenant_id, ai_system_id=ai_system_id)
+            if claimed_id and claimed_id == service.actor:
+                claimed_ref = None
+            return "system", service.actor, claimed_ref, service
         trusted_user = db.scalar(
             select(User)
             .join(UserTenantRole, UserTenantRole.user_id == User.id)
@@ -373,8 +416,8 @@ def _resolve_gateway_actor(
         )
         if trusted_user is None:
             raise ValueError("Authenticated user authority was not found for tenant")
-        return "human", trusted_user.id, claimed_ref
-    return "system", "unverified_gateway_caller", claimed_ref
+        return "human", trusted_user.id, claimed_ref, None
+    return "system", "unverified_gateway_caller", claimed_ref, None
 
 
 def _resolve_provider_name(provider: str) -> str:
@@ -834,7 +877,10 @@ def _persist_gateway_enforcement_event(
     audit = write_audit_log(
         db,
         tenant_id=tenant_id,
-        actor_user_id=_safe_actor_user_id(actor_type, actor_id),
+        actor_user_id=(
+            _safe_actor_user_id(actor_type, actor_id)
+            or (str((trace_payload.get("service_principal") or {}).get("user_id") or "") or None)
+        ),
         actor_type=actor_type,
         action=signal_type,
         resource_type="ai_system",
@@ -1037,13 +1083,14 @@ def gateway_request_only(
     tool_context: list[str],
 ) -> dict[str, Any]:
     request_action_id = str(uuid4())
-    effective_actor_type, effective_actor_id, claimed_actor_correlation_ref = (
+    effective_actor_type, effective_actor_id, claimed_actor_correlation_ref, service_actor = (
         _resolve_gateway_actor(
             db,
             tenant_id=tenant_id,
             trusted_actor_user_id=trusted_actor_user_id,
             claimed_actor_type=actor_type,
             claimed_actor_id=actor_id,
+            ai_system_id=ai_system_id,
         )
     )
     effective_chain_id = _effective_chain_id(
@@ -1088,7 +1135,7 @@ def gateway_request_only(
             user_id=(
                 effective_actor_id
                 if effective_actor_type == "human"
-                else None
+                else (service_actor.user_id if service_actor is not None else None)
             ),
             ai_app=resolved_provider,
             model=(model or resolved_model),
@@ -1143,30 +1190,8 @@ def gateway_request_only(
             "policy_snapshot_id": policy_version_id,
             "control_ids": list(control_decision.triggered_controls or []),
         },
-        "actor": {
-            "identity_id": (
-                effective_actor_id if effective_actor_type == "human" else None
-            ),
-            "identity_type": (
-                "human" if effective_actor_type == "human" else "service"
-            ),
-            "user_id": (
-                effective_actor_id if effective_actor_type == "human" else None
-            ),
-        },
-        "authority": {
-            "authority_type": (
-                "authenticated_user"
-                if effective_actor_type == "human"
-                else "unverified_caller"
-            ),
-            "authority_source": (
-                "tenant_context"
-                if effective_actor_type == "human"
-                else "legacy_service_contract"
-            ),
-            "verified": effective_actor_type == "human",
-        },
+        "actor": _actor_authority(effective_actor_type, effective_actor_id, service_actor)[0],
+        "authority": _actor_authority(effective_actor_type, effective_actor_id, service_actor)[1],
         "surface": {
             "surface_type": "llm_gateway",
             "application": "llm_gateway",
@@ -1293,6 +1318,8 @@ def gateway_request_only(
     trace_payload["pre_action_governance_check"] = pre_action_governance_check
     if claimed_actor_correlation_ref:
         trace_payload["claimed_actor_correlation_ref"] = claimed_actor_correlation_ref
+    if service_actor is not None:
+        trace_payload["service_principal"] = service_actor.evidence()
 
     persisted = _persist_gateway_enforcement_event(
         db,
@@ -1380,13 +1407,14 @@ def gateway_response_only(
     output_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     response_action_id = str(uuid4())
-    effective_actor_type, effective_actor_id, claimed_actor_correlation_ref = (
+    effective_actor_type, effective_actor_id, claimed_actor_correlation_ref, service_actor = (
         _resolve_gateway_actor(
             db,
             tenant_id=tenant_id,
             trusted_actor_user_id=trusted_actor_user_id,
             claimed_actor_type=actor_type,
             claimed_actor_id=actor_id,
+            ai_system_id=ai_system_id,
         )
     )
     effective_chain_id = _effective_chain_id(
@@ -1440,7 +1468,7 @@ def gateway_response_only(
             user_id=(
                 effective_actor_id
                 if effective_actor_type == "human"
-                else None
+                else (service_actor.user_id if service_actor is not None else None)
             ),
             ai_app=resolved_provider,
             model=(model or resolved_model),
@@ -1505,6 +1533,8 @@ def gateway_response_only(
     )
     if claimed_actor_correlation_ref:
         trace_payload["claimed_actor_correlation_ref"] = claimed_actor_correlation_ref
+    if service_actor is not None:
+        trace_payload["service_principal"] = service_actor.evidence()
     if output_guardrails is not None:
         trace_payload["output_guardrails"] = _output_guardrails_summary(output_guardrails)
     controlled_response = mutate_output_restricted(
@@ -1641,11 +1671,19 @@ def _gateway_chat_complete_impl(
     )
     if authenticated_user is None:
         raise ValueError("Authenticated user authority was not found")
-    effective_actor_type = "human"
-    effective_actor_id = authenticated_user_id
+    # An application key's call acts as the key's service principal: actor type "system", recorded as
+    # service:app-key:<prefix>, and only while its key is live and bound to this tenant and AI system.
+    service_actor = (
+        _service_actor(db, user=authenticated_user, tenant_id=tenant_id, ai_system_id=ai_system_id)
+        if authenticated_user.is_service_account
+        else None
+    )
+    effective_actor_type = "system" if service_actor is not None else "human"
+    effective_actor_id = service_actor.actor if service_actor is not None else authenticated_user_id
+    actor_principal = service_actor.actor if service_actor is not None else f"user:{authenticated_user_id or 'unknown'}"
     claimed_actor_correlation_ref = (
         f"sha256:{_hash_text(str(actor_id or '').strip())}"
-        if str(actor_id or "").strip() and str(actor_id or "").strip() != authenticated_user_id
+        if str(actor_id or "").strip() and str(actor_id or "").strip() not in {authenticated_user_id, effective_actor_id}
         else None
     )
     if len(tool_context or []) > 64:
@@ -1807,16 +1845,8 @@ def _gateway_chat_complete_impl(
 
     chat_pre_action_governance_check = {
         "action_id": chat_action_id,
-        "actor": {
-            "identity_id": authenticated_user_id,
-            "identity_type": "human",
-            "user_id": authenticated_user_id,
-        },
-        "authority": {
-            "authority_type": "authenticated_user",
-            "authority_source": "tenant_context",
-            "verified": True,
-        },
+        "actor": _actor_authority(effective_actor_type, effective_actor_id, service_actor)[0],
+        "authority": _actor_authority(effective_actor_type, effective_actor_id, service_actor)[1],
         "surface": {
             "application": "llm_gateway",
             "provider": resolved_provider,
@@ -2004,7 +2034,7 @@ def _gateway_chat_complete_impl(
                         tenant_id=tenant_id,
                         action_id=chat_action_id,
                         chain_id=effective_chain_id,
-                        actor_principal=f"user:{authenticated_user_id or 'unknown'}",
+                        actor_principal=actor_principal,
                         executing_principal="service:llm-gateway",
                         operation="model_generate_text",
                         tool_or_service_ref=f"{resolved_provider}:{model or resolved_model}",
@@ -2043,7 +2073,7 @@ def _gateway_chat_complete_impl(
                         decision_receipt_id=decision_receipt.receipt_id,
                         action_id=chat_action_id,
                         chain_id=effective_chain_id,
-                        actor_principal=f"user:{authenticated_user_id or 'unknown'}",
+                        actor_principal=actor_principal,
                         parameter_hash=prepared_provider_payload.material_hash,
                         target_ref=f"model:{resolved_provider}:{model or resolved_model}",
                     )
@@ -2357,6 +2387,8 @@ def _gateway_chat_complete_impl(
         trace_payload["output_guardrails"] = _output_guardrails_summary(output_guardrails)
     if claimed_actor_correlation_ref:
         trace_payload["claimed_actor_correlation_ref"] = claimed_actor_correlation_ref
+    if service_actor is not None:
+        trace_payload["service_principal"] = service_actor.evidence()
     if secure_gateway_trace:
         trace_payload["secure_gateway"] = {
             "trace_id": secure_gateway_trace.get("trace_id"),

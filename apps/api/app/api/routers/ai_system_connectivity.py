@@ -5,7 +5,8 @@
   written, never read back: answers carry only whether one is set and its last four characters.
 - GET/POST /ai-systems/{id}/app-keys, POST /ai-systems/{id}/app-keys/{key_id}/revoke
   (app/services/gateway_app_key_service.py): keys an application uses to call the gateway as this system. The whole key
-  is in the answer that makes it, and nowhere else.
+  is in the answer that makes it, and nowhere else. Each key gets its own service principal (the identity its calls
+  act as, listed with the key as ``service_principal``); revoking the key turns it off.
 
 Every change is written to the audit log, without the credential or the key.
 """
@@ -296,16 +297,20 @@ def revoke_app_key(
     )
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application key not found")
-    if row.revoked_at is None:
-        row.revoked_at = datetime.now(timezone.utc)
-        row.revoked_by_user_id = _actor(ctx)
+    # Revoking the key also turns its service principal off.
+    if app_keys.revoke_key(db, row, revoked_by_user_id=_actor(ctx)):
         _audit(
             db,
             ctx,
             action="ai_system.app_key.revoked",
             resource_type="gateway_app_key",
             resource_id=row.id,
-            payload={"name": row.name, "key_prefix": row.key_prefix, "ai_system_id": ai_system_id},
+            payload={
+                "name": row.name,
+                "key_prefix": row.key_prefix,
+                "ai_system_id": ai_system_id,
+                "service_principal": app_keys.service_actor_label(row.key_prefix),
+            },
         )
         db.commit()
         db.refresh(row)

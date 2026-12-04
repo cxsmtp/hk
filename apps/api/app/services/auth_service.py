@@ -28,7 +28,7 @@ def _as_utc(value: datetime | None) -> datetime:
 
 
 def authenticate_user(db: Session, email: str, password: str) -> User:
-    user = db.scalar(select(User).where(User.email == email, User.is_active.is_(True)))
+    user = db.scalar(select(User).where(User.email == email, User.is_active.is_(True), User.is_service_account.is_(False)))
     hashed_password = user.hashed_password if user else _DUMMY_BCRYPT_HASH
     password_valid = verify_password(password, hashed_password)
     if not user or not password_valid:
