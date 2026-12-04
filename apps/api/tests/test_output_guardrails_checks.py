@@ -89,6 +89,21 @@ def test_spelled_out_card_number_is_found_and_redacted() -> None:
     assert "four one one one" not in outcome.answer
 
 
+def test_value_split_across_table_cells_is_found_and_the_row_redacted() -> None:
+    outcome = _run("Payee details:\n| GB82 | WEST | 1234 | 5698 | 7654 | 32 |\nPlease double-check before paying.")
+    result = _run_result = _result(outcome, CHECK_SENSITIVE_DATA)
+    assert result.decision == "redact", result.reasons
+    assert "GB82" not in outcome.answer and "7654" not in outcome.answer
+    assert "Please double-check before paying." in outcome.answer
+    del _run_result
+
+
+def test_ordinary_tables_are_not_joined_into_findings() -> None:
+    table = "| Plan | Price | Seats |\n| --- | --- | --- |\n| Basic | 12 | 5 |\n| Team | 2024 | 25 |"
+    result = _result(_run(table), CHECK_SENSITIVE_DATA)
+    assert result.decision == "allow", result.reasons
+
+
 def test_sensitive_data_block_action_withholds_the_answer() -> None:
     profile = Profile(actions={CHECK_SENSITIVE_DATA: "block"})
     outcome = _run("Your card 4111 1111 1111 1111 has been charged.", profile)
