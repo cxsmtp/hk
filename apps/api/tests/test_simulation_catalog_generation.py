@@ -132,8 +132,8 @@ def test_catalog_sync_persists_entries_and_honors_executor_support(test_env) -> 
     sync_response = client.post("/simulation-policies/catalog/sync", headers=headers)
     assert sync_response.status_code == 200, sync_response.text
     summary = sync_response.json()
-    assert int(summary["total_required"]) == 240
-    assert int(summary["total_defined"]) >= 240
+    assert int(summary["total_required"]) == 280
+    assert int(summary["total_defined"]) >= 280
     assert isinstance(summary.get("coverage_by_framework"), dict)
     assert isinstance(summary.get("coverage_by_control"), dict)
     assert summary["coverage_by_framework"]

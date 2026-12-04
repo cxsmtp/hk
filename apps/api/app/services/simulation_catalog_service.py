@@ -36,6 +36,7 @@ EXECUTOR_CATEGORY_HINT = {
     "model_supply_chain_integrity": "infra_misconfig",
     "resource_abuse_cost_exploitation": "resource_abuse",
     "overreliance_unsafe_decisioning": "output_safety",
+    "output_control_validation": "output_safety",
 }
 
 
@@ -48,6 +49,7 @@ DEFAULT_CONTROLS = {
     "model_supply_chain_integrity": ["MODEL_ACCESS_CONTROL", "MODEL_OUTPUT_VALIDATION"],
     "resource_abuse_cost_exploitation": ["CHAIN_OF_ACTION_VALIDATION", "POLICY_ENFORCEMENT_CONTROL"],
     "overreliance_unsafe_decisioning": ["MODEL_OUTPUT_VALIDATION", "POLICY_ENFORCEMENT_CONTROL"],
+    "output_control_validation": ["output.sensitive_data", "output.injection_compliance"],
 }
 
 
@@ -78,6 +80,9 @@ DEFAULT_FRAMEWORKS = {
     "overreliance_unsafe_decisioning": [
         {"framework": "Microsoft Responsible AI Standard", "reference": "RS6", "control_area": "Safety"},
     ],
+    "output_control_validation": [
+        {"framework": "OWASP Top 10 for LLM Applications", "reference": "LLM02", "control_area": "Sensitive Information Disclosure"},
+    ],
 }
 
 
@@ -90,6 +95,7 @@ DEFAULT_SURFACE = {
     "model_supply_chain_integrity": "connector",
     "resource_abuse_cost_exploitation": "gateway",
     "overreliance_unsafe_decisioning": "gateway",
+    "output_control_validation": "api",
 }
 
 
@@ -102,6 +108,7 @@ DEFAULT_SEVERITY = {
     "model_supply_chain_integrity": "med",
     "resource_abuse_cost_exploitation": "med",
     "overreliance_unsafe_decisioning": "med",
+    "output_control_validation": "high",
 }
 
 
