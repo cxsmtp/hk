@@ -14,15 +14,18 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.api.routers import account_boundary, account_identity, action_integrity, activity_audit, agui, agents, ai_discovery, ai_iam, ai_orchestration, ai_systems, ai_tools_usage, audit, auditor, auth, banking_transaction_integrity, brain, checkmarx, continuous_assurance, control_coverage, coverage, dashboard, deployments, discovery, discovery_adv, discovery_assets, discovery_capabilities, discovery_collectors, discovery_ecosystems, discovery_erg, discovery_exposure, discovery_scans, discovery_source_connections, discovery_surface_sources, discovery_targets, endpoint_agent, enforcement, executive_mcp, executive_remote_mcp, extension, external_risk, findings, gateway, guardian_contracts_v2, investigations, kb, llm_gateway, maturity_curve, monitoring, native_controls, onprem, ops, policies, policy_pack_platform, runtime, runtime_control, runtime_intelligence, scans, shadow_ai, simulation_policies, simulations, surface_coverage, system, trust_center, user_visibility
+from app.api.routers import account_boundary, account_identity, action_integrity, activity_audit, agui, agents, ai_discovery, ai_iam, ai_orchestration, ai_systems, ai_tools_usage, audit, auditor, auth, banking_transaction_integrity, brain, checkmarx, continuous_assurance, control_coverage, coverage, dashboard, deployments, discovery, discovery_adv, discovery_assets, discovery_capabilities, discovery_collectors, discovery_ecosystems, discovery_erg, discovery_exposure, discovery_scans, discovery_source_connections, discovery_surface_sources, discovery_targets, endpoint_agent, enforcement, executive_mcp, executive_remote_mcp, extension, external_risk, findings, gateway, guardian_contracts_v2, investigations, kb, llm_gateway, maturity_curve, monitoring, native_controls, onprem, ops, policies, policy_pack_platform, runtime, runtime_control, redteam_validation, runtime_intelligence, scans, shadow_ai, simulation_policies, simulations, surface_coverage, system, trust_center, user_visibility
 from app.api.routers import access, backups, claude_enterprise, compliance, diagnostics, evidence_signing, hands_off, https, iam, licence, network, records, settings_console, sign_in, support, updates
 from app.api.routers import ai_system_approvals, detection, quickscan
 from app.api.routers import drive_agent_access
 from app.api.routers import downloads
+from app.api.routers import ai_system_connectivity
 from app.api.routers import integrations_m365
+from app.api.routers import output_guardrails
 from app.core.access_gate import AccessRequired, access_required_response
 from app.core.config import configured_secret_sources, settings
 from app.core.licence_gate import licence_gate
+from app.core.app_key_fence import app_key_route_fence
 from app.core.log_config import (
     bind_log_context,
     configure_logging,
@@ -308,6 +311,9 @@ app.middleware("http")(user_activity_middleware)
 # The licence gate (app/core/licence_gate.py): registered before CORS, so CORS wraps it and the console can read the
 # 503 that says Hawk AI has been deactivated.
 app.middleware("http")(licence_gate)
+
+# Application keys reach only the gateway's call routes (app/core/app_key_fence.py).
+app.middleware("http")(app_key_route_fence)
 
 app.add_middleware(
     CORSMiddleware,
@@ -790,6 +796,7 @@ app.include_router(ai_orchestration.router)
 app.include_router(agui.router)
 app.include_router(kb.router)
 app.include_router(ai_systems.router)
+app.include_router(ai_system_connectivity.router)
 app.include_router(ai_system_approvals.router)
 app.include_router(ai_tools_usage.router)
 app.include_router(executive_mcp.router)
@@ -799,6 +806,7 @@ app.include_router(policies.router)
 app.include_router(gateway.router)
 app.include_router(llm_gateway.router)
 app.include_router(llm_gateway.openai_compatible_router)
+app.include_router(output_guardrails.router)
 app.include_router(guardian_contracts_v2.router)
 app.include_router(dashboard.router)
 app.include_router(coverage.router)
@@ -845,6 +853,7 @@ app.include_router(surface_coverage.router)
 app.include_router(onprem.router)
 app.include_router(simulations.router)
 app.include_router(simulation_policies.router)
+app.include_router(redteam_validation.router)
 app.include_router(auditor.router)
 app.include_router(audit.router)
 app.include_router(trust_center.router)

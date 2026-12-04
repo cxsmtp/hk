@@ -2,6 +2,7 @@ import { clearSession, getSession, sessionHeaders } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/api-url";
 import type { AccountObservationList, AccountPolicyResponse } from "@/lib/account-identity";
 import type { AiUseNoticeBody, AiUseNoticeSettings } from "@/lib/ai-use-notice";
+import type { AppKeyCreated, AppKeyList, AppKey, ConnectionTestResult, ModelEndpoint, ModelEndpointInput, ModelEndpointResponse } from "@/lib/ai-system-connectivity";
 import type { AcmeStatus, HttpsCertificateReport, HttpsMode, HttpsStatus, UploadFile } from "@/lib/https-settings";
 import type { BackupEncryption, BackupFile, BackupInfo, BackupKeyShown, BackupNotice, BackupsStatus, Readiness } from "@/lib/backups-settings";
 import type { Integrity, IntegrityState, UpdateSettings, UpdatesStatus } from "@/lib/updates-settings";
@@ -785,6 +786,8 @@ export const api = {
   getLicence: () => request<LicenceStatus>("/licence", undefined, false),
   getLicenceStatus: () => request<LicenceView>("/licence/status"),
   downloadLicenceRequest: () => requestBlob("/licence/request"),
+  // Red team & validation exports (/validation/expectations/export, /validation/runs/{id}/evidence): signed files.
+  downloadValidationFile: (path: string) => requestBlob(path),
   importLicence: (file: File) => uploadLicence(file),
   // Downloads, open to everyone (/downloads): the browser extension and its browser policy for a managed install.
   downloads: () => request<DownloadsList>("/downloads", undefined, false),
@@ -1001,6 +1004,22 @@ export const api = {
   createAISystem: (payload: Record<string, unknown>) => request("/ai-systems", { method: "POST", body: JSON.stringify(payload) }),
   updateAISystem: (aiSystemId: string, payload: Record<string, unknown>) =>
     request(`/ai-systems/${aiSystemId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  // An AI system's model endpoint and application keys (owners and admins).
+  getModelEndpoint: (aiSystemId: string) =>
+    request<ModelEndpointResponse>(`/ai-systems/${encodeURIComponent(aiSystemId)}/model-endpoint`),
+  saveModelEndpoint: (aiSystemId: string, payload: ModelEndpointInput) =>
+    request<ModelEndpoint>(`/ai-systems/${encodeURIComponent(aiSystemId)}/model-endpoint`, { method: "PUT", body: JSON.stringify(payload) }),
+  deleteModelEndpoint: (aiSystemId: string) =>
+    request<{ deleted: boolean }>(`/ai-systems/${encodeURIComponent(aiSystemId)}/model-endpoint`, { method: "DELETE" }),
+  testModelEndpoint: (aiSystemId: string) =>
+    request<ConnectionTestResult>(`/ai-systems/${encodeURIComponent(aiSystemId)}/model-endpoint/test`, { method: "POST" }),
+  listAppKeys: (aiSystemId: string) => request<AppKeyList>(`/ai-systems/${encodeURIComponent(aiSystemId)}/app-keys`),
+  createAppKey: (
+    aiSystemId: string,
+    payload: { name: string; policy_version_id?: string | null; scopes?: string[]; expires_at?: string | null; rate_limit_per_minute?: number | null },
+  ) => request<AppKeyCreated>(`/ai-systems/${encodeURIComponent(aiSystemId)}/app-keys`, { method: "POST", body: JSON.stringify(payload) }),
+  revokeAppKey: (aiSystemId: string, keyId: string) =>
+    request<AppKey>(`/ai-systems/${encodeURIComponent(aiSystemId)}/app-keys/${encodeURIComponent(keyId)}/revoke`, { method: "POST" }),
   listPolicyPacks: () => request<ListEnvelope<PolicyPack>>("/policies/packs"),
   listPolicyPackPlatformCatalog: (params?: { vertical?: string; department_persona?: string; surface?: string; package_tier?: string }) => {
     const query = new URLSearchParams();

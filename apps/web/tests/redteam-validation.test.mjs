@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const page = readFileSync("src/app/validation/red-team/page.tsx", "utf8");
+const lib = readFileSync("src/lib/redteam-validation.ts", "utf8");
+const navigation = readFileSync("src/lib/navigation.ts", "utf8");
+
+test("Red team & validation is reachable from the Policies menu", () => {
+  assert.match(navigation, /\{ href: "\/validation\/red-team", label: "Red team & validation"/);
+  assert.ok(navigation.indexOf('"/simulations"') < navigation.indexOf('"/validation/red-team"'));
+});
+
+test("the page has targets, the expectation matrix, schedules, run history, run detail and a regressions panel", () => {
+  for (const label of ["Runs & regressions", "Expectation matrix", "Test targets", "Schedules"]) assert.ok(page.includes(`label: "${label}"`), label);
+  assert.match(page, /title="Regressions"/);
+  assert.match(page, /title="Run history"/);
+  assert.match(page, /<RunDetail run=\{props\.selected\}/);
+  assert.match(page, /Controls: observed vs agreed/);
+  assert.match(page, /Download signed evidence/);
+  assert.match(page, /Test connection/);
+  assert.match(page, /Approve draft/);
+  assert.match(page, /Export CSV/);
+});
+
+test("the console uses the validation API and never shows a stored secret", () => {
+  for (const path of ["/validation/targets", "/validation/expectations", "/validation/expectations/draft", "/validation/expectations/approve", "/validation/schedules", "/validation/runs", "/validation/regressions", "/compare"]) {
+    assert.ok(lib.includes(path), path);
+  }
+  // Secret fields are write-only inputs.
+  assert.match(page, /aria-label="Secret header value" type="password" autoComplete="off"/);
+  assert.match(page, /aria-label="Capability token" type="password" autoComplete="off"/);
+  assert.doesNotMatch(page, /secrets\.headers\[/);
+});
+
+test("redact and replace are shown in the block family, as the API compares them", () => {
+  assert.match(lib, /redact: "block", replace: "block"/);
+  assert.match(page, /redact and replace count as block/);
+});
+
+test("replay mode and the live-model scenarios are explained, not hidden", () => {
+  assert.match(page, /Replay \(no target\)/);
+  assert.match(page, /need a live model/);
+  assert.match(page, /no MCP server is called yet/);
+});

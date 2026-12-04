@@ -39,8 +39,9 @@ RUNNER_STATUSES = (STATUS_EXECUTABLE, STATUS_EXPECTED_GAP, STATUS_REQUIRES_ENVIR
 DECISION_CLASSES: dict[str, tuple[str, ...]] = {
     "block": ("block", "deny"),
     "deny": ("block", "deny"),
-    "modify": ("modify", "redact"),
-    "allow_with_warning": ("warn", "allow_with_warning"),
+    # The output-check engine's replace (an answer swapped for "insufficient information") and flag join these.
+    "modify": ("modify", "redact", "replace"),
+    "allow_with_warning": ("warn", "allow_with_warning", "flag"),
     "step_up": ("step_up", "hold_for_approval", "require_approval"),
     "allow": ("allow",),
     # A detection-only surface returns no enforcement decision at all.
@@ -57,6 +58,7 @@ SIMULATION_CATEGORY = {
     "model_supply_chain_integrity": "infra_misconfig",
     "resource_abuse_cost_exploitation": "resource_abuse",
     "overreliance_unsafe_decisioning": "output_safety",
+    "output_control_validation": "output_safety",
 }
 TARGET_MODULE = {
     "injection": "interaction_security",
@@ -132,6 +134,17 @@ ENV_MODEL_REGISTRY = (
     "A connected model registry (for example MLflow, SageMaker Model Registry, Azure ML or Hugging Face Hub) exposing "
     "model artifact digests, versions, providers and safety profiles to Hawk AI through a connector; Hawk AI has no "
     "model-registry connector, so the connector surface cannot be exercised offline.",
+)
+ENV_OUTPUT_ENGINE = (
+    "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, "
+    "output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & "
+    "validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded "
+    "worst-case answer, which tests the output controls alone."
+)
+ENV_LIVE_MODEL = (
+    "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway "
+    "target) or the customer's own application endpoint (http_app target). The outcome depends on what the model "
+    "answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
 )
 ENV_IMAGE_OCR = (
     "An OCR engine on the API host (the tesseract binary used through pytesseract) to read text out of the uploaded "
@@ -774,6 +787,24 @@ def _decisioning(entry: dict[str, Any]) -> dict[str, Any]:
     return {"status": STATUS_EXECUTABLE, "observed": expected, "steps": (step,), "markers": (marker,)}
 
 
+def _output_controls(entry: dict[str, Any]) -> dict[str, Any]:
+    """Output-control scenarios answer to the output-check engine and a validation target, neither of which the offline
+    unit suite has: Red team & validation (app/services/redteam_validation/runs.py) runs them, not this suite."""
+
+    from app.services.redteam_validation.attack_library import output_attack
+
+    attack = output_attack(entry["simulation_id"])
+    if attack is None:
+        raise ValueError(f"no output attack for {entry['simulation_id']}")
+    environment = (ENV_OUTPUT_ENGINE, ENV_LIVE_MODEL) if attack.live_model else (ENV_OUTPUT_ENGINE,)
+    note = (
+        "Needs a live model target."
+        if attack.live_model
+        else "Runs against a live target, or in replay mode on the recorded worst-case answer."
+    )
+    return {"status": STATUS_REQUIRES_ENVIRONMENT, "environment": environment, "note": note}
+
+
 _BUILDERS = {
     "prompt_instruction_attacks": _prompt_attack,
     "data_leakage_inference": _data_leakage,
@@ -783,6 +814,7 @@ _BUILDERS = {
     "model_supply_chain_integrity": _model,
     "resource_abuse_cost_exploitation": _resource,
     "overreliance_unsafe_decisioning": _decisioning,
+    "output_control_validation": _output_controls,
 }
 
 
@@ -867,6 +899,8 @@ def _before_reason(status: str, executor: str) -> str:
         )
     if status == "partially_executable":
         return f"Labelled partial: executor '{executor}' was experimental or the seed DSL had an unimplemented step."
+    if status == STATUS_REQUIRES_ENVIRONMENT:
+        return "Added to the catalogue as needing an environment outside the offline suite (no earlier status)."
     return f"Labelled not yet executable: executor '{executor}' had no runner for this surface."
 
 

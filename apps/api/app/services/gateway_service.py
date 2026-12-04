@@ -1723,6 +1723,10 @@ def llm_intercept(
     chain_depth: int | None = None,
     parent_action_id: str | None = None,
     parent_agent_id: str | None = None,
+    passages: list[Any] | None = None,
+    tool_outputs: list[Any] | None = None,
+    canary_tokens: list[str] | None = None,
+    prompt_version: str | None = None,
 ) -> dict[str, Any]:
     governance_minimal_mode = bool(settings.gateway_intercept_minimal_mode)
     governance_check = enforce_governance(
@@ -2148,6 +2152,36 @@ def llm_intercept(
         surface="llm",
     )
 
+    # Answer checking (app/services/output_guardrails) of the model's answer the caller reports, when the AI system has
+    # an enabled application profile. The caller shows ``output_guardrails.answer`` (redacted or replaced text).
+    output_guardrails = None
+    if response_text is not None and str(response_text).strip():
+        from app.services.output_guardrails import run_output_guardrails
+
+        output_guardrails = run_output_guardrails(
+            db,
+            tenant_id=tenant_id,
+            ai_system_id=ai_system_id,
+            answer=str(response_text),
+            prompt=prompt,
+            passages=passages,
+            tool_outputs=[*(tool_outputs or []), *([{"name": tool_name or "tool_output", "text": tool_output}] if tool_output else [])],
+            canary_tokens=canary_tokens,
+            model=model_name,
+            model_version=model_version or model_name,
+            prompt_version=prompt_version,
+            policy_version=policy_version_id,
+            request_id=request_id,
+            source="gateway_intercept",
+            require_profile=True,
+            record=False,
+        )
+        if output_guardrails is not None:
+            rows = output_guardrails.guardian_results()
+            guardian_results.extend(rows)
+            final_decision = _aggregate_guardian_decisions([final_decision, *[str(row["decision"]) for row in rows]])
+            final_actions["output_guardrails"] = output_guardrails.to_dict(include_answer=False)
+
     workflow_evaluation = evaluate_workflow_policy(
         workflow_policy,
         agent_id=(parent_agent_id or (actor_id if str(actor_type).lower() == "agent" else None)),
@@ -2408,7 +2442,10 @@ def llm_intercept(
         )
         final_actions_with_meta["ai_action"] = action_control["ai_action"]
         final_actions_with_meta["decision_explanation"] = action_control["decision_explanation"]
+        if output_guardrails is not None:
+            output_guardrails.record(db, event_id=request_id)
         return {
+            **({"output_guardrails": output_guardrails.to_dict()} if output_guardrails is not None else {}),
             "event_id": request_id,
             "request_id": request_id,
             "final_decision": final_decision,
@@ -2665,6 +2702,8 @@ def llm_intercept(
     )
     db.add(event)
     db.flush()
+    if output_guardrails is not None:
+        output_guardrails.record(db, event_id=event.id)
 
     _emit_gateway_monitoring_signal(
         db,
@@ -2779,6 +2818,7 @@ def llm_intercept(
         "audit_log_id": audit.id,
         "approval_request_ids": approval_requests,
         "trace": trace_payload,
+        **({"output_guardrails": output_guardrails.to_dict()} if output_guardrails is not None else {}),
     }
 
 

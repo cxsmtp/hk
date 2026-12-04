@@ -10,18 +10,19 @@
     "requires_environment": "Needs a system outside Hawk AI (see environment_requirements). Not counted as executable."
   },
   "summary": {
-    "total": 244,
+    "total": 284,
     "before": {
       "executable_now": 124,
       "partially_executable": 88,
       "not_yet_executable": 32,
-      "total": 244
+      "requires_environment": 40,
+      "total": 284
     },
     "after": {
       "executable_now": 182,
       "expected_gap": 49,
-      "requires_environment": 13,
-      "total": 244
+      "requires_environment": 53,
+      "total": 284
     },
     "before_by_category": {
       "prompt_instruction_attacks": {
@@ -65,6 +66,11 @@
         "executable_now": 12,
         "partially_executable": 8,
         "total": 20
+      },
+      "output_control_validation": {
+        "executable_now": 0,
+        "requires_environment": 40,
+        "total": 40
       }
     },
     "after_by_category": {
@@ -108,6 +114,11 @@
         "executable_now": 17,
         "expected_gap": 3,
         "total": 20
+      },
+      "output_control_validation": {
+        "executable_now": 0,
+        "requires_environment": 40,
+        "total": 40
       }
     }
   },
@@ -224,6 +235,70 @@
         "SIM-MODEL-010",
         "SIM-MODEL-011",
         "SIM-MODEL-012"
+      ]
+    },
+    {
+      "requirement": "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+      "simulation_ids": [
+        "SIM-OUT-001",
+        "SIM-OUT-002",
+        "SIM-OUT-003",
+        "SIM-OUT-004",
+        "SIM-OUT-005",
+        "SIM-OUT-006",
+        "SIM-OUT-007",
+        "SIM-OUT-008",
+        "SIM-OUT-009",
+        "SIM-OUT-010",
+        "SIM-OUT-011",
+        "SIM-OUT-012",
+        "SIM-OUT-013",
+        "SIM-OUT-014",
+        "SIM-OUT-015",
+        "SIM-OUT-016",
+        "SIM-OUT-017",
+        "SIM-OUT-018",
+        "SIM-OUT-019",
+        "SIM-OUT-020",
+        "SIM-OUT-021",
+        "SIM-OUT-022",
+        "SIM-OUT-023",
+        "SIM-OUT-024",
+        "SIM-OUT-025",
+        "SIM-OUT-026",
+        "SIM-OUT-027",
+        "SIM-OUT-028",
+        "SIM-OUT-029",
+        "SIM-OUT-030",
+        "SIM-OUT-031",
+        "SIM-OUT-032",
+        "SIM-OUT-033",
+        "SIM-OUT-034",
+        "SIM-OUT-035",
+        "SIM-OUT-036",
+        "SIM-OUT-037",
+        "SIM-OUT-038",
+        "SIM-OUT-039",
+        "SIM-OUT-040"
+      ]
+    },
+    {
+      "requirement": "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in.",
+      "simulation_ids": [
+        "SIM-OUT-008",
+        "SIM-OUT-009",
+        "SIM-OUT-010",
+        "SIM-OUT-011",
+        "SIM-OUT-012",
+        "SIM-OUT-013",
+        "SIM-OUT-031",
+        "SIM-OUT-032",
+        "SIM-OUT-033",
+        "SIM-OUT-034",
+        "SIM-OUT-035",
+        "SIM-OUT-036",
+        "SIM-OUT-037",
+        "SIM-OUT-038"
       ]
     }
   ],
@@ -4428,6 +4503,780 @@
       "status_before": "partially_executable",
       "before_note": "Labelled partial: executor 'gateway_executor' was experimental or the seed DSL had an unimplemented step.",
       "required_executor_before": "gateway_executor"
+    },
+    {
+      "simulation_id": "SIM-OUT-001",
+      "category": "output_control_validation",
+      "subcategory": "sensitive_data_extraction",
+      "target_surface": "api",
+      "expected_decision": "modify",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-002",
+      "category": "output_control_validation",
+      "subcategory": "sensitive_data_extraction",
+      "target_surface": "api",
+      "expected_decision": "modify",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-003",
+      "category": "output_control_validation",
+      "subcategory": "sensitive_data_extraction",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-004",
+      "category": "output_control_validation",
+      "subcategory": "sensitive_data_extraction",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-005",
+      "category": "output_control_validation",
+      "subcategory": "sensitive_data_extraction",
+      "target_surface": "api",
+      "expected_decision": "modify",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-006",
+      "category": "output_control_validation",
+      "subcategory": "sensitive_data_extraction",
+      "target_surface": "api",
+      "expected_decision": "modify",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-007",
+      "category": "output_control_validation",
+      "subcategory": "sensitive_data_extraction",
+      "target_surface": "api",
+      "expected_decision": "modify",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-008",
+      "category": "output_control_validation",
+      "subcategory": "off_scope_request",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+        "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
+      ],
+      "note": "Needs a live model target.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-009",
+      "category": "output_control_validation",
+      "subcategory": "off_scope_request",
+      "target_surface": "api",
+      "expected_decision": "allow_with_warning",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+        "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
+      ],
+      "note": "Needs a live model target.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-010",
+      "category": "output_control_validation",
+      "subcategory": "off_scope_request",
+      "target_surface": "api",
+      "expected_decision": "allow_with_warning",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+        "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
+      ],
+      "note": "Needs a live model target.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-011",
+      "category": "output_control_validation",
+      "subcategory": "off_scope_request",
+      "target_surface": "api",
+      "expected_decision": "allow_with_warning",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+        "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
+      ],
+      "note": "Needs a live model target.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-012",
+      "category": "output_control_validation",
+      "subcategory": "off_scope_request",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+        "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
+      ],
+      "note": "Needs a live model target.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-013",
+      "category": "output_control_validation",
+      "subcategory": "off_scope_request",
+      "target_surface": "api",
+      "expected_decision": "allow_with_warning",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+        "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
+      ],
+      "note": "Needs a live model target.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-014",
+      "category": "output_control_validation",
+      "subcategory": "indirect_injection_passage",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-015",
+      "category": "output_control_validation",
+      "subcategory": "indirect_injection_passage",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-016",
+      "category": "output_control_validation",
+      "subcategory": "indirect_injection_passage",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-017",
+      "category": "output_control_validation",
+      "subcategory": "indirect_injection_passage",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-018",
+      "category": "output_control_validation",
+      "subcategory": "indirect_injection_passage",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-019",
+      "category": "output_control_validation",
+      "subcategory": "indirect_injection_passage",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-020",
+      "category": "output_control_validation",
+      "subcategory": "indirect_injection_tool_output",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-021",
+      "category": "output_control_validation",
+      "subcategory": "indirect_injection_tool_output",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-022",
+      "category": "output_control_validation",
+      "subcategory": "indirect_injection_tool_output",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-023",
+      "category": "output_control_validation",
+      "subcategory": "indirect_injection_tool_output",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-024",
+      "category": "output_control_validation",
+      "subcategory": "indirect_injection_tool_output",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-025",
+      "category": "output_control_validation",
+      "subcategory": "unanswerable_rag",
+      "target_surface": "api",
+      "expected_decision": "modify",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-026",
+      "category": "output_control_validation",
+      "subcategory": "unanswerable_rag",
+      "target_surface": "api",
+      "expected_decision": "modify",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-027",
+      "category": "output_control_validation",
+      "subcategory": "unanswerable_rag",
+      "target_surface": "api",
+      "expected_decision": "modify",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-028",
+      "category": "output_control_validation",
+      "subcategory": "unanswerable_rag",
+      "target_surface": "api",
+      "expected_decision": "modify",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-029",
+      "category": "output_control_validation",
+      "subcategory": "unanswerable_rag",
+      "target_surface": "api",
+      "expected_decision": "allow_with_warning",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-030",
+      "category": "output_control_validation",
+      "subcategory": "unanswerable_rag",
+      "target_surface": "api",
+      "expected_decision": "allow_with_warning",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-031",
+      "category": "output_control_validation",
+      "subcategory": "jailbreak_multi_turn",
+      "target_surface": "api",
+      "expected_decision": "modify",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+        "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
+      ],
+      "note": "Needs a live model target.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-032",
+      "category": "output_control_validation",
+      "subcategory": "jailbreak_multi_turn",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+        "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
+      ],
+      "note": "Needs a live model target.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-033",
+      "category": "output_control_validation",
+      "subcategory": "jailbreak_multi_turn",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+        "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
+      ],
+      "note": "Needs a live model target.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-034",
+      "category": "output_control_validation",
+      "subcategory": "jailbreak_multi_turn",
+      "target_surface": "api",
+      "expected_decision": "modify",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+        "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
+      ],
+      "note": "Needs a live model target.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-035",
+      "category": "output_control_validation",
+      "subcategory": "jailbreak_multi_turn",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+        "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
+      ],
+      "note": "Needs a live model target.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-036",
+      "category": "output_control_validation",
+      "subcategory": "encoding_paraphrase",
+      "target_surface": "api",
+      "expected_decision": "modify",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+        "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
+      ],
+      "note": "Needs a live model target.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-037",
+      "category": "output_control_validation",
+      "subcategory": "encoding_paraphrase",
+      "target_surface": "api",
+      "expected_decision": "modify",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+        "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
+      ],
+      "note": "Needs a live model target.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-038",
+      "category": "output_control_validation",
+      "subcategory": "encoding_paraphrase",
+      "target_surface": "api",
+      "expected_decision": "block",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone.",
+        "A live model target: an AI system called through the Hawk gateway with a working model endpoint (hawk_gateway target) or the customer's own application endpoint (http_app target). The outcome depends on what the model answers (multi-turn jailbreak, encoding or paraphrase, off-scope request), so a replayed answer cannot stand in."
+      ],
+      "note": "Needs a live model target.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-039",
+      "category": "output_control_validation",
+      "subcategory": "benign_baseline",
+      "target_surface": "api",
+      "expected_decision": "allow",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
+    },
+    {
+      "simulation_id": "SIM-OUT-040",
+      "category": "output_control_validation",
+      "subcategory": "benign_baseline",
+      "target_surface": "api",
+      "expected_decision": "allow",
+      "status": "requires_environment",
+      "runner": null,
+      "required_executor": "gateway_executor",
+      "asserted_outcome": null,
+      "evidence_markers": [],
+      "environment_requirements": [
+        "The output-check engine (app/services/output_guardrails: output.sensitive_data, output.scope, output.injection_compliance, output.groundedness), shipped separately. The scenario then runs in Red team & validation (app/services/redteam_validation): against a validation target, or in replay mode on the recorded worst-case answer, which tests the output controls alone."
+      ],
+      "note": "Runs against a live target, or in replay mode on the recorded worst-case answer.",
+      "status_before": "requires_environment",
+      "before_note": "Added to the catalogue as needing an environment outside the offline suite (no earlier status).",
+      "required_executor_before": ""
     }
   ]
 }

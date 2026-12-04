@@ -104,7 +104,9 @@ function itemsOf(text: string, tokens: Token[], words: SpelledNumberWords): Item
     const token = tokens[index];
     const lower = token.text.toLowerCase();
     if (token.kind === "digits") {
-      items.push({ digits: token.text, start: token.start, end: token.end, fromWord: false });
+      // Digits glued to letters ("x5x8", "a1b2") are part of an identifier or hash, not a number split up.
+      const glued = (token.start > 0 && /[A-Za-z]/.test(text[token.start - 1])) || (token.end < text.length && /[A-Za-z]/.test(text[token.end]));
+      if (!glued) items.push({ digits: token.text, start: token.start, end: token.end, fromWord: false });
     } else if (token.kind === "word" && words.digitWords.has(lower)) {
       items.push({ digits: words.digitWords.get(lower)!, start: token.start, end: token.end, fromWord: true });
     } else if (token.kind === "word" && words.multipliers.has(lower)) {

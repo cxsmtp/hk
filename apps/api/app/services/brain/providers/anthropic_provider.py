@@ -19,9 +19,13 @@ class AnthropicProvider(LLMProvider):
         timeout_secs: int = 30,
         temperature: float = 0.0,
         max_tokens: int = 1200,
+        base_url: str | None = None,
     ) -> None:
         self.api_key = api_key
         self.model = model
+        # A per-AI-system model endpoint (app/services/model_endpoint_service.py) may point at another host that
+        # speaks the Messages API; by default Anthropic's.
+        self.base_url = (base_url or "https://api.anthropic.com").rstrip("/")
         self.timeout_secs = timeout_secs
         self.temperature = temperature
         self.max_tokens = max_tokens
@@ -44,7 +48,7 @@ class AnthropicProvider(LLMProvider):
         try:
             with httpx.Client(timeout=self.timeout_secs) as client:
                 response = client.post(
-                    "https://api.anthropic.com/v1/messages",
+                    f"{self.base_url}/v1/messages",
                     headers=self._headers(),
                     json=payload,
                 )
@@ -115,7 +119,7 @@ class AnthropicProvider(LLMProvider):
             with httpx.Client(timeout=self.timeout_secs) as client:
                 with client.stream(
                     "POST",
-                    "https://api.anthropic.com/v1/messages",
+                    f"{self.base_url}/v1/messages",
                     headers=self._headers(),
                     json=payload,
                 ) as response:

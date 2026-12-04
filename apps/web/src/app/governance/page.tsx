@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";
+import { AISystemConnectivityPanel } from "@/components/governance/ai-system-connectivity-panel";
 import { KpiStrip } from "@/components/kpi-strip";
 import { OperationalState } from "@/components/operational-state";
 import { PageSection } from "@/components/page-section";
@@ -25,6 +26,8 @@ export default function GovernancePage() {
   const [search, setSearch] = useState("");
   const [guidanceLoadingId, setGuidanceLoadingId] = useState("");
   const [selectedGuidanceSystemId, setSelectedGuidanceSystemId] = useState("");
+  // The AI system whose model endpoint and application keys are open below the table.
+  const [connectSystemId, setConnectSystemId] = useState("");
   const [guidanceBySystem, setGuidanceBySystem] = useState<Record<string, AIOrchestrationResult>>({});
   const [presentationState, setPresentationState] = useState<PresentationState>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -202,6 +205,11 @@ export default function GovernancePage() {
                   { label: "Set HIGH", onClick: () => updateState(s.id, { risk_tier: "HIGH" }), variant: "outline" },
                   { label: "Ask for approval", onClick: () => askForApproval(s), variant: "default" },
                   {
+                    label: connectSystemId === s.id ? "Hide model & keys" : "Model & keys",
+                    onClick: () => setConnectSystemId(connectSystemId === s.id ? "" : s.id),
+                    variant: "outline",
+                  },
+                  {
                     label: guidanceLoadingId === s.id ? "Generating..." : "AI Guidance",
                     onClick: () => generateGovernanceGuidance(s),
                     variant: "outline",
@@ -212,6 +220,13 @@ export default function GovernancePage() {
             emptyLabel={presentationState === "unavailable" ? "Unavailable: AI system inventory did not respond." : "No AI systems match the current filters."}
           />
         </PageSection>
+
+        {connectSystemId && systems.some((system) => system.id === connectSystemId) ? (
+          <AISystemConnectivityPanel
+            aiSystemId={connectSystemId}
+            aiSystemName={systems.find((system) => system.id === connectSystemId)?.name || connectSystemId}
+          />
+        ) : null}
 
         <KpiStrip
           items={[
