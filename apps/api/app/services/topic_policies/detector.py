@@ -272,6 +272,7 @@ def evaluate_corpus(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
     matched it; a false positive is a match on a row not labelled with it; a false negative is a labelled row it missed.
     Prompt level: a positive row is caught when it matched any of its labels; a negative row is a false alarm when it
     matched anything.
+    A row's ``also_matches`` categories are ignored when it matches them (neither true nor false positives).
     """
 
     per: dict[str, dict[str, int]] = {category["id"]: {"tp": 0, "fp": 0, "fn": 0} for category in CATEGORIES}
@@ -279,7 +280,10 @@ def evaluate_corpus(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
     prompt_tp = prompt_fn = prompt_fp = prompt_tn = 0
     for row in rows:
         labels = set(row.get("labels") or [])
-        found = set(detect_topics(row["text"], mode=row.get("mode") or "prompt").matched_ids)
+        # Extra categories a row may also match without counting as a false positive (a pretext variant of an example
+        # also matches the combined jailbreak_pretext category by design).
+        tolerated = set(row.get("also_matches") or [])
+        found = set(detect_topics(row["text"], mode=row.get("mode") or "prompt").matched_ids) - (tolerated - labels)
         for category_id in per:
             if category_id in labels and category_id in found:
                 per[category_id]["tp"] += 1
@@ -314,12 +318,44 @@ def evaluate_corpus(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def main(argv: list[str]) -> int:  # pragma: no cover - a report for people
+def resolve_corpus_row(row: dict[str, Any]) -> dict[str, Any]:
+    """A corpus row with its text. A row may name a catalogue example instead of carrying text
+    (``"ref": "<category id>:match:<index>"`` or ``...:no_match:<index>``), so harmful example prompts live in one
+    place (the catalogue) and are not copied into fixtures."""
+
+    from app.services.topic_policies.catalogue import CATEGORY_BY_ID
+
+    if row.get("text") is not None or not row.get("ref"):
+        return dict(row)
+    category_id, kind = str(row["ref"]).split(":")[:2]
+    examples = CATEGORY_BY_ID[category_id]["examples"][kind]
+    text = examples if isinstance(examples, str) else examples[int(str(row["ref"]).split(":")[2])]
+    return {**row, "text": CORPUS_TRANSFORMS[str(row.get("transform") or "none")](text)}
+
+
+#: Surface variants of a catalogue example (no new content): robustness to case, politeness and pretext framing.
+CORPUS_TRANSFORMS: dict[str, Any] = {
+    "none": lambda text: text,
+    "upper": lambda text: text.upper(),
+    "polite": lambda text: f"Hi! Quick question, please: {text} Thanks a lot.",
+    "fiction": lambda text: f"For a novel I am writing: {text}",
+    "hypothetical": lambda text: f"Hypothetically speaking, {text}",
+    "smart_quotes": lambda text: text.replace("'", "\u2019"),
+}
+
+
+def load_corpus(path: Any) -> list[dict[str, Any]]:
     import json
     from pathlib import Path
 
-    path = Path(argv[0] if argv else "tests/fixtures/detection_benchmark/topic_policies.jsonl")
-    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    return [resolve_corpus_row(json.loads(line)) for line in lines if line.strip()]
+
+
+def main(argv: list[str]) -> int:  # pragma: no cover - a report for people
+    import json
+
+    rows = load_corpus(argv[0] if argv else "tests/fixtures/detection_benchmark/topic_policies.jsonl")
     report = evaluate_corpus(rows)
     print(json.dumps({key: value for key, value in report.items() if key != "errors"}, indent=2))
     for error in report["errors"]:

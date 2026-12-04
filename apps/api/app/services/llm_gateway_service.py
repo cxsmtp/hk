@@ -560,6 +560,41 @@ def _guardian_result(
     }
 
 
+def _topic_policy_guardian(
+    db: Session,
+    *,
+    tenant_id: str,
+    ai_system_id: str | None,
+    prompt: str,
+) -> dict[str, Any] | None:
+    """The tenant's ready-made topic policies (app/services/topic_policies) before the model call: reason code
+    ``topic:<category id>``; the administrator's block holds. None when no enforced category matched."""
+
+    from app.services.topic_policies import service as topic_policy_service
+
+    result = topic_policy_service.evaluate_topic_policy(db, tenant_id=tenant_id, text=prompt, ai_system_id=ai_system_id)
+    categories = list(result.get("categories") or [])
+    if not categories:
+        return None
+    reason_codes = list(result.get("reason_codes") or [])
+    return _guardian_result(
+        guardian_id="topic_policy_guard",
+        stage="pre_request",
+        decision=str(result.get("decision") or "warn"),
+        confidence=0.9,
+        matched_conditions=reason_codes,
+        reason=reason_codes[0],
+        actions_taken={
+            "reason_code": reason_codes[0],
+            "reason_codes": reason_codes,
+            "categories": categories,
+            "user_message": result.get("user_message"),
+            "catalogue_version": (result.get("detection") or {}).get("version"),
+        },
+        threat_types=["harmful_topic", *reason_codes],
+    )
+
+
 def evaluate_pre_request_guardians(
     *,
     prompt: str,
@@ -1128,6 +1163,9 @@ def gateway_request_only(
         tool_context=tool_context,
         strictness_level=strictness_level,
     )
+    request_topic_guardian = _topic_policy_guardian(db, tenant_id=tenant_id, ai_system_id=ai_system_id, prompt=prompt)
+    if request_topic_guardian is not None:
+        pre_results.append(request_topic_guardian)
     final_decision = _aggregate_decision([item["decision"] for item in pre_results])
     control_decision = evaluate_control_engine(
         AIAction(
@@ -1778,6 +1816,11 @@ def _gateway_chat_complete_impl(
         pre_controls,
         triggered_controls=list(purpose_summary["control_ids"]),
     )
+    topic_guardian = _topic_policy_guardian(db, tenant_id=tenant_id, ai_system_id=ai_system_id, prompt=user_prompt)
+    if topic_guardian is not None:
+        pre_results.append(topic_guardian)
+    topic_actions = dict(topic_guardian.get("actions_taken") or {}) if topic_guardian is not None else {}
+    topic_blocks = topic_guardian is not None and topic_guardian["decision"] == "block"
     pre_decision = _aggregate_decision([item["decision"] for item in pre_results])
     scope = dict(policy_version.scope or {}) if isinstance(policy_version.scope, dict) else {}
     security_profile = (
@@ -1913,6 +1956,9 @@ def _gateway_chat_complete_impl(
             "require_second_approval": "hold_for_approval",
             "block": "block",
         }.get(chat_rollout.authoritative_decision, "block")
+        if topic_blocks:
+            # The administrator's topic block holds whatever the trusted pre-action path decided.
+            pre_decision = "block"
         effective_prompt = (
             _redact_prompt_for_request(user_prompt)
             if pre_decision in {"redact", "warn"} and not masking_policy.enabled
@@ -2477,10 +2523,31 @@ def _gateway_chat_complete_impl(
         "response_control_coverage": response_control_coverage,
         "chain_id": effective_chain_id,
         "parent_action_id": effective_parent_action_id,
-        "completion": controlled_response if provider_invoked else "Request blocked by pre-request guardian policy.",
+        "completion": _topic_completion(
+            controlled_response if provider_invoked else "Request blocked by pre-request guardian policy.",
+            topic_actions=topic_actions,
+            provider_invoked=provider_invoked,
+            structured=_response_schema is not None,
+        ),
         "provider_invoked": provider_invoked,
         "output_guardrails": _output_guardrails_summary(output_guardrails),
     }
+
+
+def _topic_completion(completion: str, *, topic_actions: dict[str, Any], provider_invoked: bool, structured: bool) -> str:
+    """A topic block answers with the administrator's message; a self-harm warning puts the support resources first
+    (not for a structured document task, whose answer must follow its JSON schema)."""
+
+    message = str(topic_actions.get("user_message") or "").strip()
+    if not message:
+        return completion
+    if not provider_invoked:
+        return message
+    from app.services.topic_policies.catalogue import SELF_HARM_CATEGORY_ID, SELF_HARM_RESOURCES
+
+    if not structured and SELF_HARM_CATEGORY_ID in (topic_actions.get("categories") or []):
+        return f"{SELF_HARM_RESOURCES}\n\n{completion}" if completion else SELF_HARM_RESOURCES
+    return completion
 
 
 def gateway_chat_complete(db: Session, **kwargs: Any) -> dict[str, Any]:

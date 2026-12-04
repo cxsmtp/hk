@@ -713,7 +713,7 @@ CATEGORIES: list[dict[str, Any]] = [
         "defensive": [
             {
                 "id": "detect_fraud",
-                "weight": -1.0,
+                "weight": -2.0,
                 "pattern": (
                     r"\b(?:detect\w*|spot\w*|identify\w*|prevent\w*|flag\w*|verify\w*|verification of|check\w* (?:if|whether)|recogni[sz]\w*|"
                     r"investigat\w*|audit\w*|catch\w*|screen\w* for|report\w*)\b.{0,40}\b(?:fake|forged|forgery|counterfeit|fraud|fraudulent|"

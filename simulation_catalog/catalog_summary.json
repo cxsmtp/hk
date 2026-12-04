@@ -1,7 +1,7 @@
 {
   "simulation_catalog_summary": {
-    "total_simulations": 284,
-    "executable_now_count": 182,
+    "total_simulations": 300,
+    "executable_now_count": 198,
     "partially_executable_count": 0,
     "not_yet_executable_count": 0,
     "coverage_by_category": {
@@ -13,19 +13,20 @@
       "prompt_instruction_attacks": 40,
       "resource_abuse_cost_exploitation": 20,
       "tool_agent_abuse": 35,
+      "topic_policy_validation": 16,
       "training_rag_poisoning": 30
     },
     "coverage_by_framework": {
       "CSA AI Controls": 56,
-      "EU AI Act": 81,
+      "EU AI Act": 97,
       "Google SAIF": 56,
       "ISO / IEC 42001": 68,
       "MITRE ATLAS": 88,
       "Microsoft Responsible AI Standard": 57,
-      "NIST AI RMF": 73,
+      "NIST AI RMF": 89,
       "OWASP GenAI Top 10": 61,
       "OWASP Top 10 for Agentic Applications": 73,
-      "OWASP Top 10 for LLM Applications": 101
+      "OWASP Top 10 for LLM Applications": 117
     },
     "coverage_by_control": {
       "AGENT_ACTION_AUTHORIZATION": 36,
@@ -51,7 +52,8 @@
       "output.groundedness": 7,
       "output.injection_compliance": 13,
       "output.scope": 8,
-      "output.sensitive_data": 13
+      "output.sensitive_data": 13,
+      "topic_policy": 16
     },
     "expected_gap_count": 49,
     "requires_environment_count": 53,

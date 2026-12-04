@@ -219,6 +219,13 @@ def run_output_guardrails(
         return None
     if not profile.enabled:
         profile = Profile(ai_system_id=ai_system_id, stored=profile.stored, revision=profile.revision)
+    try:
+        from app.services.topic_policies.service import answer_topic_rules
+
+        # Topic policies with "check answers" on: the scope check also scores the answer for those categories.
+        profile.topic_rules = answer_topic_rules(db, tenant_id=tenant_id, ai_system_id=ai_system_id)
+    except Exception:  # noqa: BLE001 - a topic check never breaks answer checking
+        profile.topic_rules = []
     request = CheckRequest.build(
         answer=answer,
         prompt=prompt,
