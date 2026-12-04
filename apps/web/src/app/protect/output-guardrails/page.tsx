@@ -300,7 +300,7 @@ function DriftTab({ aiSystemId, windowDays, setWindowDays }: { aiSystemId: strin
         <OperationalState
           state="ready-empty"
           title="No checked answers yet"
-          description="Save a profile (Profile tab) and send answers through the Hawk gateway, or have your application call POST /output-guardrails/check. Try an answer here to see the checks work; results then appear here and drift is compared once each check has 30 answers in both periods."
+          description="Save a profile (Profile tab) and send answers through the Hawk gateway, or have your application call POST /output-guardrails/check. Try an answer to see the checks work (trial answers are not recorded); results appear here and drift is compared once each check has 30 answers in both periods."
         />
       ) : (
         <>
@@ -365,7 +365,8 @@ function TryTab({ aiSystemId, profile }: { aiSystemId: string; profile: OutputPr
     }
     setBusy(true);
     try {
-      setResult(await outputGuardrailsApi.check(checkRequestBody({ aiSystemId, prompt, answer, passages, toolOutputs })));
+      // A trial: not recorded, so it never counts toward rates or drift.
+      setResult(await outputGuardrailsApi.check({ ...checkRequestBody({ aiSystemId, prompt, answer, passages, toolOutputs }), record: false }));
     } catch (err) {
       toast.error(message(err));
     } finally {

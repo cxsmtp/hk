@@ -98,6 +98,9 @@ class CheckBody(BaseModel):
     prompt_version: str | None = Field(default=None, max_length=255)
     policy_version: str | None = Field(default=None, max_length=255)
     request_id: str | None = Field(default=None, max_length=255)
+    # False for a trial run (the console's "Try an answer"): the result is returned but not recorded, so it never
+    # counts toward rates or drift.
+    record: bool = True
 
 
 def _actor(ctx: TenantContext) -> tuple[str | None, str]:
@@ -213,6 +216,7 @@ def check_answer(
         request_id=request_id,
         source="check_api",
         require_profile=False,
+        record=body.record,
     )
     if outcome is None:  # pragma: no cover - require_profile=False always runs
         raise HTTPException(status_code=500, detail="Answer checking did not run")
