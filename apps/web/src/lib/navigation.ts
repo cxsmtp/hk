@@ -60,6 +60,7 @@ export const LIFECYCLE_NAV_ITEMS = [
       { href: "/policies", label: "Advanced Policies", description: "Inspect versions and rules" },
       { href: "/simulations", label: "Simulations", description: "Run safe control tests" },
       { href: "/validation/red-team", label: "Red team & validation", description: "Agreed control outcomes, reruns and regressions" },
+      { href: "/protect/output-guardrails", label: "Output guardrails", description: "Answer checks, a live check and drift against a baseline" },
     ],
   },
   {
