@@ -426,7 +426,8 @@ def test_migration_0104_follows_0103_and_0105_follows_it():
     assert script.get_revision("0112_quickscan_fix_previews").down_revision == "0111_account_identity"
     assert script.get_revision("0113_prompt_check_enrichment_indexes").down_revision == "0112_quickscan_fix_previews"
     assert script.get_revision("0114_ai_use_notice").down_revision == "0113_prompt_check_enrichment_indexes"
-    assert script.get_revision("0116_output_guardrails").down_revision == "0114_ai_use_notice"
+    assert script.get_revision("0115_model_endpoints_app_keys").down_revision == "0114_ai_use_notice"
+    assert script.get_revision("0116_output_guardrails").down_revision == "0115_model_endpoints_app_keys"
 
 
 def test_policy_row_created_concurrently_is_read_not_failed(tmp_path):
