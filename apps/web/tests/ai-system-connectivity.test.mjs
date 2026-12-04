@@ -26,7 +26,7 @@ test("each provider kind asks for what the API needs", async () => {
 });
 
 test("the credential is shown by its last four characters at most, and tests read in one line", async () => {
-  const { credentialLabel, connectionTestSummary, keyStateLabel, expiryFromDays } = await loadLib();
+  const { credentialLabel, connectionTestSummary, keyStateLabel, keyActorLabel, expiryFromDays } = await loadLib();
   assert.equal(credentialLabel(null), "No credential stored");
   assert.equal(credentialLabel({ has_credential: true, credential_last4: "9f3a" }), "Stored, ending …9f3a");
   assert.equal(credentialLabel({ has_credential: true, credential_last4: "" }), "Stored");
@@ -38,6 +38,11 @@ test("the credential is shown by its last four characters at most, and tests rea
   );
   assert.equal(keyStateLabel({ state: "revoked", expires_at: null }), "Revoked");
   assert.equal(keyStateLabel({ state: "active", expires_at: null }), "Active");
+  assert.equal(keyActorLabel({ key_prefix: "hk_app_3f9c2a1b7d4e", service_principal: null }), "service:app-key:hk_app_3f9c2a1b7d4e");
+  assert.equal(
+    keyActorLabel({ key_prefix: "hk_app_x", service_principal: { user_id: "u", actor: "service:app-key:hk_app_x", display_name: "Application key: bot", kind: "application_key" } }),
+    "service:app-key:hk_app_x",
+  );
   assert.equal(expiryFromDays("", new Date("2026-01-01T00:00:00Z")), null);
   assert.equal(expiryFromDays("30", new Date("2026-01-01T00:00:00Z")), "2026-01-31T00:00:00.000Z");
 });
@@ -64,6 +69,11 @@ test("a new key is shown once with a copy button; the list shows prefixes only; 
   assert.match(panel, /\{key\.key_prefix\}…/);
   assert.doesNotMatch(panel, /key\.secret/);
   assert.match(panel, /api\.revokeAppKey\(aiSystemId, key\.id\)/);
+  // Each key is its own service identity, shown with it; calls never act as the person who made the key.
+  assert.match(panel, /"Acts as"/);
+  assert.match(panel, /keyActorLabel\(key\)/);
+  assert.match(panel, /its calls act as the key, not as the person who made it/);
+  assert.doesNotMatch(panel, /on the authority of the person who made the key/);
   // The credential field is write-only.
   assert.match(panel, /type="password"/);
   assert.match(panel, /leave empty to keep it/);

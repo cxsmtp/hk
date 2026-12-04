@@ -377,9 +377,15 @@ def reset_admin(db: Session, wanted: str | None = None, *, env: Mapping[str, str
     wanted = normalize_email(wanted or "")
     with bootstrap_lock(db):
         if wanted:
-            user = db.scalar(select(User).where(func.lower(User.email) == wanted.lower()))
+            # Application keys' service principals are not people: never given a password here, nor listed.
+            user = db.scalar(select(User).where(func.lower(User.email) == wanted.lower(), User.is_service_account.is_(False)))
             if user is None:
-                users = db.execute(select(User.email, UserTenantRole.role).outerjoin(UserTenantRole, UserTenantRole.user_id == User.id).order_by(User.email)).all()
+                users = db.execute(
+                    select(User.email, UserTenantRole.role)
+                    .outerjoin(UserTenantRole, UserTenantRole.user_id == User.id)
+                    .where(User.is_service_account.is_(False))
+                    .order_by(User.email)
+                ).all()
                 listed = ", ".join(f"{email} ({role or 'no tenant'})" for email, role in users) or "none"
                 raise LookupError(f"No user {wanted}. Users: {listed}")
         else:

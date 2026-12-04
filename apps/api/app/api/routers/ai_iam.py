@@ -45,6 +45,7 @@ from app.services.agentic_action_integrity_service import agent_blast_radius, ag
 from app.services.audit_service import write_audit_log
 from app.services.evidence_service import create_evidence_node, link_evidence_nodes
 from app.services.fail_secure_service import enforce_fail_secure_or_raise
+from app.services.gateway_app_key_service import app_key_purpose_holder, service_actor_label
 from app.services.snapshot_service import create_auditor_snapshot
 
 
@@ -292,6 +293,9 @@ class PurposeSessionCreateRequest(BaseModel):
     business_function: str = Field(default="unknown", max_length=64)
     approved_scope: dict[str, Any]
     expires_minutes: int = Field(default=30, ge=1, le=1440)
+    #: Grant the purpose to an application key's service principal (a key with the "mcp" scope, e.g. the MCP proxy in
+    #: Claude Desktop) instead of to the person making it. The person approves; the key only operates under it.
+    app_key_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class PurposeSessionResponse(BaseModel):
@@ -704,10 +708,26 @@ def create_purpose_session(
     elif identity_type:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unsupported purpose identity_type")
 
+    # An application key never grants a purpose: only a person does (with identities.manage), for themselves or for a
+    # key's service principal.
+    if getattr(ctx.user, "is_service_account", False):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="A person must approve a purpose")
+    holder_user_id = ctx.user.id
+    app_key_prefix: str | None = None
+    if payload.app_key_id:
+        try:
+            key = app_key_purpose_holder(db, tenant_id=ctx.tenant.id, key_id=payload.app_key_id)
+        except LookupError as error:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        holder_user_id = key.service_user_id
+        app_key_prefix = key.key_prefix
+
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=payload.expires_minutes)
     row = BusinessPurposeSession(
         tenant_id=ctx.tenant.id,
-        user_id=ctx.user.id,
+        user_id=holder_user_id,
         declared_purpose=payload.declared_purpose,
         purpose_category=str(payload.purpose_category or "unknown").strip()[:64] or "unknown",
         business_function=str(payload.business_function or "unknown").strip()[:64] or "unknown",
@@ -731,6 +751,8 @@ def create_purpose_session(
             "identity_type": identity_type or None,
             "identity_id": identity_id or None,
             "expires_at": expires_at.isoformat(),
+            # Who holds the purpose when it is not the approver: the key's service principal.
+            "holder": service_actor_label(app_key_prefix) if app_key_prefix else None,
         },
     )
     db.commit()

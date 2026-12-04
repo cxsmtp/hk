@@ -2,6 +2,7 @@ import { clearSession, getSession, sessionHeaders } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/api-url";
 import type { AccountObservationList, AccountPolicyResponse } from "@/lib/account-identity";
 import type { AiUseNoticeBody, AiUseNoticeSettings } from "@/lib/ai-use-notice";
+import type { TopicPolicyBody, TopicPolicySettings, TopicPolicyTestResult } from "@/lib/topic-policies";
 import type { AppKeyCreated, AppKeyList, AppKey, ConnectionTestResult, ModelEndpoint, ModelEndpointInput, ModelEndpointResponse } from "@/lib/ai-system-connectivity";
 import type { AcmeStatus, HttpsCertificateReport, HttpsMode, HttpsStatus, UploadFile } from "@/lib/https-settings";
 import type { BackupEncryption, BackupFile, BackupInfo, BackupKeyShown, BackupNotice, BackupsStatus, Readiness } from "@/lib/backups-settings";
@@ -21,7 +22,8 @@ import type { TermsAcceptPayload, TermsAcceptance, TermsAcceptances, TermsState,
 import type { SignInPerson, SignInSettings, TwoStepChallenge, TwoStepSetup, TwoStepState } from "@/lib/sign-in";
 import type { IamJoinSettings, IamRole, IamView, JoinLink } from "@/lib/iam";
 import type { AdminLicence, LicenceImported, LicenceStatus, LicenceView } from "@/lib/licence";
-import type { ChromePolicy, DownloadsList } from "@/lib/downloads";
+import { mcpConfigQuery } from "@/lib/downloads";
+import type { ChromePolicy, DownloadsList, McpConfig, McpConfigParams } from "@/lib/downloads";
 import type { QuickScanComparison, QuickScanFix, QuickScanFixPreview, QuickScanRun, QuickScanRunList } from "@/lib/quickscan";
 import type {
   AIDiscoveryAnomalyEvent,
@@ -792,6 +794,8 @@ export const api = {
   // Downloads, open to everyone (/downloads): the browser extension and its browser policy for a managed install.
   downloads: () => request<DownloadsList>("/downloads", undefined, false),
   chromePolicy: () => request<ChromePolicy>("/downloads/chrome-policy", undefined, false),
+  // The MCP proxy's Claude Desktop / Cursor configuration (placeholders for the keys).
+  mcpConfig: (params: McpConfigParams) => request<McpConfig>(`/downloads/mcp-config${mcpConfigQuery(params)}`, undefined, false),
   // Settings → HTTPS (/settings/guide/https).
   getHttps: () => request<HttpsStatus>("/https"),
   setHttpsMode: (mode: HttpsMode, confirm = false) =>
@@ -2025,6 +2029,11 @@ export const api = {
   getAiUseNotice: () => request<AiUseNoticeSettings>("/policies/ai-use-notice"),
   saveAiUseNotice: (body: AiUseNoticeBody) =>
     request<AiUseNoticeSettings>("/policies/ai-use-notice", { method: "PUT", body: JSON.stringify(body) }),
+  getTopicPolicies: () => request<TopicPolicySettings>("/policies/topic-policies"),
+  saveTopicPolicies: (body: TopicPolicyBody) =>
+    request<TopicPolicySettings>("/policies/topic-policies", { method: "PUT", body: JSON.stringify(body) }),
+  testTopicPolicyPrompt: (body: { text: string; category_id?: string; ai_system_id?: string }) =>
+    request<TopicPolicyTestResult>("/policies/topic-policies/test", { method: "POST", body: JSON.stringify(body) }),
   listAccountObservations: (query = "") =>
     request<AccountObservationList>(`/account-identity/observations${query ? `?${query}` : ""}`),
   listSimulationDefinitions: () => request<ListEnvelope<SimulationDefinition>>("/simulations/definitions"),

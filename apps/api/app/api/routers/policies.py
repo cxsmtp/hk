@@ -39,6 +39,7 @@ from app.services.policy_service import (
 )
 from app.services.agentic_action_integrity_service import bind_or_verify_approval, scan_approval_request
 from app.services.ai_use_notice_service import AIUseNoticeError, MAX_NOTICE_CHARS, get_notice_settings, update_notice_settings
+from app.services.topic_policies import service as topic_policy_service
 
 
 router = APIRouter(prefix="/policies", tags=["policies"])
@@ -510,6 +511,69 @@ def write_ai_use_notice(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
     return result
+
+
+class TopicPoliciesBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # {category id: {"action": "off"|"warn"|"block", "message": "..."}}; categories left out keep their settings.
+    categories: dict[str, dict[str, Any]] | None = None
+    apply_to_answers: bool | None = None
+    # {AI system id: {category id: action}}; replaces every override when given.
+    ai_systems: dict[str, dict[str, str]] | None = None
+
+
+class TopicPolicyTestBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=1, max_length=20_000)
+    category_id: str | None = None
+    ai_system_id: str | None = None
+
+
+@router.get("/topic-policies")
+def read_topic_policies(
+    ctx: TenantContext = Depends(require_permission("policies.view")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Ready-made harmful-topic policies: the catalogue, each category's action (off, warn, block) and message."""
+    return topic_policy_service.get_topic_policy_settings(db, tenant_id=ctx.tenant.id)
+
+
+@router.put("/topic-policies")
+def write_topic_policies(
+    body: TopicPoliciesBody,
+    ctx: TenantContext = Depends(require_permission("policies.manage")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        result = topic_policy_service.update_topic_policy_settings(
+            db,
+            tenant_id=ctx.tenant.id,
+            payload=body.model_dump(exclude_none=True),
+            actor_user_id=ctx.user.id if ctx.user is not None else None,
+            actor_email=str(getattr(ctx.user, "email", "") or ""),
+        )
+        db.commit()
+    except topic_policy_service.TopicPolicyError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+    return result
+
+
+@router.post("/topic-policies/test")
+def try_topic_policy_prompt(
+    body: TopicPolicyTestBody,
+    ctx: TenantContext = Depends(require_permission("policies.view")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """The console's "try a prompt" box: what the tenant's topic policy would decide. Nothing is stored."""
+    try:
+        return topic_policy_service.test_prompt(
+            db, tenant_id=ctx.tenant.id, text=body.text, category_id=body.category_id, ai_system_id=body.ai_system_id
+        )
+    except topic_policy_service.TopicPolicyError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
 
 
 @router.get("/business-purpose/sector-packs")

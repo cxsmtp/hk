@@ -71,3 +71,47 @@ test("the sign-in page links to the public downloads page, which needs no sessio
   assert.match(client, /downloads: \(\) => request<DownloadsList>\("\/downloads", undefined, false\)/);
   assert.match(client, /chromePolicy: \(\) => request<ChromePolicy>\("\/downloads\/chrome-policy", undefined, false\)/);
 });
+
+test("the MCP proxy's configuration request, its text and the starting computer", async () => {
+  const { mcpConfigQuery, mcpConfigText, guessPlatform } = await load("lib/downloads.ts");
+  assert.equal(mcpConfigQuery({}), "?server=filesystem");
+  assert.equal(
+    mcpConfigQuery({ client: "cursor", os: "windows", directory: " C:\\Users\\ana\\acme ", proxyPath: "", agentId: "agent-1" }),
+    "?server=filesystem&client=cursor&os=windows&directory=C%3A%5CUsers%5Cana%5Cacme&agent_id=agent-1",
+  );
+  const entry = {
+    client: "claude-desktop",
+    clientName: "Claude Desktop",
+    os: "macos",
+    location: "~/Library/Application Support/Claude/claude_desktop_config.json",
+    config: { mcpServers: { "hawk-filesystem": { command: "node", args: ["/p.mjs"], env: { HAWK_APP_KEY: "REPLACE_WITH_HAWK_APP_KEY" } } } },
+    steps: [],
+  };
+  const text = mcpConfigText(entry);
+  assert.ok(text.endsWith("}\n"));
+  assert.deepEqual(JSON.parse(text), entry.config);
+  assert.equal(guessPlatform("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"), "windows");
+  assert.equal(guessPlatform("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)"), "macos");
+  assert.equal(guessPlatform(undefined), "macos");
+});
+
+test("the downloads page shows the MCP proxy with its SHA-256 and the configuration generator", () => {
+  const page = source("app/downloads/page.tsx");
+  assert.match(page, /item\.kind === "mcp-proxy" \? <McpProxyCard/);
+  assert.match(page, /data-ui="mcp-proxy-sha256"/);
+  assert.match(page, /api\.mcpConfig\(\{ client, os: platform, directory, proxyPath \}\)/);
+  // The page never asks for, or holds, a key.
+  assert.doesNotMatch(page, /hk_app_|app_key|appKey|capability_token/i);
+  const client = source("lib/api.ts");
+  assert.match(client, /mcpConfig: \(params: McpConfigParams\) => request<McpConfig>\(`\/downloads\/mcp-config\$\{mcpConfigQuery\(params\)\}`, undefined, false\)/);
+});
+
+test("a new application key starts without the MCP scope, which is offered by name", async () => {
+  const result = ts.transpileModule(source("lib/ai-system-connectivity.ts"), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  });
+  const { DEFAULT_APP_KEY_SCOPES, SCOPE_LABELS } = await import(`data:text/javascript;base64,${Buffer.from(result.outputText).toString("base64")}`);
+  assert.deepEqual(DEFAULT_APP_KEY_SCOPES, ["chat_completions", "llm_gateway", "output_guardrails"]);
+  assert.match(SCOPE_LABELS.mcp, /Claude Desktop/);
+  assert.match(source("components/governance/ai-system-connectivity-panel.tsx"), /useState<AppKeyScope\[\]>\(\[\.\.\.DEFAULT_APP_KEY_SCOPES\]\)/);
+});

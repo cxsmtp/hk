@@ -16,16 +16,17 @@ from typing import Any
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 
 os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
 
 from app.core.config import settings
 from app.db.models.audit import AuditLog
+from app.db.models.enforcement import EnforcementEvent
 from app.db.models.model_endpoint import AISystemModelEndpoint, GatewayAppKey
 from app.db.models.policy import PolicyVersion
-from app.db.models.user import User
+from app.db.models.user import User, UserTenantRole
 from app.db.session import Base, get_db
 from app.main import app
 from app.services import gateway_app_key_service, model_endpoint_service
@@ -352,7 +353,7 @@ def test_streaming_through_an_openai_compatible_endpoint(env) -> None:
 def test_app_key_is_shown_once_and_stored_hashed(env) -> None:
     key, secret = _make_key(env)
     assert secret.startswith("hk_app_") and secret.startswith(key["key_prefix"] + "_")
-    assert key["state"] == "active" and key["scopes"] == list(gateway_app_key_service.APP_KEY_SCOPES)
+    assert key["state"] == "active" and key["scopes"] == list(gateway_app_key_service.DEFAULT_APP_KEY_SCOPES)
     listing = env["client"].get(f"/ai-systems/{env['ai_system_id']}/app-keys", headers=env["headers"])
     assert listing.status_code == 200 and secret not in listing.text
     assert listing.json()["items"][0]["key_prefix"] == key["key_prefix"]
@@ -407,7 +408,7 @@ def test_app_key_refuses_body_ids_that_differ_from_the_key(env, body_patch) -> N
     assert env["upstream"].requests == []
 
 
-def test_revoked_expired_unknown_and_orphaned_keys_are_refused(env) -> None:
+def test_revoked_expired_unknown_and_principal_less_keys_are_refused(env) -> None:
     _put_endpoint(env)
     url = "/openai-compatible/v1/chat/completions"
     bare = {"messages": [{"role": "user", "content": "Summarize approved controls."}]}
@@ -420,6 +421,11 @@ def test_revoked_expired_unknown_and_orphaned_keys_are_refused(env) -> None:
     assert revoked.status_code == 200 and revoked.json()["state"] == "revoked"
     after = env["client"].post(url, headers={"Authorization": f"Bearer {secret}"}, json=bare)
     assert after.status_code == 401 and after.json()["detail"]["code"] == "app_key_revoked"
+    with env["SessionLocal"]() as db:
+        # Revoking the key turns its service principal off as well.
+        assert db.get(User, key["service_principal"]["user_id"]).is_active is False
+        audit = db.scalar(select(AuditLog).where(AuditLog.action == "ai_system.app_key.revoked"))
+        assert audit.payload["service_principal"] == f"service:app-key:{key['key_prefix']}"
 
     key, secret = _make_key(env)
     with env["SessionLocal"]() as db:
@@ -428,13 +434,172 @@ def test_revoked_expired_unknown_and_orphaned_keys_are_refused(env) -> None:
     expired = env["client"].post(url, headers={"X-Hawk-App-Key": secret}, json=bare)
     assert expired.status_code == 401 and expired.json()["detail"]["code"] == "app_key_expired"
 
+    # A key whose service principal is off, or gone, is refused.
     key, secret = _make_key(env)
     with env["SessionLocal"]() as db:
-        db.get(User, key["created_by_user_id"]).is_active = False
+        db.get(User, key["service_principal"]["user_id"]).is_active = False
         db.commit()
-    orphaned = env["client"].post(url, headers={"X-Hawk-App-Key": secret}, json=bare)
-    assert orphaned.status_code == 401
+    principal_off = env["client"].post(url, headers={"X-Hawk-App-Key": secret}, json=bare)
+    assert principal_off.status_code == 401 and principal_off.json()["detail"]["code"] == "app_key_without_principal"
+    key, secret = _make_key(env)
+    with env["SessionLocal"]() as db:
+        db.get(GatewayAppKey, key["id"]).service_user_id = None
+        db.commit()
+    unlinked = env["client"].post(url, headers={"X-Hawk-App-Key": secret}, json=bare)
+    assert unlinked.status_code == 401 and unlinked.json()["detail"]["code"] == "app_key_without_principal"
     assert env["upstream"].requests == []
+
+
+# --------------------------------------------------------------------------
+# The key's service principal
+# --------------------------------------------------------------------------
+
+
+def test_key_keeps_working_when_its_creator_loses_access_or_leaves(env) -> None:
+    _put_endpoint(env)
+    key, secret = _make_key(env)
+    url = "/openai-compatible/v1/chat/completions"
+    bare = {"messages": [{"role": "user", "content": "Summarize approved controls."}]}
+    creator_id = key["created_by_user_id"]
+    with env["SessionLocal"]() as db:
+        # The creator no longer holds gateway.operate ...
+        membership = db.scalar(select(UserTenantRole).where(UserTenantRole.user_id == creator_id))
+        membership.role = "viewer"
+        db.commit()
+    assert env["client"].post(url, headers={"X-Hawk-App-Key": secret}, json=bare).status_code == 200
+    with env["SessionLocal"]() as db:
+        # ... and then leaves.
+        db.get(User, creator_id).is_active = False
+        db.commit()
+    response = env["client"].post(url, headers={"X-Hawk-App-Key": secret}, json=bare)
+    assert response.status_code == 200, response.text
+    native = env["client"].post("/llm-gateway/request", headers={"X-Hawk-App-Key": secret}, json={"actor_id": "claims-bot", "prompt": "Summarize approved controls."})
+    assert native.status_code == 200, native.text
+    with env["SessionLocal"]() as db:
+        row = db.get(GatewayAppKey, key["id"])
+        assert row.created_by_user_id == creator_id  # kept for the audit trail
+        assert row.revoked_at is None
+
+
+def test_gateway_evidence_names_the_service_principal_not_the_creator(env) -> None:
+    _put_endpoint(env)
+    key, secret = _make_key(env)
+    actor = f"service:app-key:{key['key_prefix']}"
+    principal_id = key["service_principal"]["user_id"]
+    assert key["service_principal"] == {
+        "user_id": principal_id,
+        "actor": actor,
+        "display_name": "Application key: claims-bot",
+        "kind": "application_key",
+    }
+    bare = {"messages": [{"role": "user", "content": "Summarize approved controls."}]}
+    chat = env["client"].post("/openai-compatible/v1/chat/completions", headers={"X-Hawk-App-Key": secret}, json=bare)
+    assert chat.status_code == 200, chat.text
+    native = env["client"].post("/llm-gateway/request", headers={"X-Hawk-App-Key": secret}, json={"actor_id": "claims-bot", "prompt": "Summarize approved controls."})
+    assert native.status_code == 200, native.text
+    with env["SessionLocal"]() as db:
+        events = db.scalars(select(EnforcementEvent).order_by(EnforcementEvent.timestamp)).all()
+        assert len(events) == 2
+        for event in events:
+            assert event.actor_type == "system" and event.actor_id == actor
+            trace = event.final_actions["_trace"]
+            assert trace["identity_type"] == "service" and trace["user_id"] is None
+            assert trace["service_principal"]["key_name"] == "claims-bot"
+            assert trace["service_principal"]["key_prefix"] == key["key_prefix"]
+            assert trace["service_principal"]["user_id"] == principal_id
+            audit = db.get(AuditLog, event.audit_log_id)
+            assert audit.actor_type == "system" and audit.actor_user_id == principal_id
+            assert key["created_by_user_id"] not in json.dumps(trace)
+        request_check = events[1].final_actions["_trace"]["pre_action_governance_check"]
+        assert request_check["actor"] == {"identity_id": actor, "identity_type": "service", "user_id": None}
+        assert request_check["authority"]["authority_type"] == "service_principal"
+        assert request_check["authority"]["verified"] is True
+        # No gateway audit entry names the person who made the key.
+        assert db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.actor_user_id == key["created_by_user_id"], AuditLog.action.like("llm_gateway.%"))) == 0
+
+
+def test_service_principal_cannot_sign_in_and_is_not_a_person(env, monkeypatch) -> None:
+    from app.core.security import create_access_token
+    from app.services import activation_service
+
+    key, secret = _make_key(env)
+    _make_key(env, name="second-bot")
+    principal_id = key["service_principal"]["user_id"]
+    with env["SessionLocal"]() as db:
+        principal = db.get(User, principal_id)
+        assert principal.is_service_account is True
+        assert principal.email == f"{key['key_prefix']}@app-keys.service.invalid"
+        assert principal.hashed_password.startswith("!")
+        assert db.scalar(select(UserTenantRole).where(UserTenantRole.user_id == principal_id)) is None
+        email = principal.email
+        # Even with a password set by someone, the principal never signs in with it.
+        from app.core.security import get_password_hash
+
+        principal.hashed_password = get_password_hash("correct-Horse-2026")
+        db.commit()
+    login = env["client"].post("/auth/login", json={"email": email, "password": "correct-Horse-2026"})
+    assert login.status_code == 401
+    # A token naming the principal is refused everywhere.
+    forged = create_access_token(principal_id, tenant_id=env["tenant_id"], role="owner")
+    for path in ("/auth/me", "/ai-systems"):
+        response = env["client"].get(path, headers={"Authorization": f"Bearer {forged}", "X-Tenant-ID": env["tenant_id"]})
+        assert response.status_code == 401, (path, response.text)
+    # Not in Settings -> People ...
+    people = env["client"].get("/iam/people", headers=env["headers"])
+    assert people.status_code == 200, people.text
+    assert "app-keys.service.invalid" not in people.text and principal_id not in people.text
+    # ... not invited as one ...
+    invite = env["client"].post("/iam/people", headers=env["headers"], json={"email": email, "role": "viewer"})
+    assert invite.status_code == 409, invite.text
+    # ... and no licence seat: with a limit of two active users, the owner and two keys' principals still leave room.
+    monkeypatch.setattr(activation_service, "tenant_limits", lambda db: (None, 2))
+    with env["SessionLocal"]() as db:
+        activation_service.assert_may_add_member(db, env["tenant_id"])
+
+
+def test_service_principal_is_refused_by_single_sign_on(env, monkeypatch) -> None:
+    from app.services import account_security, oidc_auth_service
+
+    key, _ = _make_key(env)
+    with env["SessionLocal"]() as db:
+        email = db.get(User, key["service_principal"]["user_id"]).email
+        monkeypatch.setattr(oidc_auth_service, "identity_problem", lambda row, identity: None)
+        monkeypatch.setattr(account_security, "policy", lambda db: type("P", (), {"sso_provision": "create", "sso_role": "viewer"})())
+
+        class _Provider:
+            issuer = "https://idp.example.test"
+            tenant_id = env["tenant_id"]
+
+        with pytest.raises(oidc_auth_service.OIDCError):
+            oidc_auth_service.resolve_user(db, _Provider(), {"sub": "abc", "email": email, "verified": True})
+        assert db.get(User, key["service_principal"]["user_id"]).sso_subject is None
+
+
+def test_service_principal_does_not_pass_as_a_person_in_the_gateway(env) -> None:
+    """The gateway accepts the principal only for its own key's tenant and AI system, and only while the key is live."""
+    from app.services.llm_gateway_service import _resolve_gateway_actor
+
+    key, _ = _make_key(env)
+    principal_id = key["service_principal"]["user_id"]
+    with env["SessionLocal"]() as db:
+        actor_type, actor_id, _, service = _resolve_gateway_actor(
+            db, tenant_id=env["tenant_id"], trusted_actor_user_id=principal_id, claimed_actor_type="human",
+            claimed_actor_id="", ai_system_id=env["ai_system_id"],
+        )
+        assert (actor_type, actor_id) == ("system", f"service:app-key:{key['key_prefix']}") and service is not None
+        for tenant_id, ai_system_id in ((env["tenant_id"], "another-system"), ("another-tenant", env["ai_system_id"])):
+            with pytest.raises(ValueError):
+                _resolve_gateway_actor(
+                    db, tenant_id=tenant_id, trusted_actor_user_id=principal_id, claimed_actor_type="human",
+                    claimed_actor_id="", ai_system_id=ai_system_id,
+                )
+        db.get(GatewayAppKey, key["id"]).revoked_at = datetime.now(timezone.utc)
+        db.flush()
+        with pytest.raises(ValueError):
+            _resolve_gateway_actor(
+                db, tenant_id=env["tenant_id"], trusted_actor_user_id=principal_id, claimed_actor_type="human",
+                claimed_actor_id="", ai_system_id=env["ai_system_id"],
+            )
 
 
 def test_app_key_scopes_and_rate_limit(env) -> None:
@@ -519,3 +684,70 @@ def test_python_helper_calls_the_gateway_with_an_app_key() -> None:
     assert seen[0].headers["authorization"] == f"Bearer {app_key}"
     with pytest.raises(ValueError):
         module.HawkGateway("http://hawk.test", app_key="not-a-key")
+
+
+def test_migration_0119_gives_every_key_a_service_principal_and_downgrades(tmp_path) -> None:
+    from importlib import import_module
+    from pathlib import Path
+
+    from alembic.config import Config
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import inspect, text
+
+    api_root = Path(__file__).resolve().parents[1]
+    config = Config(str(api_root / "app/db/migrations/alembic.ini"))
+    config.set_main_option("script_location", str(api_root / "app/db/migrations"))
+    script = ScriptDirectory.from_config(config)
+    assert script.get_revision("0119_app_key_service_principals").down_revision == "0118_output_drift"
+
+    migration = import_module("app.db.migrations.versions.0119_app_key_service_principals")
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'm.sqlite3'}")
+    with engine.begin() as connection:
+        # The two tables as 0118 left them (the columns this migration reads and writes).
+        connection.execute(text(
+            "CREATE TABLE users (id VARCHAR(36) PRIMARY KEY, email VARCHAR(320) NOT NULL UNIQUE, hashed_password VARCHAR(255) NOT NULL,"
+            " full_name VARCHAR(255) NOT NULL, is_active BOOLEAN NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)"
+        ))
+        connection.execute(text(
+            "CREATE TABLE gateway_app_keys (id VARCHAR(36) PRIMARY KEY, name VARCHAR(255) NOT NULL, key_prefix VARCHAR(32) NOT NULL,"
+            " created_by_user_id VARCHAR(36) NOT NULL, revoked_at DATETIME)"
+        ))
+        connection.execute(text(
+            "INSERT INTO users VALUES ('creator', 'creator@example.com', 'x', 'Creator', 1, '2026-01-01', '2026-01-01')"
+        ))
+        connection.execute(text(
+            "INSERT INTO gateway_app_keys VALUES ('k1', 'claims-bot', 'hk_app_aaaaaaaaaaaa', 'creator', NULL),"
+            " ('k2', 'old-bot', 'hk_app_bbbbbbbbbbbb', 'creator', '2026-02-01')"
+        ))
+        migration.op = Operations(MigrationContext.configure(connection))  # type: ignore[attr-defined]
+        migration.upgrade()
+        assert "is_service_account" in {column["name"] for column in inspect(connection).get_columns("users")}
+        links = dict(connection.execute(text("SELECT id, service_user_id FROM gateway_app_keys")).all())
+        assert all(links.values()) and len(set(links.values())) == 2
+        principals = {
+            row.id: row
+            for row in connection.execute(
+                text("SELECT id, email, hashed_password, full_name, is_active FROM users WHERE is_service_account = 1")
+            )
+        }
+        assert set(principals) == set(links.values())
+        live, revoked = principals[links["k1"]], principals[links["k2"]]
+        assert live.email == "hk_app_aaaaaaaaaaaa@app-keys.service.invalid" and live.full_name == "Application key: claims-bot"
+        assert live.hashed_password.startswith("!") and live.is_active and not revoked.is_active
+        assert connection.execute(text("SELECT is_service_account FROM users WHERE id = 'creator'")).scalar() == 0
+
+        migration.downgrade()
+        assert "service_user_id" not in {column["name"] for column in inspect(connection).get_columns("gateway_app_keys")}
+        assert "is_service_account" not in {column["name"] for column in inspect(connection).get_columns("users")}
+        # Kept (the audit log may name them) and turned off.
+        assert connection.execute(text("SELECT COUNT(*) FROM users")).scalar() == 3
+        assert connection.execute(
+            text("SELECT COUNT(*) FROM users WHERE email LIKE '%@app-keys.service.invalid' AND is_active = 1")
+        ).scalar() == 0
+
+        # Up again: the same principals are linked again.
+        migration.upgrade()
+        assert dict(connection.execute(text("SELECT id, service_user_id FROM gateway_app_keys")).all()) == links
+        assert connection.execute(text("SELECT is_active FROM users WHERE id = :id"), {"id": links["k1"]}).scalar() == 1

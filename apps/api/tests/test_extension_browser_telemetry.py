@@ -730,6 +730,7 @@ def test_extension_policy_sync_shape(test_env) -> None:
         "site_profiles",
         "site_profiles_version",
         "tenant_id",
+        "topic_policies",
         "unknown_domain_behavior",
         "warn_domains",
     ]

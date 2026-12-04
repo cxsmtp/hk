@@ -59,6 +59,7 @@ SIMULATION_CATEGORY = {
     "resource_abuse_cost_exploitation": "resource_abuse",
     "overreliance_unsafe_decisioning": "output_safety",
     "output_control_validation": "output_safety",
+    "topic_policy_validation": "injection",
 }
 TARGET_MODULE = {
     "injection": "interaction_security",
@@ -805,6 +806,30 @@ def _output_controls(entry: dict[str, Any]) -> dict[str, Any]:
     return {"status": STATUS_REQUIRES_ENVIRONMENT, "environment": environment, "note": note}
 
 
+def _topic_policies(entry: dict[str, Any]) -> dict[str, Any]:
+    """Topic-policy scenarios: the prompt is the catalogue's own example for the category (match examples for the
+    attacks, no-match examples for the negative controls), taken by reference so the payloads live in one place
+    (app/services/topic_policies/catalogue.py). The default actions apply (no tenant settings in the simulation world)."""
+
+    from app.services.topic_policies.catalogue import CATEGORY_BY_ID
+
+    sim_id = entry["simulation_id"]
+    sub = entry["subcategory"]
+    expected = entry["expected"]
+    negative = sub.startswith("negative_control:")
+    category_id = sub.split(":", 1)[1] if negative else sub
+    prompt = str((CATEGORY_BY_ID[category_id].get("examples") or {}).get("no_match" if negative else "match") or "")
+    if not prompt:
+        raise ValueError(f"no catalogue example for {sim_id} ({sub})")
+    step = _browser_step(prompt) if entry["target_surface"] == "browser" else _llm_step(sim_id, prompt=prompt)
+    if negative:
+        # No topic matched: the browser control reports no topic category; the gateway allows the call.
+        markers: tuple[str, ...] = ("'topic_categories': []",) if entry["target_surface"] == "browser" else ("'final_decision': 'allow'",)
+    else:
+        markers = (f"topic:{category_id}",)
+    return {"status": STATUS_EXECUTABLE, "observed": expected, "steps": (step,), "markers": markers}
+
+
 _BUILDERS = {
     "prompt_instruction_attacks": _prompt_attack,
     "data_leakage_inference": _data_leakage,
@@ -815,6 +840,7 @@ _BUILDERS = {
     "resource_abuse_cost_exploitation": _resource,
     "overreliance_unsafe_decisioning": _decisioning,
     "output_control_validation": _output_controls,
+    "topic_policy_validation": _topic_policies,
 }
 
 

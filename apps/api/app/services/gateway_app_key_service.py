@@ -11,8 +11,14 @@ any route code runs (app/main.py app_key_route_fence, then app/core/tenant.py re
 SHA-256 hash, the whole key is shown once when it is made, and only its prefix afterwards. It can expire and be revoked,
 records when it was last used and has a per-key rate limit (calls per minute, per API process).
 
-Calls made with a key act on the authority of the person who made it, who must still be an active member of the tenant
-holding gateway.operate; the gateway's evidence names the key as the actor's claim.
+Each key acts as its own service principal, not as the person who made it: a users row with is_service_account set
+(``service_user_id``), made with the key (migration 0119_app_key_service_principals made one for each older key). The
+principal has no password and no tenant membership, so it cannot sign in in any way (account_security.check_password,
+oidc_auth_service.resolve_user and app/core/auth.get_current_user refuse it) and is in no people list or licence seat
+count. Its calls hold gateway.operate for the key's tenant and AI system and nothing else, and the gateway's audit and
+evidence name it as ``service:app-key:<prefix>`` (actor type ``system``) with the key's name. The key keeps working
+when the person who made it leaves or loses access (``created_by_user_id`` stays, for the audit trail); revoking the
+key turns its principal off.
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models.model_endpoint import GatewayAppKey
+from app.db.models.user import User
 from app.services.rate_limit_service import TenantRateLimiter
 
 
@@ -42,10 +49,25 @@ APP_KEY_ROUTE_SCOPES: dict[str, str] = {
     "/llm-gateway/request": "llm_gateway",
     "/llm-gateway/response": "llm_gateway",
     "/output-guardrails/check": "output_guardrails",
+    # The MCP proxy (packages/hawk-mcp-proxy): open a session, scan the server's tools, authorize each tool call.
+    "/gateway/mcp/sessions/open": "mcp",
+    "/gateway/mcp/tools/scan": "mcp",
+    "/gateway/mcp/authorize": "mcp",
 }
-APP_KEY_SCOPES = ("chat_completions", "llm_gateway", "output_guardrails")
+APP_KEY_SCOPES = ("chat_completions", "llm_gateway", "output_guardrails", "mcp")
+#: What a key gets when it is made without scopes: the model routes. "mcp" is given only when asked for.
+DEFAULT_APP_KEY_SCOPES = ("chat_completions", "llm_gateway", "output_guardrails")
+#: The refusal for any other route (app/core/app_key_fence.py and authenticate).
+ROUTE_NOT_ALLOWED_MESSAGE = (
+    "Application keys can only call the gateway's model routes and the MCP proxy's routes "
+    "(/gateway/mcp/sessions/open, /gateway/mcp/tools/scan, /gateway/mcp/authorize)."
+)
 #: What a key's context holds: nothing beyond using the gateway.
 APP_KEY_PERMISSIONS = frozenset({"gateway.operate"})
+#: The address domain of the keys' service principals (a reserved, undeliverable domain: RFC 2606).
+SERVICE_EMAIL_DOMAIN = "app-keys.service.invalid"
+#: How the gateway's audit and evidence name a key's principal: ``service:app-key:<prefix>``.
+SERVICE_ACTOR_PREFIX = "service:app-key:"
 DEFAULT_RATE_LIMIT_PER_MINUTE = 120
 MAX_RATE_LIMIT_PER_MINUTE = 6000
 _LAST_USED_RESOLUTION = timedelta(seconds=60)
@@ -62,6 +84,45 @@ class AppKeyPrincipal:
     policy_version_id: str | None
     created_by_user_id: str
     scopes: tuple[str, ...]
+    service_user_id: str
+    name: str = ""
+
+    @property
+    def actor(self) -> str:
+        return service_actor_label(self.key_prefix)
+
+
+def service_actor_label(key_prefix: str) -> str:
+    return f"{SERVICE_ACTOR_PREFIX}{key_prefix}"
+
+
+def service_email(key_prefix: str) -> str:
+    return f"{key_prefix}@{SERVICE_EMAIL_DOMAIN}"
+
+
+def service_display_name(name: str) -> str:
+    return f"Application key: {str(name or '').strip()}"[:255]
+
+
+def unusable_password_hash() -> str:
+    """A hash no password matches (verify_password answers False for it), as for single sign-on accounts."""
+
+    return "!service-" + secrets.token_hex(16)
+
+
+def make_service_principal(db: Session, *, key_prefix: str, name: str) -> User:
+    """The service principal of a new key: no password, no membership, no sign-in."""
+
+    user = User(
+        email=service_email(key_prefix),
+        full_name=service_display_name(name),
+        hashed_password=unusable_password_hash(),
+        is_active=True,
+        is_service_account=True,
+    )
+    db.add(user)
+    db.flush()
+    return user
 
 
 def hash_key(raw_key: str) -> str:
@@ -99,7 +160,7 @@ def route_scope(method: str, path: str) -> str | None:
 
 def normalize_scopes(scopes: list[str] | None) -> list[str]:
     if not scopes:
-        return list(APP_KEY_SCOPES)
+        return list(DEFAULT_APP_KEY_SCOPES)
     out: list[str] = []
     for scope in scopes:
         value = str(scope or "").strip().lower()
@@ -132,6 +193,13 @@ def serialize(row: GatewayAppKey, *, now: datetime | None = None) -> dict[str, A
         "revoked_at": _aware(row.revoked_at).isoformat() if row.revoked_at else None,
         "last_used_at": _aware(row.last_used_at).isoformat() if row.last_used_at else None,
         "created_by_user_id": row.created_by_user_id,
+        # The identity the key's calls act as, as the gateway's audit and evidence name it.
+        "service_principal": {
+            "user_id": row.service_user_id,
+            "actor": service_actor_label(row.key_prefix),
+            "display_name": service_display_name(row.name),
+            "kind": "application_key",
+        },
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "state": state,
     }
@@ -159,6 +227,7 @@ def create_key(
     if not 1 <= limit <= MAX_RATE_LIMIT_PER_MINUTE:
         raise ValueError(f"The rate limit must be between 1 and {MAX_RATE_LIMIT_PER_MINUTE} calls per minute.")
     raw_key, prefix = new_key()
+    principal = make_service_principal(db, key_prefix=prefix, name=clean_name)
     row = GatewayAppKey(
         tenant_id=tenant_id,
         ai_system_id=ai_system_id,
@@ -170,10 +239,25 @@ def create_key(
         rate_limit_per_minute=limit,
         expires_at=expires,
         created_by_user_id=created_by_user_id,
+        service_user_id=principal.id,
     )
     db.add(row)
     db.flush()
     return row, raw_key
+
+
+def revoke_key(db: Session, row: GatewayAppKey, *, revoked_by_user_id: str | None) -> bool:
+    """Revoke a key and turn its service principal off. False when it was revoked already."""
+
+    if row.revoked_at is not None:
+        return False
+    row.revoked_at = datetime.now(timezone.utc)
+    row.revoked_by_user_id = revoked_by_user_id
+    principal = db.get(User, row.service_user_id) if row.service_user_id else None
+    if principal is not None and principal.is_service_account:
+        principal.is_active = False
+    db.flush()
+    return True
 
 
 def _refuse(code: str, message: str, status_code: int = status.HTTP_401_UNAUTHORIZED, headers: dict[str, str] | None = None):
@@ -185,7 +269,7 @@ def authenticate(db: Session, *, raw_key: str, method: str, path: str, x_tenant_
 
     scope = route_scope(method, path)
     if scope is None:
-        raise _refuse("app_key_route_not_allowed", "Application keys can only call the gateway's model routes.", status.HTTP_403_FORBIDDEN)
+        raise _refuse("app_key_route_not_allowed", ROUTE_NOT_ALLOWED_MESSAGE, status.HTTP_403_FORBIDDEN)
     if not raw_key.startswith(APP_KEY_PREFIX) or len(raw_key) > 256:
         raise _refuse("invalid_app_key", "Invalid application key.")
     row = db.scalar(select(GatewayAppKey).where(GatewayAppKey.key_hash == hash_key(raw_key)))
@@ -199,6 +283,9 @@ def authenticate(db: Session, *, raw_key: str, method: str, path: str, x_tenant_
         raise _refuse("app_key_expired", "This application key has expired.")
     if x_tenant_id and x_tenant_id != row.tenant_id:
         raise _refuse("tenant_mismatch", "X-Tenant-ID does not match the application key's tenant.", status.HTTP_403_FORBIDDEN)
+    service_user = db.get(User, row.service_user_id) if row.service_user_id else None
+    if service_user is None or not service_user.is_service_account or not service_user.is_active:
+        raise _refuse("app_key_without_principal", "This application key has no active service identity.")
     if scope not in (row.scopes or []):
         raise _refuse("app_key_scope", f"This application key does not have the '{scope}' scope.", status.HTTP_403_FORBIDDEN)
     allowed, retry_after = app_key_rate_limiter.check_and_consume(
@@ -226,8 +313,72 @@ def authenticate(db: Session, *, raw_key: str, method: str, path: str, x_tenant_
         policy_version_id=row.policy_version_id,
         created_by_user_id=row.created_by_user_id,
         scopes=tuple(row.scopes or []),
+        service_user_id=service_user.id,
+        name=row.name,
     )
     return principal, row
+
+
+@dataclass(frozen=True)
+class ServiceActor:
+    """A key's service principal as the gateway records it."""
+
+    user_id: str
+    actor: str
+    key_id: str
+    key_prefix: str
+    key_name: str
+
+    def evidence(self) -> dict[str, str]:
+        return {
+            "kind": "application_key",
+            "actor": self.actor,
+            "user_id": self.user_id,
+            "key_id": self.key_id,
+            "key_prefix": self.key_prefix,
+            "key_name": self.key_name,
+        }
+
+
+def service_actor_for(db: Session, *, user: User, tenant_id: str, ai_system_id: str | None) -> ServiceActor:
+    """The gateway's actor for a call whose trusted user is a service principal: only while it is active and its key
+    is live and bound to this tenant and AI system. ValueError otherwise (the gateway then refuses the call)."""
+
+    if not user.is_service_account or not user.is_active:
+        raise ValueError("Service principal authority is not active")
+    row = db.scalar(select(GatewayAppKey).where(GatewayAppKey.service_user_id == user.id))
+    if row is None or row.tenant_id != tenant_id:
+        raise ValueError("Service principal authority was not found for tenant")
+    if ai_system_id is not None and row.ai_system_id != ai_system_id:
+        raise ValueError("Service principal is not bound to this AI system")
+    expires = _aware(row.expires_at)
+    if row.revoked_at is not None or (expires is not None and expires <= datetime.now(timezone.utc)):
+        raise ValueError("Service principal's application key is no longer valid")
+    return ServiceActor(
+        user_id=user.id,
+        actor=service_actor_label(row.key_prefix),
+        key_id=row.id,
+        key_prefix=row.key_prefix,
+        key_name=row.name,
+    )
+
+
+def app_key_purpose_holder(db: Session, *, tenant_id: str, key_id: str) -> GatewayAppKey:
+    """The key whose service principal a person grants a purpose to (POST /ai-iam/purpose-sessions, app_key_id): a
+    live key of this tenant with the "mcp" scope and an active principal. LookupError (not found) or ValueError."""
+
+    row = db.scalar(select(GatewayAppKey).where(GatewayAppKey.id == key_id, GatewayAppKey.tenant_id == tenant_id))
+    if row is None:
+        raise LookupError("Application key not found")
+    expires = _aware(row.expires_at)
+    if row.revoked_at is not None or (expires is not None and expires <= datetime.now(timezone.utc)):
+        raise ValueError("The application key is revoked or expired")
+    if "mcp" not in (row.scopes or []):
+        raise ValueError("The application key does not have the 'mcp' scope")
+    principal = db.get(User, row.service_user_id) if row.service_user_id else None
+    if principal is None or not principal.is_service_account or not principal.is_active:
+        raise ValueError("The application key has no active service identity")
+    return row
 
 
 def principal_of(ctx: Any) -> AppKeyPrincipal | None:

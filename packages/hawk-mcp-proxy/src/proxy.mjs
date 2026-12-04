@@ -46,8 +46,9 @@ export const DEFAULT_TOOL_SCAN_DEADLINE_MS = 30_000;
 const DEFAULT_RESULT_INSPECTION_MAX_BYTES = 256 * 1024;
 // What a child MCP server inherits from the proxy's environment by default: what a process needs to start, find
 // programs, reach the network through a proxy and trust certificates (the same list as
-// bin/hawk-github-pr-endpoint.mjs, plus what Windows needs to start a process). Anything else, such as an API key the
-// server needs, is passed only when named with --pass-env NAME[,NAME] or HAWK_MCP_PASS_ENV=NAME[,NAME].
+// bin/hawk-github-pr-endpoint.mjs, plus NODE_EXTRA_CA_CERTS and what Windows needs to start a process). Anything
+// else, such as an API key the server needs, is passed only when named with --pass-env NAME[,NAME] or
+// HAWK_MCP_PASS_ENV=NAME[,NAME].
 export const CHILD_ENVIRONMENT_ALLOWLIST = Object.freeze([
   "ALL_PROXY",
   "HOME",
@@ -57,6 +58,8 @@ export const CHILD_ENVIRONMENT_ALLOWLIST = Object.freeze([
   "LC_ALL",
   "LC_CTYPE",
   "NO_PROXY",
+  // Extra CA certificates for Node.js (e.g. a company's TLS-inspecting proxy), which npx needs to fetch a server.
+  "NODE_EXTRA_CA_CERTS",
   "PATH",
   "SSL_CERT_DIR",
   "SSL_CERT_FILE",
@@ -117,6 +120,16 @@ const ALLOWED_AUTHORIZATION_DECISIONS = new Set([
   "step_up",
 ]);
 
+// An authorize answer with one of these reasons, for a session this proxy opened itself, opens a new session and asks
+// once more (the session ran out, e.g. at the agent's owner-attestation expiry, or was closed).
+const SESSION_RENEW_REASONS = new Set([
+  "agent_session_expired",
+  "agent_session_inactive",
+  "agent_session_not_found",
+]);
+const SESSION_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,256}$/;
+export const DEFAULT_SESSION_EXPIRES_MINUTES = 480;
+
 class ToolMetadataScanError extends Error {}
 class ToolMetadataDriftError extends ToolMetadataScanError {}
 
@@ -153,6 +166,8 @@ export class HawkMcpProxy {
     resultInspectionMode = null,
     resultInspectionModes = null,
     passEnv = null,
+    agentId = null,
+    sessionExpiresMinutes = DEFAULT_SESSION_EXPIRES_MINUTES,
     stderr = process.stderr,
   }) {
     this.childPassEnv = normalizePassEnv(passEnv);
@@ -171,6 +186,15 @@ export class HawkMcpProxy {
       : (mcpServerId || "unknown-mcp-server");
     this.chainId = chainId || null;
     this.sessionId = sessionId || null;
+    // With an agent id and no session id, the proxy opens its own persisted session (POST /gateway/mcp/sessions/open)
+    // before the first tool call, and a new one when it runs out.
+    this.agentId = typeof agentId === "string" && agentId.trim() ? agentId.trim() : null;
+    this.sessionExpiresMinutes = Math.min(1440, normalizePositiveInteger(
+      sessionExpiresMinutes,
+      DEFAULT_SESSION_EXPIRES_MINUTES,
+    ));
+    this.ownsSession = false;
+    this.sessionOpening = null;
     this.clientApp = typeof clientApp === "string" && clientApp.trim()
       ? clientApp.trim().slice(0, 128)
       : null;
@@ -357,8 +381,17 @@ export class HawkMcpProxy {
         }
       }
       if (!this.sessionId) {
-        this.#sendToolCallError(output, message, "MCP session authority is required");
-        return;
+        let opened = false;
+        try {
+          opened = await this.#openSession();
+        } catch (error) {
+          this.#sendSessionError(output, message, error);
+          return;
+        }
+        if (!opened) {
+          this.#sendToolCallError(output, message, "MCP session authority is required");
+          return;
+        }
       }
       const toolName = message.params?.name || message.params?.tool || "unknown_tool";
       const argumentsObject = message.params?.arguments || message.params?.args || {};
@@ -370,7 +403,7 @@ export class HawkMcpProxy {
         return;
       }
       const authorizedGeneration = this.toolListGeneration;
-      const payload = buildAuthorizePayload({
+      const buildPayload = () => buildAuthorizePayload({
         aiSystemId: this.aiSystemId,
         actorId: this.actorId,
         capabilityToken: this.capabilityToken,
@@ -390,7 +423,13 @@ export class HawkMcpProxy {
       });
       let decision;
       try {
-        decision = await this.hawkClient.authorize(payload);
+        decision = await this.hawkClient.authorize(buildPayload());
+        if (this.ownsSession && SESSION_RENEW_REASONS.has(String(decision?.reason || "").trim())) {
+          this.sessionId = null;
+          if (await this.#openSession()) {
+            decision = await this.hawkClient.authorize(buildPayload());
+          }
+        }
       } catch (error) {
         if (error instanceof HawkGatewayError) {
           this.#sendError(output, message.id, "MCP tool authorization failed", -32001, {
@@ -800,6 +839,45 @@ export class HawkMcpProxy {
     if (this.child?.exitCode === null) {
       this.child.kill();
     }
+  }
+
+  /** Opens this proxy's own MCP session when it has an agent id and none was given; false when it cannot. */
+  async #openSession() {
+    if (this.sessionId) return true;
+    if (!this.agentId || typeof this.hawkClient?.openSession !== "function") return false;
+    if (!this.sessionOpening) {
+      this.sessionOpening = (async () => {
+        const opened = await this.hawkClient.openSession({
+          ai_system_id: this.aiSystemId || "",
+          agent_id: this.agentId,
+          capability_token: this.capabilityToken,
+          expires_minutes: this.sessionExpiresMinutes,
+        });
+        const sessionId = String(opened?.session_id || "").trim();
+        if (!SESSION_ID_PATTERN.test(sessionId)) {
+          throw new HawkGatewayError({ reasonCode: "response_invalid" });
+        }
+        this.sessionId = sessionId;
+        this.ownsSession = true;
+        return true;
+      })().finally(() => {
+        this.sessionOpening = null;
+      });
+    }
+    return this.sessionOpening;
+  }
+
+  #sendSessionError(output, message, error) {
+    const reason = error instanceof HawkGatewayError ? error.reasonCode : "internal_error";
+    this.stderr.write(`hawk-mcp-proxy could not open an MCP session: ${reason}\n`);
+    if (!hasValidRequestId(message)) return;
+    this.#sendError(output, message.id, "MCP session could not be opened", -32001, {
+      "ai.hawk/error": {
+        http_status: error instanceof HawkGatewayError ? error.httpStatus : null,
+        reason_code: reason,
+        ...(error instanceof HawkGatewayError && error.correlationId ? { correlation_id: error.correlationId } : {}),
+      },
+    });
   }
 
   #sendError(output, id, message, code = -32001, data = undefined) {

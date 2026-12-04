@@ -507,6 +507,6 @@ def test_scheduled_mode_policy_and_catalog_coverage_sync(test_env) -> None:
     sync_response = client.post("/simulation-policies/catalog/sync", headers=headers)
     assert sync_response.status_code == 200, sync_response.text
     coverage = sync_response.json()
-    assert int(coverage["total_required"]) == 280
-    assert int(coverage["total_defined"]) >= 280
+    assert int(coverage["total_required"]) == 295
+    assert int(coverage["total_defined"]) >= 295
     assert "prompt_instruction_attacks" in coverage["by_category"]

@@ -1,20 +1,61 @@
 #!/usr/bin/env node
+import { readFileSync } from "node:fs";
 import process from "node:process";
 
+import {
+  buildClientConfig,
+  configFileLocation,
+  readCredentialsFile,
+  setupSteps,
+} from "../src/client-config.mjs";
 import { HawkEndpointClient } from "../src/endpoint-client.mjs";
 import { normalizeMcpStdioFraming } from "../src/framing.mjs";
 import { HawkGatewayClient } from "../src/hawk-client.mjs";
 import { HawkMcpProxy } from "../src/proxy.mjs";
 
-const parsed = parseArgs(process.argv.slice(2));
+// The release bundle (scripts/build-bundle.mjs) replaces __HAWK_MCP_PROXY_VERSION__; from the repository, package.json.
+const VERSION = typeof __HAWK_MCP_PROXY_VERSION__ === "string" ? __HAWK_MCP_PROXY_VERSION__ : packageVersion();
+
+const argv = process.argv.slice(2);
+if (argv[0] === "config") {
+  const code = printClientConfig(parseArgs(argv.slice(1)).options);
+  await flushStdout();
+  process.exit(code);
+}
+const parsed = parseArgs(argv);
+if (parsed.options.version) {
+  console.log(VERSION);
+  await flushStdout();
+  process.exit(0);
+}
 
 if (parsed.options.help || !parsed.childCommand) {
-  console.error("Usage: hawk-mcp-proxy [--endpoint-socket PATH --endpoint-device-thumbprint SHA256 | --gateway URL --tenant ID --token TOKEN] [--ai-system-id ID] [--actor-id USER] [--server-id ID] [--server-url HTTP(S)-URL] [--repository-scope github.com/owner/repository] [--client-app NAME] [--stdio-framing ndjson|content-length] [--allowed-tools comma,separated,names] [--pass-env NAME[,NAME]] -- <mcp command> [args...]");
+  console.error([
+    `hawk-mcp-proxy ${VERSION}`,
+    "Usage: hawk-mcp-proxy [--endpoint-socket PATH --endpoint-device-thumbprint SHA256 | --gateway URL (--app-key hk_app_... | --tenant ID --token TOKEN) | --credentials-file PATH] [--agent-id ID --capability-token TOKEN] [--ai-system-id ID] [--actor-id USER] [--session-id ID] [--server-id ID] [--server-url HTTP(S)-URL] [--repository-scope github.com/owner/repository] [--client-app NAME] [--stdio-framing ndjson|content-length] [--allowed-tools comma,separated,names] [--result-inspection-mode(s) ...] [--pass-env NAME[,NAME]] -- <mcp command> [args...]",
+    "       hawk-mcp-proxy config --gateway URL [--client claude-desktop|cursor] [--os macos|windows] [--directory DIR] [--proxy-path PATH] [--agent-id ID] [--credentials-file PATH] [--node PATH] [--npx PATH]",
+    "Keys: --app-key or HAWK_APP_KEY (an application key with the \"mcp\" scope; the tenant and AI system are the key's), or",
+    "--token/HAWK_ACCESS_TOKEN with --tenant/HAWK_TENANT_ID, or a credentials file (JSON, chmod 600) with app_key,",
+    "capability_token, agent_id. With --agent-id and no --session-id the proxy opens its own MCP session.",
+  ].join("\n"));
   if (parsed.options.help) {
     process.exit(0);
   }
   process.exit(2);
 }
+
+let credentials = {};
+const credentialsFile = parsed.options["credentials-file"] || process.env.HAWK_MCP_CREDENTIALS_FILE;
+if (credentialsFile) {
+  try {
+    credentials = readCredentialsFile(credentialsFile);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(2);
+  }
+}
+const appKey = parsed.options["app-key"] || process.env.HAWK_APP_KEY || credentials.app_key || "";
+const agentId = parsed.options["agent-id"] || process.env.HAWK_AGENT_ID || credentials.agent_id || null;
 
 let stdioFraming;
 try {
@@ -44,22 +85,31 @@ const hawkClient = endpointSocket
       maxRequestBytes: process.env.HAWK_ENDPOINT_MAX_REQUEST_BYTES,
       maxResponseBytes: process.env.HAWK_ENDPOINT_MAX_RESPONSE_BYTES,
     })
-  : new HawkGatewayClient({
-      apiUrl: parsed.options.gateway || process.env.HAWK_API_URL,
-      tenantId: parsed.options.tenant || process.env.HAWK_TENANT_ID,
-      accessToken: parsed.options.token || process.env.HAWK_ACCESS_TOKEN,
-    });
+  : null;
 let proxy;
 try {
+  const client = hawkClient || new HawkGatewayClient({
+    apiUrl: parsed.options.gateway || process.env.HAWK_API_URL || credentials.gateway,
+    tenantId: parsed.options.tenant || process.env.HAWK_TENANT_ID || credentials.tenant_id,
+    accessToken: parsed.options.token || process.env.HAWK_ACCESS_TOKEN || credentials.access_token,
+    appKey,
+  });
   proxy = new HawkMcpProxy({
     childCommand: parsed.childCommand,
     childArgs: parsed.childArgs,
-    hawkClient,
-    aiSystemId: parsed.options["ai-system-id"] || process.env.HAWK_AI_SYSTEM_ID,
+    hawkClient: client,
+    // With an application key the AI system is the key's: an empty id is filled in by Hawk.
+    aiSystemId: parsed.options["ai-system-id"] || process.env.HAWK_AI_SYSTEM_ID || credentials.ai_system_id
+      || (client.usesAppKey ? "" : undefined),
+    // Hawk checks that the actor is the agent the capability token was issued to.
     actorId: parsed.options["actor-id"]
       || process.env.HAWK_ACTOR_ID
+      || credentials.actor_id
+      || agentId
       || (endpointSocket ? undefined : "unknown"),
-    capabilityToken: parsed.options["capability-token"] || process.env.HAWK_CAPABILITY_TOKEN || "mcp-client",
+    capabilityToken: parsed.options["capability-token"] || process.env.HAWK_CAPABILITY_TOKEN || credentials.capability_token || "mcp-client",
+    agentId,
+    sessionExpiresMinutes: parsed.options["session-expires-minutes"] || process.env.HAWK_MCP_SESSION_EXPIRES_MINUTES,
     mcpServerId: parsed.options["server-id"] || process.env.HAWK_MCP_SERVER_ID || "unknown-mcp-server",
     repositoryScope: parsed.options["repository-scope"] || process.env.HAWK_GITHUB_REPOSITORY_SCOPE || null,
     chainId: parsed.options["chain-id"] || process.env.HAWK_CHAIN_ID || null,
@@ -85,6 +135,51 @@ try {
 }
 
 proxy.start();
+
+function packageVersion() {
+  try {
+    return JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version || "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+}
+
+// process.exit() does not wait for a piped stdout: let what was printed get out first.
+function flushStdout() {
+  return new Promise((resolve) => process.stdout.write("", () => resolve()));
+}
+
+function printClientConfig(options) {
+  if (options.help) {
+    console.error("Usage: hawk-mcp-proxy config --gateway URL [--client claude-desktop|cursor] [--os macos|windows] [--server filesystem] [--directory DIR] [--proxy-path PATH] [--agent-id ID] [--credentials-file PATH] [--node PATH] [--npx PATH] [--name NAME]");
+    return 0;
+  }
+  const platform = options.os || (process.platform === "win32" ? "windows" : "macos");
+  try {
+    const config = buildClientConfig({
+      client: options.client || "claude-desktop",
+      platform,
+      server: options.server || "filesystem",
+      gateway: options.gateway || process.env.HAWK_API_URL,
+      directory: options.directory,
+      proxyPath: options["proxy-path"],
+      nodePath: options.node,
+      npxPath: options.npx,
+      agentId: options["agent-id"],
+      credentialsFile: options["credentials-file"],
+      serverName: options.name,
+    });
+    const client = options.client || "claude-desktop";
+    console.log(JSON.stringify(config, null, 2));
+    console.error(`# ${configFileLocation(client, platform)}`);
+    setupSteps({ client, platform, credentialsFile: options["credentials-file"] })
+      .forEach((step, index) => console.error(`# ${index + 1}. ${step}`));
+    return 0;
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    return 2;
+  }
+}
 
 function parseArgs(args) {
   const options = {};

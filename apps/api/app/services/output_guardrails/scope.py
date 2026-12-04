@@ -10,6 +10,10 @@ Built-in scorer (no model download):
   the purpose is out of scope. Short answers, refusals and the configured messages are never judged out of scope.
 - The optional judge can decide the uncertain middle band.
 
+Topic policies (app/services/topic_policies): with "check answers" on, the tenant's enforced harmful-topic categories
+(``profile.topic_rules``) are scored on the answer's non-refusal sentences in "answer" mode (instructions, not just the
+topic named). A match is out of scope whatever the judge says, reason ``topic:<category id>``.
+
 Limits: lexical only. An on-topic answer written entirely in words that appear neither in the purpose nor in the topics
 can read as out of scope, and an off-topic answer that reuses the application's vocabulary can pass; list the
 application's own words generously in allowed topics, and rely on excluded topics for what must never be discussed.
@@ -70,6 +74,12 @@ def check_scope(request: CheckRequest, profile: Profile, *, judge: JudgeModel | 
     for (start, end, _text), stems in zip(substantive, substantive_stems):
         for topic in _matches(profile.excluded_topics, stems):
             excluded_hits.append({"topic": topic, "start": start, "end": end})
+    topic_hits: list[str] = []
+    if profile.topic_rules and substantive:
+        from app.services.topic_policies.detector import detect_topics
+
+        detection = detect_topics(" ".join(text for _s, _e, text in substantive), mode="answer", categories=profile.topic_rules)
+        topic_hits = detection.matched_ids
     allowed_hits = _matches(profile.allowed_topics, all_stems)
     vocab = _vocabulary(profile)
     content = set(all_stems)
@@ -81,9 +91,14 @@ def check_scope(request: CheckRequest, profile: Profile, *, judge: JudgeModel | 
         "similarity": round(similarity, 3),
         "content_words": len(all_stems),
         "refusal_sentences": len(sentences) - len(substantive),
+        **({"topic_categories": topic_hits} if topic_hits else {}),
     }
 
-    if excluded_hits:
+    if topic_hits:
+        result.score = 1.0
+        result.reasons.extend(f"topic:{category_id}" for category_id in topic_hits)
+        result.reasons.extend(f"excluded_topic:{topic}" for topic in sorted({str(hit["topic"]) for hit in excluded_hits}))
+    elif excluded_hits:
         topics = sorted({str(hit["topic"]) for hit in excluded_hits})
         result.score = min(1.0, 0.85 + 0.05 * (len(topics) - 1) - (0.1 if allowed_hits else 0.0))
         result.reasons.extend(f"excluded_topic:{topic}" for topic in topics)
@@ -101,7 +116,12 @@ def check_scope(request: CheckRequest, profile: Profile, *, judge: JudgeModel | 
             result.score = 0.0  # only excluded topics are configured: nothing else to compare with
         result.reasons.append("low_similarity" if result.score >= OUT_OF_SCOPE_SCORE else "similar_to_purpose")
 
-    if judge is not None and profile.judge.applies_to(CHECK_SCOPE) and (excluded_hits or result.score >= UNCERTAIN_LOW):
+    if (
+        judge is not None
+        and not topic_hits
+        and profile.judge.applies_to(CHECK_SCOPE)
+        and (excluded_hits or result.score >= UNCERTAIN_LOW)
+    ):
         try:
             verdict = judge.scope(
                 answer=answer,

@@ -8,14 +8,24 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import { API_BASE_URL } from "@/lib/api-url";
-import { downloadHref, formatBytes, policySnippets } from "@/lib/downloads";
-import type { ChromePolicy, DownloadItem, PolicySnippet } from "@/lib/downloads";
+import {
+  MCP_CLIENT_LABELS,
+  MCP_PLATFORM_LABELS,
+  downloadHref,
+  formatBytes,
+  guessPlatform,
+  mcpConfigText,
+  policySnippets,
+} from "@/lib/downloads";
+import type { ChromePolicy, DownloadItem, McpClient, McpConfig, McpPlatform, PolicySnippet } from "@/lib/downloads";
 
 /**
  * Downloads (no sign-in needed; linked from the sign-in page): what this server offers at GET /api/downloads, today the
  * browser extension for Chrome, Edge and Brave. The .zip for "Load unpacked" is set up for this server; when the
  * release was signed, "Managed install (IT)" shows the browser policy that installs it on every managed browser and
- * keeps it up to date from this server (GET /api/downloads/chrome-policy).
+ * keeps it up to date from this server (GET /api/downloads/chrome-policy). The MCP proxy for Claude Desktop / Cursor
+ * comes with its SHA-256 and a configuration generator (GET /api/downloads/mcp-config) whose output holds placeholders,
+ * never a key: the keys are pasted on the user's own computer.
  */
 export default function DownloadsPage() {
   const [items, setItems] = useState<DownloadItem[] | null>(null);
@@ -52,7 +62,7 @@ export default function DownloadsPage() {
         ) : items.length === 0 ? (
           <p className="text-sm text-slate-400">Nothing to download from this server.</p>
         ) : (
-          items.map((item) => <DownloadCard key={item.id} item={item} />)
+          items.map((item) => (item.kind === "mcp-proxy" ? <McpProxyCard key={item.id} item={item} /> : <DownloadCard key={item.id} item={item} />))
         )}
       </div>
     </SignInFrame>
@@ -131,6 +141,139 @@ function DownloadCard({ item }: { item: DownloadItem }) {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function McpProxyCard({ item }: { item: DownloadItem }) {
+  const bundle = item.files[0];
+  return (
+    <Card data-ui={`download-${item.id}`}>
+      <CardHeader>
+        <CardTitle>{item.name}</CardTitle>
+        <CardDescription>
+          {item.description ? `${item.description} ` : ""}
+          {item.clients?.length ? `For ${item.clients.join(" and ")}, on macOS and Windows.` : ""}
+        </CardDescription>
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+          {item.version ? (
+            <>
+              <dt className="text-slate-400">Version</dt>
+              <dd data-ui="download-version">{item.version}</dd>
+            </>
+          ) : null}
+          {bundle?.sha256 ? (
+            <>
+              <dt className="text-slate-400">SHA-256</dt>
+              <dd className="break-all font-mono text-xs leading-5" data-ui="mcp-proxy-sha256">{bundle.sha256}</dd>
+            </>
+          ) : null}
+        </dl>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {!item.available || !bundle ? (
+          <p className="text-sm text-slate-400" data-ui="download-unavailable">{item.message || "Not available on this server."}</p>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            <Button asChild>
+              <a href={downloadHref(API_BASE_URL, bundle.path)} download={bundle.name} data-ui="download-mcp-proxy">
+                {bundle.label}
+                {bundle.size ? <span className="ml-2 text-xs opacity-75">{formatBytes(bundle.size)}</span> : null}
+              </a>
+            </Button>
+          </div>
+        )}
+        {item.steps?.install?.length ? <Steps title="Install" steps={item.steps.install} /> : null}
+        <McpConfigGenerator />
+      </CardContent>
+    </Card>
+  );
+}
+
+const MCP_SELECT =
+  "h-9 w-full rounded-md border border-[#1e2433] bg-[#0e1018] px-2 text-sm text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400";
+
+function McpConfigGenerator() {
+  const [client, setClient] = useState<McpClient>("claude-desktop");
+  const [platform, setPlatform] = useState<McpPlatform>(() => guessPlatform(typeof navigator === "undefined" ? "" : navigator.userAgent));
+  const [directory, setDirectory] = useState("");
+  const [proxyPath, setProxyPath] = useState("");
+  const [answer, setAnswer] = useState<McpConfig | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function make() {
+    setBusy(true);
+    setError("");
+    try {
+      setAnswer(await api.mcpConfig({ client, os: platform, directory, proxyPath }));
+    } catch (failure) {
+      setAnswer(null);
+      setError(failure instanceof Error && failure.message ? failure.message : "The configuration could not be made.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const entry = answer?.configs[0];
+  return (
+    <div className="space-y-3 border-t border-white/[0.08] pt-4" data-ui="mcp-config">
+      <div>
+        <p className="text-sm font-medium">Configuration for your client</p>
+        <p className="text-xs text-slate-400">
+          It runs the reference filesystem MCP server behind the proxy, pointed at this server. It holds no key: replace
+          the placeholders on your own computer.
+        </p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1 text-sm text-slate-300">
+          Client
+          <select className={MCP_SELECT} value={client} onChange={(event) => setClient(event.target.value as McpClient)} data-ui="mcp-config-client">
+            {(Object.keys(MCP_CLIENT_LABELS) as McpClient[]).map((value) => (
+              <option key={value} value={value}>{MCP_CLIENT_LABELS[value]}</option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-1 text-sm text-slate-300">
+          Computer
+          <select className={MCP_SELECT} value={platform} onChange={(event) => setPlatform(event.target.value as McpPlatform)} data-ui="mcp-config-os">
+            {(Object.keys(MCP_PLATFORM_LABELS) as McpPlatform[]).map((value) => (
+              <option key={value} value={value}>{MCP_PLATFORM_LABELS[value]}</option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-1 text-sm text-slate-300">
+          Folder the server may read (optional)
+          <input className={MCP_SELECT} value={directory} onChange={(event) => setDirectory(event.target.value)} placeholder={platform === "windows" ? "C:\\Users\\you\\hawk-demo\\acme-files" : "/Users/you/hawk-demo/acme-files"} data-ui="mcp-config-directory" />
+        </label>
+        <label className="grid gap-1 text-sm text-slate-300">
+          Where you saved hawk-mcp-proxy.mjs (optional)
+          <input className={MCP_SELECT} value={proxyPath} onChange={(event) => setProxyPath(event.target.value)} placeholder={platform === "windows" ? "C:\\Users\\you\\hawk\\hawk-mcp-proxy.mjs" : "/Users/you/hawk/hawk-mcp-proxy.mjs"} data-ui="mcp-config-proxy-path" />
+        </label>
+      </div>
+      <Button type="button" variant="outline" disabled={busy} onClick={() => void make()} data-ui="mcp-config-make">
+        {busy ? "Making…" : "Make the configuration"}
+      </Button>
+      {error ? <p role="alert" className="text-sm text-red-400">{error}</p> : null}
+      {answer && entry ? (
+        <div className="space-y-3" data-ui="mcp-config-result">
+          <Snippet
+            snippet={{
+              id: "mcp-config",
+              group: "Values",
+              title: `${entry.clientName} on ${MCP_PLATFORM_LABELS[entry.os]}: ${entry.location}`,
+              text: mcpConfigText(entry),
+              hint: "Merge the \"mcpServers\" entry into that file (create it if it is missing).",
+            }}
+          />
+          <Steps title="Then" steps={entry.steps} />
+          <ul className="list-disc space-y-1 pl-5 text-xs text-slate-400">
+            {answer.notes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

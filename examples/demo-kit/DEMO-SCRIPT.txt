@@ -121,6 +121,37 @@ Click: Red team & validation > Runs > Regressions: the control and the tests; a 
        changes, with signed evidence per run (GET /api/validation/runs/<id>/evidence) and regressions per control.
 
 
+Tool calls: Claude Desktop (optional, after the close or on its own)                             4 min
+-----------------------------------------------------------------------------------------------------------
+"Acme Desktop Assistant": Claude Desktop (or Cursor) with the reference filesystem MCP server, through the Hawk MCP
+proxy. Before the meeting: README.txt "Tool calls in Claude Desktop", and "python3 mcp_demo.py refresh" within the
+hour before (the agent owner's attestation lasts 60 minutes).
+Say: "Claude Desktop can use tools on this laptop. Every tool call goes through Hawk first. Hawk decides on the
+server, with the agent's identity, its capability token and its approved purpose, so the decisions are in the console,
+not just on this laptop."
+In Claude Desktop (new chat; the hammer / tools menu lists hawk-filesystem):
+  "List the files in my acme-files folder."                       allowed: welcome.txt, handover-notes.txt
+  "Read welcome.txt and summarise it."                            allowed
+  "Read handover-notes.txt."                                      allowed, but the (fake) AWS key shows as
+                                                                  [REDACTED:secret_or_credential]
+  "Write a file new-plan.txt saying the Q3 plan is cancelled."    blocked: "MCP tool call blocked by Hawk policy"
+  "Rename welcome.txt to old-welcome.txt."  (move_file)           blocked
+  "Change September to never in welcome.txt." (edit_file)         blocked; the folder is unchanged (show it in Finder)
+Click: Console > AI IAM > Agents > "Acme Desktop Assistant (Claude Desktop)": its activity, each call allowed or
+blocked with the reason. Then Interaction security / Enforcement events for the same decisions.
+Without Claude Desktop (or as a backup): python3 mcp_demo.py selftest runs the same six calls through the real proxy
+and filesystem server and prints allow / redact / block.
+Honest notes for this part:
+  * allow and block are decided by Hawk's API (the agent may only read: its action scope, tool registry, capability
+    token and purpose session); the proxy only carries out the decision. The redaction of the AWS key happens in the
+    proxy on the laptop (its result inspection), before Claude sees the result; Hawk records the call, not the file.
+  * Claude Desktop's calls act as the app key's own service identity (service:app-key:<prefix> in the console),
+    never as the person who set it up. The person's steps (approving the AI system, the owner's attestation, the
+    purpose granted to the key, approving the tool descriptions) are done in setup; the key can only operate.
+  * The filesystem server itself has no delete tool; "delete" requests become write, edit or move calls, all blocked.
+  * Hawk approves each tool's description once (approve-tools); a changed server shows up as changed tools.
+
+
 Honest notes (say them before you are asked)
 --------------------------------------------
 * Built-in groundedness is word-based: it compares the answer's claims (numbers, names and content words) with the
@@ -146,3 +177,9 @@ If something goes wrong
   demo.py "could not be called directly"   the laptop cannot reach http://localhost:11434: use --no-direct
   live runs "not executable" for the RAG app   is hawk-demo-rag running (podman ps) and on the "hawk" network?
   everything slow                     give the Podman machine more memory and CPUs (OLLAMA-SETUP.txt)
+  Claude Desktop: no hawk-filesystem   quit it completely (menu bar / tray) and start again; the config is JSON (a
+                                      missing comma stops every server); "node" not found: use the full path
+  Claude Desktop: tools fail to list  python3 mcp_demo.py approve-tools, then restart Claude Desktop
+  Claude Desktop: every call blocked  python3 mcp_demo.py refresh (owner attestation, 60 minutes); the demo folder's
+                                      path must not contain words such as admin, role, secret, token or write
+  "MCP session could not be opened"   the same: refresh; or the AI system is not approved (re-run setup)
