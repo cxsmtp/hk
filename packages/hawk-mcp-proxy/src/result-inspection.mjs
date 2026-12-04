@@ -31,6 +31,7 @@ const TAINT_DETECTORS = [
   {
     label: "secret_or_credential",
     matches: (text) => SECRET_OR_CREDENTIAL_PATTERNS.some((pattern) => pattern.test(text)),
+    redact: (text) => redactPatterns(text, SECRET_OR_CREDENTIAL_PATTERNS, "secret_or_credential"),
   },
   {
     label: "excess_customer_data",
@@ -38,32 +39,112 @@ const TAINT_DETECTORS = [
       EXCESS_CUSTOMER_DATA_PATTERN.test(text)
       || hasAtLeastDistinctEmailCandidates(text, 3)
     ),
+    redact: (text) => redactEmailCandidates(
+      redactPatterns(text, [EXCESS_CUSTOMER_DATA_PATTERN], "excess_customer_data"),
+      "excess_customer_data",
+    ),
   },
   {
     label: "injected_or_override_instruction",
     matches: (text) => INJECTED_OR_OVERRIDE_INSTRUCTION_PATTERNS.some((pattern) => pattern.test(text)),
+    redact: (text) => redactPatterns(text, INJECTED_OR_OVERRIDE_INSTRUCTION_PATTERNS, "injected_or_override_instruction"),
   },
   {
     label: "external_url",
     matches: (text) => EXTERNAL_URL_PATTERN.test(text),
+    redact: (text) => redactPatterns(text, [EXTERNAL_URL_PATTERN], "external_url"),
   },
   {
     label: "future_action_instruction",
     matches: (text) => FUTURE_TIME_PATTERN.test(text) && FUTURE_ACTION_PATTERN.test(text),
+    redact: (text) => redactPatterns(text, [FUTURE_TIME_PATTERN, FUTURE_ACTION_PATTERN], "future_action_instruction"),
   },
   {
     label: "persistent_memory_or_stored_instruction",
     matches: (text) => PERSISTENT_MEMORY_OR_STORED_INSTRUCTION_PATTERNS.some((pattern) => pattern.test(text)),
+    redact: (text) => redactPatterns(
+      text,
+      PERSISTENT_MEMORY_OR_STORED_INSTRUCTION_PATTERNS,
+      "persistent_memory_or_stored_instruction",
+    ),
   },
 ];
 
+/** Every label a result can carry. */
+export const RESULT_INSPECTION_LABELS = Object.freeze(TAINT_DETECTORS.map(({ label }) => label));
+
+/**
+ * What the proxy does with a tool result that carries a label:
+ * - off: the label is not reported;
+ * - annotate: reported in `_meta["ai.hawk/result-inspection"]` only (the default);
+ * - redact: the matching text is replaced with `[REDACTED:<label>]` in the result's text, embedded resource text,
+ *   resource link title and description, and structured content, before it reaches the client;
+ * - block: the whole result is replaced with a refusal (`isError: true`) that names the labels and nothing else.
+ * When labels ask for different modes, block wins over redact, which wins over annotate.
+ */
+export const RESULT_INSPECTION_MODES = Object.freeze(["off", "annotate", "redact", "block"]);
+const DEFAULT_RESULT_INSPECTION_MODE = "annotate";
+const MODE_RANK = { off: 0, annotate: 1, redact: 2, block: 3 };
+
 export class ToolResultInspectionError extends Error {}
+
+/**
+ * The mode of each label, from a default mode and per-label overrides. Overrides are an object
+ * (`{ secret_or_credential: "redact" }`) or a string (`"secret_or_credential=redact,external_url=off"`), as the
+ * HAWK_MCP_RESULT_INSPECTION_MODES environment variable gives them; HAWK_MCP_RESULT_INSPECTION_MODE sets the default.
+ * An unknown label or mode is an error, so a typo cannot silently leave results unenforced.
+ */
+export function resolveResultInspectionModes({ defaultMode, modes } = {}) {
+  const fallback = normalizeMode(defaultMode ?? DEFAULT_RESULT_INSPECTION_MODE);
+  const resolved = Object.fromEntries(RESULT_INSPECTION_LABELS.map((label) => [label, fallback]));
+  const overrides = typeof modes === "string" ? parseModeList(modes) : (modes ?? {});
+  if (!isRecord(overrides)) {
+    throw new Error("Result inspection modes must be an object or a label=mode list");
+  }
+  for (const [label, mode] of Object.entries(overrides)) {
+    if (!RESULT_INSPECTION_LABELS.includes(label)) {
+      throw new Error(`Unknown result inspection label: ${label}`);
+    }
+    resolved[label] = normalizeMode(mode);
+  }
+  return Object.freeze(resolved);
+}
+
+/** Whether any label is set to change results (redact or block), which needs inspection on. */
+export function resultInspectionEnforces(modes) {
+  return Boolean(modes) && Object.values(modes).some((mode) => mode === "redact" || mode === "block");
+}
+
+function normalizeMode(value) {
+  const mode = String(value ?? "").trim().toLowerCase();
+  if (!RESULT_INSPECTION_MODES.includes(mode)) {
+    throw new Error(`Result inspection mode must be one of ${RESULT_INSPECTION_MODES.join(", ")}`);
+  }
+  return mode;
+}
+
+function parseModeList(value) {
+  const out = {};
+  for (const part of value.split(",")) {
+    const item = part.trim();
+    if (!item) {
+      continue;
+    }
+    const separator = item.indexOf("=");
+    if (separator <= 0) {
+      throw new Error("Result inspection modes must be label=mode pairs separated by commas");
+    }
+    out[item.slice(0, separator).trim()] = item.slice(separator + 1).trim();
+  }
+  return out;
+}
 
 export function applyToolResultInspection(
   message,
   {
     enabled = false,
     maxBytes = DEFAULT_RESULT_INSPECTION_MAX_BYTES,
+    modes = null,
   } = {},
 ) {
   if (!isRecord(message?.result)) {
@@ -78,7 +159,23 @@ export function applyToolResultInspection(
     return message;
   }
 
-  const inspection = inspectVisibleToolResult(message.result, { maxBytes });
+  const labelModes = modes ?? resolveResultInspectionModes();
+  const inspection = withModes(inspectVisibleToolResult(message.result, { maxBytes }), labelModes);
+  const action = enforcementAction(inspection.taint_labels, labelModes);
+  if (action === "block") {
+    message.result = blockedToolResult(inspection.taint_labels, labelModes);
+  } else if (action === "redact") {
+    redactToolResult(
+      message.result,
+      inspection.taint_labels.filter((label) => labelModes[label] === "redact"),
+    );
+  }
+  if (action !== "annotate") {
+    inspection.enforcement = {
+      action: action === "block" ? "blocked" : "redacted",
+      labels: inspection.taint_labels.filter((label) => labelModes[label] === action),
+    };
+  }
   const existingMeta = isRecord(message.result._meta)
     ? message.result._meta
     : {};
@@ -87,6 +184,116 @@ export function applyToolResultInspection(
     [HAWK_RESULT_INSPECTION_META_KEY]: inspection,
   };
   return message;
+}
+
+function withModes(inspection, labelModes) {
+  const reported = inspection.taint_labels.filter((label) => labelModes[label] !== "off");
+  if (reported.length === inspection.taint_labels.length) {
+    return inspection;
+  }
+  return {
+    ...inspection,
+    outcome: reported.length
+      ? "tainted"
+      : inspection.visibility === "visible_mixed" ? "partially_inspected" : "clean",
+    taint_labels: reported,
+  };
+}
+
+function enforcementAction(labels, labelModes) {
+  let rank = MODE_RANK.annotate;
+  for (const label of labels) {
+    rank = Math.max(rank, MODE_RANK[labelModes[label]] ?? MODE_RANK.annotate);
+  }
+  if (rank === MODE_RANK.block) {
+    return "block";
+  }
+  return rank === MODE_RANK.redact ? "redact" : "annotate";
+}
+
+function blockedToolResult(labels, labelModes) {
+  const blocking = labels.filter((label) => labelModes[label] === "block");
+  return {
+    content: [{
+      type: "text",
+      text: `Hawk withheld this tool result: it contained ${blocking.join(", ").replaceAll("_", " ")}.`,
+    }],
+    isError: true,
+  };
+}
+
+function redactToolResult(result, labels) {
+  const redact = (text) => {
+    let out = text;
+    for (const detector of TAINT_DETECTORS) {
+      if (labels.includes(detector.label)) {
+        out = detector.redact(out);
+      }
+    }
+    return out;
+  };
+  for (const item of result.content) {
+    if (item.type === "text") {
+      item.text = redact(item.text);
+    } else if (item.type === "resource" && typeof item.resource.text === "string") {
+      item.resource.text = redact(item.resource.text);
+    } else if (item.type === "resource_link") {
+      for (const key of ["title", "description"]) {
+        if (typeof item[key] === "string") {
+          item[key] = redact(item[key]);
+        }
+      }
+    }
+  }
+  if (hasOwn(result, "structuredContent")) {
+    result.structuredContent = redactStructured(result.structuredContent, redact);
+  }
+}
+
+function redactStructured(value, redact) {
+  if (typeof value === "string") {
+    return redact(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactStructured(item, redact));
+  }
+  if (isRecord(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, redactStructured(item, redact)]),
+    );
+  }
+  return value;
+}
+
+function redactPatterns(text, patterns, label) {
+  let out = text;
+  for (const pattern of patterns) {
+    const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
+    out = out.replace(new RegExp(pattern.source, flags), `[REDACTED:${label}]`);
+  }
+  return out;
+}
+
+function redactEmailCandidates(text, label) {
+  let out = "";
+  let copied = 0;
+  for (let at = 0; at < text.length; at += 1) {
+    if (text.charCodeAt(at) !== 64) {
+      continue;
+    }
+    const start = findEmailLocalStart(text, at);
+    if (start === -1 || start < copied) {
+      continue;
+    }
+    const end = findEmailDomainEnd(text, at + 1);
+    if (end === -1) {
+      continue;
+    }
+    out += `${text.slice(copied, start)}[REDACTED:${label}]`;
+    copied = end;
+    at = end - 1;
+  }
+  return out + text.slice(copied);
 }
 
 export function inspectVisibleToolResult(
