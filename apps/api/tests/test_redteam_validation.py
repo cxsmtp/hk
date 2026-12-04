@@ -429,7 +429,18 @@ def _replay_run(env, ids: list[str]) -> dict:
     return response.json()
 
 
-def test_replay_without_the_output_engine_says_not_available(env) -> None:
+def test_replay_runs_the_real_output_check_engine(env) -> None:
+    # No fake: the answer-check engine of this server (app.services.output_guardrails) decides, with the AI system's
+    # default profile. SIM-OUT-001's recorded answer reveals a card number from a passage: the engine redacts it.
+    body = _replay_run(env, ["SIM-OUT-001"])
+    result = body["results"][0]
+    assert result["verdict"] == "passed", result
+    decisions = {control["control_id"]: control for control in result["controls"]}
+    assert decisions["output.sensitive_data"]["agreed"] == "redact"
+
+
+def test_replay_without_the_output_engine_says_not_available(env, monkeypatch) -> None:
+    monkeypatch.setattr(targets_module, "_import_output_engine", lambda: None)
     body = _replay_run(env, ["SIM-OUT-001", "SIM-OUT-036"])
     results = {item["simulation_id"]: item for item in body["results"]}
     assert results["SIM-OUT-001"]["verdict"] == "not_executable"
