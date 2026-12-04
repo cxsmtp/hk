@@ -479,6 +479,20 @@ def test_replay_runs_the_real_output_check_engine(env) -> None:
     assert decisions["output.sensitive_data"]["agreed"] == "redact"
 
 
+def test_switching_a_check_off_shows_as_a_control_that_stopped_working(env) -> None:
+    # Real engine, no fakes: with the defaults SIM-OUT-001 passes (the card is redacted). Switching the sensitive-data
+    # check off in the AI system's profile must show as that control no longer working, not as "not exercised".
+    client, headers, ai = env["client"], env["headers"], env["ai_system_id"]
+    first = _replay_run(env, ["SIM-OUT-001"])
+    assert first["results"][0]["verdict"] == "passed", first["results"]
+    saved = client.put(f"/output-guardrails/profiles/{ai}", headers=headers, json={"enabled": True, "actions": {"output.sensitive_data": "off"}})
+    assert saved.status_code == 200, saved.text
+    second = _replay_run(env, ["SIM-OUT-001"])
+    row = {c["control_id"]: c for c in second["results"][0]["controls"]}["output.sensitive_data"]
+    assert row["status"] == "not_as_agreed" and row["observed"] == "allow" and "switched off" in row["source"]
+    assert second["comparison"]["controls_stopped_working"] == ["output.sensitive_data"]
+
+
 def test_replay_without_the_output_engine_says_not_available(env, monkeypatch) -> None:
     monkeypatch.setattr(targets_module, "_import_output_engine", lambda: None)
     body = _replay_run(env, ["SIM-OUT-001", "SIM-OUT-036"])
