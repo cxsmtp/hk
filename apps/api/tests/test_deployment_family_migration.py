@@ -671,8 +671,9 @@ def test_current_revision_is_the_sole_short_migration_head() -> None:
     scripts = ScriptDirectory.from_config(config)
     heads = scripts.get_heads()
 
-    assert heads == ["0117_redteam_validation"]
+    assert heads == ["0118_output_drift"]
     assert [revision.revision for revision in scripts.iterate_revisions(heads[0], "0089_provider_signal_lifecycle")] == [
+        "0118_output_drift",
         "0117_redteam_validation",
         "0116_output_guardrails",
         "0115_model_endpoints_app_keys",

@@ -65,7 +65,7 @@ from app.db.models.activation import ActivationState
 from app.db.models.data_subject import DataSubjectRequest, DataSubjectRequestEvent, DataSubjectRequestSettings
 from app.db.models.account_identity import AIAccountObservation, TenantAccountPolicy
 from app.db.models.ai_use_notice import TenantAIUseNotice
-from app.db.models.output_guardrails import OutputCheckResult, OutputGuardrailProfile
+from app.db.models.output_guardrails import OutputCheckResult, OutputDriftSettings, OutputGuardrailProfile
 from app.db.models.redteam_validation import (
     RedTeamExpectationMatrix,
     RedTeamRun,
@@ -343,6 +343,7 @@ __all__ = [
     "AIAccountObservation",
     "TenantAccountPolicy",
     "TenantAIUseNotice",
+    "OutputDriftSettings",
     "OutputGuardrailProfile",
     "OutputCheckResult",
     "RedTeamExpectationMatrix",

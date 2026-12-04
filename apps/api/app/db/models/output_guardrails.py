@@ -5,11 +5,14 @@
   check does (off | flag | redact | block | replace), the groundedness threshold and the optional judge model.
 - output_check_results: one row per check per checked answer, without any text: the decision, score and method, and
   the model / prompt / policy versions it was made under, so rates can be compared over time and across versions.
+- output_drift_settings (migration 0118_output_drift): per AI system, the pinned drift baseline, whether new drift
+  asks for a red-team re-run, and the alert state that deduplicates drift alerts.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Optional
 from uuid import uuid4
 
 from sqlalchemy import Boolean, DateTime, Float, Index, Integer, JSON, String, Text, UniqueConstraint, false, func, true
@@ -67,3 +70,32 @@ class OutputCheckResult(Base):
     event_id: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
     reason_codes: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class OutputDriftSettings(Base):
+    """Per AI system: the pinned drift baseline (none = the default rolling baseline), whether new drift asks for a
+    red-team re-run, and the alert state that keeps drift alerts deduplicated."""
+
+    __tablename__ = "output_drift_settings"
+    __table_args__ = (UniqueConstraint("tenant_id", "ai_system_id", name="uq_output_drift_settings_system"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    ai_system_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    # "" = the default baseline (the days just before the current window); "window" = a pinned time window;
+    # "version" = the answers made under one model / prompt / policy version before the current window.
+    baseline_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
+    baseline_start: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    baseline_end: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    baseline_field: Mapped[str] = mapped_column(String(32), nullable=False, default="", server_default="")
+    baseline_value: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    baseline_note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    baseline_pinned_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    baseline_pinned_by_email: Mapped[str] = mapped_column(String(320), nullable=False, default="", server_default="")
+    baseline_pinned_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    rerun_redteam_on_drift: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    alert_state: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    last_summary: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    last_evaluated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)

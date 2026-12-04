@@ -357,3 +357,14 @@ celery_app.conf.beat_schedule["redteam-validation-schedules"] = {
     "schedule": redteam_validation_jobs.RUN_DUE_EVERY_SECONDS,
     "options": {"queue": "monitoring"},
 }
+
+# Answer-check drift (app/jobs/output_drift_jobs.py): daily, every AI system with answer-check traffic against its
+# baseline; alerts on new drift and asks for a red-team re-run.
+from app.jobs import output_drift_jobs  # noqa: E402
+
+celery_app.conf.task_routes[output_drift_jobs.EVALUATE_TASK] = {"queue": "monitoring"}
+celery_app.conf.beat_schedule["output-drift-daily"] = {
+    "task": output_drift_jobs.EVALUATE_TASK,
+    "schedule": crontab(hour=output_drift_jobs.EVALUATE_HOUR_UTC, minute=output_drift_jobs.EVALUATE_MINUTE_UTC),
+    "options": {"queue": "monitoring"},
+}

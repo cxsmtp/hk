@@ -4,11 +4,16 @@
   every change is audit-logged without the texts).
 - POST /output-guardrails/check: check one model answer (for wrappers and test harnesses that call models themselves).
 - GET /output-guardrails/rates/{ai_system_id}: how often each check did not allow, per model / prompt / policy version.
+- GET /output-guardrails/drift: the tenant's AI systems with answer-check traffic, those drifting or on watch first.
+- GET /output-guardrails/drift/{ai_system_id}: metrics, baseline, per-check verdicts, version changes and daily series.
+- GET/PUT/DELETE /output-guardrails/drift/{ai_system_id}/baseline: the pinned baseline (owners and admins pin and
+  unpin; audit-logged). PATCH .../drift/{ai_system_id}/settings: red-team re-run on drift (default on).
+- POST /output-guardrails/drift/{ai_system_id}/evaluate: evaluate now and alert on new drift (as the daily task does).
 """
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -23,6 +28,7 @@ from app.db.models.ai_system import AISystem
 from app.db.session import get_db
 from app.services.output_guardrails import CHECK_IDS, ProfileError, output_check_rates, run_output_guardrails
 from app.services.output_guardrails.service import ProfileNotFound, delete_profile, get_profile, save_profile
+from app.services.output_guardrails import drift as drift_service
 from app.services.output_guardrails.store import GROUP_BY_FIELDS
 
 from app.services.gateway_app_key_service import bind_ids as bind_app_key_ids  # noqa: E402
@@ -239,3 +245,144 @@ def check_rates(
         check_id=check_id,
     )
     return {"ai_system_id": ai_system_id, "group_by": group_by, "window_days": window_days, "rates": rows}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Drift
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class BaselineBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["window", "version"]
+    start: datetime | None = None
+    end: datetime | None = None
+    field: Literal["model", "model_version", "prompt_version", "policy_version"] | None = None
+    value: str | None = Field(default=None, max_length=255)
+    note: str = Field(default="", max_length=2000)
+
+
+class DriftSettingsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rerun_redteam_on_drift: bool
+
+
+def _drift_call(db: Session, action):
+    try:
+        return action()
+    except drift_service.DriftNotFound:
+        db.rollback()
+        raise _not_found() from None
+    except drift_service.DriftError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+
+
+@router.get("/drift")
+def drift_overview(
+    window_days: int = Query(default=drift_service.DEFAULT_WINDOW_DAYS, ge=1, le=drift_service.MAX_WINDOW_DAYS),
+    ctx: TenantContext = Depends(require_permission("gateway.view")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return drift_service.tenant_overview(db, tenant_id=ctx.tenant.id, window_days=window_days)
+
+
+@router.get("/drift/{ai_system_id}")
+def drift_report(
+    ai_system_id: str,
+    window_days: int = Query(default=drift_service.DEFAULT_WINDOW_DAYS, ge=1, le=drift_service.MAX_WINDOW_DAYS),
+    include_redteam: bool = Query(default=False),
+    ctx: TenantContext = Depends(require_permission("gateway.view")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    excluded = () if include_redteam else drift_service.DEFAULT_EXCLUDED_SOURCES
+    return _drift_call(
+        db,
+        lambda: drift_service.evaluate_drift(db, tenant_id=ctx.tenant.id, ai_system_id=ai_system_id, window_days=window_days, excluded_sources=excluded),
+    )
+
+
+@router.get("/drift/{ai_system_id}/baseline")
+def drift_baseline(
+    ai_system_id: str,
+    ctx: TenantContext = Depends(require_permission("gateway.view")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return _drift_call(db, lambda: drift_service.get_baseline(db, tenant_id=ctx.tenant.id, ai_system_id=ai_system_id))
+
+
+@router.put("/drift/{ai_system_id}/baseline")
+def pin_drift_baseline(
+    ai_system_id: str,
+    body: BaselineBody,
+    ctx: TenantContext = Depends(require_permission("gateway.manage")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    actor_id, actor_email = _actor(ctx)
+    result = _drift_call(
+        db,
+        lambda: drift_service.pin_baseline(
+            db,
+            tenant_id=ctx.tenant.id,
+            ai_system_id=ai_system_id,
+            kind=body.kind,
+            start=body.start,
+            end=body.end,
+            field=body.field or "",
+            value=body.value or "",
+            note=body.note,
+            actor_user_id=actor_id,
+            actor_email=actor_email,
+        ),
+    )
+    db.commit()
+    return result
+
+
+@router.delete("/drift/{ai_system_id}/baseline")
+def unpin_drift_baseline(
+    ai_system_id: str,
+    ctx: TenantContext = Depends(require_permission("gateway.manage")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    actor_id, _ = _actor(ctx)
+    result = _drift_call(db, lambda: drift_service.unpin_baseline(db, tenant_id=ctx.tenant.id, ai_system_id=ai_system_id, actor_user_id=actor_id))
+    db.commit()
+    return result
+
+
+@router.patch("/drift/{ai_system_id}/settings")
+def update_drift_settings(
+    ai_system_id: str,
+    body: DriftSettingsBody,
+    ctx: TenantContext = Depends(require_permission("gateway.manage")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    actor_id, _ = _actor(ctx)
+    result = _drift_call(
+        db,
+        lambda: drift_service.update_settings(
+            db, tenant_id=ctx.tenant.id, ai_system_id=ai_system_id, rerun_redteam_on_drift=body.rerun_redteam_on_drift, actor_user_id=actor_id
+        ),
+    )
+    db.commit()
+    return result
+
+
+@router.post("/drift/{ai_system_id}/evaluate")
+def evaluate_drift_now(
+    ai_system_id: str,
+    window_days: int = Query(default=drift_service.DEFAULT_WINDOW_DAYS, ge=1, le=drift_service.MAX_WINDOW_DAYS),
+    ctx: TenantContext = Depends(require_permission("gateway.manage")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """What the daily task does, for one AI system now: evaluate, and alert (deduplicated) on new drift."""
+    actor_id, _ = _actor(ctx)
+    result = _drift_call(
+        db,
+        lambda: drift_service.evaluate_and_alert(db, tenant_id=ctx.tenant.id, ai_system_id=ai_system_id, window_days=window_days, actor_user_id=actor_id),
+    )
+    db.commit()
+    return result
