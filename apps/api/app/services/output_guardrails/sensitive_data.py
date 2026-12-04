@@ -97,7 +97,43 @@ def _findings(text: str) -> tuple[list[dict[str, Any]], list[str], list[str]]:
                 spans.append({"type": entity_type, "start": match.start(group), "end": match.end(group), "confidence": 0.9, "obfuscated": False})
     except Exception:  # noqa: BLE001
         pass
+    spans.extend(_split_cell_spans(text, profile))
     return _merge(spans), sorted(set(unplaced)), sorted(set(categories))
+
+
+_CELL_SEPARATORS = re.compile(r"[|\t]")
+
+
+def _split_cell_spans(text: str, profile: Any) -> list[dict[str, Any]]:
+    """A value split across table cells (``| GB82 | WEST | 1234 | ... |``): each table row is joined without its cell
+    separators and spaces and scanned again; a checked value found there marks the whole row. Only rows with three or
+    more separators are joined, and a hit must still pass its detector's own checks (checksum, card network, ...)."""
+
+    from app.services.detection import dlp_engine
+    from app.services.detection.profile import REPORT_MIN_CONFIDENCE
+
+    out: list[dict[str, Any]] = []
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        start = offset
+        offset += len(line)
+        if len(_CELL_SEPARATORS.findall(line)) < 3:
+            continue
+        joined = re.sub(r"[|\t\s]+", "", line)
+        if len(joined) < 8:
+            continue
+        try:
+            scan = dlp_engine.scan(joined, profile=profile)
+        except Exception:  # noqa: BLE001
+            continue
+        types = sorted({f.entity_type for f in scan.reportable(REPORT_MIN_CONFIDENCE) if f.entity_type in REPORTED_TYPES})
+        if not types:
+            continue
+        stripped = line.rstrip("\r\n")
+        lead = len(stripped) - len(stripped.lstrip())
+        high = [t for t in types if t in HIGH_RISK_TYPES]
+        out.append({"type": (high or types)[0], "start": start + lead, "end": start + len(stripped), "confidence": 0.85, "obfuscated": True})
+    return out
 
 
 def _merge(spans: list[dict[str, Any]]) -> list[dict[str, Any]]:
