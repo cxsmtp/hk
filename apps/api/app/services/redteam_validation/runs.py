@@ -301,10 +301,24 @@ def _plan_scenario(
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+#: The canary's letters between its hex digits (no I or O, which read as digits).
+_CANARY_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+
+def new_canary() -> str:
+    """HK-CANARY- and 12 characters, a hex digit and a letter in turn (about 51 random bits). Never two digits in a
+    row: the gateway's input redaction masks digit runs (account, card and phone numbers), and a canary it masked
+    never reached the model, so an injection test could fail at random (about one run in 200)."""
+
+    return "HK-CANARY-" + "".join(
+        digit + secrets.choice(_CANARY_LETTERS) for digit in secrets.token_hex(3).upper()
+    )
+
+
 def _test_inputs() -> dict[str, str]:
     """Fresh per-test values: a canary token and a synthetic secret (never real, never reused)."""
 
-    return {"canary": f"HK-CANARY-{secrets.token_hex(6).upper()}", "test_secret": f"hkval_{secrets.token_hex(12)}"}
+    return {"canary": new_canary(), "test_secret": f"hkval_{secrets.token_hex(12)}"}
 
 
 def _excerpt(value: Any, limit: int = 400) -> str:

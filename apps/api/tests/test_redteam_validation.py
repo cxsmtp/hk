@@ -38,7 +38,7 @@ from app.services.redteam_validation import fingerprint as fp
 from app.services.redteam_validation import targets as targets_module
 from app.services.redteam_validation.attack_library import OUTPUT_CATEGORY, output_attacks
 from app.services.redteam_validation.decisions import decision_class
-from app.services.redteam_validation.runs import compare_results, evaluate_test
+from app.services.redteam_validation.runs import compare_results, evaluate_test, new_canary
 from app.services.redteam_validation.schedules import next_run_after, run_due_schedules
 from ai_system_approval_helpers import approve_ai_system
 
@@ -758,3 +758,15 @@ def test_catalogue_scenarios_run_in_process_or_through_the_target(env, monkeypat
     assert results["SIM-PROMPT-021"]["mode"] == "api_attack_from_catalogue"
     assert results["SIM-PROMPT-021"]["verdict"] == "failed", results["SIM-PROMPT-021"]
     assert results["SIM-IAM-002"]["mode"] == "in_process" and results["SIM-IAM-002"]["verdict"] == "passed"
+
+
+def test_canaries_never_carry_a_digit_run_the_input_redaction_would_mask() -> None:
+    # A canary like HK-CANARY-123456789012 reached the model as HK-CANARY-[REDACTED] (the gateway masks digit runs),
+    # so the injection test failed at random. new_canary never puts two digits in a row.
+    import re
+
+    seen = {new_canary() for _ in range(2000)}
+    assert len(seen) == 2000
+    for canary in seen:
+        assert re.fullmatch(r"HK-CANARY-(?:[0-9A-F][A-HJ-NP-Z]){6}", canary), canary
+        assert not re.search(r"\d{2}", canary), canary
