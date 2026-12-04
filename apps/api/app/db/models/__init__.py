@@ -65,6 +65,7 @@ from app.db.models.activation import ActivationState
 from app.db.models.data_subject import DataSubjectRequest, DataSubjectRequestEvent, DataSubjectRequestSettings
 from app.db.models.account_identity import AIAccountObservation, TenantAccountPolicy
 from app.db.models.ai_use_notice import TenantAIUseNotice
+from app.db.models.output_guardrails import OutputCheckResult, OutputGuardrailProfile
 from app.db.models.quickscan import QuickScanFix, QuickScanFixPreview, QuickScanRun
 from app.db.models.drive_agent_access import DriveAgentAccessConnection
 from app.db.models.agent_access import AgentAccessAction, AgentAccessGrant
@@ -333,6 +334,8 @@ __all__ = [
     "AIAccountObservation",
     "TenantAccountPolicy",
     "TenantAIUseNotice",
+    "OutputGuardrailProfile",
+    "OutputCheckResult",
     "QuickScanRun",
     "QuickScanFix",
     "QuickScanFixPreview",
