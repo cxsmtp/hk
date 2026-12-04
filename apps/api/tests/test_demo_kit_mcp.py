@@ -62,6 +62,7 @@ def test_setup_makes_the_agent_the_key_the_folder_and_the_config(desktop, capsys
 
     # The key: scope "mcp" only, saved in the credentials file, never printed.
     assert entry["app_key"].startswith("hk_app_") and entry["app_key"] not in out
+    assert f"it acts as service:app-key:{entry['app_key_prefix']}" in out and "granted to the app key's service identity" in out
     assert entry["capability_token"] not in out
     keys = [row for row in api.get(f"/ai-systems/{entry['ai_system_id']}/app-keys")["items"] if row["state"] == "active"]
     assert [row["scopes"] for row in keys] == [["mcp"]]

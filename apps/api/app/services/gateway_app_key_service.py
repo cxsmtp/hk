@@ -57,6 +57,11 @@ APP_KEY_ROUTE_SCOPES: dict[str, str] = {
 APP_KEY_SCOPES = ("chat_completions", "llm_gateway", "output_guardrails", "mcp")
 #: What a key gets when it is made without scopes: the model routes. "mcp" is given only when asked for.
 DEFAULT_APP_KEY_SCOPES = ("chat_completions", "llm_gateway", "output_guardrails")
+#: The refusal for any other route (app/core/app_key_fence.py and authenticate).
+ROUTE_NOT_ALLOWED_MESSAGE = (
+    "Application keys can only call the gateway's model routes and the MCP proxy's routes "
+    "(/gateway/mcp/sessions/open, /gateway/mcp/tools/scan, /gateway/mcp/authorize)."
+)
 #: What a key's context holds: nothing beyond using the gateway.
 APP_KEY_PERMISSIONS = frozenset({"gateway.operate"})
 #: The address domain of the keys' service principals (a reserved, undeliverable domain: RFC 2606).
@@ -264,7 +269,7 @@ def authenticate(db: Session, *, raw_key: str, method: str, path: str, x_tenant_
 
     scope = route_scope(method, path)
     if scope is None:
-        raise _refuse("app_key_route_not_allowed", "Application keys can only call the gateway's model routes.", status.HTTP_403_FORBIDDEN)
+        raise _refuse("app_key_route_not_allowed", ROUTE_NOT_ALLOWED_MESSAGE, status.HTTP_403_FORBIDDEN)
     if not raw_key.startswith(APP_KEY_PREFIX) or len(raw_key) > 256:
         raise _refuse("invalid_app_key", "Invalid application key.")
     row = db.scalar(select(GatewayAppKey).where(GatewayAppKey.key_hash == hash_key(raw_key)))
@@ -356,6 +361,24 @@ def service_actor_for(db: Session, *, user: User, tenant_id: str, ai_system_id: 
         key_prefix=row.key_prefix,
         key_name=row.name,
     )
+
+
+def app_key_purpose_holder(db: Session, *, tenant_id: str, key_id: str) -> GatewayAppKey:
+    """The key whose service principal a person grants a purpose to (POST /ai-iam/purpose-sessions, app_key_id): a
+    live key of this tenant with the "mcp" scope and an active principal. LookupError (not found) or ValueError."""
+
+    row = db.scalar(select(GatewayAppKey).where(GatewayAppKey.id == key_id, GatewayAppKey.tenant_id == tenant_id))
+    if row is None:
+        raise LookupError("Application key not found")
+    expires = _aware(row.expires_at)
+    if row.revoked_at is not None or (expires is not None and expires <= datetime.now(timezone.utc)):
+        raise ValueError("The application key is revoked or expired")
+    if "mcp" not in (row.scopes or []):
+        raise ValueError("The application key does not have the 'mcp' scope")
+    principal = db.get(User, row.service_user_id) if row.service_user_id else None
+    if principal is None or not principal.is_service_account or not principal.is_active:
+        raise ValueError("The application key has no active service identity")
+    return row
 
 
 def principal_of(ctx: Any) -> AppKeyPrincipal | None:

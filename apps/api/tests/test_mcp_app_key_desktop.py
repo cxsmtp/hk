@@ -22,6 +22,8 @@ os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
 
 from app.api.routers import downloads as downloads_router
 from app.core.config import settings
+from app.db.models.audit import AuditLog
+from app.db.models.enforcement import EnforcementEvent
 from app.db.session import Base, get_db
 from app.main import app
 from app.services import extension_downloads as ext
@@ -56,24 +58,40 @@ def env(tmp_path, monkeypatch):
     owner = _register_owner(client, email=f"mcp-{secrets.token_hex(3)}@example.com")
     headers = _headers(owner["access_token"], owner["tenant_id"])
     ai_system_id = _create_ai_system(client, headers=headers, session_local=session_local, risk_tier="MEDIUM")
-    yield {"client": client, "headers": headers, "ai_system_id": ai_system_id, "tenant_id": owner["tenant_id"]}
+    yield {"client": client, "headers": headers, "ai_system_id": ai_system_id, "tenant_id": owner["tenant_id"], "SessionLocal": session_local}
     client.close()
     app.dependency_overrides.clear()
     engine.dispose()
 
 
-def _key(env, scopes: list[str] | None, ai_system_id: str | None = None) -> str:
+def _make_key(env, scopes: list[str] | None, ai_system_id: str | None = None) -> tuple[dict[str, Any], str]:
     body: dict[str, Any] = {"name": f"desktop-{secrets.token_hex(2)}"}
     if scopes is not None:
         body["scopes"] = scopes
     response = env["client"].post(f"/ai-systems/{ai_system_id or env['ai_system_id']}/app-keys", headers=env["headers"], json=body)
     assert response.status_code in (200, 201), response.text
-    return response.json()["secret"]
+    answer = response.json()
+    return answer["key"] if isinstance(answer.get("key"), dict) else answer, answer["secret"]
 
 
-def _desktop_agent(env) -> tuple[str, str]:
-    """An agent that may read files, with its owner's attestation, a purpose session and a capability token (what
-    examples/demo-kit/mcp_demo.py sets up)."""
+def _key(env, scopes: list[str] | None, ai_system_id: str | None = None) -> str:
+    return _make_key(env, scopes, ai_system_id)[1]
+
+
+def _purpose(env, agent_id: str, *, app_key_id: str | None):
+    body: dict[str, Any] = {
+        "declared_purpose": "Desktop assistant reads project files",
+        "approved_scope": {"identity_type": "agent", "identity_id": agent_id, "scope": {"allowed_actions": ["file_read"], "allowed_tools": READ_TOOLS, "allowed_resources": ["*"], "allowed_data_scopes": ["*"]}, "mode": "block"},
+        "expires_minutes": 1440,
+    }
+    if app_key_id:
+        body["app_key_id"] = app_key_id
+    return env["client"].post("/ai-iam/purpose-sessions", headers=env["headers"], json=body)
+
+
+def _desktop_agent(env, app_key_id: str | None) -> tuple[str, str]:
+    """An agent that may read files, with its owner's attestation, a purpose granted to the key's service principal
+    and a capability token: the person's steps, what examples/demo-kit/mcp_demo.py setup does."""
 
     client, headers = env["client"], env["headers"]
     agent = client.post("/ai-iam/agents", headers=headers, json={"name": "Acme Desktop Assistant (test)", "action_scope": ["file_read"], "tool_registry": READ_TOOLS})
@@ -81,11 +99,7 @@ def _desktop_agent(env) -> tuple[str, str]:
     agent_id = agent.json()["id"]
     attested = client.post(f"/ai-iam/agents/{agent_id}/owner-attestation/refresh", headers=headers, json={"expires_minutes": 60})
     assert attested.status_code == 200, attested.text
-    purpose = client.post("/ai-iam/purpose-sessions", headers=headers, json={
-        "declared_purpose": "Desktop assistant reads project files",
-        "approved_scope": {"identity_type": "agent", "identity_id": agent_id, "scope": {"allowed_actions": ["file_read"], "allowed_tools": READ_TOOLS, "allowed_resources": ["*"], "allowed_data_scopes": ["*"]}, "mode": "block"},
-        "expires_minutes": 1440,
-    })
+    purpose = _purpose(env, agent_id, app_key_id=app_key_id)
     assert purpose.status_code in (200, 201), purpose.text
     token = client.post(f"/ai-iam/agents/{agent_id}/tokens", headers=headers, json={"ai_system_id": env["ai_system_id"], "scopes": ["file_read"], "expires_minutes": 600})
     assert token.status_code in (200, 201), token.text
@@ -137,7 +151,9 @@ def test_an_mcp_key_reaches_the_proxys_routes_and_nothing_else(env):
             response = env["client"].request(method, concrete, headers={"Authorization": f"Bearer {secret}"})
             assert response.status_code == 403, (method, concrete, response.status_code)
             assert response.json()["detail"]["code"] == "app_key_route_not_allowed", (method, concrete)
+            assert response.json()["detail"]["message"] == gateway_app_key_service.ROUTE_NOT_ALLOWED_MESSAGE
             checked += 1
+    assert "/gateway/mcp/authorize" in gateway_app_key_service.ROUTE_NOT_ALLOWED_MESSAGE
     assert checked > 500
     # Approving tools, closing sessions and reading decisions stay with people.
     for method, path in (
@@ -175,8 +191,9 @@ def test_an_mcp_key_is_bound_to_its_ai_system(env):
 
 def test_claude_desktop_through_an_mcp_key_reads_but_cannot_write(env):
     client, headers = env["client"], env["headers"]
-    agent_id, token = _desktop_agent(env)
-    key = {"Authorization": f"Bearer {_key(env, ['mcp'])}"}
+    key_row, secret = _make_key(env, ["mcp"])
+    agent_id, token = _desktop_agent(env, key_row["id"])
+    key = {"Authorization": f"Bearer {secret}"}
 
     opened = client.post("/gateway/mcp/sessions/open", headers=key, json={"ai_system_id": "", "agent_id": agent_id, "capability_token": token, "expires_minutes": 480})
     assert opened.status_code in (200, 201), opened.text
@@ -204,6 +221,55 @@ def test_claude_desktop_through_an_mcp_key_reads_but_cannot_write(env):
     assert read["decision"] == "allow", read
     write = decide("write_file", "file_write")
     assert write["decision"] == "block", write
+
+    # The session belongs to the key's service principal, not to the person who made the key, and the decisions name
+    # the principal (service:app-key:<prefix>).
+    principal = key_row["service_principal"]
+    with env["SessionLocal"]() as db:
+        for decision in (read, write):
+            event = db.get(EnforcementEvent, decision["event_id"])
+            audit = db.get(AuditLog, event.audit_log_id)
+            assert audit.actor_user_id == principal["user_id"]
+            recorded = json.dumps(audit.payload, default=str)
+            assert principal["actor"] in recorded, recorded[:2000]
+    assert opened.json()["user_id"] == principal["user_id"]
+    assert opened.json()["user_id"] != client.get("/auth/me", headers=headers).json().get("id")
+
+
+def test_the_key_operates_only_under_what_a_person_granted_its_principal(env):
+    client = env["client"]
+    row, secret = _make_key(env, ["mcp"])
+    key = {"Authorization": f"Bearer {secret}"}
+    # A purpose the person holds themselves is not the key's: the key cannot open a session under it.
+    agent_id, token = _desktop_agent(env, None)
+    body = {"ai_system_id": "", "agent_id": agent_id, "capability_token": token, "expires_minutes": 60}
+    refused = client.post("/gateway/mcp/sessions/open", headers=key, json=body)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["reason_code"] in ("persisted_purpose_permission_required", "mcp_session_persisted_purpose_required")
+    # Granted to the key's principal by the person: it can.
+    granted = _purpose(env, agent_id, app_key_id=row["id"])
+    assert granted.status_code == 201, granted.text
+    assert granted.json()["user_id"] == row["service_principal"]["user_id"]
+    assert client.post("/gateway/mcp/sessions/open", headers=key, json=body).status_code in (200, 201)
+
+    # Only for a live key with the "mcp" scope, of this tenant.
+    other, _ = _make_key(env, ["llm_gateway"])
+    assert _purpose(env, agent_id, app_key_id=other["id"]).status_code == 409
+    assert _purpose(env, agent_id, app_key_id="no-such-key").status_code == 404
+    revoked, _ = _make_key(env, ["mcp"])
+    assert client.post(f"/ai-systems/{env['ai_system_id']}/app-keys/{revoked['id']}/revoke", headers=env["headers"]).status_code == 200
+    assert _purpose(env, agent_id, app_key_id=revoked["id"]).status_code == 409
+
+    # The person's steps stay the person's: the key cannot grant a purpose, attest an agent, mint a capability token or
+    # approve a tool description (the fence refuses before any route runs).
+    for path in (
+        "/ai-iam/purpose-sessions",
+        f"/ai-iam/agents/{agent_id}/owner-attestation/refresh",
+        f"/ai-iam/agents/{agent_id}/tokens",
+        "/gateway/mcp/tools/fingerprints/x/decision",
+    ):
+        response = client.post(path, headers=key, json={})
+        assert response.status_code == 403 and response.json()["detail"]["code"] == "app_key_route_not_allowed", path
 
 
 # ---- Downloads ---------------------------------------------------------------------------------------------------------

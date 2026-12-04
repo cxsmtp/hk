@@ -96,8 +96,9 @@ writing, editing and moving are blocked by Hawk's API; a file with a fake AWS ke
 Needs Node.js 22 or later (node and npx) on the laptop, and Claude Desktop (or Cursor).
 
   export HAWK_EMAIL=you@example.com
-  python3 mcp_demo.py setup --allow-self-approval   # AI system, agent (read only), purpose, capability token,
-                                                    # app key (scope "mcp"), the demo folder, the proxy, the config
+  python3 mcp_demo.py setup --allow-self-approval   # AI system, agent (read only), capability token, app key
+                                                    # (scope "mcp"), the purpose granted to the key's service
+                                                    # identity, the demo folder, the proxy, the config
   python3 mcp_demo.py selftest                      # the six calls through the real proxy; approves the tools once
   python3 mcp_demo.py refresh                       # within the hour before the demo (attestation: 60 minutes)
   python3 mcp_demo.py config [--client cursor] [--os windows]   # print the config again

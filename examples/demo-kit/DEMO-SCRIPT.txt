@@ -145,6 +145,9 @@ Honest notes for this part:
   * allow and block are decided by Hawk's API (the agent may only read: its action scope, tool registry, capability
     token and purpose session); the proxy only carries out the decision. The redaction of the AWS key happens in the
     proxy on the laptop (its result inspection), before Claude sees the result; Hawk records the call, not the file.
+  * Claude Desktop's calls act as the app key's own service identity (service:app-key:<prefix> in the console),
+    never as the person who set it up. The person's steps (approving the AI system, the owner's attestation, the
+    purpose granted to the key, approving the tool descriptions) are done in setup; the key can only operate.
   * The filesystem server itself has no delete tool; "delete" requests become write, edit or move calls, all blocked.
   * Hawk approves each tool's description once (approve-tools); a changed server shows up as changed tools.
 

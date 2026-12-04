@@ -153,8 +153,9 @@ def ensure_agent(client: HawkClient) -> Dict[str, Any]:
     return agent
 
 
-def refresh_authority(client: HawkClient, agent_id: str) -> None:
-    """The owner's attestation (60 minutes at most) and the purpose the MCP session is opened under."""
+def refresh_authority(client: HawkClient, agent_id: str, app_key_id: str) -> None:
+    """The person's steps: the owner's attestation (60 minutes at most), and the purpose the MCP session is opened
+    under, granted to the app key's service principal (the key acts as itself, never as you; it only operates)."""
 
     client.post(f"/ai-iam/agents/{agent_id}/owner-attestation/refresh", {"expires_minutes": ATTESTATION_MINUTES})
     ok(f"owner attestation renewed for {ATTESTATION_MINUTES} minutes (run 'python3 mcp_demo.py refresh' before the demo)")
@@ -175,8 +176,9 @@ def refresh_authority(client: HawkClient, agent_id: str) -> None:
             "mode": "block",
         },
         "expires_minutes": PURPOSE_MINUTES,
+        "app_key_id": app_key_id,
     })
-    ok(f"purpose 'read the team's files' approved for {PURPOSE_MINUTES // 60} hours (actions {READ_ACTION}, read tools)")
+    ok(f"purpose 'read the team's files' granted to the app key's service identity for {PURPOSE_MINUTES // 60} hours (actions {READ_ACTION}, read tools)")
 
 
 def ensure_token(client: HawkClient, entry: Dict[str, Any], system_id: str, agent_id: str, *, rotate: bool) -> None:
@@ -205,14 +207,16 @@ def ensure_app_key(client: HawkClient, entry: Dict[str, Any], system_id: str, *,
     listed = items(client.get(f"/ai-systems/{system_id}/app-keys"))
     current = next((row for row in listed if row.get("key_prefix") == entry.get("app_key_prefix") and row.get("state") == "active"), None)
     if current is not None and entry.get("app_key") and not rotate:
+        entry["app_key_id"] = current["id"]
         ok(f"app key {entry['app_key_prefix']}... (scope mcp) is still active")
         return
     made = client.post(f"/ai-systems/{system_id}/app-keys", {"name": APP_KEY_NAME, "scopes": ["mcp"]})
     for row in listed:
         if row.get("name") == APP_KEY_NAME and row.get("state") == "active" and row.get("id") != made["key"]["id"]:
             client.post(f"/ai-systems/{system_id}/app-keys/{row['id']}/revoke")
-    entry.update({"app_key": str(made["secret"]), "app_key_prefix": made["key"]["key_prefix"]})
-    ok(f"app key {made['key']['key_prefix']}... made with the 'mcp' scope only (older demo keys revoked)")
+    entry.update({"app_key": str(made["secret"]), "app_key_prefix": made["key"]["key_prefix"], "app_key_id": made["key"]["id"]})
+    actor = (made["key"].get("service_principal") or {}).get("actor") or f"service:app-key:{made['key']['key_prefix']}"
+    ok(f"app key {made['key']['key_prefix']}... made with the 'mcp' scope only (older demo keys revoked); it acts as {actor}")
 
 
 def write_demo_folder(path: Path) -> None:
@@ -537,9 +541,10 @@ def main(argv: Optional[List[str]] = None, *, client: Optional[HawkClient] = Non
         approved = ensure_approved(client, system, allow_self_approval=args.allow_self_approval)
         agent = ensure_agent(client)
         entry["agent_id"] = agent["id"]
-        refresh_authority(client, agent["id"])
         ensure_token(client, entry, system["id"], agent["id"], rotate=args.rotate_keys)
+        # The key first: the purpose is granted to its service principal.
         ensure_app_key(client, entry, system["id"], rotate=args.rotate_keys)
+        refresh_authority(client, agent["id"], entry["app_key_id"])
         heading("This computer")
         write_demo_folder(Path(entry["demo_dir"]))
         proxy = ensure_proxy(client, args.proxy, Path(entry["credentials_file"]).parent)
@@ -556,11 +561,11 @@ def main(argv: Optional[List[str]] = None, *, client: Optional[HawkClient] = Non
         say("  * python3 mcp_demo.py refresh         right before the demo (the owner's attestation lasts 60 minutes)")
         return 0
 
-    if not entry.get("agent_id") or not entry.get("ai_system_id"):
+    if not entry.get("agent_id") or not entry.get("ai_system_id") or not entry.get("app_key_id"):
         raise SystemExit("Run 'python3 mcp_demo.py setup' first.")
     if args.command == "refresh":
         heading("Refresh")
-        refresh_authority(client, entry["agent_id"])
+        refresh_authority(client, entry["agent_id"], entry["app_key_id"])
         save_state(args.state_file, state)
         return 0
     if args.command == "approve-tools":

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from fastapi.responses import JSONResponse
 
-from app.services.gateway_app_key_service import credential_from_request, route_scope
+from app.services.gateway_app_key_service import ROUTE_NOT_ALLOWED_MESSAGE, credential_from_request, route_scope
 
 
 async def app_key_route_fence(request, call_next):
@@ -21,7 +21,7 @@ async def app_key_route_fence(request, call_next):
             content={
                 "detail": {
                     "code": "app_key_route_not_allowed",
-                    "message": "Application keys can only call the gateway's model routes.",
+                    "message": ROUTE_NOT_ALLOWED_MESSAGE,
                 }
             },
         )

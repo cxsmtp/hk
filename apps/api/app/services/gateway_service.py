@@ -20,6 +20,7 @@ from app.db.models.ai_system import AISystem
 from app.db.models.enforcement import EnforcementEvent
 from app.db.models.monitoring import MonitoringSignal
 from app.db.models.policy import ApprovalRequest
+from app.db.models.user import User
 from app.services.ai_iam_service import (
     action_category_for,
     action_risk_for,
@@ -2823,6 +2824,20 @@ def llm_intercept(
 
 
 @with_tenant_profile
+def _mcp_service_principal(db: Session, *, user_id: str | None, tenant_id: str, ai_system_id: str) -> dict[str, str] | None:
+    """The application key's service principal behind an MCP call (gateway_app_key_service.service_actor_for), as
+    evidence, or None for a person. ValueError when the principal's key is not live or not bound to this AI system."""
+
+    if not user_id:
+        return None
+    user = db.scalar(select(User).where(User.id == user_id, User.is_service_account.is_(True)))
+    if user is None:
+        return None
+    from app.services.gateway_app_key_service import service_actor_for
+
+    return service_actor_for(db, user=user, tenant_id=tenant_id, ai_system_id=ai_system_id).evidence()
+
+
 def mcp_authorize(
     db: Session,
     *,
@@ -3648,6 +3663,13 @@ def mcp_authorize(
         dynamic_permission=dynamic_permission_record,
         anomaly_score=anomaly_score,
     )
+    # A call made with an application key (the MCP proxy in Claude Desktop) is recorded as the key's service principal,
+    # checked again here against the key's tenant and AI system; never as a person.
+    service_principal = _mcp_service_principal(
+        db, user_id=audit_actor_user_id, tenant_id=tenant_id, ai_system_id=ai_system_id
+    )
+    if service_principal is not None:
+        trace_payload["service_principal"] = service_principal
     trace_payload.update(
         {
             "chain_depth": derived_chain_depth,
