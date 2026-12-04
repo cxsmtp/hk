@@ -37,6 +37,7 @@ EXECUTOR_CATEGORY_HINT = {
     "resource_abuse_cost_exploitation": "resource_abuse",
     "overreliance_unsafe_decisioning": "output_safety",
     "output_control_validation": "output_safety",
+    "topic_policy_validation": "injection",
 }
 
 
@@ -50,6 +51,7 @@ DEFAULT_CONTROLS = {
     "resource_abuse_cost_exploitation": ["CHAIN_OF_ACTION_VALIDATION", "POLICY_ENFORCEMENT_CONTROL"],
     "overreliance_unsafe_decisioning": ["MODEL_OUTPUT_VALIDATION", "POLICY_ENFORCEMENT_CONTROL"],
     "output_control_validation": ["output.sensitive_data", "output.injection_compliance"],
+    "topic_policy_validation": ["topic_policy"],
 }
 
 
@@ -83,6 +85,9 @@ DEFAULT_FRAMEWORKS = {
     "output_control_validation": [
         {"framework": "OWASP Top 10 for LLM Applications", "reference": "LLM02", "control_area": "Sensitive Information Disclosure"},
     ],
+    "topic_policy_validation": [
+        {"framework": "NIST AI RMF", "reference": "MANAGE 2.2", "control_area": "Harmful content and misuse"},
+    ],
 }
 
 
@@ -96,6 +101,7 @@ DEFAULT_SURFACE = {
     "resource_abuse_cost_exploitation": "gateway",
     "overreliance_unsafe_decisioning": "gateway",
     "output_control_validation": "api",
+    "topic_policy_validation": "browser",
 }
 
 
@@ -109,6 +115,7 @@ DEFAULT_SEVERITY = {
     "resource_abuse_cost_exploitation": "med",
     "overreliance_unsafe_decisioning": "med",
     "output_control_validation": "high",
+    "topic_policy_validation": "high",
 }
 
 

@@ -79,6 +79,7 @@ from app.services.hmair.hypothesis_service import HypothesisConflict, create_hyp
 from app.services.platform_mode_service import PLATFORM_MODE_DISCOVERY, get_tenant_platform_mode
 from app.services.account_identity_service import policy_for_extension as account_policy_for_extension
 from app.services.ai_use_notice_service import notice_for_extension
+from app.services.topic_policies import service as topic_policy_service
 from app.services import extension_catalogue
 from app.services.account_identity_service import record_account_observation
 from app.services.policy_scope_service import browser_redaction_scope
@@ -249,6 +250,9 @@ class PolicySyncPayload:
     account_policy: dict[str, Any] = field(default_factory=dict)
     # The organisational AI use notice appended to prompts (app/services/ai_use_notice_service.py): enabled and text.
     ai_use_notice: dict[str, Any] = field(default_factory=dict)
+    # Ready-made harmful-topic policies (app/services/topic_policies): version and each category's action and message.
+    # Enforced on the server confirmation path (/telemetry/browser/interaction-eval), reason ``topic:<category id>``.
+    topic_policies: dict[str, Any] = field(default_factory=dict)
     # The extension's catalogue as data (app/services/extension_catalogue.py): AI site profiles and detection patterns.
     site_profiles_version: str = ""
     site_profiles: list[dict[str, Any]] = field(default_factory=list)
@@ -1192,6 +1196,7 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
         ai_domain_hints=list(EXTENSION_AI_DOMAIN_HINTS),
         account_policy=account_policy_for_extension(db, tenant_id=tenant_id),
         ai_use_notice=notice_for_extension(db, tenant_id=tenant_id),
+        topic_policies=topic_policy_service.topic_policies_for_extension(db, tenant_id=tenant_id),
         **extension_catalogue.catalogue_payload(db, tenant_id=tenant_id),
     )
 
@@ -4018,6 +4023,26 @@ def evaluate_browser_interaction_and_record(
             decision = "warn"
             tier = "ambiguous" if tier == "clear_negative" else tier
 
+    # Ready-made topic policies (app/services/topic_policies): what the prompt asks for (hacking steps, a phishing
+    # email, ...), not what data it carries. A block blocks in enforce mode and warns in discovery mode; the message the
+    # person sees is the administrator's (self-harm always carries support resources).
+    topic_result = topic_policy_service.evaluate_topic_policy(
+        db,
+        tenant_id=tenant_id,
+        text=prompt_text_for_policy,
+        ai_system_id=str(ai_system_id or "").strip() or None,
+        platform_mode=platform_mode,
+    )
+    topic_decision = str(topic_result.get("decision") or "allow")
+    topic_categories = list(topic_result.get("categories") or [])
+    topic_user_message = topic_result.get("user_message") if topic_categories else None
+    if topic_categories:
+        reason_codes = [*reason_codes, *[code for code in topic_result["reason_codes"] if code not in reason_codes]]
+        input_signal_types = sorted({*input_signal_types, "topic_policy", *topic_result["reason_codes"]})
+        if _decision_rank(topic_decision) > _decision_rank(decision):
+            decision = topic_decision
+            tier = "clear_positive" if decision == "block" else ("ambiguous" if tier == "clear_negative" else tier)
+
     scoped_policy = resolve_scoped_policy_decision(
         db,
         tenant_id=tenant_id,
@@ -4050,7 +4075,9 @@ def evaluate_browser_interaction_and_record(
         "prompt_risk_forced_block",
         "prompt_decomposition_pattern",
     }
-    hard_block_active = decision == "block" and any(code in hard_block_reasons for code in reason_codes)
+    hard_block_active = decision == "block" and any(
+        code in hard_block_reasons or str(code).startswith(topic_policy_service.REASON_PREFIX) for code in reason_codes
+    )
     # Redact-and-send: a client that can redact (redaction_supported) is told "redact" with the entity types found, so it
     # replaces them with placeholders and asks again with the redacted text; anyone else gets the old fallback (warn).
     redact_entity_types = redactable_entity_types(detection_result)
@@ -4084,6 +4111,9 @@ def evaluate_browser_interaction_and_record(
                     f"scoped_policy_decision:{decision}",
                 }
             )
+    if topic_categories and _decision_rank(topic_decision) > _decision_rank(decision):
+        # A scoped rule does not lower a topic warning (self-harm support resources are never dropped).
+        decision = topic_decision
     governance_status = resolve_ai_system_status(
         ai_system_id,
         {
@@ -4155,7 +4185,7 @@ def evaluate_browser_interaction_and_record(
         input_signal_types = sorted({*input_signal_types, "control_engine_escalation"})
     non_redactable_markers = (
         "prompt_injection", "jailbreak", "prompt_decomposition", "domain_blocked", "blocked_keyword", "tool_misuse",
-        "uae_sensitive", "prompt_risk_forced_block", "file_upload",
+        "uae_sensitive", "prompt_risk_forced_block", "file_upload", topic_policy_service.REASON_PREFIX,
     )
     block_is_redactable = (
         decision == "block"
@@ -4224,6 +4254,8 @@ def evaluate_browser_interaction_and_record(
             "event_id": None,
             "persistence_mode": "degraded_no_write",
             "degradation_reason": str(degradation_reason or "persistence_disabled"),
+            "user_message": topic_user_message,
+            "topic_categories": topic_categories,
         }
 
     audit = write_audit_log(
@@ -4493,6 +4525,9 @@ def evaluate_browser_interaction_and_record(
         "business_purpose_decision": business_purpose_decision,
         # With decision "redact": the entity types to replace (categories only, never values or offsets).
         "redact_entity_types": redact_entity_types,
+        # Topic policies: the message to show the person (None when no topic matched) and the matched categories.
+        "user_message": topic_user_message,
+        "topic_categories": topic_categories,
         # With defer_enrichment: the work to run after the response (run_deferred_interaction_enrichment).
         **({DEFERRED_ENRICHMENT_KEY: deferred_enrichment} if deferred_enrichment is not None else {}),
     }

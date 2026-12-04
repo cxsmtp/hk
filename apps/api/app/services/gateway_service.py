@@ -1113,6 +1113,70 @@ def _context_budget_guardian(
     }
 
 
+def topic_policy_guardian(
+    db: Session,
+    *,
+    tenant_id: str,
+    ai_system_id: str | None,
+    prompt: Any,
+    stage: str = "pre_request",
+) -> dict[str, Any] | None:
+    """The ``topic_policy`` guardian: the tenant's ready-made topic policies (app/services/topic_policies) on the prompt.
+
+    None when no enforced category matched. The administrator's block holds on the gateway (no discovery downgrade, as
+    for the threat detectors); the reason code is ``topic:<category id>``.
+    """
+    from app.services.topic_policies import service as topic_policy_service
+
+    text = _as_text(prompt)
+    if not text.strip():
+        return None
+    result = topic_policy_service.evaluate_topic_policy(db, tenant_id=tenant_id, text=text, ai_system_id=ai_system_id)
+    categories = list(result.get("categories") or [])
+    if not categories:
+        return None
+    reason_codes = list(result.get("reason_codes") or [])
+    return {
+        "guardian_contract_id": "topic_policy",
+        "guardian_id": "topic_policy_guard",
+        "stage": stage,
+        "decision": str(result.get("decision") or "warn"),
+        "confidence": 0.9,
+        "confidence_tier": "clear_positive",
+        "arbiter_invoked": False,
+        "matched_conditions": reason_codes,
+        "threat_types": ["harmful_topic", *reason_codes],
+        "actions_taken": {
+            "reason_code": reason_codes[0],
+            "reason_codes": reason_codes,
+            "categories": categories,
+            "user_message": result.get("user_message"),
+            "catalogue_version": (result.get("detection") or {}).get("version"),
+        },
+    }
+
+
+def _apply_topic_policy(
+    db: Session,
+    *,
+    tenant_id: str,
+    ai_system_id: str | None,
+    final_decision: str,
+    guardian_results: list[dict[str, Any]],
+    final_actions: dict[str, Any],
+    prompt: Any,
+) -> str:
+    try:
+        guardian = topic_policy_guardian(db, tenant_id=tenant_id, ai_system_id=ai_system_id, prompt=prompt)
+    except Exception:  # noqa: BLE001 - a topic check never breaks the gateway
+        return final_decision
+    if guardian is None:
+        return final_decision
+    guardian_results.append(guardian)
+    final_actions["topic_policy"] = {"decision": guardian["decision"], **dict(guardian["actions_taken"])}
+    return _aggregate_guardian_decisions([final_decision, str(guardian["decision"])])
+
+
 def _apply_threat_detectors(
     *,
     final_decision: str,
@@ -1894,6 +1958,15 @@ def llm_intercept(
             response_text=evaluated_output,
             surface="llm",
         )
+        final_decision = _apply_topic_policy(
+            db,
+            tenant_id=tenant_id,
+            ai_system_id=ai_system_id,
+            final_decision=final_decision,
+            guardian_results=guardian_results,
+            final_actions=final_actions,
+            prompt=prompt,
+        )
 
         final_actions["_meta"] = {
             "policy_version_id": None,
@@ -2152,6 +2225,15 @@ def llm_intercept(
         response_text=evaluated_output,
         surface="llm",
     )
+    final_decision = _apply_topic_policy(
+        db,
+        tenant_id=tenant_id,
+        ai_system_id=ai_system_id,
+        final_decision=final_decision,
+        guardian_results=guardian_results,
+        final_actions=final_actions,
+        prompt=prompt,
+    )
 
     # Answer checking (app/services/output_guardrails) of the model's answer the caller reports, when the AI system has
     # an enabled application profile. The caller shows ``output_guardrails.answer`` (redacted or replaced text).
@@ -2247,6 +2329,11 @@ def llm_intercept(
     hard_block_active = final_decision == "block" and any(
         str(item.get("actions_taken", {}).get("reason_code") or "").strip().lower()
         in {"sensitive_data_detected", "guardian.browser.sensitive_prompt_matched"}
+        # A topic policy block (reason topic:<id>) is the administrator's own rule: a scoped rule does not lower it.
+        or (
+            str(item.get("guardian_id") or "") == "topic_policy_guard"
+            and str(item.get("decision") or "").strip().lower() == "block"
+        )
         for item in guardian_results
         if isinstance(item, dict)
     )
