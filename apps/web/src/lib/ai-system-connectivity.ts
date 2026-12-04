@@ -70,7 +70,11 @@ export type AppKey = {
   last_used_at: string | null;
   created_at: string | null;
   state: "active" | "expired" | "revoked";
+  /** The key's own service identity: what its calls act as and the audit log names (not the person who made it). */
+  service_principal?: AppKeyServicePrincipal | null;
 };
+
+export type AppKeyServicePrincipal = { user_id: string | null; actor: string; display_name: string; kind: "application_key" };
 
 export type AppKeyList = { ai_system_id: string; items: AppKey[]; scopes: AppKeyScope[] };
 export type AppKeyCreated = { key: AppKey; secret: string };
@@ -145,6 +149,11 @@ export function keyStateLabel(key: Pick<AppKey, "state" | "expires_at">): string
   if (key.state === "revoked") return "Revoked";
   if (key.state === "expired") return "Expired";
   return key.expires_at ? `Active until ${new Date(key.expires_at).toLocaleDateString()}` : "Active";
+}
+
+/** What a key's calls act as, as the audit log and evidence name it: service:app-key:<prefix>. */
+export function keyActorLabel(key: Pick<AppKey, "key_prefix" | "service_principal">): string {
+  return key.service_principal?.actor || `service:app-key:${key.key_prefix}`;
 }
 
 /** An ISO expiry a number of days from now, or null for a key that does not expire. */

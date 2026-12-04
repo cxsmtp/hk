@@ -609,6 +609,9 @@ def resolve_user(db: Session, provider: OIDCProvider, identity: Mapping[str, Any
         if bound:
             linked = db.scalar(select(User).where(User.id == bound))
     user = linked or account_security.find_by_email(db, str(identity["email"]))
+    if user is not None and user.is_service_account:
+        # An application key's service principal never signs in (app/services/gateway_app_key_service.py).
+        raise OIDCError(f"{identity['email']} has no access here", "unknown")
     if user is not None and linked is None:
         if user.sso_subject:
             raise OIDCError(f"{user.email} is linked to another account at the identity provider (reset the single sign-on link under Settings -> Sign-in if that account was made anew)", "link")

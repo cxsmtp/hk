@@ -224,6 +224,9 @@ def check_password(db: Session, email: str, password: str, *, more: bool | None 
 
     now = utcnow()
     user = find_by_email(db, email)
+    if user is not None and user.is_service_account:
+        # An application key's service principal never signs in: answered as an address with no account.
+        user = None
     if user is not None:
         _lock_user(db, user)
     ok = verify_password(str(password or ""), user.hashed_password if user else _DUMMY_BCRYPT_HASH)

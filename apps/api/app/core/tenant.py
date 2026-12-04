@@ -79,12 +79,11 @@ async def _tenant_credential(request: Request) -> str | None:
 
 
 def _tenant_context_for_app_key(*, request: Request, raw_key: str, tenant_id: str | None, db: Session) -> TenantContext:
-    """The context of a call made with an application key: its tenant, the key's AI system binding, and no permission
-    but gateway.operate. Refused outside the gateway's call routes, and once the person who made the key has lost
-    access."""
+    """The context of a call made with an application key: its tenant, the key's AI system binding, the key's own
+    service principal as the user (never the person who made the key), and no permission but gateway.operate. Refused
+    outside the gateway's call routes, and once the key or its principal is no longer active."""
 
     from app.services import gateway_app_key_service as app_keys
-    from app.services import iam_service
 
     principal, _row = app_keys.authenticate(
         db, raw_key=raw_key, method=request.method, path=request.url.path, x_tenant_id=tenant_id
@@ -92,22 +91,18 @@ def _tenant_context_for_app_key(*, request: Request, raw_key: str, tenant_id: st
     tenant = db.scalar(select(Tenant).where(Tenant.id == principal.tenant_id))
     if not tenant or not tenant.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tenant is inactive")
-    owner = db.scalar(select(User).where(User.id == principal.created_by_user_id, User.is_active.is_(True)))
-    membership = (
-        db.scalar(select(UserTenantRole).where(UserTenantRole.user_id == owner.id, UserTenantRole.tenant_id == tenant.id))
-        if owner is not None
-        else None
+    service_user = db.scalar(
+        select(User).where(User.id == principal.service_user_id, User.is_active.is_(True), User.is_service_account.is_(True))
     )
-    owner_permissions = iam_service.resolve(db, tenant.id, membership.role)[0] if membership is not None else frozenset()
-    if "gateway.operate" not in owner_permissions:
+    if service_user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"code": "app_key_owner_without_access", "message": "The person who made this application key no longer has gateway access."},
+            detail={"code": "app_key_without_principal", "message": "This application key has no active service identity."},
         )
     context = TenantContext(
         tenant=tenant,
         role="operator",
-        user=owner,
+        user=service_user,
         permissions=app_keys.APP_KEY_PERMISSIONS,
         role_key="app_key",
         membership=None,
@@ -132,8 +127,8 @@ def require_tenant(
             request.state.activity_actor = {
                 "tenant_id": context.tenant.id,
                 "user_id": context.user.id if context.user else "",
-                "user": f"app key {context.app_key.key_prefix}",
-                "name": "",
+                "user": context.app_key.actor,
+                "name": context.app_key.name,
                 "role": "app_key",
             }
         except Exception:  # noqa: BLE001 - never stands in the way of the request

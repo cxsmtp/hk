@@ -7,7 +7,8 @@ app/services/gateway_app_key_service.py; migration 0115_model_endpoints_app_keys
   gateway keeps its global provider settings (OPENAI_BASE_URL, LLM_BASE_URL and the provider keys).
 - gateway_app_keys: keys an application presents to the gateway instead of a person's sign-in. Each is bound to one
   AI system (and optionally one policy version), reaches only the gateway's call routes, and is stored as a SHA-256
-  hash: the full key is shown once, when it is made.
+  hash: the full key is shown once, when it is made. Its calls act as its own service principal (a users row with
+  is_service_account, ``service_user_id``; migration 0119), not as the person who made it.
 """
 
 from __future__ import annotations
@@ -56,6 +57,7 @@ class GatewayAppKey(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __table_args__ = (
         UniqueConstraint("key_hash", name="uq_gateway_app_keys_key_hash"),
         Index("idx_gateway_app_keys_tenant_ai_system", "tenant_id", "ai_system_id"),
+        Index("uq_gateway_app_keys_service_user", "service_user_id", unique=True),
     )
 
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
@@ -72,5 +74,8 @@ class GatewayAppKey(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_by_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    #: The person who made the key: calls made with it act on their authority, and stop working once they lose access.
+    #: The person who made the key, kept for the audit trail. Calls made with it do not act as them.
     created_by_user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    #: The key's service principal (users.is_service_account): the identity its calls act as and its evidence names.
+    #: Every key has one (migration 0119_app_key_service_principals); a key without one is refused.
+    service_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)

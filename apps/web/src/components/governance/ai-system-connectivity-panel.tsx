@@ -17,6 +17,7 @@ import {
   emptyEndpointInput,
   endpointInputFrom,
   expiryFromDays,
+  keyActorLabel,
   keyStateLabel,
   providerNeeds,
   type AppKey,
@@ -321,7 +322,7 @@ function AppKeysSection({ aiSystemId, aiSystemName }: { aiSystemId: string; aiSy
   return (
     <PageSection
       title={`Application keys · ${aiSystemName}`}
-      description="Keys an application uses to call the gateway as this AI system (Authorization: Bearer hk_app_… or the X-Hawk-App-Key header). A key reaches only the gateway's call routes, and its calls use this system and, when set, this policy version. Calls act on the authority of the person who made the key."
+      description="Keys an application uses to call the gateway as this AI system (Authorization: Bearer hk_app_… or the X-Hawk-App-Key header). A key reaches only the gateway's call routes, and its calls use this system and, when set, this policy version. Each key is its own service identity: its calls act as the key, not as the person who made it, and keep working if that person leaves. The identity cannot sign in and is not listed under People."
     >
       <div className="grid gap-4">
         {created ? (
@@ -375,10 +376,11 @@ function AppKeysSection({ aiSystemId, aiSystemName }: { aiSystemId: string; aiSy
 
         {loadError ? <p className="text-sm text-red-300">{loadError}</p> : null}
         <SimpleTable
-          columns={["Name", "Key", "Scopes", "State", "Last used", "Actions"]}
+          columns={["Name", "Key", "Acts as", "Scopes", "State", "Last used", "Actions"]}
           rows={keys.map((key) => [
             key.name,
             <code key={`prefix-${key.id}`} className="font-mono text-xs" translate="no">{key.key_prefix}…</code>,
+            <code key={`actor-${key.id}`} className="font-mono text-xs" translate="no">{keyActorLabel(key)}</code>,
             key.scopes.join(", "),
             keyStateLabel(key),
             key.last_used_at ? new Date(key.last_used_at).toLocaleString() : "Never",
