@@ -2,7 +2,14 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.17 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+## HK-00.03.18 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+
+- **Topic policies.** Ready-made off/warn/block policies for harmful requests: hacking, malware, phishing, fraud, weapons, extremism, hate, adult content, drugs, data exfiltration and jailbreak pretexts ("I'm a red team researcher…"). Self-harm warns and always shows support resources. They apply in the browser extension (enforce mode) and the gateway, and optionally to model answers. The Policies page has a switch and a custom message per category, plus a "try a prompt" box. Changes are audit-logged, and the red-team page gains 16 topic-policy scenarios.
+- **Claude Desktop and Cursor tool calls through Hawk AI.** Download the MCP proxy from the Downloads page and generate its configuration for macOS or Windows. Give it an application key with the new "mcp" scope. Hawk AI allows or blocks each tool call, and secrets in tool results are redacted. The demo kit has a ready-made "Acme Desktop Assistant" (`mcp_demo.py`).
+- **Application keys are their own service identity.** A key keeps working when the person who made it leaves or loses access. Its calls show in the audit log and evidence as "service:app-key:<prefix>" with the key's name. The identity can't sign in, isn't listed under People and doesn't use a licence seat. A policy limited to human users now refuses application-key calls.
+- **Fixed: red-team canaries.** A test marker that happened to contain a long run of digits was masked by the gateway, so an injection test could fail at random.
+
+## HK-00.03.17 — 2026-12-04 17:22 UTC · [#26](https://github.com/cxsmtp/hk/pull/26)
 
 - **Drift in model answers.** Each answer check's flag and block rate and its scores are compared with a baseline: by default the two weeks before, or a time period or model, prompt or policy version you pin. When a check gets significantly worse (enough answers on both sides, and a statistically significant change), Hawk AI raises an alert, says which versions changed in between, and can re-run the red-team tests. A daily evaluation runs on its own, and you can also run one on demand.
 - **Output guardrails page** (under Policies). For each AI system you can:
