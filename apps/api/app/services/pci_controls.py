@@ -221,9 +221,14 @@ def _iban_spans(text: str) -> list[tuple[int, int]]:
     from app.services.detection.structured import IBAN_LENGTHS
 
     spans: list[tuple[int, int]] = []
+    identifiers = _identifier_spans(text)
     for match in _IBAN_RE.finditer(text):
         expected = IBAN_LENGTHS.get(match.group(1).upper())
         if not expected:
+            continue
+        if any(id_start <= match.start() < id_end for id_start, id_end in identifiers):
+            # Inside a record id or digest (``…-ae15-111ff1ef5e1e``): not an IBAN. Taken as one, it ran on into the
+            # card number written after the id, which then went unmasked.
             continue
         count, end = 0, match.end()
         for pos in range(match.start(), match.end()):

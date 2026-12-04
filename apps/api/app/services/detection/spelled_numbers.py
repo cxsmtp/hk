@@ -108,7 +108,11 @@ def _items(text: str, tokens: list[_Token]) -> list[_Item]:
         token = tokens[index]
         lower = token.text.lower()
         if token.kind == "digits":
-            items.append(_Item(token.text, token.start, token.end, False, index))
+            # Digits glued to letters (``x5x8``, ``a1b2``) are part of an identifier or hash, not a number split up:
+            # joined, about one in seven random ids "contained" a valid card number.
+            glued = (token.start > 0 and text[token.start - 1].isalpha()) or (token.end < len(text) and text[token.end].isalpha())
+            if not glued:
+                items.append(_Item(token.text, token.start, token.end, False, index))
         elif token.kind == "word" and lower in DIGIT_WORDS:
             items.append(_Item(DIGIT_WORDS[lower], token.start, token.end, True, index))
         elif token.kind == "word" and lower in MULTIPLIERS:

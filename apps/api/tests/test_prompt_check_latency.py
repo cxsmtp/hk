@@ -280,6 +280,10 @@ def test_card_number_scrubbing_skips_whole_identifiers_only() -> None:
     assert scrub_pan("card 4111 1111 1111 1111") == "card [card ending 1111]"
     assert scrub_pan("4111111111111111") == "[card ending 1111]"
     assert scrub_pan(f"{uuid.uuid4()} 4111 1111 1111 1111").endswith("[card ending 1111]")
+    # An id whose segment reads like an IBAN start ("ae15-...") must not swallow the card number after it.
+    assert scrub_pan("622c200f-5ebb-4c79-ae15-111ff1ef5e1e 4111 1111 1111 1111").endswith("[card ending 1111]")
+    for _ in range(2000):
+        assert scrub_pan(f"{uuid.uuid4()} 4111 1111 1111 1111").endswith("[card ending 1111]")
 
 
 def test_ner_model_loads_once_when_two_checks_arrive_together(monkeypatch) -> None:
