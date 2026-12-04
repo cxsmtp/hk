@@ -23,6 +23,9 @@ Every release, newest first: the version shown bottom-left in the console (HK-xx
   
   Each run shows what passed and what failed, and which controls stopped working compared with the previous run, with alerts and signed evidence. The tests include 40 new attacks aimed at the answer checks.
 - **Values split across table cells are caught.** A card or account number written one group per table cell is now found in answers. The new red-team tests found this gap.
+- **Fewer false card numbers.**
+  - Since HK-00.03.14, digits mixed into identifiers and hashes (such as `x5x8xd…`) could be read as a card number split up with filler. Answers containing such ids were then sometimes blocked, and document edits through the gateway were refused about one time in forty. Digits glued to letters now count as part of the identifier, in the browser and on the server.
+  - A card number written right after a record id that happens to start like an IBAN (`…-ae15-…`) is now masked as it should be.
 - **MCP tool results.** The MCP proxy can now redact or block secrets and injected instructions in tool results, instead of only labelling them.
 
 ## HK-00.03.15 — 2026-12-02 08:33 UTC · [#24](https://github.com/cxsmtp/hk/pull/24)
