@@ -235,6 +235,18 @@ def test_check_endpoint_with_defaults_redacts_and_records_without_text(env) -> N
     assert client.post("/output-guardrails/check", headers=headers["operator"], json={"ai_system_id": "nope", "answer": "x"}).status_code == 404
 
 
+def test_trial_check_is_returned_but_not_recorded(env) -> None:
+    client, headers = env["client"], env["headers"]
+    response = client.post(
+        "/output-guardrails/check",
+        headers=headers["operator"],
+        json={"ai_system_id": env["ai_system_id"], "answer": "Your card 4111 1111 1111 1111 was charged.", "record": False},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["decision"] == "redact" and response.json()["recorded"] in (0, False)
+    assert _rows(env) == []
+
+
 def test_check_endpoint_groundedness_injection_and_rates(env) -> None:
     client, headers = env["client"], env["headers"]
     assert _put_profile(env).status_code == 200

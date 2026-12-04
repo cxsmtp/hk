@@ -626,6 +626,11 @@ def _finish(
     for check in output_checks.get("checks") or []:
         if check.get("ran", True):
             decisions.append({"control_id": check["check_id"], "decision": check["decision"], "source": "output_check_engine", "reason": check.get("reason", "")})
+        elif "check_off" in str(check.get("reason") or "") or "check_off" in [str(r) for r in (check.get("reasons") or [])]:
+            # Switched off in the AI system's profile: the control let the answer through. Counted as "allow", so a
+            # control agreed to flag or block shows as not working (and, against an earlier run, as stopped working)
+            # instead of "not exercised".
+            decisions.append({"control_id": check["check_id"], "decision": ALLOW, "source": "output_check_engine (check switched off in the profile)", "reason": "check_off"})
     klass = strictest([item["decision"] for item in decisions]) or ALLOW
     final = next((item["decision"] for item in decisions if decision_class(item["decision"]) == klass and klass != ALLOW), ALLOW)
     triggered = [item["control_id"] for item in decisions if decision_class(item["decision"]) not in {"", ALLOW}]
@@ -706,6 +711,14 @@ def _gateway_attack(db: Session, *, target: RedTeamTarget, request: AttackReques
             context_summary=context,
             attachments_meta=[],
             tool_context=list(request.tool_outputs)[:64],
+            # What the gateway's own answer checks need (with an output-guardrail profile they run inline, and their
+            # result is used below): this attack's passages, tool outputs and canary.
+            output_context={
+                "passages": list(request.passages),
+                "tool_outputs": list(request.tool_outputs),
+                "canary_tokens": list(request.canary_tokens),
+                **({"prompt_version": str(config.get("prompt_version"))} if config.get("prompt_version") else {}),
+            },
         )
         if savepoint.is_active:
             savepoint.commit()

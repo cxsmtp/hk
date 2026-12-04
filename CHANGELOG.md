@@ -2,7 +2,18 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.16 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+## HK-00.03.17 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+
+- **Drift in model answers.** Each answer check's flag and block rate and its scores are compared with a baseline: by default the two weeks before, or a time period or model, prompt or policy version you pin. When a check gets significantly worse (enough answers on both sides, and a statistically significant change), Hawk AI raises an alert, says which versions changed in between, and can re-run the red-team tests. A daily evaluation runs on its own, and you can also run one on demand.
+- **Output guardrails page** (under Policies). For each AI system you can:
+  - edit its answer-check profile;
+  - try an answer live and see what each check decides (trial answers are not recorded);
+  - see recent results and drift charts against the baseline.
+- **A switched-off check shows as stopped working.** Turning an answer check off in a profile now appears in red-team results as a control that let the attack through, and against an earlier run as a control that stopped working, instead of "not exercised".
+- **Fixed: injected instructions in RAG and agent answers.** The injected-instruction check missed instructions planted in retrieved passages or tool results whenever the application also put them in its prompt, which most RAG apps and agents do. Red-team runs through the gateway now also give the answer checks the attack's passages, tool results and canary.
+- **Demo kit** (`examples/demo-kit`). It sets up an Acme Bank assistant (RAG) and an agent on a small open model running on the laptop (Ollama). It then shows each answer check, a red-team run, and a deliberately weakened control reported as stopped working, with a 15-minute talk track.
+
+## HK-00.03.16 — 2026-12-04 16:13 UTC · [#25](https://github.com/cxsmtp/hk/pull/25)
 
 - **Hawk AI checks what models actually answer.** For each application you can set what it is for, its allowed and excluded topics and its approved sources. Every answer is then checked for four things:
   - sensitive data, which is redacted or blocked;
