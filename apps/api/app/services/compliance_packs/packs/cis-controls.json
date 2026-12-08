@@ -603,11 +603,16 @@
     {
       "id": "14.1",
       "title": "Security awareness programme",
-      "applicability": "organisational",
-      "controls": [],
+      "applicability": "customer",
+      "controls": [
+        "ai.use_notice"
+      ],
       "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
-      ]
+      ],
+      "note": "Hawk AI reminds people of the AI rules where they use AI; the awareness programme itself is yours."
     },
     {
       "id": "15.1",
@@ -666,11 +671,18 @@
     {
       "id": "18.1",
       "title": "Penetration testing programme",
-      "applicability": "organisational",
-      "controls": [],
+      "applicability": "customer",
+      "controls": [
+        "ai.redteam_validation",
+        "ai.adversarial_testing"
+      ],
       "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:operations",
         "records:attestations"
-      ]
+      ],
+      "note": "Hawk AI tests AI systems and its own controls; penetration tests of the rest of the enterprise are yours."
     }
   ]
 }
