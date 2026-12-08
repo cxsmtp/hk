@@ -187,7 +187,7 @@ def test_who_may_run_and_read(env):
 def test_an_empty_tenant_is_not_checked_never_a_fake_pass(env):
     owner = member(env, "owner@acme.test")
     run = run_scan(env, owner["h"])
-    for check_id in ("browser.coverage", "browser.heartbeat", "data.sensitive", "shadow.apps", "shadow.apis", "agent.mcp", "agent.github", "agent.oauth"):
+    for check_id in ("browser.coverage", "browser.heartbeat", "data.sensitive", "shadow.apps", "shadow.apis", "agent.mcp", "agent.github", "agent.oauth", "agent.connectors"):
         c = check(run, check_id)
         assert c["status"] == "not_checked", (check_id, c)
         assert c["summary"].startswith("Not checked — ")
@@ -199,8 +199,8 @@ def test_an_empty_tenant_is_not_checked_never_a_fake_pass(env):
     assert run["pillars"]["browser"]["score"] == 0 and run["pillars"]["browser"]["checked"] == 1
     assert run["pillars"]["shadow"]["score"] is None and run["pillars"]["agent"]["score"] is None
     assert run["score"] == 0
-    assert run["summary"]["counts"]["not_checked"] == 8
-    assert run["summary"]["coverage"] == 11
+    assert run["summary"]["counts"]["not_checked"] == 9
+    assert run["summary"]["coverage"] == 10
 
 
 # --- Each check -----------------------------------------------------------------------------------------------------------

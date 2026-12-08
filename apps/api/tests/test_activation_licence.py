@@ -33,7 +33,7 @@ from app.services.activation_service import ActivationStore, check_licence, lice
 pytestmark = pytest.mark.real_licence
 
 PASSWORD = "Password123!"
-DEACTIVATED = "The product has been deactivated. Please reach out to Bhawani Singh."
+DEACTIVATED = "The product has been deactivated. Please contact us at cyquake.com."
 HOUR = 60 * 60 * 1000
 START = "2026-11-25T12:00:00"
 

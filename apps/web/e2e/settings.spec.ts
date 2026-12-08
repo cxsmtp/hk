@@ -134,7 +134,7 @@ test("The deactivation page shows the installation ID and, signed in as the admi
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ active: false, until: "2026-11-28T12:00:00.000Z", trial: false, installationId: "HK-TEST-TEST-TEST-TEST", message: "The product has been deactivated. Please reach out to Bhawani Singh." }),
+      body: JSON.stringify({ active: false, until: "2026-11-28T12:00:00.000Z", trial: false, installationId: "HK-TEST-TEST-TEST-TEST", message: "The product has been deactivated. Please contact us at cyquake.com." }),
     }),
   );
   await page.setViewportSize({ width: 375, height: 800 });

@@ -60,7 +60,7 @@ export default function LicencePage() {
         <PageHeader
           eyebrow="Administration"
           title="Licence"
-          description="Each installation of Hawk AI works for 3 days from its first start. After that it needs a licence made for this installation: download the licence request, send it to Bhawani Singh, and upload the .hawkai file you receive. It is checked here, offline, with nothing sent anywhere."
+          description="Each installation of Hawk AI works for 3 days from its first start. After that it needs a licence made for this installation: download the licence request, send it to us at cyquake.com, and upload the .hawkai file you receive. It is checked here, offline, with nothing sent anywhere."
         />
         <PageSection title="This installation">
           {loadError ? <p className="text-sm text-red-400">{loadError}</p> : null}

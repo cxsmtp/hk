@@ -11,7 +11,7 @@ export const LICENCE_DEACTIVATED_EVENT = "hawk-licence-deactivated";
 /** Sent on the window, with the product licence as its detail, when an imported licence moves its end. */
 export const LICENCE_CHANGED_EVENT = "hawk-licence-changed";
 
-export const DEACTIVATED_MESSAGE ="The product has been deactivated. Please reach out to Bhawani Singh.";
+export const DEACTIVATED_MESSAGE ="The product has been deactivated. Please contact us at cyquake.com.";
 
 /** The licence file: its extension and the largest one the API takes. */
 export const LICENCE_FILE_EXTENSION = ".hawkai";
@@ -162,9 +162,9 @@ export function licenceBannerText(licence: Pick<AdminLicence, "until" | "daysLef
   if (!licence?.warn) return "";
   const left = timeLeftText(licence.hoursLeft, licence.daysLeft);
   if (licence.trial) {
-    return `Hawk AI trial: ${left} left (until ${shortMoment(licence.until)}). Download the licence request under Settings → Licence, send it to Bhawani Singh, then upload the .hawkai licence you receive.`;
+    return `Hawk AI trial: ${left} left (until ${shortMoment(licence.until)}). Download the licence request under Settings → Licence, send it to us at cyquake.com, then upload the .hawkai licence you receive.`;
   }
-  return `Hawk AI's licence ends at the end of ${lastDayOf(licence.until)} (UTC): ${left} left. Please reach out to Bhawani Singh for a new .hawkai licence, then upload it under Settings → Licence.`;
+  return `Hawk AI's licence ends at the end of ${lastDayOf(licence.until)} (UTC): ${left} left. Please contact us at cyquake.com for a new .hawkai licence, then upload it under Settings → Licence.`;
 }
 
 /** The product's line on Settings → Licence: "Hawk AI · Trial · Until 28 Nov 2026, 12:00 UTC" or with the licence. */

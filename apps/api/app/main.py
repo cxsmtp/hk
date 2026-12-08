@@ -22,6 +22,7 @@ from app.api.routers import downloads
 from app.api.routers import ai_system_connectivity
 from app.api.routers import integrations_m365
 from app.api.routers import output_guardrails
+from app.api.routers import ai_connectors
 from app.core.access_gate import AccessRequired, access_required_response
 from app.core.config import configured_secret_sources, settings
 from app.core.licence_gate import licence_gate
@@ -849,6 +850,7 @@ app.include_router(runtime_intelligence.router)
 app.include_router(scans.router)
 app.include_router(shadow_ai.router)
 app.include_router(account_identity.router)
+app.include_router(ai_connectors.router)
 app.include_router(surface_coverage.router)
 app.include_router(onprem.router)
 app.include_router(simulations.router)

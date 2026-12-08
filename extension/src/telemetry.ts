@@ -25,6 +25,7 @@ export type BrowserEventType =
   | "output_flagged"
   | "ai_response_sensitive_data"
   | "ai_use_notice"
+  | "ai_connector_connect_attempt"
   | "clipboard_copy_detected"
   | "clipboard_paste_detected"
   | "clipboard_cut_detected"
@@ -95,6 +96,13 @@ export type BrowserTelemetryEvent = {
   control_mode?: "inline_prevented" | "inline_allowed" | "warned" | "shadow_would_block" | "detected_only" | "telemetry_only" | "external_required" | "external_action_triggered" | "incomplete" | string;
   enterprise_managed?: boolean;
   policy_locked?: boolean;
+  /** ai_connector_connect_attempt (ai-connector-runtime.ts): data source, AI app, provider, decision, how it matched. */
+  connector_source?: string;
+  connector_ai_app?: string;
+  connector_provider?: string;
+  connector_decision?: "allow" | "warn" | "warn_continued" | "warn_cancelled" | "block";
+  connector_matched_by?: string;
+  connector_redirect_host?: string;
 };
 
 export type DataTransferContext = {

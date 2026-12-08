@@ -105,7 +105,7 @@ function DeactivatedScreen({ installationId }: { installationId: string }) {
       const result = await api.login(email.trim(), password);
       if (isTwoStepChallenge(result)) {
         if (result.setup) {
-          setMessage({ text: "Two-step sign-in has to be set up first, and that needs Hawk AI working. Ask another administrator, or reach out to Bhawani Singh.", kind: "error" });
+          setMessage({ text: "Two-step sign-in has to be set up first, and that needs Hawk AI working. Ask another administrator, or contact us at cyquake.com.", kind: "error" });
           return;
         }
         setChallenge(result);
@@ -149,7 +149,7 @@ function DeactivatedScreen({ installationId }: { installationId: string }) {
         <div className="mb-4 text-sm font-semibold text-slate-400">Hawk AI</div>
         <h1 className="mb-2 text-xl font-semibold">The product has been deactivated.</h1>
         <p className="mb-3.5 text-sm">
-          Please reach out to <strong>Bhawani Singh</strong>.
+          Please contact us at <strong>cyquake.com</strong>.
         </p>
         <p className="mb-4 text-[13.5px] text-slate-400">
           This installation&apos;s trial or licence has ended. Nothing has been deleted: your settings, history and data are kept, and everything works again as soon as a
@@ -191,7 +191,7 @@ function DeactivatedScreen({ installationId }: { installationId: string }) {
           ) : null}
 
           {phase === "not-admin" ? (
-            <p className="mt-2 text-sm text-slate-400">Only an owner or admin of this server&apos;s first workspace can upload a licence. Ask one of them, or reach out to Bhawani Singh.</p>
+            <p className="mt-2 text-sm text-slate-400">Only an owner or admin of this server&apos;s first workspace can upload a licence. Ask one of them, or contact us at cyquake.com.</p>
           ) : null}
 
           {phase === "ready" && view ? (

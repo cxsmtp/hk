@@ -79,6 +79,7 @@ from app.services.hmair.hypothesis_service import HypothesisConflict, create_hyp
 from app.services.platform_mode_service import PLATFORM_MODE_DISCOVERY, get_tenant_platform_mode
 from app.services.account_identity_service import policy_for_extension as account_policy_for_extension
 from app.services.ai_use_notice_service import notice_for_extension
+from app.services import ai_connector_catalogue, ai_connector_policy_service
 from app.services.topic_policies import service as topic_policy_service
 from app.services import extension_catalogue
 from app.services.account_identity_service import record_account_observation
@@ -258,6 +259,11 @@ class PolicySyncPayload:
     site_profiles: list[dict[str, Any]] = field(default_factory=list)
     detection_patterns_version: str = ""
     detection_patterns: dict[str, Any] = field(default_factory=dict)
+    # AI connector connections (app/services/ai_connector_policy_service.py): allow / warn / block per data source and
+    # AI app, and the connector catalogue (app/services/ai_connector_catalogue.py) the extension recognises them with.
+    ai_connector_policy: dict[str, Any] = field(default_factory=dict)
+    connector_catalogue_version: str = ""
+    connector_catalogue: dict[str, Any] = field(default_factory=dict)
 
 
 EXTENSION_REMOVAL_AUTH_SIGNAL_TYPE = "browser.extension_removal_authorization"
@@ -1198,6 +1204,8 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
         ai_use_notice=notice_for_extension(db, tenant_id=tenant_id),
         topic_policies=topic_policy_service.topic_policies_for_extension(db, tenant_id=tenant_id),
         **extension_catalogue.catalogue_payload(db, tenant_id=tenant_id),
+        ai_connector_policy=ai_connector_policy_service.policy_for_extension(db, tenant_id=tenant_id),
+        **ai_connector_catalogue.catalogue_payload(),
     )
 
 
@@ -1560,6 +1568,10 @@ def process_browser_telemetry_event(
 
     if event_type == "ai_account_detected":
         return _record_account_detection(db, tenant_id=tenant_id, actor_user_id=actor_user_id, payload=payload, domain=domain)
+    if event_type == ai_connector_policy_service.EVENT_TYPE:
+        return ai_connector_policy_service.record_connect_attempt(
+            db, tenant_id=tenant_id, actor_user_id=actor_user_id, payload=storage_safe_payload(payload), domain=domain,
+        )
 
     # File content, raw prompts and pasted text are used for evaluation only: everything stored below is built from
     # the storage-safe payload (structural file fields, a content hash and redacted previews).
