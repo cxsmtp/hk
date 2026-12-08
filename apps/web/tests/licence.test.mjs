@@ -18,7 +18,7 @@ test("only the licence gate's 503 with deactivated: true counts as deactivated",
   assert.equal(isDeactivatedAnswer(503, { code: "enforcement_fail_closed" }), false);
   assert.equal(isDeactivatedAnswer(503, null), false);
   assert.equal(isDeactivatedAnswer(500, { deactivated: true }), false);
-  assert.equal(DEACTIVATED_MESSAGE, "The product has been deactivated. Please reach out to Bhawani Singh.");
+  assert.equal(DEACTIVATED_MESSAGE, "The product has been deactivated. Please contact us at cyquake.com.");
 });
 
 test("error texts give the API's message", async () => {
@@ -51,12 +51,12 @@ test("the admins' banner shows the trial's time left, and a licence's last 30 da
   assert.equal(timeLeftText(undefined, 12), "12 days");
   assert.equal(
     licenceBannerText({ until: "2026-11-28T12:00:00.000Z", daysLeft: 3, hoursLeft: 53, warn: true, trial: true }),
-    "Hawk AI trial: 2 days 5 hours left (until 28 Nov 2026, 12:00 UTC). Download the licence request under Settings → Licence, send it to Bhawani Singh, then upload the .hawkai licence you receive.",
+    "Hawk AI trial: 2 days 5 hours left (until 28 Nov 2026, 12:00 UTC). Download the licence request under Settings → Licence, send it to us at cyquake.com, then upload the .hawkai licence you receive.",
   );
   assert.equal(licenceBannerText({ until: "2027-11-01T00:00:00.000Z", daysLeft: 31, hoursLeft: 744, warn: false, trial: false }), "");
   assert.equal(
     licenceBannerText({ until: "2027-11-01T00:00:00.000Z", daysLeft: 30, hoursLeft: 720, warn: true, trial: false }),
-    "Hawk AI's licence ends at the end of 31 October 2027 (UTC): 30 days left. Please reach out to Bhawani Singh for a new .hawkai licence, then upload it under Settings → Licence.",
+    "Hawk AI's licence ends at the end of 31 October 2027 (UTC): 30 days left. Please contact us at cyquake.com for a new .hawkai licence, then upload it under Settings → Licence.",
   );
   assert.match(licenceBannerText({ until: "2027-11-01T00:00:00.000Z", daysLeft: 1, hoursLeft: 3, warn: true }), /: 3 hours left\./);
 });

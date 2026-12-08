@@ -35,7 +35,7 @@ export const licence: GuideTopic = {
         },
         {
           kind: "p",
-          text: "**Download licence request** saves a small `.hawkai-request` file: the installation ID, the server's name and public address, the version and your organisation's name. Nothing secret is in it. Send it to Bhawani Singh, who makes the licence for this installation.",
+          text: "**Download licence request** saves a small `.hawkai-request` file: the installation ID, the server's name and public address, the version and your organisation's name. Nothing secret is in it. Send it to us at cyquake.com; we make the licence for this installation.",
         },
       ],
     },

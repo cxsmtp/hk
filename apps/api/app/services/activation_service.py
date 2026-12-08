@@ -84,7 +84,7 @@ CLOCK_BACK_MS = 5 * MINUTE_MS
 WARN_DAYS = 30
 
 #: What every request is answered with once it has stopped.
-DEACTIVATED_MESSAGE = "The product has been deactivated. Please reach out to Bhawani Singh."
+DEACTIVATED_MESSAGE = "The product has been deactivated. Please contact us at cyquake.com."
 
 #: How many history entries are kept.
 HISTORY_LIMIT = 50

@@ -28,6 +28,7 @@ BROWSER_EXTENSION_SOURCE_SYSTEM = "browser_extension"
 # dependency on the extension or database-backed browser service.
 BROWSER_EXTENSION_OBSERVATION_TYPES = (
     "browser.ai_app_opened",
+    "browser.ai_connector_connect_attempt",
     "browser.ai_domain_visit",
     "browser.ai_response_sensitive_data",
     "browser.ai_use_notice",
