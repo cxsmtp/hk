@@ -2,7 +2,11 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.18 — pending · [#27](https://github.com/cxsmtp/hk/pull/27)
+## HK-00.03.19 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+
+- **Stop company data being connected to AI assistants.** In the browser, Hawk AI can now warn on or block an employee connecting a company data source to ChatGPT, Claude, Gemini, Copilot and others. Covered sources include Google Drive, Gmail, OneDrive/SharePoint, Outlook, GitHub, Slack, Dropbox, Box and Notion. You choose allow, warn or block per data source and per AI app under Policies → AI connectors. The default is warn, and a plain "Sign in with Google/Microsoft" is never affected. Every attempt shows up in Activity, Findings and QuickScan, with a link to revoke access that was already granted. The extension needs no new permissions.
+
+## HK-00.03.18 — 2026-12-04 20:38 UTC · [#27](https://github.com/cxsmtp/hk/pull/27)
 
 - **Topic policies.** Ready-made off/warn/block policies for harmful requests: hacking, malware, phishing, fraud, weapons, extremism, hate, adult content, drugs, data exfiltration and jailbreak pretexts ("I'm a red team researcher…"). Self-harm warns and always shows support resources. They apply in the browser extension (enforce mode) and the gateway, and optionally to model answers. The Policies page has a switch and a custom message per category, plus a "try a prompt" box. Changes are audit-logged, and the red-team page gains 16 topic-policy scenarios.
 - **Claude Desktop and Cursor tool calls through Hawk AI.** Download the MCP proxy from the Downloads page and generate its configuration for macOS or Windows. Give it an application key with the new "mcp" scope. Hawk AI allows or blocks each tool call, and secrets in tool results are redacted. The demo kit has a ready-made "Acme Desktop Assistant" (`mcp_demo.py`).
