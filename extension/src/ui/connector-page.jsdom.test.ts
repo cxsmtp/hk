@@ -5,7 +5,8 @@ import { connectorAppForHost, installConnectorUiSignal, isConnectorUiTarget } fr
 import { BUILTIN_CONNECTOR_CATALOGUE } from "../catalogue/connector-catalogue";
 import { CONNECTOR_PAGE_ROOT_ID, connectorParamsFromSearch, renderConnectorPage } from "./connector-page-view";
 
-const TOKEN = "0123456789abcdef0123456789abcdef";
+// A one-time warn-page token: 32 hex characters, made up for the test.
+const TOKEN = "0123456789abcdef".repeat(2);
 
 function mount(): HTMLElement {
   const root = document.createElement("div");
