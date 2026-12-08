@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.19 — pending · [#NN](https://github.com/cxsmtp/hk/pull/NN)
+## HK-00.03.19 — pending · [#28](https://github.com/cxsmtp/hk/pull/28)
 
 - **Stop company data being connected to AI assistants.** In the browser, Hawk AI can now warn on or block an employee connecting a company data source to ChatGPT, Claude, Gemini, Copilot and others. Covered sources include Google Drive, Gmail, OneDrive/SharePoint, Outlook, GitHub, Slack, Dropbox, Box and Notion. You choose allow, warn or block per data source and per AI app under Policies → AI connectors. The default is warn, and a plain "Sign in with Google/Microsoft" is never affected. Every attempt shows up in Activity, Findings and QuickScan, with a link to revoke access that was already granted. The extension needs no new permissions.
 
