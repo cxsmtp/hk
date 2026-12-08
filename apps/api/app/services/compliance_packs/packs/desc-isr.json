@@ -3,6 +3,9 @@
   "version": "2026.11.1",
   "order": 30,
   "optional": false,
+  "regions": [
+    "uae"
+  ],
   "framework": {
     "name": "Dubai Information Security Regulation (DESC ISR) v3, with the UAE IA Standard and CERT-In directions",
     "short": "DESC ISR",

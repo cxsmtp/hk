@@ -1,0 +1,884 @@
+{
+  "id": "soc2-tsc",
+  "version": "2026.12.1",
+  "order": 45,
+  "optional": false,
+  "regions": [
+    "us"
+  ],
+  "framework": {
+    "name": "SOC 2: AICPA Trust Services Criteria (2017, revised points of focus 2022)",
+    "short": "SOC 2",
+    "version": "TSC 2017 (revised points of focus, 2022)",
+    "publisher": "American Institute of Certified Public Accountants (AICPA)",
+    "jurisdiction": "United States (used by service organisations worldwide)",
+    "url": "https://www.aicpa-cima.com/resources/landing/system-and-organization-controls-soc-suite-of-services"
+  },
+  "summary": "Every criterion of the five Trust Services categories (security CC1-CC9, availability, confidentiality, processing integrity, privacy) and what Hawk AI evidences for each: the AI-usage part (AI inventory and discovery, data going into and out of AI, AI policies and approvals, agent tool calls, red-team runs) and the access control, logging and resilience of the Hawk AI platform itself.",
+  "scope": "Criterion ids only, with our own one-line paraphrase: the criteria's text is the AICPA's. Hawk AI covers the AI-usage part of your system description and its own platform; criteria marked outside Hawk AI's scope (governance, HR, physical security, fraud risk, most privacy notices and consent) are yours and are never counted as met. A SOC 2 report is an attestation by an independent CPA firm: this pack prepares evidence for it and is not a SOC 2 report or certification.",
+  "sources": [
+    {
+      "title": "AICPA: 2017 Trust Services Criteria (with revised points of focus, 2022)",
+      "url": "https://www.aicpa-cima.com/resources/download/2017-trust-services-criteria-with-revised-points-of-focus-2022"
+    },
+    {
+      "title": "AICPA: SOC suite of services",
+      "url": "https://www.aicpa-cima.com/resources/landing/system-and-organization-controls-soc-suite-of-services"
+    }
+  ],
+  "notes": [
+    {
+      "id": "ai-in-the-system-description",
+      "title": "AI in your system description",
+      "text": "If people or applications in scope of your SOC 2 use AI services, auditors increasingly ask how prompts, files and agent tool calls are controlled. The criteria mapped to Hawk AI controls here are where that evidence goes; the signed evidence bundle carries the settings, records and audit entries of the period."
+    }
+  ],
+  "requirements": [
+    {
+      "id": "CC1.1",
+      "title": "Commitment to integrity and ethical values",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC1.2",
+      "title": "Board independence and oversight of internal control",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC1.3",
+      "title": "Structures, reporting lines and authorities set by management (AI governance roles included)",
+      "applicability": "customer",
+      "controls": [
+        "access.roles",
+        "ai.approval_policy"
+      ],
+      "evidence": [
+        "audit:people",
+        "settings:sign_in",
+        "settings:approvals",
+        "records:approvals",
+        "audit:approvals",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC1.4",
+      "title": "Commitment to attract, develop and keep competent people",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC1.5",
+      "title": "People held accountable for their internal control duties",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC2.1",
+      "title": "Relevant, good-quality information produced and used for internal control",
+      "applicability": "customer",
+      "controls": [
+        "log.audit_chain",
+        "ai.inventory",
+        "evidence.signing"
+      ],
+      "evidence": [
+        "audit:audit",
+        "settings:compliance",
+        "records:ai_inventory",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC2.2",
+      "title": "Internal communication of objectives and responsibilities (AI rules included)",
+      "applicability": "customer",
+      "controls": [
+        "ai.use_notice",
+        "notify.email"
+      ],
+      "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
+        "audit:settings",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC2.3",
+      "title": "Communication with external parties about matters affecting internal control",
+      "applicability": "customer",
+      "controls": [
+        "ir.incident_report"
+      ],
+      "evidence": [
+        "audit:settings",
+        "settings:compliance",
+        "records:attestations"
+      ],
+      "note": "Hawk AI produces the signed incident report; what you tell customers and regulators is yours."
+    },
+    {
+      "id": "CC3.1",
+      "title": "Objectives specified clearly enough to identify their risks",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC3.2",
+      "title": "Risks to objectives identified and analysed (AI use included)",
+      "applicability": "customer",
+      "controls": [
+        "ai.inventory",
+        "ai.discovery",
+        "gap.impact_assessment"
+      ],
+      "evidence": [
+        "records:ai_inventory",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC3.3",
+      "title": "Potential for fraud considered in assessing risks",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC3.4",
+      "title": "Changes that could affect internal control identified and assessed",
+      "applicability": "customer",
+      "controls": [
+        "ai.discovery",
+        "ai.redteam_validation"
+      ],
+      "evidence": [
+        "records:ai_inventory",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ],
+      "note": "New AI use found by discovery, and red-team re-runs when an AI system's model, prompt or policy changes."
+    },
+    {
+      "id": "CC4.1",
+      "title": "Ongoing or separate evaluations confirm controls are present and working",
+      "applicability": "customer",
+      "controls": [
+        "ai.redteam_validation",
+        "ai.adversarial_testing",
+        "log.audit_chain"
+      ],
+      "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:operations",
+        "audit:audit",
+        "settings:compliance",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC4.2",
+      "title": "Control deficiencies evaluated and communicated in time",
+      "applicability": "customer",
+      "controls": [
+        "notify.email",
+        "ir.incident_report"
+      ],
+      "evidence": [
+        "audit:settings",
+        "settings:compliance",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC5.1",
+      "title": "Control activities chosen to bring risks to acceptable levels (AI risks included)",
+      "applicability": "customer",
+      "controls": [
+        "ai.local_detection",
+        "ai.topic_policies",
+        "ai.approval_policy"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "settings:approvals",
+        "records:approvals",
+        "audit:approvals",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC5.2",
+      "title": "General controls over technology selected and developed",
+      "applicability": "product",
+      "controls": [
+        "access.roles",
+        "software.integrity",
+        "log.audit_chain"
+      ],
+      "evidence": [
+        "audit:people",
+        "settings:sign_in",
+        "audit:updates",
+        "audit:audit",
+        "settings:compliance",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC5.3",
+      "title": "Control activities deployed through policies and procedures (AI acceptable use enforced)",
+      "applicability": "customer",
+      "controls": [
+        "ai.use_notice",
+        "ai.topic_policies",
+        "ai.connector_policy"
+      ],
+      "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC6.1",
+      "title": "Logical access security over protected information (people and application keys)",
+      "applicability": "product",
+      "controls": [
+        "access.roles",
+        "auth.two_step",
+        "ai.app_key_identity",
+        "crypto.transit"
+      ],
+      "evidence": [
+        "audit:people",
+        "settings:sign_in",
+        "audit:sign_in",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "settings:encryption",
+        "audit:settings",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC6.2",
+      "title": "Users registered, authorised and removed (Hawk AI's own users)",
+      "applicability": "customer",
+      "controls": [
+        "access.roles",
+        "auth.sso",
+        "access.dormant_accounts"
+      ],
+      "evidence": [
+        "audit:people",
+        "settings:sign_in",
+        "audit:sign_in",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC6.3",
+      "title": "Access granted, changed and removed by role and least privilege (AI agents included)",
+      "applicability": "product",
+      "controls": [
+        "access.roles",
+        "ai.approval_policy",
+        "ai.mcp_tool_decisions"
+      ],
+      "evidence": [
+        "audit:people",
+        "settings:sign_in",
+        "settings:approvals",
+        "records:approvals",
+        "audit:approvals",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC6.4",
+      "title": "Physical access to facilities and protected assets restricted",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC6.5",
+      "title": "Protections removed only after data is unrecoverable when assets are disposed of",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC6.6",
+      "title": "Protection against threats from outside the system's boundaries (prompt attacks included)",
+      "applicability": "product",
+      "controls": [
+        "auth.lockout",
+        "crypto.transit",
+        "injection.detection",
+        "ai.connector_policy"
+      ],
+      "evidence": [
+        "audit:sign_in",
+        "settings:sign_in",
+        "settings:encryption",
+        "audit:settings",
+        "settings:detection",
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC6.7",
+      "title": "Movement of information restricted to authorised parties (data sent to AI services)",
+      "applicability": "product",
+      "controls": [
+        "dlp.personal_data",
+        "dlp.secrets",
+        "dlp.payment_cards",
+        "ai.connector_policy",
+        "ai.gateway_in_use"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC6.8",
+      "title": "Unauthorised or malicious software prevented or detected (unapproved AI and agent tools)",
+      "applicability": "customer",
+      "controls": [
+        "software.integrity",
+        "ai.discovery",
+        "ai.mcp_tool_scan"
+      ],
+      "evidence": [
+        "audit:updates",
+        "records:ai_inventory",
+        "records:detector_coverage",
+        "audit:gateway",
+        "records:attestations"
+      ],
+      "note": "Anti-malware on endpoints and servers is yours."
+    },
+    {
+      "id": "CC7.1",
+      "title": "Configuration changes and new vulnerabilities detected",
+      "applicability": "customer",
+      "controls": [
+        "software.integrity",
+        "host.hardening",
+        "ai.redteam_validation"
+      ],
+      "evidence": [
+        "audit:updates",
+        "records:operations",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC7.2",
+      "title": "System components monitored for anomalies (AI traffic and answers included)",
+      "applicability": "product",
+      "controls": [
+        "ai.gateway_in_use",
+        "injection.detection",
+        "ai.output_guardrails",
+        "log.siem"
+      ],
+      "evidence": [
+        "audit:gateway",
+        "settings:detection",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "audit:audit",
+        "settings:compliance",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC7.3",
+      "title": "Security events evaluated to decide whether they are incidents",
+      "applicability": "customer",
+      "controls": [
+        "log.siem",
+        "ir.incident_report"
+      ],
+      "evidence": [
+        "audit:audit",
+        "settings:compliance",
+        "audit:settings",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC7.4",
+      "title": "Security incidents responded to with a defined programme",
+      "applicability": "customer",
+      "controls": [
+        "ir.incident_report",
+        "ai.fail_secure",
+        "notify.email"
+      ],
+      "evidence": [
+        "audit:settings",
+        "settings:compliance",
+        "audit:gateway",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC7.5",
+      "title": "Recovery from identified security incidents",
+      "applicability": "customer",
+      "controls": [
+        "backup.schedule",
+        "backup.restore_tested",
+        "ops.self_recovery"
+      ],
+      "evidence": [
+        "audit:backups",
+        "settings:encryption",
+        "records:operations",
+        "audit:updates",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC8.1",
+      "title": "Changes authorised, tested, approved and recorded (AI system changes included)",
+      "applicability": "customer",
+      "controls": [
+        "software.integrity",
+        "ai.approval_policy",
+        "ai.redteam_validation"
+      ],
+      "evidence": [
+        "audit:updates",
+        "settings:approvals",
+        "records:approvals",
+        "audit:approvals",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC9.1",
+      "title": "Risks of business disruption identified and mitigated",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CC9.2",
+      "title": "Risks from vendors and business partners managed (AI providers included)",
+      "applicability": "customer",
+      "controls": [
+        "ai.inventory",
+        "ai.discovery",
+        "ai.approval_policy",
+        "gap.ai_supply_chain"
+      ],
+      "evidence": [
+        "records:ai_inventory",
+        "settings:approvals",
+        "records:approvals",
+        "audit:approvals",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "A1.1",
+      "title": "Processing capacity managed to meet objectives",
+      "applicability": "customer",
+      "controls": [
+        "ai.rate_limits"
+      ],
+      "evidence": [
+        "audit:gateway",
+        "records:attestations"
+      ],
+      "note": "For Hawk AI's own gateways; capacity of the rest of your system is yours."
+    },
+    {
+      "id": "A1.2",
+      "title": "Environmental protections, backups and recovery infrastructure in place",
+      "applicability": "customer",
+      "controls": [
+        "backup.schedule",
+        "crypto.backups",
+        "ops.self_recovery"
+      ],
+      "evidence": [
+        "audit:backups",
+        "settings:encryption",
+        "audit:settings",
+        "records:operations",
+        "audit:updates",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "A1.3",
+      "title": "Recovery plan procedures tested",
+      "applicability": "customer",
+      "controls": [
+        "backup.restore_tested"
+      ],
+      "evidence": [
+        "audit:backups",
+        "settings:encryption",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "C1.1",
+      "title": "Confidential information identified and protected (including from AI services)",
+      "applicability": "product",
+      "controls": [
+        "dlp.secrets",
+        "dlp.personal_data",
+        "ai.connector_policy",
+        "ai.gateway_in_use"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "C1.2",
+      "title": "Confidential information disposed of when no longer needed",
+      "applicability": "customer",
+      "controls": [
+        "log.retention"
+      ],
+      "evidence": [
+        "audit:audit",
+        "settings:compliance",
+        "records:attestations"
+      ],
+      "note": "Hawk AI removes its own activity records after the retention you set; disposal elsewhere is yours."
+    },
+    {
+      "id": "PI1.1",
+      "title": "Information about processing objectives and specifications obtained or produced",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "PI1.2",
+      "title": "System inputs complete, accurate and timely",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "PI1.3",
+      "title": "Processing complete, accurate and timely (AI answers checked)",
+      "applicability": "customer",
+      "controls": [
+        "ai.output_guardrails"
+      ],
+      "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ],
+      "note": "For answers of AI systems with an answer-check profile only."
+    },
+    {
+      "id": "PI1.4",
+      "title": "Outputs complete, accurate and delivered as intended (AI answers checked)",
+      "applicability": "customer",
+      "controls": [
+        "ai.output_guardrails"
+      ],
+      "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ],
+      "note": "For answers of AI systems with an answer-check profile only."
+    },
+    {
+      "id": "PI1.5",
+      "title": "Stored inputs and outputs kept complete and accurate",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P1.1",
+      "title": "Notice to data subjects about privacy practices",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P2.1",
+      "title": "Choices about collection, use and disclosure communicated and consent obtained",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P3.1",
+      "title": "Personal information collected only for identified objectives (not pasted into AI needlessly)",
+      "applicability": "customer",
+      "controls": [
+        "dlp.personal_data",
+        "ai.connector_policy"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P3.2",
+      "title": "Explicit consent where required",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P4.1",
+      "title": "Personal information used only for identified objectives",
+      "applicability": "customer",
+      "controls": [
+        "dlp.personal_data",
+        "ai.connector_policy"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P4.2",
+      "title": "Personal information kept only as long as needed",
+      "applicability": "customer",
+      "controls": [
+        "log.retention"
+      ],
+      "evidence": [
+        "audit:audit",
+        "settings:compliance",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P4.3",
+      "title": "Personal information securely disposed of",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P5.1",
+      "title": "Data subjects can access their personal information",
+      "applicability": "customer",
+      "controls": [
+        "privacy.data_subject_requests"
+      ],
+      "evidence": [
+        "records:data_subject_requests",
+        "audit:privacy",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P5.2",
+      "title": "Data subjects can have their personal information corrected",
+      "applicability": "customer",
+      "controls": [
+        "privacy.data_subject_requests"
+      ],
+      "evidence": [
+        "records:data_subject_requests",
+        "audit:privacy",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P6.1",
+      "title": "Personal information disclosed to third parties only as agreed (AI providers included)",
+      "applicability": "customer",
+      "controls": [
+        "dlp.personal_data",
+        "ai.gateway_in_use"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P6.2",
+      "title": "Authorised disclosures recorded",
+      "applicability": "customer",
+      "controls": [
+        "log.audit_chain",
+        "ai.gateway_in_use"
+      ],
+      "evidence": [
+        "audit:audit",
+        "settings:compliance",
+        "audit:gateway",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P6.3",
+      "title": "Unauthorised disclosures recorded",
+      "applicability": "customer",
+      "controls": [
+        "ir.incident_report",
+        "log.audit_chain"
+      ],
+      "evidence": [
+        "audit:settings",
+        "settings:compliance",
+        "audit:audit",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P6.4",
+      "title": "Privacy commitments obtained from vendors and checked",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P6.5",
+      "title": "Vendors report unauthorised disclosures to the entity",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P6.6",
+      "title": "Affected data subjects notified of breaches",
+      "applicability": "customer",
+      "controls": [
+        "ir.incident_report"
+      ],
+      "evidence": [
+        "audit:settings",
+        "settings:compliance",
+        "records:attestations"
+      ],
+      "note": "Hawk AI shows what went to which AI service in a window; the notification is yours."
+    },
+    {
+      "id": "P6.7",
+      "title": "Data subjects given an account of their personal information held and disclosed",
+      "applicability": "customer",
+      "controls": [
+        "privacy.data_subject_requests"
+      ],
+      "evidence": [
+        "records:data_subject_requests",
+        "audit:privacy",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P7.1",
+      "title": "Personal information kept accurate, complete and relevant",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "P8.1",
+      "title": "Privacy inquiries, complaints and disputes handled",
+      "applicability": "customer",
+      "controls": [
+        "privacy.grievance_contact",
+        "privacy.data_subject_requests"
+      ],
+      "evidence": [
+        "records:data_subject_requests",
+        "audit:privacy",
+        "records:attestations"
+      ]
+    }
+  ]
+}

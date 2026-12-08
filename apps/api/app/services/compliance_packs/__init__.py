@@ -4,8 +4,8 @@ requirements, which Hawk AI controls (controls.py) support each one, their live 
 
 A pack is a versioned data file in packs/ (JSON), checked against SCHEMA when it is read:
 
-    {"id", "version", "order", "optional", "framework": {"name", "short", "version", "publisher", "jurisdiction", "url"},
-     "summary", "scope", "sources": [{"title", "url"}], "notes": [{"id", "title", "text"}],
+    {"id", "version", "order", "optional", "regions": [region ids], "framework": {"name", "short", "version", "publisher",
+     "jurisdiction", "url"}, "summary", "scope", "sources": [{"title", "url"}], "notes": [{"id", "title", "text"}],
      "requirements": [{"id", "title", "applicability", "controls": [control ids], "evidence": [evidence sources],
                        "note"?}]}
 
@@ -13,7 +13,10 @@ A pack is a versioned data file in packs/ (JSON), checked against SCHEMA when it
   own short wording: never the standard's text (ISO, PCI SSC and NCA texts are copyrighted).
 - ``applicability``: ``product`` (Hawk AI does it, as software), ``customer`` (the customer does it with Hawk AI or
   around it: the server, settings, how AI is used) or ``organisational`` (a process, a policy, people: Hawk AI can only
-  hold the evidence). A product requirement always maps to at least one control.
+  hold the evidence) or ``out_of_scope`` (part of the framework that Hawk AI does not take part in at all: listed so the
+  pack shows the whole framework, never counted as met). A product requirement always maps to at least one control;
+  an out-of-scope one maps to none.
+- ``regions``: where the pack is used (REGIONS): the console filters by it and lists the installation's region first.
 - ``evidence``: what the evidence bundle carries for it (EVIDENCE_SOURCES).
 
 What a requirement's status means:
@@ -22,7 +25,9 @@ What a requirement's status means:
 - ``not_applicable``: an owner or admin recorded it as out of scope (with the reason), or every control is;
 - ``attested``: no control of Hawk AI covers it, and an owner or admin recorded that it is in place (where its evidence
   is), within the last year;
-- ``yours``: no control of Hawk AI covers it and nothing is recorded: the organisation's own process.
+- ``yours``: no control of Hawk AI covers it and nothing is recorded: the organisation's own process;
+- ``out_of_scope``: outside what Hawk AI covers (the rest of the framework), unless recorded as in place or not
+  applicable.
 
 A pack supports compliance work: it never makes the customer compliant or certified by itself, and the page says so.
 """
@@ -42,8 +47,18 @@ from sqlalchemy.orm import Session
 from app.services.compliance_packs import controls as registry
 
 PACKS_DIR = Path(__file__).resolve().parent / "packs"
-APPLICABILITY = ("product", "customer", "organisational")
-REQUIREMENT_STATUSES = ("met", "partly", "gap", "not_applicable", "attested", "yours")
+APPLICABILITY = ("product", "customer", "organisational", "out_of_scope")
+REQUIREMENT_STATUSES = ("met", "partly", "gap", "not_applicable", "attested", "yours", "out_of_scope")
+#: Where a pack is used (the console's region filter, in this order) and the installation's region setting.
+REGIONS = {
+    "us": "United States",
+    "uae": "United Arab Emirates",
+    "india": "India",
+    "international": "International",
+    "eu": "European Union",
+    "saudi": "Saudi Arabia",
+    "australia": "Australia",
+}
 ATTESTATION_STATUSES = ("in_place", "not_applicable")
 ATTESTATION_DAYS = 365
 MAX_NOTE = 2000
@@ -64,6 +79,7 @@ EVIDENCE_SOURCES = {
     "audit:audit": ("audit.",),
     "audit:terms": ("terms.",),
     "audit:privacy": ("privacy.",),
+    "audit:ai_controls": ("policy.topic_policies", "policy.ai_connector_policy", "policy.ai_use_notice", "output_guardrails.", "redteam.", "gateway.mcp.", "ai_system.app_key."),
     "settings:sign_in": (),
     "settings:compliance": (),
     "settings:detection": (),
@@ -76,6 +92,7 @@ EVIDENCE_SOURCES = {
     "records:operations": (),
     "records:detector_coverage": (),
     "records:data_subject_requests": (),
+    "records:ai_controls": (),
 }
 _PACK_ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
 _REQ_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .:()/_\-]{0,63}$")
@@ -102,7 +119,7 @@ def validate(pack: Any, *, name: str = "pack") -> list[str]:
     problems: list[str] = []
     if not isinstance(pack, dict):
         return [f"{name}: not an object"]
-    allowed = {"id", "version", "order", "optional", "framework", "summary", "scope", "sources", "notes", "requirements"}
+    allowed = {"id", "version", "order", "optional", "regions", "framework", "summary", "scope", "sources", "notes", "requirements"}
     for key in sorted(set(pack) - allowed):
         problems.append(f"{name}: unknown key {key!r}")
     if not isinstance(pack.get("id"), str) or not _PACK_ID.match(pack["id"]):
@@ -113,6 +130,9 @@ def validate(pack: Any, *, name: str = "pack") -> list[str]:
         problems.append(f"{name}: order must be a whole number")
     if not isinstance(pack.get("optional"), bool):
         problems.append(f"{name}: optional must be true or false")
+    regions = pack.get("regions")
+    if not isinstance(regions, list) or not regions or any(r not in REGIONS for r in regions) or len(set(regions)) != len(regions):
+        problems.append(f"{name}: regions must list one or more of {', '.join(REGIONS)}")
     framework = pack.get("framework")
     if not isinstance(framework, dict):
         problems.append(f"{name}: framework must be an object")
@@ -174,6 +194,8 @@ def validate(pack: Any, *, name: str = "pack") -> list[str]:
             problems.append(f"{where}: a control is listed twice")
         if not mapped and req.get("applicability") == "product":
             problems.append(f"{where}: a product requirement must map to at least one control")
+        if mapped and req.get("applicability") == "out_of_scope":
+            problems.append(f"{where}: an out-of-scope requirement maps to no control")
         evidence = req.get("evidence")
         if not isinstance(evidence, list) or not evidence or any(e not in EVIDENCE_SOURCES for e in evidence):
             problems.append(f"{where}: evidence must list sources from {', '.join(sorted(EVIDENCE_SOURCES))}")
@@ -313,6 +335,10 @@ def requirement_status(req: dict[str, Any], results: list[dict[str, Any]], attes
 
     if attestation and attestation["current"] and attestation["status"] == "not_applicable":
         return "not_applicable", f"Recorded as not applicable by {attestation['by'] or 'an administrator'}: {attestation['note']}"
+    if req.get("applicability") == "out_of_scope":
+        if attestation and attestation["current"]:
+            return "attested", f"Recorded as in place by {attestation['by'] or 'an administrator'}: {attestation['note']}"
+        return "out_of_scope", "Outside what Hawk AI covers: one of your organisation's other controls for this framework. Hawk AI does not count it as met."
     if results:
         counted = [r for r in results if r["status"] != registry.NA]
         if not counted:
@@ -366,7 +392,7 @@ def evaluate_pack(db: Session, tenant_id: str, pack_id: str, *, evaluator: regis
             "attestation": attestation,
         })
     return {
-        **{k: pack_def[k] for k in ("id", "version", "optional", "framework", "summary", "scope", "sources")},
+        **{k: pack_def[k] for k in ("id", "version", "optional", "regions", "framework", "summary", "scope", "sources")},
         "notes": pack_def.get("notes", []),
         "summary": summarise(items),
         "requirements": items,
@@ -375,16 +401,33 @@ def evaluate_pack(db: Session, tenant_id: str, pack_id: str, *, evaluator: regis
     }
 
 
-def overview(db: Session, tenant_id: str) -> dict[str, Any]:
-    """Every pack with its counts (one evaluation of each control, shared across packs)."""
+def ordered(region: str = "") -> list[dict[str, Any]]:
+    """The packs in their order, those used in ``region`` (the installation's region setting) first."""
+
+    items = list(packs())
+    if region in REGIONS:
+        items.sort(key=lambda p: 0 if region in p["regions"] else 1)
+    return items
+
+
+def overview(db: Session, tenant_id: str, *, region: str = "") -> dict[str, Any]:
+    """Every pack with its counts (one evaluation of each control, shared across packs), the installation's region's
+    packs first, and the regions the packs cover (for the console's filter)."""
 
     now = dt.datetime.now(dt.timezone.utc)
     evaluator = registry.Evaluator(registry.Context(db, tenant_id, now=now))
     out = []
-    for pack_def in packs():
+    for pack_def in ordered(region):
         view = evaluate_pack(db, tenant_id, pack_def["id"], evaluator=evaluator, now=now)
-        out.append({**{k: pack_def[k] for k in ("id", "version", "optional", "framework", "summary")}, "counts": view["summary"]})
-    return {"packs": out, "disclaimer": DISCLAIMER, "evaluatedAt": now.isoformat().replace("+00:00", "Z")}
+        out.append({**{k: pack_def[k] for k in ("id", "version", "optional", "regions", "framework", "summary")}, "counts": view["summary"]})
+    used = [r for r in REGIONS if any(r in p["regions"] for p in packs())]
+    return {
+        "packs": out,
+        "region": region if region in REGIONS else "",
+        "regions": [{"id": r, "label": REGIONS[r], "packs": sum(1 for p in packs() if r in p["regions"])} for r in used],
+        "disclaimer": DISCLAIMER,
+        "evaluatedAt": now.isoformat().replace("+00:00", "Z"),
+    }
 
 
 def control_registry(db: Session, tenant_id: str) -> dict[str, Any]:
@@ -408,11 +451,13 @@ __all__ = [
     "DISCLAIMER",
     "EVIDENCE_SOURCES",
     "PackError",
+    "REGIONS",
     "REQUIREMENT_STATUSES",
     "attestations",
     "control_registry",
     "delete_attestation",
     "evaluate_pack",
+    "ordered",
     "overview",
     "pack",
     "packs",

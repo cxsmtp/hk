@@ -3,6 +3,9 @@
   "version": "2026.11.1",
   "order": 120,
   "optional": true,
+  "regions": [
+    "eu"
+  ],
   "framework": {
     "name": "EU Artificial Intelligence Act (Regulation (EU) 2024/1689)",
     "short": "EU AI Act",

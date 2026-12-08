@@ -3,6 +3,9 @@
   "version": "2026.11.1",
   "order": 110,
   "optional": false,
+  "regions": [
+    "international"
+  ],
   "framework": {
     "name": "OWASP Top 10 for LLM Applications 2025",
     "short": "OWASP LLM Top 10",

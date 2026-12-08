@@ -3,6 +3,9 @@
   "version": "2026.11.1",
   "order": 101,
   "optional": false,
+  "regions": [
+    "australia"
+  ],
   "framework": {
     "name": "APRA Prudential Standard CPS 234 Information Security",
     "short": "CPS 234",

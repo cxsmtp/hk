@@ -1,8 +1,12 @@
 {
   "id": "iso-42001",
-  "version": "2026.11.1",
+  "version": "2026.12.1",
   "order": 50,
   "optional": false,
+  "regions": [
+    "international",
+    "us"
+  ],
   "framework": {
     "name": "ISO/IEC 42001:2023 AI management system, Annex A controls",
     "short": "ISO 42001",
@@ -103,12 +107,15 @@
       "applicability": "customer",
       "controls": [
         "ai.inventory",
-        "ai.mcp_tool_scan"
+        "ai.mcp_tool_scan",
+        "ai.mcp_tool_decisions"
       ],
       "evidence": [
         "records:ai_inventory",
         "records:detector_coverage",
         "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -214,10 +221,13 @@
       "title": "Verification and validation",
       "applicability": "customer",
       "controls": [
-        "ai.adversarial_testing"
+        "ai.adversarial_testing",
+        "ai.redteam_validation"
       ],
       "evidence": [
         "records:operations",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -245,13 +255,16 @@
         "ai.gateway_in_use",
         "injection.detection",
         "dlp.personal_data",
-        "log.audit_chain"
+        "log.audit_chain",
+        "ai.output_guardrails"
       ],
       "evidence": [
         "audit:gateway",
         "settings:detection",
         "audit:audit",
         "settings:compliance",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -374,7 +387,10 @@
       "controls": [
         "ai.approval_policy",
         "dlp.personal_data",
-        "injection.detection"
+        "injection.detection",
+        "ai.topic_policies",
+        "ai.connector_policy",
+        "ai.use_notice"
       ],
       "evidence": [
         "settings:approvals",
@@ -382,6 +398,8 @@
         "audit:approvals",
         "settings:detection",
         "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
