@@ -42,6 +42,11 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # 0104, counted from created_at) and the bcrypt hashes of the earlier ones, newest first (a JSON list).
     password_changed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     password_history: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # A service principal, not a person (migration 0119): the identity an application key's calls act as
+    # (app/services/gateway_app_key_service.py). It has no password, no tenant membership and no sign-in of any kind
+    # (account_security.check_password, oidc_auth_service.resolve_user and app/core/auth.get_current_user refuse it),
+    # so it is in no people list and counts toward no licence seat.
+    is_service_account: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
     tenant_roles = relationship("UserTenantRole", back_populates="user", cascade="all,delete-orphan")
 

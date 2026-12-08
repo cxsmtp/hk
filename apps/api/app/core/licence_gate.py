@@ -42,6 +42,9 @@ LICENCE_OPEN = frozenset(
         "/downloads/chrome-policy",
         # The extension's AI site catalogue (data only), which the extension reads before anyone signs in.
         "/downloads/extension-catalogue",
+        # The MCP proxy for Claude Desktop / Cursor and its configuration (no key in either).
+        "/downloads/hawk-mcp-proxy.mjs",
+        "/downloads/mcp-config",
     }
 )
 

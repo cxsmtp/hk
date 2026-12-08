@@ -41,6 +41,22 @@ RUN --mount=type=secret,id=extension_signing_key,required=false \
     && test -f /extension-release/release.json \
     && if [ -n "$key" ]; then ! grep -rqsF "$(sed -n 2p "$key")" /extension-release; fi
 
+# ---- The MCP proxy as one file (packages/hawk-mcp-proxy), offered on the Downloads for Claude Desktop and Cursor ---------
+# (app/services/mcp_proxy_downloads.py). Built on the machine that builds, as the extension: esbuild's output is the same
+# file for the amd64 and arm64 images. Output: /mcp-proxy-release/{hawk-mcp-proxy.mjs, release.json}.
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS mcp-proxy
+WORKDIR /workspace/hawk-mcp-proxy
+COPY packages/hawk-mcp-proxy/package.json packages/hawk-mcp-proxy/package-lock.json ./
+RUN --mount=type=secret,id=ca,required=false \
+    if [ -s /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi && \
+    npm ci --ignore-scripts --no-audit --no-fund
+COPY packages/hawk-mcp-proxy/bin ./bin
+COPY packages/hawk-mcp-proxy/src ./src
+COPY packages/hawk-mcp-proxy/scripts ./scripts
+RUN node scripts/build-bundle.mjs --out /mcp-proxy-release \
+    && test -s /mcp-proxy-release/hawk-mcp-proxy.mjs && test -f /mcp-proxy-release/release.json \
+    && node /mcp-proxy-release/hawk-mcp-proxy.mjs --version
+
 FROM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c AS api-base
 
 WORKDIR /workspace/apps/api
@@ -70,6 +86,8 @@ COPY docs/evidence /workspace/docs/evidence
 COPY infra/scripts /workspace/infra/scripts
 # The browser extension (stage "extension"): HAWK_EXTENSION_RELEASE_DIR, read by app/services/extension_downloads.py.
 COPY --from=extension /extension-release /workspace/extension-release
+# The MCP proxy bundle (stage "mcp-proxy"): HAWK_MCP_PROXY_RELEASE_DIR, read by app/services/mcp_proxy_downloads.py.
+COPY --from=mcp-proxy /mcp-proxy-release /workspace/mcp-proxy-release
 # The version shown in the console and on /health, the terms of use people accept (/settings/guide/install), the licence and
 # the version log.
 COPY VERSION TERMS.md LICENSE CHANGELOG.md /workspace/
@@ -99,7 +117,7 @@ ARG HAWK_COMMIT=""
 ARG HAWK_REPOSITORY=""
 USER root
 RUN python /workspace/infra/scripts/integrity.py write /workspace --image api --commit "$HAWK_COMMIT" --repository "$HAWK_REPOSITORY" \
-      --tree apps/api --tree packages --tree docs/evidence --tree infra/scripts --tree extension-release \
+      --tree apps/api --tree packages --tree docs/evidence --tree infra/scripts --tree extension-release --tree mcp-proxy-release \
       --file VERSION --file TERMS.md --file LICENSE --file CHANGELOG.md
 
 FROM api-base AS runtime

@@ -55,6 +55,9 @@ class Profile:
     require_sources: bool = False
     sensitive_allowlist: list[str] = field(default_factory=list)
     judge: JudgeSettings = field(default_factory=JudgeSettings)
+    #: The tenant's topic policy categories checked on answers (topic_policies.service.answer_topic_rules); set when the
+    #: profile is used, never stored with it.
+    topic_rules: list[str] = field(default_factory=list)
     revision: int = 0
     stored: bool = False  # False: the defaults, no profile saved for this AI system
 
@@ -63,7 +66,7 @@ class Profile:
 
     @property
     def scope_configured(self) -> bool:
-        return bool(self.intended_purpose.strip() or self.allowed_topics or self.excluded_topics)
+        return bool(self.intended_purpose.strip() or self.allowed_topics or self.excluded_topics or self.topic_rules)
 
     def source_is_approved(self, source_id: str, caller_says: bool | None) -> bool:
         """A passage counts as approved support when the profile's approved sources match its id (and the caller did

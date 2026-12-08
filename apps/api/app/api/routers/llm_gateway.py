@@ -362,7 +362,7 @@ def _openai_to_hawk_payload(payload: OpenAICompatibleChatCompletionPayload, ctx:
     actor_id = (
         _metadata_actor_claim(metadata, "actor_id")
         or _metadata_actor_claim(metadata, "user_id")
-        or (f"app-key:{app_key.key_prefix}" if app_key is not None else "gateway-api-client")
+        or (app_key.actor if app_key is not None else "gateway-api-client")
     )
     actor_type = _metadata_str(metadata, "actor_type", "human")
     if actor_type not in {"human", "agent", "system"}:

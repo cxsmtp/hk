@@ -184,6 +184,7 @@ class ExtensionPolicySyncResponse(BaseModel):
     account_policy: dict[str, Any] = Field(default_factory=dict)
     # The organisational AI use notice: {"enabled": bool, "text": str} (organisation name already in the text).
     ai_use_notice: dict[str, Any] = Field(default_factory=dict)
+    topic_policies: dict[str, Any] = Field(default_factory=dict)
     # The extension's catalogue as data (app/services/extension_catalogue.py): AI site profiles, detection patterns.
     site_profiles_version: str = ""
     site_profiles: list[dict[str, Any]] = Field(default_factory=list)
@@ -532,6 +533,9 @@ class BrowserInteractionEvalResponse(BaseModel):
     runtime_event_id: str | None = None
     # With decision "redact" (only for a client that sent redaction_supported): the entity types to replace.
     redact_entity_types: list[str] = Field(default_factory=list)
+    # Topic policies (reason codes topic:<id>): the message to show the person, and the matched categories.
+    user_message: str | None = None
+    topic_categories: list[str] = Field(default_factory=list)
 
 
 def _as_iso(value: Any) -> str | None:
@@ -811,6 +815,7 @@ def extension_policy_sync(
         ai_domain_hints=list(payload.ai_domain_hints or []),
         account_policy=dict(payload.account_policy or {}),
         ai_use_notice=dict(payload.ai_use_notice or {}),
+        topic_policies=dict(payload.topic_policies or {}),
         site_profiles_version=payload.site_profiles_version,
         site_profiles=list(payload.site_profiles or []),
         detection_patterns_version=payload.detection_patterns_version,

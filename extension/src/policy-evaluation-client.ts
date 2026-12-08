@@ -79,7 +79,7 @@ export async function evaluatePolicyForAction(input: {
     reason,
     policy_id: String(input.context.policy_context.policy_version || "unknown"),
     control_ids: [],
-    user_message: defaultUserMessage(decision, reason),
+    user_message: String((legacy?.result as { user_message?: string | null } | undefined)?.user_message || defaultUserMessage(decision, reason)),
     admin_summary: `Policy decision ${decision} from interaction evaluation.`,
     evidence_required: decision !== "allow",
     input_signal_types: inputSignals,

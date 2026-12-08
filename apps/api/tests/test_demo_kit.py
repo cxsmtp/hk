@@ -480,7 +480,7 @@ def test_redteam_runs_and_a_control_that_stops_working(env, capsys, monkeypatch)
 
 def test_kit_has_no_markdown_and_every_script_has_help() -> None:
     assert not list(KIT.rglob("*.md"))
-    for name in ("setup_demo", "demo", "rag_app", "agent_harness", "start_ollama"):
+    for name in ("setup_demo", "demo", "rag_app", "agent_harness", "start_ollama", "mcp_demo"):
         module = __import__(name)
         with pytest.raises(SystemExit) as stopped:
             module.main(["--help"])

@@ -684,6 +684,28 @@ def check_sensitive_data(ctx: ScanContext) -> dict[str, Any]:
     )
 
 
+def _topic_policy_evidence(ctx: ScanContext) -> dict[str, Any]:
+    """Topic policies (app/services/topic_policies): the actions in force and, per category, the prompts the browser
+    reported in the window ({hits, blocked}; reason markers ``topic:<id>`` only, never the prompt)."""
+
+    from app.services.topic_policies.service import TOPIC_CATALOGUE_VERSION, effective_actions
+
+    actions = effective_actions(ctx.db, tenant_id=ctx.tenant_id)
+    counts = {action: sum(1 for entry in actions.values() if entry["action"] == action) for action in ("block", "warn", "off")}
+    matches: dict[str, dict[str, int]] = {}
+    for _type, payload, _created, _sev in ctx.browser_signals:
+        markers = payload.get("input_signal_types")
+        if not isinstance(markers, list):
+            continue
+        decision = str(payload.get("action_taken") or "").strip().lower().split(":", 1)[0]
+        blocked = decision == "block" or _type in {"browser.prompt_blocked", "browser.policy_blocked"}
+        for category in sorted({str(m)[len("topic:"):] for m in markers if str(m or "").startswith("topic:")}):
+            row = matches.setdefault(category, {"hits": 0, "blocked": 0})
+            row["hits"] += 1
+            row["blocked"] += 1 if blocked else 0
+    return {"version": TOPIC_CATALOGUE_VERSION, "categories": counts, "matches": matches}
+
+
 def check_policy_posture(ctx: ScanContext) -> dict[str, Any]:
     version = ctx.active_version
     guardians = [g for g in _guardians(version) if g.get("enabled") is not False]
@@ -696,6 +718,9 @@ def check_policy_posture(ctx: ScanContext) -> dict[str, Any]:
         "guardians": len(guardians), "enforcingGuardians": len(enforcing),
         "detection": {ref: r.get("status") for ref, r in dlp.items()},
     }
+    topic_evidence = ctx._once("topic_policies", lambda: _topic_policy_evidence(ctx))
+    if topic_evidence is not None:
+        evidence["topicPolicies"] = topic_evidence
     fixes: list[dict[str, Any]] = []
     if version is None:
         status, severity = "fail", "high"

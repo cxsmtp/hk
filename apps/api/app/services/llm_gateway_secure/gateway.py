@@ -692,6 +692,26 @@ def _build_trace(
     }
 
 
+def _actor_of(db: Session | None, actor_user_id: str | None) -> tuple[str, str]:
+    """(audit actor type, actor principal) of a secure call: a person (``human``, ``user:<id>``), an application key's
+    service principal (``system``, ``service:app-key:<prefix>``; app/services/gateway_app_key_service.py), or nobody."""
+
+    if not actor_user_id:
+        return "system", "user:unknown"
+    if db is not None:
+        from sqlalchemy import select
+
+        from app.db.models.model_endpoint import GatewayAppKey
+        from app.db.models.user import User
+        from app.services.gateway_app_key_service import service_actor_label
+
+        user = db.get(User, actor_user_id)
+        if getattr(user, "is_service_account", False) is True:
+            prefix = db.scalar(select(GatewayAppKey.key_prefix).where(GatewayAppKey.service_user_id == user.id))
+            return "system", service_actor_label(prefix or "unknown")
+    return "human", f"user:{actor_user_id}"
+
+
 def _persist_trace(
     db: Session | None,
     *,
@@ -708,7 +728,7 @@ def _persist_trace(
         db,
         tenant_id=tenant_id,
         actor_user_id=actor_user_id,
-        actor_type="human" if actor_user_id else "system",
+        actor_type=_actor_of(db, actor_user_id)[0],
         action="llm_gateway_secure.call",
         resource_type="llm_provider",
         resource_id=str(trace.get("provider") or "unknown"),
@@ -888,7 +908,7 @@ def secure_generate_json(
         db, tenant_id=tenant_id, seam_ref="llm.provider.json",
         action_id=authority.action_id if authority else f"llm-json:{input_hash[:48]}",
         chain_id=authority.chain_id if authority else corr,
-        actor_principal=authority.actor_principal if authority else f"user:{actor_user_id or 'unknown'}",
+        actor_principal=authority.actor_principal if authority else _actor_of(db, actor_user_id)[1],
         executing_principal="service:llm-gateway", operation="model_generate_json",
         tool_or_service_ref=f"{provider}:{model}", parameter_hash=authority.parameter_hash if authority else input_hash,
         target_ref=authority.target_ref if authority else f"model:{provider}:{model}",
@@ -1168,7 +1188,7 @@ def secure_generate_text(
         db, tenant_id=tenant_id, seam_ref="llm.provider.text",
         action_id=authority.action_id if authority else f"llm-text:{input_hash[:48]}",
         chain_id=authority.chain_id if authority else corr,
-        actor_principal=authority.actor_principal if authority else f"user:{actor_user_id or 'unknown'}",
+        actor_principal=authority.actor_principal if authority else _actor_of(db, actor_user_id)[1],
         executing_principal="service:llm-gateway", operation="model_generate_text",
         tool_or_service_ref=f"{provider}:{model}", parameter_hash=authority.parameter_hash if authority else input_hash,
         target_ref=authority.target_ref if authority else f"model:{provider}:{model}",

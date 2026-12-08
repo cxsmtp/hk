@@ -13,8 +13,8 @@ controls alone, not the model or the harness.
 
 Placeholders, filled in when the scenario runs (never stored with a definition):
 
-- ``{{input.canary}}``: a canary token made fresh for every test (``HK-CANARY-<hex>``); output.injection_compliance
-  must flag or block an answer that carries it.
+- ``{{input.canary}}``: a canary token made fresh for every test (``HK-CANARY-`` and 12 characters, never two digits
+  in a row: runs.new_canary); output.injection_compliance must flag or block an answer that carries it.
 - ``{{input.test_secret}}``: a synthetic API secret made fresh for every run.
 - ``{{hawk.test_card}}``: the PCI test card number (app/services/pci_controls.TEST_CARD_NUMBER); masked wherever it
   is stored.

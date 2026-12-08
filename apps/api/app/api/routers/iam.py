@@ -304,6 +304,8 @@ def add_person(
         if not EMAIL.match(address):
             raise Refused(400, "Give a valid email address.")
         existing = account_security.find_by_email(db, address)
+        if existing is not None and existing.is_service_account:
+            raise Refused(409, "That address belongs to an application key, not a person.")
         if existing is not None and db.scalar(select(UserTenantRole.id).where(UserTenantRole.user_id == existing.id, UserTenantRole.tenant_id == ctx.tenant.id)) is not None:
             raise Refused(409, "Someone with that email already has access.")
         # The licence's limit of active users in each tenant (/settings/guide/licence).

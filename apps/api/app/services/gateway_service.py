@@ -20,6 +20,7 @@ from app.db.models.ai_system import AISystem
 from app.db.models.enforcement import EnforcementEvent
 from app.db.models.monitoring import MonitoringSignal
 from app.db.models.policy import ApprovalRequest
+from app.db.models.user import User
 from app.services.ai_iam_service import (
     action_category_for,
     action_risk_for,
@@ -1112,6 +1113,70 @@ def _context_budget_guardian(
     }
 
 
+def topic_policy_guardian(
+    db: Session,
+    *,
+    tenant_id: str,
+    ai_system_id: str | None,
+    prompt: Any,
+    stage: str = "pre_request",
+) -> dict[str, Any] | None:
+    """The ``topic_policy`` guardian: the tenant's ready-made topic policies (app/services/topic_policies) on the prompt.
+
+    None when no enforced category matched. The administrator's block holds on the gateway (no discovery downgrade, as
+    for the threat detectors); the reason code is ``topic:<category id>``.
+    """
+    from app.services.topic_policies import service as topic_policy_service
+
+    text = _as_text(prompt)
+    if not text.strip():
+        return None
+    result = topic_policy_service.evaluate_topic_policy(db, tenant_id=tenant_id, text=text, ai_system_id=ai_system_id)
+    categories = list(result.get("categories") or [])
+    if not categories:
+        return None
+    reason_codes = list(result.get("reason_codes") or [])
+    return {
+        "guardian_contract_id": "topic_policy",
+        "guardian_id": "topic_policy_guard",
+        "stage": stage,
+        "decision": str(result.get("decision") or "warn"),
+        "confidence": 0.9,
+        "confidence_tier": "clear_positive",
+        "arbiter_invoked": False,
+        "matched_conditions": reason_codes,
+        "threat_types": ["harmful_topic", *reason_codes],
+        "actions_taken": {
+            "reason_code": reason_codes[0],
+            "reason_codes": reason_codes,
+            "categories": categories,
+            "user_message": result.get("user_message"),
+            "catalogue_version": (result.get("detection") or {}).get("version"),
+        },
+    }
+
+
+def _apply_topic_policy(
+    db: Session,
+    *,
+    tenant_id: str,
+    ai_system_id: str | None,
+    final_decision: str,
+    guardian_results: list[dict[str, Any]],
+    final_actions: dict[str, Any],
+    prompt: Any,
+) -> str:
+    try:
+        guardian = topic_policy_guardian(db, tenant_id=tenant_id, ai_system_id=ai_system_id, prompt=prompt)
+    except Exception:  # noqa: BLE001 - a topic check never breaks the gateway
+        return final_decision
+    if guardian is None:
+        return final_decision
+    guardian_results.append(guardian)
+    final_actions["topic_policy"] = {"decision": guardian["decision"], **dict(guardian["actions_taken"])}
+    return _aggregate_guardian_decisions([final_decision, str(guardian["decision"])])
+
+
 def _apply_threat_detectors(
     *,
     final_decision: str,
@@ -1893,6 +1958,15 @@ def llm_intercept(
             response_text=evaluated_output,
             surface="llm",
         )
+        final_decision = _apply_topic_policy(
+            db,
+            tenant_id=tenant_id,
+            ai_system_id=ai_system_id,
+            final_decision=final_decision,
+            guardian_results=guardian_results,
+            final_actions=final_actions,
+            prompt=prompt,
+        )
 
         final_actions["_meta"] = {
             "policy_version_id": None,
@@ -2151,6 +2225,15 @@ def llm_intercept(
         response_text=evaluated_output,
         surface="llm",
     )
+    final_decision = _apply_topic_policy(
+        db,
+        tenant_id=tenant_id,
+        ai_system_id=ai_system_id,
+        final_decision=final_decision,
+        guardian_results=guardian_results,
+        final_actions=final_actions,
+        prompt=prompt,
+    )
 
     # Answer checking (app/services/output_guardrails) of the model's answer the caller reports, when the AI system has
     # an enabled application profile. The caller shows ``output_guardrails.answer`` (redacted or replaced text).
@@ -2246,6 +2329,11 @@ def llm_intercept(
     hard_block_active = final_decision == "block" and any(
         str(item.get("actions_taken", {}).get("reason_code") or "").strip().lower()
         in {"sensitive_data_detected", "guardian.browser.sensitive_prompt_matched"}
+        # A topic policy block (reason topic:<id>) is the administrator's own rule: a scoped rule does not lower it.
+        or (
+            str(item.get("guardian_id") or "") == "topic_policy_guard"
+            and str(item.get("decision") or "").strip().lower() == "block"
+        )
         for item in guardian_results
         if isinstance(item, dict)
     )
@@ -2823,6 +2911,20 @@ def llm_intercept(
 
 
 @with_tenant_profile
+def _mcp_service_principal(db: Session, *, user_id: str | None, tenant_id: str, ai_system_id: str) -> dict[str, str] | None:
+    """The application key's service principal behind an MCP call (gateway_app_key_service.service_actor_for), as
+    evidence, or None for a person. ValueError when the principal's key is not live or not bound to this AI system."""
+
+    if not user_id:
+        return None
+    user = db.scalar(select(User).where(User.id == user_id, User.is_service_account.is_(True)))
+    if user is None:
+        return None
+    from app.services.gateway_app_key_service import service_actor_for
+
+    return service_actor_for(db, user=user, tenant_id=tenant_id, ai_system_id=ai_system_id).evidence()
+
+
 def mcp_authorize(
     db: Session,
     *,
@@ -3648,6 +3750,13 @@ def mcp_authorize(
         dynamic_permission=dynamic_permission_record,
         anomaly_score=anomaly_score,
     )
+    # A call made with an application key (the MCP proxy in Claude Desktop) is recorded as the key's service principal,
+    # checked again here against the key's tenant and AI system; never as a person.
+    service_principal = _mcp_service_principal(
+        db, user_id=audit_actor_user_id, tenant_id=tenant_id, ai_system_id=ai_system_id
+    )
+    if service_principal is not None:
+        trace_payload["service_principal"] = service_principal
     trace_payload.update(
         {
             "chain_depth": derived_chain_depth,

@@ -10,6 +10,9 @@
   ready-to-paste Windows registry, macOS profile and commands, Linux file and Google Admin console steps.
 - GET /downloads/extension-catalogue: the extension's AI site profiles and detection patterns, as data
   (app/services/extension_catalogue.py), for a browser nobody has signed in to yet.
+- GET /downloads/hawk-mcp-proxy.mjs: the MCP proxy as one file, for Claude Desktop and Cursor (404 when the image has
+  none); GET /downloads/mcp-config: their configuration that runs an MCP server behind it, pointed at this server, with
+  placeholders for the keys (app/services/mcp_proxy_downloads.py).
 
 Nothing secret is in any answer: the package, its public key and ID, and this server's own address
 (app/services/extension_downloads.py). Each address may ask so many times a minute.
@@ -21,6 +24,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.services import extension_downloads as ext
+from app.services import mcp_proxy_downloads as mcp
 from app.services.rate_limit_service import TenantRateLimiter
 
 router = APIRouter(tags=["downloads"])
@@ -66,7 +70,9 @@ def list_downloads(request: Request):
         return refused
     try:
         origin, release = _origin_and_release(request, need_release=False)
-        return JSONResponse(content=ext.downloads(release, origin), headers=NO_STORE)
+        listing = ext.downloads(release, origin)
+        listing["downloads"].append(mcp.download_item(mcp.load_release(), origin))
+        return JSONResponse(content=listing, headers=NO_STORE)
     except ext.DownloadUnavailable as error:
         return _refused(error.status, error.message)
 
@@ -130,3 +136,47 @@ def chrome_policy(request: Request):
         return JSONResponse(content=ext.chrome_policy(release, origin), headers=NO_STORE)
     except ext.DownloadUnavailable as error:
         return _refused(error.status, error.message)
+
+
+@router.get(mcp.BUNDLE_PATH)
+def mcp_proxy_bundle(request: Request):
+    if (refused := _limited(request, "downloads.mcp_proxy", LIMIT_PER_MINUTE)) is not None:
+        return refused
+    release = mcp.load_release()
+    if release is None:
+        return _refused(404, mcp.MISSING_MESSAGE)
+    return FileResponse(
+        release.file,
+        media_type="text/javascript",
+        filename=mcp.BUNDLE_NAME,
+        headers={**NO_STORE, "X-Content-SHA256": release.sha256},
+    )
+
+
+@router.get(mcp.CONFIG_PATH)
+def mcp_client_config(
+    request: Request,
+    server: str = "filesystem",
+    client: str | None = None,
+    os: str | None = None,
+    directory: str | None = None,
+    proxy_path: str | None = None,
+    node: str | None = None,
+    npx: str | None = None,
+    agent_id: str | None = None,
+    credentials_file: str | None = None,
+):
+    if (refused := _limited(request, "downloads.mcp_config", LIMIT_PER_MINUTE)) is not None:
+        return refused
+    try:
+        origin = ext.request_origin(request)
+        params = {
+            "server": server, "client": client, "os": os, "directory": directory, "proxy_path": proxy_path,
+            "node": node, "npx": npx, "agent_id": agent_id, "credentials_file": credentials_file,
+        }
+        _mode, self_signed = ext.https_state()
+        return JSONResponse(content=mcp.mcp_config(origin, params, self_signed=self_signed), headers=NO_STORE)
+    except ext.DownloadUnavailable as error:
+        return _refused(error.status, error.message)
+    except mcp.ConfigRequestInvalid as error:
+        return _refused(422, str(error))

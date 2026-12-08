@@ -414,7 +414,7 @@ def test_migration_0104_follows_0103_and_0105_follows_it():
     config = Config()
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "app/db/migrations"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["0118_output_drift"]
+    assert script.get_heads() == ["0121_ai_connector_policy"]
     assert script.get_revision("0104_desc_controls").down_revision == "0103_terms_acceptance"
     assert script.get_revision("0105_compliance_packs").down_revision == "0104_desc_controls"
     assert script.get_revision("0106_installation_licence").down_revision == "0105_compliance_packs"
@@ -430,6 +430,8 @@ def test_migration_0104_follows_0103_and_0105_follows_it():
     assert script.get_revision("0116_output_guardrails").down_revision == "0115_model_endpoints_app_keys"
     assert script.get_revision("0117_redteam_validation").down_revision == "0116_output_guardrails"
     assert script.get_revision("0118_output_drift").down_revision == "0117_redteam_validation"
+    assert script.get_revision("0119_app_key_service_principals").down_revision == "0118_output_drift"
+    assert script.get_revision("0120_topic_policies").down_revision == "0119_app_key_service_principals"
 
 
 def test_policy_row_created_concurrently_is_read_not_failed(tmp_path):
