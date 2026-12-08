@@ -1,8 +1,12 @@
 {
   "id": "nist-csf",
-  "version": "2026.11.1",
+  "version": "2026.12.1",
   "order": 82,
   "optional": false,
+  "regions": [
+    "us",
+    "international"
+  ],
   "framework": {
     "name": "NIST Cybersecurity Framework 2.0 (selected subcategories)",
     "short": "NIST CSF",
@@ -133,10 +137,13 @@
       "title": "Improvements found through tests and exercises",
       "applicability": "customer",
       "controls": [
-        "ai.adversarial_testing"
+        "ai.adversarial_testing",
+        "ai.redteam_validation"
       ],
       "evidence": [
         "records:operations",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -190,7 +197,9 @@
       "applicability": "product",
       "controls": [
         "access.roles",
-        "ai.approval_policy"
+        "ai.approval_policy",
+        "ai.app_key_identity",
+        "ai.mcp_tool_decisions"
       ],
       "evidence": [
         "audit:people",
@@ -198,17 +207,24 @@
         "settings:approvals",
         "records:approvals",
         "audit:approvals",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
     {
       "id": "PR.AT-01",
       "title": "Awareness and training",
-      "applicability": "organisational",
-      "controls": [],
+      "applicability": "customer",
+      "controls": [
+        "ai.use_notice"
+      ],
       "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
-      ]
+      ],
+      "note": "Hawk AI reminds people of the AI rules where they use AI; the awareness programme itself is yours."
     },
     {
       "id": "PR.DS-01",
@@ -249,11 +265,14 @@
         "dlp.personal_data",
         "dlp.payment_cards",
         "dlp.secrets",
-        "injection.detection"
+        "injection.detection",
+        "ai.connector_policy"
       ],
       "evidence": [
         "settings:detection",
         "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -357,12 +376,15 @@
       "applicability": "product",
       "controls": [
         "ai.gateway_in_use",
-        "log.audit_chain"
+        "log.audit_chain",
+        "ai.mcp_tool_decisions"
       ],
       "evidence": [
         "audit:gateway",
         "audit:audit",
         "settings:compliance",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },

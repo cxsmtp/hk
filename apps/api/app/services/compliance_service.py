@@ -140,6 +140,16 @@ def data_location(db: Session | None) -> str:
     return written or str(settings.deployment_data_location or "").strip()
 
 
+def region(db: Session | None) -> str:
+    """The installation's region (compliance_packs.REGIONS): its framework packs are listed first; "" when not chosen."""
+
+    from app.services.compliance_packs import REGIONS
+
+    row = _read_only(db)
+    value = str(getattr(row, "region", "") or "").strip() if row is not None else ""
+    return value if value in REGIONS else ""
+
+
 def settings_view(db: Session) -> dict[str, Any]:
     row = policy(db)
     return {
@@ -151,6 +161,7 @@ def settings_view(db: Session) -> dict[str, Any]:
         "dataLocationDefault": str(settings.deployment_data_location or ""),
         "deploymentRegion": str(settings.deployment_region or ""),
         "incidentContact": str(row.incident_contact or ""),
+        "region": region(db),
     }
 
 
@@ -179,6 +190,13 @@ def clean_settings(body: dict[str, Any]) -> tuple[dict[str, Any], str]:
         if len(text_value) > 320:
             return {}, "The incident contact is at most 320 characters."
         out["incident_contact"] = text_value
+    if "region" in body:
+        from app.services.compliance_packs import REGIONS
+
+        value = str(body.get("region") or "").strip().lower()
+        if value and value not in REGIONS:
+            return {}, "The region is one of: " + ", ".join(REGIONS) + " (or empty for none)."
+        out["region"] = value
     return out, ""
 
 

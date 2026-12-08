@@ -3,6 +3,9 @@
   "version": "2026.11.1",
   "order": 90,
   "optional": false,
+  "regions": [
+    "saudi"
+  ],
   "framework": {
     "name": "Saudi NCA Essential Cybersecurity Controls ECC-2:2024 (selected controls)",
     "short": "NCA ECC",

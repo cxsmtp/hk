@@ -1,0 +1,440 @@
+{
+  "id": "us-state-privacy",
+  "version": "2026.12.1",
+  "order": 66,
+  "optional": false,
+  "regions": [
+    "us"
+  ],
+  "framework": {
+    "name": "US state privacy laws: California CCPA/CPRA and regulations, with the Virginia and Colorado pattern",
+    "short": "US state privacy",
+    "version": "Cal. Civ. Code 1798.100 et seq. (as amended by the CPRA); 11 CCR 7000 et seq.; Va. Code 59.1-575 et seq.; C.R.S. 6-1-1301 et seq. and 6-1-1701 et seq.",
+    "publisher": "California Legislature and California Privacy Protection Agency; Virginia and Colorado legislatures",
+    "jurisdiction": "United States (state laws; California employees and contractors are consumers under the CCPA)",
+    "url": "https://cppa.ca.gov/regulations/"
+  },
+  "summary": "The duties of the California Consumer Privacy Act (as amended by the CPRA) and its regulations, and the common pattern of the other state laws (notice, data minimisation, security, sensitive data, consumer rights requests, assessments, profiling and automated decisions), with what Hawk AI evidences: personal and sensitive data kept out of AI services, requests answered on time, AI systems inventoried and overseen.",
+  "scope": "Section references of the statutes and regulations (public law; titles in our own short words). Virginia's and Colorado's sections stand for the pattern most other state laws follow (Connecticut, Texas, Oregon and others); check each state you are subject to. Hawk AI covers personal data going into AI, the requests it records, and its own security. Sale and sharing opt-outs, privacy notices and non-discrimination are outside Hawk AI's scope and never counted as met. Regulation section numbers of the 2025 CCPA rules (cybersecurity audits, risk assessments, automated decision-making technology) are as adopted in September 2025: confirm them against the current text.",
+  "sources": [
+    {
+      "title": "California Civil Code 1798.100-1798.199.100 (CCPA)",
+      "url": "https://leginfo.legislature.ca.gov/faces/codes_displayText.xhtml?division=3.&part=4.&lawCode=CIV&title=1.81.5"
+    },
+    {
+      "title": "California Privacy Protection Agency: regulations",
+      "url": "https://cppa.ca.gov/regulations/"
+    },
+    {
+      "title": "Virginia Consumer Data Protection Act (Va. Code 59.1-575 et seq.)",
+      "url": "https://law.lis.virginia.gov/vacodefull/title59.1/chapter53/"
+    },
+    {
+      "title": "Colorado Privacy Act and Colorado AI Act (C.R.S. 6-1-1301, 6-1-1701)",
+      "url": "https://coag.gov/resources/colorado-privacy-act/"
+    }
+  ],
+  "notes": [
+    {
+      "id": "employees-are-consumers",
+      "title": "Employees are consumers in California",
+      "text": "Since January 2023 the CCPA covers personal information of employees and contractors. Hawk AI records how people use AI (findings, not prompt text by default): tell Californian employees about it in your notice at collection, and answer their requests from Settings → Compliance → Data requests."
+    },
+    {
+      "id": "colorado-ai-act-dates",
+      "title": "Colorado AI Act dates",
+      "text": "The Colorado AI Act's duties for deployers of high-risk AI systems (C.R.S. 6-1-1703) were postponed to 30 June 2026 and may be changed again: check whether they apply to you and when."
+    }
+  ],
+  "requirements": [
+    {
+      "id": "CCPA 1798.100(a)",
+      "title": "Notice at collection (AI use monitoring of employees included)",
+      "applicability": "customer",
+      "controls": [
+        "ai.use_notice",
+        "auth.sign_in_notice"
+      ],
+      "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
+        "audit:sign_in",
+        "settings:sign_in",
+        "records:attestations"
+      ],
+      "note": "The notice's content is yours; Hawk AI shows it where people use AI and sign in."
+    },
+    {
+      "id": "CCPA 1798.100(c)",
+      "title": "Collection and use reasonably necessary and proportionate",
+      "applicability": "customer",
+      "controls": [
+        "dlp.personal_data",
+        "dlp.us_sensitive",
+        "ai.connector_policy"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CCPA 1798.100(e)",
+      "title": "Reasonable security procedures for personal information",
+      "applicability": "customer",
+      "controls": [
+        "crypto.transit",
+        "access.roles",
+        "log.audit_chain"
+      ],
+      "evidence": [
+        "settings:encryption",
+        "audit:settings",
+        "audit:people",
+        "settings:sign_in",
+        "audit:audit",
+        "settings:compliance",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CCPA 1798.105",
+      "title": "Right to delete",
+      "applicability": "customer",
+      "controls": [
+        "privacy.data_subject_requests"
+      ],
+      "evidence": [
+        "records:data_subject_requests",
+        "audit:privacy",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CCPA 1798.106",
+      "title": "Right to correct",
+      "applicability": "customer",
+      "controls": [
+        "privacy.data_subject_requests"
+      ],
+      "evidence": [
+        "records:data_subject_requests",
+        "audit:privacy",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CCPA 1798.110",
+      "title": "Right to know what is collected",
+      "applicability": "customer",
+      "controls": [
+        "privacy.data_subject_requests"
+      ],
+      "evidence": [
+        "records:data_subject_requests",
+        "audit:privacy",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CCPA 1798.115",
+      "title": "Right to know what is sold or shared, and to whom",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CCPA 1798.120",
+      "title": "Right to opt out of sale or sharing",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CCPA 1798.121",
+      "title": "Right to limit use of sensitive personal information",
+      "applicability": "customer",
+      "controls": [
+        "dlp.us_sensitive",
+        "ai.connector_policy"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CCPA 1798.125",
+      "title": "No discrimination for exercising rights",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CCPA 1798.130",
+      "title": "Ways to submit requests; answers within 45 days",
+      "applicability": "customer",
+      "controls": [
+        "privacy.data_subject_requests"
+      ],
+      "evidence": [
+        "records:data_subject_requests",
+        "audit:privacy",
+        "records:attestations"
+      ],
+      "note": "Set the days a request has to 45 on Settings → Compliance → Data requests."
+    },
+    {
+      "id": "CCPA 1798.135",
+      "title": "Opt-out links and preference signals",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CCPA 1798.150",
+      "title": "Breach of unencrypted or unredacted personal information (private right of action)",
+      "applicability": "customer",
+      "controls": [
+        "dlp.us_sensitive",
+        "crypto.disk",
+        "crypto.transit"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "settings:encryption",
+        "audit:settings",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "11 CCR 7002",
+      "title": "Purpose limitation: processing consistent with consumers' reasonable expectations",
+      "applicability": "customer",
+      "controls": [
+        "dlp.personal_data",
+        "ai.connector_policy"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "11 CCR 7120",
+      "title": "Annual cybersecurity audit (where thresholds are met)",
+      "applicability": "customer",
+      "controls": [
+        "log.audit_chain",
+        "evidence.signing",
+        "ai.redteam_validation"
+      ],
+      "evidence": [
+        "audit:audit",
+        "settings:compliance",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ],
+      "note": "Hawk AI's signed evidence supports the audit of its part; the audit itself is yours."
+    },
+    {
+      "id": "11 CCR 7150",
+      "title": "Risk assessment before processing with significant risk (sensitive data, ADMT)",
+      "applicability": "customer",
+      "controls": [
+        "ai.inventory",
+        "gap.impact_assessment"
+      ],
+      "evidence": [
+        "records:ai_inventory",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "11 CCR 7200",
+      "title": "Automated decision-making technology for significant decisions: notice, opt-out, access",
+      "applicability": "customer",
+      "controls": [
+        "ai.inventory",
+        "ai.human_oversight",
+        "gap.impact_assessment"
+      ],
+      "evidence": [
+        "records:ai_inventory",
+        "settings:approvals",
+        "records:approvals",
+        "settings:detection",
+        "records:attestations"
+      ],
+      "note": "Hawk AI shows which AI systems are used and who oversees them; the pre-use notice and opt-out are yours."
+    },
+    {
+      "id": "VCDPA 59.1-577",
+      "title": "Consumer rights: access, correct, delete, portability, opt out",
+      "applicability": "customer",
+      "controls": [
+        "privacy.data_subject_requests"
+      ],
+      "evidence": [
+        "records:data_subject_requests",
+        "audit:privacy",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "VCDPA 59.1-578(A)(1)",
+      "title": "Data minimisation: adequate, relevant, reasonably necessary",
+      "applicability": "customer",
+      "controls": [
+        "dlp.personal_data",
+        "ai.connector_policy"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "VCDPA 59.1-578(A)(3)",
+      "title": "Reasonable data security practices",
+      "applicability": "customer",
+      "controls": [
+        "crypto.transit",
+        "dlp.us_sensitive",
+        "access.roles"
+      ],
+      "evidence": [
+        "settings:encryption",
+        "audit:settings",
+        "settings:detection",
+        "audit:gateway",
+        "audit:people",
+        "settings:sign_in",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "VCDPA 59.1-578(A)(5)",
+      "title": "Sensitive data processed only with consent",
+      "applicability": "customer",
+      "controls": [
+        "dlp.us_sensitive"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "VCDPA 59.1-578(C)",
+      "title": "Privacy notice",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "VCDPA 59.1-579",
+      "title": "Processors bound by contract (AI providers included)",
+      "applicability": "customer",
+      "controls": [
+        "ai.inventory",
+        "ai.approval_policy"
+      ],
+      "evidence": [
+        "records:ai_inventory",
+        "settings:approvals",
+        "records:approvals",
+        "audit:approvals",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "VCDPA 59.1-580",
+      "title": "Data protection assessments (profiling, sensitive data)",
+      "applicability": "customer",
+      "controls": [
+        "ai.inventory",
+        "gap.impact_assessment"
+      ],
+      "evidence": [
+        "records:ai_inventory",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CPA 6-1-1306(1)(a)",
+      "title": "Opt out of profiling for decisions with legal or similar effects",
+      "applicability": "customer",
+      "controls": [
+        "privacy.data_subject_requests",
+        "ai.inventory"
+      ],
+      "evidence": [
+        "records:data_subject_requests",
+        "audit:privacy",
+        "records:ai_inventory",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CPA 6-1-1308",
+      "title": "Controller duties: minimisation, secondary use, care, sensitive data",
+      "applicability": "customer",
+      "controls": [
+        "dlp.personal_data",
+        "dlp.us_sensitive",
+        "ai.connector_policy"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "CAIA 6-1-1703",
+      "title": "Deployers of high-risk AI: risk management, impact assessment, notice",
+      "applicability": "customer",
+      "controls": [
+        "ai.inventory",
+        "ai.approval_policy",
+        "gap.impact_assessment"
+      ],
+      "evidence": [
+        "records:ai_inventory",
+        "settings:approvals",
+        "records:approvals",
+        "audit:approvals",
+        "records:attestations"
+      ],
+      "note": "See the note on dates."
+    }
+  ]
+}

@@ -4,14 +4,14 @@
   directions, each with its status and where its evidence is; the clock; encryption at rest; the settings below.
   Owners, admins and auditors (audit.view).
 - PUT /compliance/settings: how long the user activity and connector API activity are kept (180 days at least), the
-  data location statement and the incident contact. Kept once for the whole server: its administrators only (the
+  data location statement, the incident contact and the region (whose framework packs are listed first). Kept once for the whole server: its administrators only (the
   owners and admins of the first tenant, app/core/installation.py); recorded in the audit log.
 - GET /compliance/incident-report?from=…&to=…: the security events of a time window, for a report to DESC or to
   CERT-In within 6 hours, as JSON with an evidence signature (audit.export); recorded in the audit log.
 
 Framework packs (app/services/compliance_packs):
 
-- GET /compliance/packs: every pack with its counts (audit.view).
+- GET /compliance/packs: every pack with its counts and regions, the installation's region's packs first (audit.view).
 - GET /compliance/packs/{id}: one pack, each requirement with its status, controls and record (audit.view).
 - GET /compliance/controls: the control registry with each control's status now (audit.view).
 - GET /compliance/packs/{id}/evidence?from=…&to=…: the signed evidence bundle (zip) for a window of at most a year,
@@ -120,6 +120,7 @@ def put_compliance_settings(
         "connector_retention_days": "Connector API activity kept (days)",
         "data_location": "Data location",
         "incident_contact": "Incident contact",
+        "region": "Region (framework packs listed first)",
     }
     changes = []
     for column, value in values.items():
@@ -190,9 +191,11 @@ def _pack_refused(error: compliance_packs.PackError) -> JSONResponse:
 
 @router.get("/compliance/packs")
 def list_packs(ctx: TenantContext = Depends(require_permission("audit.view")), db: Session = Depends(get_db)):
-    result = compliance_packs.overview(db, ctx.tenant.id)
+    result = compliance_packs.overview(db, ctx.tenant.id, region=compliance_service.region(db))
     result["dataRequests"] = dsr.summary(db, ctx.tenant.id)
     result["mayRecord"] = "settings.manage" in ctx.permissions
+    # The region is the whole server's setting (PUT /compliance/settings): its administrators only.
+    result["maySetRegion"] = "settings.manage" in ctx.permissions and is_installation_admin(db, ctx)
     result["mayExport"] = "audit.export" in ctx.permissions
     db.commit()
     return JSONResponse(result, headers=NO_STORE)

@@ -114,7 +114,7 @@ class CompliancePolicy(Base):
 
     How long the user activity and connector API activity are kept (never under 180 days: CERT-In's directions of
     28 April 2022; the audit log itself is never deleted), the data location statement shown in About and in the
-    incident report, and the contact an incident report names.
+    incident report, the contact an incident report names, and the region whose framework packs are listed first.
     """
 
     __tablename__ = "compliance_policy"
@@ -124,6 +124,8 @@ class CompliancePolicy(Base):
     connector_retention_days: Mapped[int] = mapped_column(Integer, nullable=False, default=180, server_default=text("180"))
     data_location: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
     incident_contact: Mapped[str] = mapped_column(String(320), nullable=False, default="", server_default="")
+    #: Where the organisation mainly works (compliance_packs.REGIONS; migration 0122): its framework packs come first.
+    region: Mapped[str] = mapped_column(String(16), nullable=False, default="", server_default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
 
