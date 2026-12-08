@@ -62,3 +62,118 @@ ignore:
     package:
       name: zlib1g
       type: deb
+  # OpenSSL in the PostgreSQL image (Debian 13): nine High CVEs fixed in Debian's 3.5.10-1~deb13u1, which no postgres:16
+  # image carries yet (checked 2026-12-08 with grype 0.99.1: 16.16, 16.16-trixie and the pinned digest all have
+  # 3.5.9-1~deb13u1; the alpine images would change the C library under existing data, so they are not an option).
+  # PostgreSQL uses OpenSSL only for TLS to the other Hawk AI containers on the internal network: it publishes no port,
+  # and accepts only SCRAM-SHA-256 over TLS 1.2+ from them (deploy/compose.yaml). Hawk AI's own Python images apply
+  # Debian's security updates at build time, so they carry the fixed version and do not rely on this entry. TEMPORARY:
+  # bump the postgres digest in deploy/compose.yaml and remove these entries as soon as an image has 3.5.10 or later.
+  - vulnerability: CVE-2026-84786
+    package:
+      name: libssl3t64
+      type: deb
+  - vulnerability: CVE-2026-84786
+    package:
+      name: openssl
+      type: deb
+  - vulnerability: CVE-2026-84786
+    package:
+      name: openssl-provider-legacy
+      type: deb
+  - vulnerability: CVE-2026-88823
+    package:
+      name: libssl3t64
+      type: deb
+  - vulnerability: CVE-2026-88823
+    package:
+      name: openssl
+      type: deb
+  - vulnerability: CVE-2026-88823
+    package:
+      name: openssl-provider-legacy
+      type: deb
+  - vulnerability: CVE-2026-95691
+    package:
+      name: libssl3t64
+      type: deb
+  - vulnerability: CVE-2026-95691
+    package:
+      name: openssl
+      type: deb
+  - vulnerability: CVE-2026-95691
+    package:
+      name: openssl-provider-legacy
+      type: deb
+  - vulnerability: CVE-2026-95692
+    package:
+      name: libssl3t64
+      type: deb
+  - vulnerability: CVE-2026-95692
+    package:
+      name: openssl
+      type: deb
+  - vulnerability: CVE-2026-95692
+    package:
+      name: openssl-provider-legacy
+      type: deb
+  - vulnerability: CVE-2026-107493
+    package:
+      name: libssl3t64
+      type: deb
+  - vulnerability: CVE-2026-107493
+    package:
+      name: openssl
+      type: deb
+  - vulnerability: CVE-2026-107493
+    package:
+      name: openssl-provider-legacy
+      type: deb
+  - vulnerability: CVE-2026-107494
+    package:
+      name: libssl3t64
+      type: deb
+  - vulnerability: CVE-2026-107494
+    package:
+      name: openssl
+      type: deb
+  - vulnerability: CVE-2026-107494
+    package:
+      name: openssl-provider-legacy
+      type: deb
+  - vulnerability: CVE-2026-107496
+    package:
+      name: libssl3t64
+      type: deb
+  - vulnerability: CVE-2026-107496
+    package:
+      name: openssl
+      type: deb
+  - vulnerability: CVE-2026-107496
+    package:
+      name: openssl-provider-legacy
+      type: deb
+  - vulnerability: CVE-2026-121482
+    package:
+      name: libssl3t64
+      type: deb
+  - vulnerability: CVE-2026-121482
+    package:
+      name: openssl
+      type: deb
+  - vulnerability: CVE-2026-121482
+    package:
+      name: openssl-provider-legacy
+      type: deb
+  - vulnerability: CVE-2026-124709
+    package:
+      name: libssl3t64
+      type: deb
+  - vulnerability: CVE-2026-124709
+    package:
+      name: openssl
+      type: deb
+  - vulnerability: CVE-2026-124709
+    package:
+      name: openssl-provider-legacy
+      type: deb
