@@ -1,8 +1,12 @@
 {
   "id": "cis-controls",
-  "version": "2026.11.1",
+  "version": "2026.12.1",
   "order": 70,
   "optional": false,
+  "regions": [
+    "international",
+    "us"
+  ],
   "framework": {
     "name": "CIS Critical Security Controls v8.1 (selected safeguards)",
     "short": "CIS Controls",
@@ -49,7 +53,8 @@
       "controls": [
         "ai.discovery",
         "ai.approval_policy",
-        "ai.gateway_in_use"
+        "ai.gateway_in_use",
+        "ai.connector_policy"
       ],
       "evidence": [
         "records:ai_inventory",
@@ -57,6 +62,8 @@
         "records:approvals",
         "audit:approvals",
         "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -144,11 +151,14 @@
         "dlp.personal_data",
         "dlp.payment_cards",
         "dlp.secrets",
-        "ai.gateway_in_use"
+        "ai.gateway_in_use",
+        "ai.connector_policy"
       ],
       "evidence": [
         "settings:detection",
         "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -241,6 +251,19 @@
       "evidence": [
         "audit:people",
         "settings:sign_in",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "5.5",
+      "title": "Inventory of service accounts (AI application keys included)",
+      "applicability": "customer",
+      "controls": [
+        "ai.app_key_identity"
+      ],
+      "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -533,7 +556,7 @@
     {
       "id": "11.4",
       "title": "Isolated copy of recovery data",
-      "applicability": "customer",
+      "applicability": "out_of_scope",
       "controls": [],
       "evidence": [
         "records:attestations"
@@ -580,11 +603,16 @@
     {
       "id": "14.1",
       "title": "Security awareness programme",
-      "applicability": "organisational",
-      "controls": [],
+      "applicability": "customer",
+      "controls": [
+        "ai.use_notice"
+      ],
       "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
-      ]
+      ],
+      "note": "Hawk AI reminds people of the AI rules where they use AI; the awareness programme itself is yours."
     },
     {
       "id": "15.1",
@@ -643,11 +671,18 @@
     {
       "id": "18.1",
       "title": "Penetration testing programme",
-      "applicability": "organisational",
-      "controls": [],
+      "applicability": "customer",
+      "controls": [
+        "ai.redteam_validation",
+        "ai.adversarial_testing"
+      ],
       "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:operations",
         "records:attestations"
-      ]
+      ],
+      "note": "Hawk AI tests AI systems and its own controls; penetration tests of the rest of the enterprise are yours."
     }
   ]
 }

@@ -32,7 +32,7 @@ REPO = Path(__file__).resolve().parents[3]
 EXPECTED_PACKS = {
     "dpdp-india", "uae-pdpl", "desc-isr", "iso-27001", "iso-42001", "pci-dss", "cis-controls", "nist-ai-rmf", "nist-ai-600-1",
     "nist-csf", "nca-ecc", "sama-csf", "asd-essential-eight", "apra-cps-234", "au-ai-safety-standard", "owasp-llm-top10",
-    "mitre-atlas", "eu-ai-act",
+    "mitre-atlas", "eu-ai-act", "soc2-tsc", "hipaa-security", "us-state-privacy",
 }
 
 
@@ -117,7 +117,7 @@ def test_every_mapped_control_exists_and_only_organisational_or_customer_require
             for ref in req["controls"]:
                 assert registry.exists(ref), f"{pack['id']} {req['id']}: {ref}"
             if not req["controls"]:
-                assert req["applicability"] in ("organisational", "customer"), f"{pack['id']} {req['id']} maps to nothing"
+                assert req["applicability"] in ("organisational", "customer", "out_of_scope"), f"{pack['id']} {req['id']} maps to nothing"
             assert req["evidence"] and all(e in compliance_packs.EVIDENCE_SOURCES for e in req["evidence"])
         assert pack["sources"] and all(s["url"].startswith("https://") for s in pack["sources"])
 
@@ -158,7 +158,7 @@ def test_the_registry_lists_each_control_once_with_a_scope_and_a_page():
     assert sorted(legacy) == sorted(["AC-01", "AC-02", "AC-03", "AC-04", "AC-05", "AC-06", "LG-01", "LG-02", "LG-03", "LG-04", "IR-01", "CR-01", "CR-02", "CR-03", "SI-01", "DR-01", "AI-01"])
     for control in registry.CONTROLS:
         assert control.scope in registry.SCOPES
-        assert control.href.startswith("/settings/")
+        assert control.href.startswith("/")
         assert (control.check is None) != (control.param_check is None)
         if control.planned:
             assert control.id.startswith("gap.")

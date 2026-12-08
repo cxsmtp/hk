@@ -3,6 +3,9 @@
   "version": "2026.11.1",
   "order": 111,
   "optional": false,
+  "regions": [
+    "international"
+  ],
   "framework": {
     "name": "MITRE ATLAS (techniques and mitigations for LLM and agent systems)",
     "short": "MITRE ATLAS",

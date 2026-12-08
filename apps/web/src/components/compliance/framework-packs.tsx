@@ -11,18 +11,22 @@ import {
   CONTROL_CHIP,
   CONTROL_LABELS,
   evidenceQuery,
+  filterPacks,
   filterRequirements,
   fixFor,
   packLine,
+  REGION_LABELS,
+  REGION_ORDER,
+  regionChoices,
   REQUIREMENT_CHIP,
   REQUIREMENT_LABELS,
   STATUS_FILTERS,
 } from "@/lib/compliance";
-import type { Applicability, PackRequirement, PacksOverview, PackView, StatusFilter } from "@/lib/compliance";
+import type { Applicability, PackRequirement, PacksOverview, PackView, Region, StatusFilter } from "@/lib/compliance";
 import { errorMessageFrom } from "@/lib/licence";
 
 const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
-const WHO: Array<Applicability | "all"> = ["all", "product", "customer", "organisational"];
+const WHO: Array<Applicability | "all"> = ["all", "product", "customer", "organisational", "out_of_scope"];
 
 function save(blob: Blob, name: string) {
   const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: name });
@@ -95,8 +99,9 @@ function RecordForm({ pack, item, onSaved }: { pack: PackView; item: PackRequire
 }
 
 /**
- * The framework packs of Settings → Compliance (apps/api/app/services/compliance_packs): a picker of every pack with its
- * counts; for the chosen pack each requirement with its status, who does it (Hawk AI, the customer with Hawk AI, or the
+ * The framework packs of Settings → Compliance (apps/api/app/services/compliance_packs): a region filter (US, UAE,
+ * India, International…; the installation's region's packs come first, and the server's administrators set it here), a
+ * picker of the packs with their counts; for the chosen pack each requirement with its status, who does it (Hawk AI, the customer with Hawk AI, or the
  * organisation), the Hawk AI controls behind it and a link to the setting that closes a gap; records of organisational
  * requirements; and the signed evidence bundle for a window.
  */
@@ -111,16 +116,41 @@ export function FrameworkPacks() {
   const [to, setTo] = useState("");
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [region, setRegion] = useState<Region | "all">("all");
 
-  useEffect(() => {
-    api
-      .getCompliancePacks()
-      .then((next) => {
+  const loadOverview = useCallback(
+    () =>
+      api.getCompliancePacks().then((next) => {
         setOverview(next);
         setCurrent((id) => id || next.packs[0]?.id || "");
-      })
-      .catch((error) => setLoadError(message(error)));
-  }, []);
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    loadOverview().catch((error) => setLoadError(message(error)));
+  }, [loadOverview]);
+
+  /** Show one region's packs; keep the chosen pack when it is among them, else open the first. */
+  function chooseRegion(next: Region | "all") {
+    setRegion(next);
+    const shown = overview ? filterPacks(overview.packs, next) : [];
+    if (shown.length && !shown.some((p) => p.id === current)) setCurrent(shown[0].id);
+  }
+
+  /** The installation's region (the whole server's setting): its packs are listed first. */
+  async function saveRegion(next: Region | "") {
+    setBusy(true);
+    try {
+      await api.saveCompliance({ region: next });
+      setCurrent("");
+      await loadOverview();
+      toast.success(next ? `${REGION_LABELS[next]} packs are listed first.` : "Packs are listed in their usual order.");
+    } catch (error) {
+      toast.error(message(error));
+    }
+    setBusy(false);
+  }
 
   const showPack = useCallback((next: PackView) => {
     setPack(next);
@@ -162,6 +192,7 @@ export function FrameworkPacks() {
   if (!overview) return <p className="muted">Loading the packs…</p>;
 
   const items = pack ? filterRequirements(pack.requirements, who, filter) : [];
+  const shown = filterPacks(overview.packs, region);
 
   return (
     <div data-ui="compliance-packs">
@@ -172,11 +203,37 @@ export function FrameworkPacks() {
         <h2>
           Framework packs <small>pick one: requirements, Hawk AI&apos;s controls and their status now</small>
         </h2>
+        <div className="flex">
+          <div className="seg" role="group" aria-label="Region" data-ui="pack-filter-region">
+            {regionChoices(overview.regions).map((r) => (
+              <button key={r.key} type="button" className={region === r.key ? "primary" : ""} aria-pressed={region === r.key} data-region={r.key} onClick={() => chooseRegion(r.key)}>
+                {r.label}
+              </button>
+            ))}
+          </div>
+          {overview.maySetRegion ? (
+            <label className="f small" data-ui="pack-region-setting">
+              Your region (its packs come first)
+              <select value={overview.region} disabled={busy} onChange={(event) => saveRegion(event.target.value as Region | "")}>
+                <option value="">Not chosen</option>
+                {REGION_ORDER.map((r) => (
+                  <option key={r} value={r}>
+                    {REGION_LABELS[r]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : overview.region ? (
+            <span className="small muted" data-ui="pack-region-setting">
+              {REGION_LABELS[overview.region]} packs first (set by the server&apos;s administrators).
+            </span>
+          ) : null}
+        </div>
         {/* On a phone: one list to choose from instead of a wall of buttons (globals: .pack-select under 640 px). */}
         <label className="pack-select f">
           <span className="sr-only">Framework pack</span>
           <select value={current} onChange={(event) => setCurrent(event.target.value)} data-ui="pack-select">
-            {overview.packs.map((p) => (
+            {shown.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.framework.short}
                 {p.optional ? " (optional)" : ""}
@@ -186,7 +243,7 @@ export function FrameworkPacks() {
           </select>
         </label>
         <div className="seg" role="tablist" aria-label="Framework packs" data-ui="pack-picker">
-          {overview.packs.map((p) => (
+          {shown.map((p) => (
             <button key={p.id} type="button" role="tab" aria-selected={p.id === current} className={p.id === current ? "primary" : ""} data-pack={p.id} title={`${p.framework.name} — ${packLine(p.counts)}`} onClick={() => setCurrent(p.id)}>
               {p.framework.short}
               {p.optional ? " (optional)" : ""}
@@ -210,7 +267,7 @@ export function FrameworkPacks() {
             <p className="small">{overview.packs.find((p) => p.id === pack.id)?.summary}</p>
             <p className="small muted">{pack.scope}</p>
             <div className="kpis">
-              {(["met", "partly", "gap", "yours", "attested", "not_applicable"] as const).map((s) => (
+              {(["met", "partly", "gap", "yours", "attested", "not_applicable", "out_of_scope"] as const).map((s) => (
                 <div className="kpi" key={s}>
                   <div className="k">{REQUIREMENT_LABELS[s]}</div>
                   <div className="v">{pack.summary[s]}</div>
@@ -218,7 +275,10 @@ export function FrameworkPacks() {
               ))}
             </div>
             <p className="small muted mt">
-              {(["product", "customer", "organisational"] as const).map((a) => `${APPLICABILITY_LABELS[a]}: ${pack.summary.byApplicability[a].total}`).join(" · ")}
+              {(["product", "customer", "organisational", "out_of_scope"] as const).map((a) => `${APPLICABILITY_LABELS[a]}: ${pack.summary.byApplicability[a]?.total ?? 0}`).join(" · ")}
+            </p>
+            <p className="small muted" data-ui="pack-scope-note">
+              Hawk AI covers the AI-usage part of a framework (AI inventory, data going into and out of AI, AI policies and approvals, agent controls, red-team evidence, the audit trail) and access to Hawk AI itself. Requirements outside Hawk AI&apos;s scope are listed so you see the whole framework; they are never counted as met.
             </p>
           </div>
           <div className="panel mt">
@@ -279,6 +339,8 @@ export function FrameworkPacks() {
                                 </li>
                               ))}
                             </ul>
+                          ) : item.applicability === "out_of_scope" ? (
+                            <span className="muted">Outside Hawk AI&apos;s scope: one of your other controls for this framework.</span>
                           ) : (
                             <span className="muted">No Hawk AI control: your organisation&apos;s own process.</span>
                           )}

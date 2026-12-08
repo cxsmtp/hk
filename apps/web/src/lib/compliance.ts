@@ -26,6 +26,8 @@ export type ComplianceSettings = {
   dataLocationDefault: string;
   deploymentRegion: string;
   incidentContact: string;
+  /** Where the organisation mainly works: its framework packs are listed first ("" when not chosen). */
+  region?: Region | "";
 };
 
 export type ClockStatus = {
@@ -105,8 +107,11 @@ export function retentionDays(value: string, min: number, max: number): number |
 
 /** A control of the registry, as one requirement of a pack shows it. */
 export type PackControlStatus = "met" | "partly" | "not_configured" | "not_applicable";
-export type RequirementStatus = "met" | "partly" | "gap" | "not_applicable" | "attested" | "yours";
-export type Applicability = "product" | "customer" | "organisational";
+export type RequirementStatus = "met" | "partly" | "gap" | "not_applicable" | "attested" | "yours" | "out_of_scope";
+/** out_of_scope: part of the framework Hawk AI does not take part in (listed so the pack shows it whole; never met). */
+export type Applicability = "product" | "customer" | "organisational" | "out_of_scope";
+/** Where a pack is used (apps/api/app/services/compliance_packs REGIONS). */
+export type Region = "us" | "uae" | "india" | "international" | "eu" | "saudi" | "australia";
 
 export type PackControl = {
   id: string;
@@ -148,14 +153,28 @@ export type PackCounts = Record<RequirementStatus, number> & {
   byApplicability: Record<Applicability, Record<RequirementStatus | "total", number>>;
 };
 
-export type PackSummary = { id: string; version: string; optional: boolean; framework: PackFramework; summary: string; counts: PackCounts };
+export type PackSummary = { id: string; version: string; optional: boolean; regions: Region[]; framework: PackFramework; summary: string; counts: PackCounts };
 
-export type PacksOverview = { packs: PackSummary[]; disclaimer: string; evaluatedAt: string; mayRecord: boolean; mayExport: boolean; dataRequests?: DataRequestSummary };
+export type PacksOverview = {
+  packs: PackSummary[];
+  /** The installation's region ("" when not chosen): its packs come first. */
+  region: Region | "";
+  /** The regions the packs cover, in the filter's order, with how many packs each has. */
+  regions: Array<{ id: Region; label: string; packs: number }>;
+  disclaimer: string;
+  evaluatedAt: string;
+  mayRecord: boolean;
+  mayExport: boolean;
+  /** Only the server's administrators set the region (it is the whole server's setting). */
+  maySetRegion?: boolean;
+  dataRequests?: DataRequestSummary;
+};
 
 export type PackView = {
   id: string;
   version: string;
   optional: boolean;
+  regions?: Region[];
   framework: PackFramework;
   summary: PackCounts;
   scope: string;
@@ -175,9 +194,10 @@ export const REQUIREMENT_LABELS: Record<RequirementStatus, string> = {
   not_applicable: "Not applicable",
   attested: "Recorded in place",
   yours: "Your process",
+  out_of_scope: "Outside Hawk AI",
 };
 
-export const REQUIREMENT_CHIP: Record<RequirementStatus, string> = { met: "ok", partly: "warn", gap: "bad", not_applicable: "", attested: "ok", yours: "" };
+export const REQUIREMENT_CHIP: Record<RequirementStatus, string> = { met: "ok", partly: "warn", gap: "bad", not_applicable: "", attested: "ok", yours: "", out_of_scope: "" };
 
 export const CONTROL_LABELS: Record<PackControlStatus, string> = { met: "Met", partly: "Partly", not_configured: "Not configured", not_applicable: "Not applicable" };
 
@@ -187,10 +207,36 @@ export const APPLICABILITY_LABELS: Record<Applicability, string> = {
   product: "Hawk AI (product)",
   customer: "You, with Hawk AI",
   organisational: "Your organisation",
+  out_of_scope: "Outside Hawk AI's scope",
 };
 
-/** The status filter of the pack view: everything, or met, partly, gaps, or what is the organisation's own. */
-export type StatusFilter = "all" | "met" | "partly" | "gap" | "yours";
+/** The region filter's words, in its order (US first). */
+export const REGION_LABELS: Record<Region, string> = {
+  us: "US",
+  uae: "UAE",
+  india: "India",
+  international: "International",
+  eu: "EU",
+  saudi: "Saudi Arabia",
+  australia: "Australia",
+};
+
+export const REGION_ORDER: Region[] = ["us", "uae", "india", "international", "eu", "saudi", "australia"];
+
+/** The packs the region filter shows ("all", or those used in one region), in the server's order. */
+export function filterPacks<T extends Pick<PackSummary, "regions">>(packs: T[], region: Region | "all"): T[] {
+  return region === "all" ? packs : packs.filter((p) => (p.regions ?? []).includes(region));
+}
+
+/** The region filter's choices: every region the packs cover, in REGION_ORDER, after "All". */
+export function regionChoices(regions: PacksOverview["regions"] | undefined): Array<{ key: Region | "all"; label: string }> {
+  const present = new Set((regions ?? []).map((r) => r.id));
+  return [{ key: "all", label: "All" }, ...REGION_ORDER.filter((r) => present.has(r)).map((r) => ({ key: r, label: REGION_LABELS[r] }))];
+}
+
+/** The status filter of the pack view: everything, or met, partly, gaps, what is the organisation's own, or outside
+ * Hawk AI's scope. */
+export type StatusFilter = "all" | "met" | "partly" | "gap" | "yours" | "out_of_scope";
 
 export const STATUS_FILTERS: Array<{ key: StatusFilter; label: string }> = [
   { key: "all", label: "All" },
@@ -198,17 +244,19 @@ export const STATUS_FILTERS: Array<{ key: StatusFilter; label: string }> = [
   { key: "partly", label: "Partly" },
   { key: "gap", label: "Gaps" },
   { key: "yours", label: "Yours to record" },
+  { key: "out_of_scope", label: "Outside Hawk AI" },
 ];
 
 const FILTER_MATCH: Record<StatusFilter, RequirementStatus[]> = {
-  all: ["met", "partly", "gap", "not_applicable", "attested", "yours"],
+  all: ["met", "partly", "gap", "not_applicable", "attested", "yours", "out_of_scope"],
   met: ["met", "attested", "not_applicable"],
   partly: ["partly"],
   gap: ["gap"],
   yours: ["yours"],
+  out_of_scope: ["out_of_scope"],
 };
 
-const SHOW_ORDER: RequirementStatus[] = ["gap", "partly", "yours", "attested", "met", "not_applicable"];
+const SHOW_ORDER: RequirementStatus[] = ["gap", "partly", "yours", "attested", "met", "not_applicable", "out_of_scope"];
 
 /** The requirements a pack view shows for the chosen applicability ("all" or one) and status filter, gaps first. */
 export function filterRequirements(items: PackRequirement[], applicability: Applicability | "all", status: StatusFilter): PackRequirement[] {
@@ -224,10 +272,12 @@ export function fixFor(item: PackRequirement): PackControl | null {
   return item.controls.find((c) => (c.status === "not_configured" || c.status === "partly") && !c.planned) ?? null;
 }
 
-/** One line of counts for a pack. */
+/** One line of counts for a pack (what is outside Hawk AI's scope is said apart, never counted as met). */
 export function packLine(counts: PackCounts): string {
   const done = counts.met + counts.attested + counts.not_applicable;
-  return `${done} of ${counts.total} met or recorded · ${counts.partly} partly · ${counts.gap} gaps · ${counts.yours} yours to record`;
+  const outside = counts.out_of_scope ?? 0;
+  const line = `${done} of ${counts.total} met or recorded · ${counts.partly} partly · ${counts.gap} gaps · ${counts.yours} yours to record`;
+  return outside ? `${line} · ${outside} outside Hawk AI` : line;
 }
 
 /** The evidence bundle's window as a query (dates or times as given; the API defaults to the last 30 days). */

@@ -7,7 +7,7 @@ import type { GuideTopic } from "../types";
 export const compliance: GuideTopic = {
   slug: "compliance",
   title: "Compliance (framework packs, DESC, UAE, India)",
-  summary: "Framework packs for DPDP, UAE PDPL, DESC ISR, ISO 27001 and 42001, PCI DSS, CIS, NIST, NCA, SAMA, Australia's frameworks, OWASP, MITRE ATLAS and the EU AI Act, with signed evidence; and for DESC, the UAE IA Standard and CERT-In: the sign-in baseline, the clock, retention, data location, SIEM export and the incident report.",
+  summary: "Framework packs for SOC 2, HIPAA, US state privacy laws, DPDP, UAE PDPL, DESC ISR, ISO 27001 and 42001, PCI DSS, CIS, NIST, NCA, SAMA, Australia's frameworks, OWASP, MITRE ATLAS and the EU AI Act, with signed evidence; and for DESC, the UAE IA Standard and CERT-In: the sign-in baseline, the clock, retention, data location, SIEM export and the incident report.",
   sections: [
     {
       id: "framework-packs",
@@ -22,6 +22,9 @@ export const compliance: GuideTopic = {
           kind: "table",
           head: ["Pack", "What it covers"],
           rows: [
+            ["SOC 2", "Every AICPA Trust Services Criterion (CC1-CC9, availability, confidentiality, processing integrity, privacy): what Hawk AI evidences for AI use and its own platform, and which criteria are outside its scope. Not a SOC 2 report."],
+            ["HIPAA", "Security Rule safeguards (164.308, 164.310, 164.312, 164.316), minimum necessary and de-identification, breach risk assessment: ePHI kept out of AI services that should not have it."],
+            ["US state privacy", "California's CCPA/CPRA and its 2025 rules, with the Virginia and Colorado pattern most state laws follow: minimisation, sensitive data, requests, assessments, automated decisions."],
             ["DPDP", "India's Digital Personal Data Protection Act 2023 and Rules 2025: Rule 6 safeguards, breach intimation, erasure, Significant Data Fiduciaries' checks on AI software."],
             ["UAE PDPL", "Federal Decree-Law 45 of 2021, with notes on the DIFC and ADGM laws."],
             ["DESC ISR", "Dubai's Information Security Regulation v3 (with the UAE IA Standard and CERT-In): the checklist of the second tab plus the entity's own duties."],
@@ -44,11 +47,12 @@ export const compliance: GuideTopic = {
             ["Gap", "None is in force yet. **Next step** links to the setting that closes it; some gaps are features Hawk AI does not have yet, and say so."],
             ["Your process", "No Hawk AI control covers it: a policy, training, a contract. Owners and admins **Record** it as in place, with where its evidence is."],
             ["Recorded in place, Not applicable", "What an owner or admin recorded. A record lasts a year, then is due for review; every change is in the audit log."],
+            ["Outside Hawk AI", "Part of the framework Hawk AI does not take part in (physical security, HR, privacy notices…): listed so you see the whole framework, never counted as met. Record it if you want its evidence in the bundle."],
           ],
         },
         {
           kind: "p",
-          text: "Filter by who does it (**Hawk AI**, **You, with Hawk AI**, **Your organisation**) and by status to see the gaps first.",
+          text: "Filter the packs by region (**US**, **UAE**, **India**, **International** and others), and a pack's requirements by who does it (**Hawk AI**, **You, with Hawk AI**, **Your organisation**, **Outside Hawk AI's scope**) and by status to see the gaps first. The server's administrators choose **Your region** on the same panel: its packs are listed first.",
         },
         {
           kind: "note",

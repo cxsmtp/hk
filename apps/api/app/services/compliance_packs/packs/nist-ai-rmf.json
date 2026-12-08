@@ -1,8 +1,12 @@
 {
   "id": "nist-ai-rmf",
-  "version": "2026.11.1",
+  "version": "2026.12.1",
   "order": 80,
   "optional": false,
+  "regions": [
+    "us",
+    "international"
+  ],
   "framework": {
     "name": "NIST AI Risk Management Framework 1.0",
     "short": "NIST AI RMF",
@@ -188,13 +192,16 @@
       "applicability": "customer",
       "controls": [
         "ai.adversarial_testing",
-        "ir.incident_report"
+        "ir.incident_report",
+        "ai.redteam_validation"
       ],
       "evidence": [
         "records:operations",
         "audit:sign_in",
         "audit:settings",
         "settings:compliance",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -412,7 +419,8 @@
       "applicability": "customer",
       "controls": [
         "ai.mcp_tool_scan",
-        "ai.approval_policy"
+        "ai.approval_policy",
+        "ai.mcp_tool_decisions"
       ],
       "evidence": [
         "records:detector_coverage",
@@ -420,6 +428,8 @@
         "settings:approvals",
         "records:approvals",
         "audit:approvals",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -457,10 +467,13 @@
       "title": "Metrics and control effectiveness reassessed regularly",
       "applicability": "customer",
       "controls": [
-        "ai.adversarial_testing"
+        "ai.adversarial_testing",
+        "ai.redteam_validation"
       ],
       "evidence": [
         "records:operations",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -478,10 +491,13 @@
       "title": "Test sets, metrics and tools documented",
       "applicability": "customer",
       "controls": [
-        "ai.adversarial_testing"
+        "ai.adversarial_testing",
+        "ai.redteam_validation"
       ],
       "evidence": [
         "records:operations",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -510,13 +526,16 @@
       "controls": [
         "ai.gateway_in_use",
         "log.audit_chain",
-        "injection.detection"
+        "injection.detection",
+        "ai.output_guardrails"
       ],
       "evidence": [
         "audit:gateway",
         "audit:audit",
         "settings:compliance",
         "settings:detection",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -535,10 +554,14 @@
       "applicability": "customer",
       "controls": [
         "ai.adversarial_testing",
-        "gap.output_content_safety"
+        "gap.output_content_safety",
+        "ai.topic_policies",
+        "ai.output_guardrails"
       ],
       "evidence": [
         "records:operations",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -549,13 +572,16 @@
       "controls": [
         "injection.detection",
         "ai.mcp_tool_scan",
-        "ai.adversarial_testing"
+        "ai.adversarial_testing",
+        "ai.redteam_validation"
       ],
       "evidence": [
         "settings:detection",
         "audit:gateway",
         "records:detector_coverage",
         "records:operations",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -587,11 +613,14 @@
       "title": "Privacy risk examined",
       "applicability": "product",
       "controls": [
-        "dlp.personal_data"
+        "dlp.personal_data",
+        "ai.connector_policy"
       ],
       "evidence": [
         "settings:detection",
         "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -678,10 +707,14 @@
       "title": "Performance changes identified",
       "applicability": "customer",
       "controls": [
-        "ai.adversarial_testing"
+        "ai.adversarial_testing",
+        "ai.output_guardrails",
+        "ai.redteam_validation"
       ],
       "evidence": [
         "records:operations",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -714,11 +747,14 @@
       "applicability": "customer",
       "controls": [
         "injection.detection",
-        "dlp.personal_data"
+        "dlp.personal_data",
+        "ai.topic_policies"
       ],
       "evidence": [
         "settings:detection",
         "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },

@@ -68,6 +68,19 @@ PERSONAL_TYPES = ("email", "phone", "passport", "emirates_id", "us_ssn", "uk_nin
 SECRET_TYPES = ("api_key", "private_key", "credential")
 PARAM_FRAMEWORKS = ("owasp_llm", "mitre_atlas")
 #: Threat types the prompt-injection setting governs.
+#: Health information (HIPAA): the medical document category and the identifiers that make it individually identifiable.
+HEALTH_TYPES = ("hr_medical", "us_ssn", "date_of_birth", "person", "address", "phone", "email")
+#: US state privacy laws' "sensitive personal information" that Hawk AI detects (CCPA 1798.140(ae) and its peers).
+US_SENSITIVE_TYPES = ("us_ssn", "passport", "credit_card", "bank_account", "credential", "hr_medical")
+#: Agent tool calls decided through the MCP gateway within this many days.
+MCP_WITHIN_DAYS = 30
+#: A red-team validation run within this many days.
+REDTEAM_WITHIN_DAYS = 90
+#: Answer checks within this many days count as "in use".
+OUTPUT_CHECKS_WITHIN_DAYS = 30
+#: An application key unused this long is stale; one living longer than this has no real expiry.
+APP_KEY_STALE_DAYS = 90
+APP_KEY_MAX_DAYS = 366
 INJECTION_THREATS = frozenset({"prompt_injection", "jailbreak", "system_prompt_leakage", "encoding_obfuscation", "rag_poisoning", "context_poisoning", "tool_output_injection", "goal_manipulation"})
 
 
@@ -736,6 +749,171 @@ def _grievance_contact(c: Context) -> Result:
     return Result(GAP, "Name the person who answers questions and grievances about personal data (DPDP s.8(9), R.9) on Settings → Compliance → Data requests.", legacy="action")
 
 
+def _dlp_health(c: Context) -> Result:
+    result = _dlp_types(c, HEALTH_TYPES, "health-information")
+    limits = " Medical record, health plan and device numbers have no detector of their own: add them as exact-data-match sets or custom dictionaries."
+    return Result(result.status, result.reason + limits)
+
+
+def _dlp_us_sensitive(c: Context) -> Result:
+    result = _dlp_types(c, US_SENSITIVE_TYPES, "sensitive personal information")
+    limits = " Driver's licence and state ID numbers, precise geolocation, biometric and genetic data have no detector of their own: add them as exact-data-match sets or custom dictionaries."
+    return Result(result.status, result.reason + limits)
+
+
+def _topic_policies(c: Context) -> Result:
+    from app.services.topic_policies import service as topics
+
+    if not c.tenant_id:
+        return Result(NA, "Topic policies are set per workspace.")
+    view = topics.get_topic_policy_settings(c.db, tenant_id=c.tenant_id)
+    categories = view["categories"]
+    if not categories:
+        return Result(GAP, "No harmful-topic category is defined.")
+    off = [str(x.get("name") or x["id"]) for x in categories if x["action"] == "off"]
+    blocked = sum(1 for x in categories if x["action"] == "block")
+    answers = bool(view.get("apply_to_answers"))
+    text = (
+        f"{len(categories)} harmful-topic categories: {blocked} blocked, {len(categories) - blocked - len(off)} warned, {len(off)} off"
+        + ("; AI answers are checked too." if answers else "; only prompts are checked, not AI answers.")
+    )
+    if len(off) == len(categories):
+        return Result(GAP, text + " Every category is off (Policies → Topic policies).")
+    if off or not answers:
+        todo = []
+        if off:
+            todo.append("turn on " + ", ".join(off[:4]) + ("…" if len(off) > 4 else ""))
+        if not answers:
+            todo.append("check answers too")
+        return Result(PARTLY, text + " To do: " + "; ".join(todo) + ".")
+    return Result(MET, text)
+
+
+def _connector_policy(c: Context) -> Result:
+    from app.services import ai_connector_policy_service as connectors
+
+    if not c.tenant_id:
+        return Result(NA, "The AI connector policy is set per workspace.")
+    policy = connectors.get_policy(c.db, tenant_id=c.tenant_id)
+    allowed = sorted(k for k, v in (policy.get("source_actions") or {}).items() if v == "allow")
+    rules = len(policy.get("source_actions") or {}) + sum(len(v) for v in (policy.get("app_actions") or {}).values())
+    if not policy.get("enabled", True):
+        return Result(GAP, "The browser extension lets employees connect company data sources (Drive, Gmail, SharePoint and others) to AI assistants without a warning: turn the AI connector policy on (Policies).")
+    text = f"Connecting a company data source to an AI assistant is {policy.get('default_action')} by default ({rules} rules by data source or AI app); every attempt is recorded."
+    if policy.get("default_action") == "allow":
+        return Result(PARTLY, text + " The default lets every connection through: warn or block by default.")
+    if allowed:
+        return Result(MET, text + f" Allowed outright: {', '.join(allowed)}.")
+    return Result(MET, text)
+
+
+def _use_notice(c: Context) -> Result:
+    from app.services import ai_use_notice_service
+
+    if not c.tenant_id:
+        return Result(NA, "The AI use notice is set per workspace.")
+    view = ai_use_notice_service.get_notice_settings(c.db, tenant_id=c.tenant_id)
+    if view.get("enabled"):
+        return Result(MET, "The organisation's AI use notice is shown with prompts on supported AI chat sites and sent as the system message through the gateway.")
+    return Result(GAP, "The AI use notice is off: turn it on to remind people of the organisation's AI rules where they use AI (Policies).")
+
+
+def _output_guardrails(c: Context) -> Result:
+    from app.db.models.ai_system import AISystem
+    from app.db.models.output_guardrails import OutputCheckResult, OutputGuardrailProfile
+
+    systems = select(AISystem.id)
+    profiles = select(OutputGuardrailProfile.ai_system_id).where(OutputGuardrailProfile.enabled.is_(True))
+    checks = select(func.count()).select_from(OutputCheckResult).where(OutputCheckResult.created_at >= c.now - dt.timedelta(days=OUTPUT_CHECKS_WITHIN_DAYS))
+    if c.tenant_id:
+        systems = systems.where(AISystem.tenant_id == c.tenant_id)
+        profiles = profiles.where(OutputGuardrailProfile.tenant_id == c.tenant_id)
+        checks = checks.where(OutputCheckResult.tenant_id == c.tenant_id)
+    system_ids = set(c.db.scalars(systems).all())
+    covered = set(c.db.scalars(profiles).all()) & system_ids
+    checked = int(c.db.scalar(checks) or 0)
+    if not covered:
+        return Result(GAP, "No AI system has answer checks (scope, groundedness, sensitive data in answers): give each AI system an answer-check profile (Protect → Answer checks).")
+    text = f"{len(covered)} of {len(system_ids)} AI systems have answer checks; {checked} answers checked in the last {OUTPUT_CHECKS_WITHIN_DAYS} days."
+    if len(covered) == len(system_ids) and checked:
+        return Result(MET, text)
+    return Result(PARTLY, text + (" Give the others a profile." if len(covered) < len(system_ids) else " No answer was checked recently: send answers through the gateway."))
+
+
+def _redteam(c: Context) -> Result:
+    from app.db.models.redteam_validation import RedTeamRun, RedTeamSchedule
+
+    runs = select(RedTeamRun).where(RedTeamRun.status == "completed")
+    schedules = select(func.count()).select_from(RedTeamSchedule).where(RedTeamSchedule.enabled.is_(True))
+    if c.tenant_id:
+        runs = runs.where(RedTeamRun.tenant_id == c.tenant_id)
+        schedules = schedules.where(RedTeamSchedule.tenant_id == c.tenant_id)
+    last = c.db.scalars(runs.order_by(RedTeamRun.started_at.desc()).limit(1)).first()
+    scheduled = int(c.db.scalar(schedules) or 0)
+    if last is None:
+        return Result(GAP, "No red-team validation has been run against an AI system yet (Validation → Red team).")
+    summary = last.summary if isinstance(last.summary, dict) else {}
+    failed = int(summary.get("failed") or 0)
+    off = list(summary.get("controls_not_as_agreed") or [])
+    when = _utc(last.finished_at) or _utc(last.started_at)
+    text = f"Last red-team validation on {_day(when)}: {int(summary.get('passed') or 0)} of {int(summary.get('total') or 0)} tests as agreed, {failed} not; {scheduled} schedule(s) re-run it."
+    recent = bool(when and c.now - when <= dt.timedelta(days=REDTEAM_WITHIN_DAYS))
+    if recent and not failed and not off and scheduled:
+        return Result(MET, text)
+    todo = []
+    if not recent:
+        todo.append(f"run it at least every {REDTEAM_WITHIN_DAYS} days")
+    if failed or off:
+        todo.append("fix the controls that did not behave as agreed" + (f" ({', '.join(map(str, off[:4]))})" if off else ""))
+    if not scheduled:
+        todo.append("schedule it")
+    return Result(PARTLY, text + " To do: " + "; ".join(todo) + ".")
+
+
+def _app_key_identity(c: Context) -> Result:
+    from app.db.models.model_endpoint import GatewayAppKey
+
+    query = select(GatewayAppKey).where(GatewayAppKey.revoked_at.is_(None))
+    if c.tenant_id:
+        query = query.where(GatewayAppKey.tenant_id == c.tenant_id)
+    keys = [k for k in c.db.scalars(query).all() if (_utc(k.expires_at) or c.now + dt.timedelta(days=1)) > c.now]
+    if not keys:
+        return Result(NA, "No application key is in use.")
+    unbound = [k for k in keys if not k.service_user_id]
+    forever = [k for k in keys if k.expires_at is None or (_utc(k.expires_at) - (_utc(k.created_at) or c.now)) > dt.timedelta(days=APP_KEY_MAX_DAYS)]
+    stale_cut = c.now - dt.timedelta(days=APP_KEY_STALE_DAYS)
+    stale = [k for k in keys if (_utc(k.last_used_at) or _utc(k.created_at) or c.now) < stale_cut]
+    text = f"{len(keys)} application keys in use, each bound to one AI system, kept as a hash, with scopes and a rate limit."
+    if unbound:
+        return Result(GAP, text + f" {len(unbound)} act as the person who made them rather than a service identity of their own: rotate them.")
+    todo = []
+    if forever:
+        todo.append(f"{len(forever)} without an expiry within a year")
+    if stale:
+        todo.append(f"{len(stale)} unused for {APP_KEY_STALE_DAYS} days (revoke them)")
+    if todo:
+        return Result(PARTLY, text + " Each acts as its own service identity; " + "; ".join(todo) + ".")
+    return Result(MET, text + " Each acts as its own service identity (service:app-key:<prefix>), expires within a year and is in use.")
+
+
+def _mcp_decisions(c: Context) -> Result:
+    from app.db.models.audit import AuditLog
+
+    query = select(AuditLog.payload).where(AuditLog.action == "gateway.mcp.authorize", AuditLog.created_at >= c.now - dt.timedelta(days=MCP_WITHIN_DAYS))
+    if c.tenant_id:
+        query = query.where(AuditLog.tenant_id == c.tenant_id)
+    payloads = c.db.scalars(query.limit(5000)).all()
+    if not payloads:
+        return Result(GAP, f"No AI agent tool call was decided through Hawk AI's MCP gateway in the last {MCP_WITHIN_DAYS} days: point agents at the MCP gateway.")
+    decisions: dict[str, int] = {}
+    for payload in payloads:
+        word = str(payload.get("decision") or "unknown") if isinstance(payload, dict) else "unknown"
+        decisions[word] = decisions.get(word, 0) + 1
+    words = ", ".join(f"{n} {k}" for k, n in sorted(decisions.items()))
+    more = "+" if len(payloads) >= 5000 else ""
+    return Result(MET, f"{len(payloads)}{more} agent tool calls decided by policy in the last {MCP_WITHIN_DAYS} days ({words}), each in the audit log.")
+
+
 def _planned(what: str) -> Callable[[Context], Result]:
     def check(c: Context) -> Result:
         return Result(GAP, f"Hawk AI does not do this yet: {what}")
@@ -788,6 +966,15 @@ CONTROLS: tuple[Control, ...] = (
     Control("ai.rate_limits", "Limits on AI requests", "Per-tenant limits on gateway requests (unbounded consumption).", "product", "/settings/compliance", "Guide → Compliance", _rate_limits),
     Control("ai.fail_secure", "Fails closed", "When Hawk AI cannot decide, it blocks.", "product", "/settings/compliance", "Guide → Compliance", _fail_secure),
     Control("ai.adversarial_testing", "Attack simulations", "The controls are tested with attack simulations (prompt injection, data leakage, agent misuse).", "administrator", "/settings/compliance", "Simulations", _adversarial),
+    Control("dlp.health_data", "Health information found in AI traffic", "Medical content and the identifiers that make it about a person (SSN, date of birth, names, addresses, contact details) are detected in AI traffic.", "administrator", "/settings/compliance", "Detection settings (/detection/settings)", _dlp_health),
+    Control("dlp.us_sensitive", "US sensitive personal information found in AI traffic", "Social Security, passport, card and bank account numbers, log-in credentials and health content are detected in AI traffic.", "administrator", "/settings/compliance", "Detection settings (/detection/settings)", _dlp_us_sensitive),
+    Control("ai.topic_policies", "Harmful-topic policy", "Prompts (and, when chosen, AI answers) on harmful topics are warned or blocked by category.", "administrator", "/policies", "Policies → Topic policies", _topic_policies),
+    Control("ai.connector_policy", "AI connector policy", "Employees connecting company data sources (Drive, Gmail, SharePoint and others) to AI assistants are warned or blocked, and each attempt is recorded.", "administrator", "/policies", "Policies → AI connector policy", _connector_policy),
+    Control("ai.use_notice", "AI use notice", "The organisation's AI use notice is shown where people use AI and sent with gateway calls.", "administrator", "/policies", "Policies → AI use notice", _use_notice),
+    Control("ai.output_guardrails", "Answer checks", "AI answers are checked against the AI system's purpose, approved sources and sensitive data before they are used.", "administrator", "/protect/output-guardrails", "Protect → Answer checks", _output_guardrails),
+    Control("ai.redteam_validation", "Red-team validation", "AI systems are tested on a schedule against agreed outcomes, with each run's results and evidence kept.", "administrator", "/validation/red-team", "Validation → Red team", _redteam),
+    Control("ai.app_key_identity", "Application keys as service identities", "Applications call the gateway with keys bound to one AI system, each acting as its own service identity, with scopes, a rate limit and an expiry.", "administrator", "/governance", "Governance → AI system → Connectivity", _app_key_identity),
+    Control("ai.mcp_tool_decisions", "Agent tool calls decided and logged", "Each tool call an AI agent makes through the MCP gateway is allowed or refused by policy and recorded in the audit log.", "customer", "/settings/audit", "Settings → Audit log (gateway.mcp.authorize)", _mcp_decisions),
     # Resilience and operation
     Control("backup.schedule", "Scheduled backups", "Backups run on a schedule and succeed.", "administrator", "/settings/backups", "Settings → Backups & health", _backup_schedule),
     Control("backup.restore_tested", "Restore tested", "A restore has been tested within the year.", "administrator", "/settings/backups", "Settings → Backups & health", _restore_tested),

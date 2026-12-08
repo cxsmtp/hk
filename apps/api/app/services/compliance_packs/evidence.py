@@ -15,7 +15,8 @@ One zip, every file at its top level:
   at rest, detection (category toggles and thresholds, never word lists or fingerprints), the AI approval policy.
 - ``records.json``: licence acceptances, AI approvals granted or ended in the window, the AI system inventory (name,
   tier, status), attestations, self-recovery, machine checks and detector coverage; for packs that cite them, the
-  requests from data subjects (kind, dates, status, trail), never whom they are about.
+  requests from data subjects (kind, dates, status, trail), never whom they are about; for packs that cite
+  ``records:ai_controls``, the AI controls' settings and records (ai_control_records).
 - ``README.txt``: what each file is and how to check it.
 
 Never in it: passwords or their hashes, two-step secrets, keys, connector credentials, prompt or response text,
@@ -200,6 +201,94 @@ def records(db: Session, tenant_id: str, *, since: dt.datetime, until: dt.dateti
         from app.services import data_subject_requests
 
         out["dataSubjectRequests"] = data_subject_requests.evidence_records(db, tenant_id, since=since, until=until, now=now)
+    if any("records:ai_controls" in req["evidence"] for req in pack_def["requirements"]):
+        out["aiControls"] = ai_control_records(db, tenant_id, since=since, until=until)
+    return out
+
+
+def ai_control_records(db: Session, tenant_id: str, *, since: dt.datetime, until: dt.datetime) -> dict[str, Any]:
+    """The AI controls' settings and records for the US packs (and any pack citing records:ai_controls): topic policies,
+    the AI connector policy, the AI use notice, answer-check profiles, red-team runs of the window, application keys
+    (never their hash) and the agent tool-call decisions of the window, counted. Never prompt or answer text."""
+
+    out: dict[str, Any] = {}
+
+    def read(name: str, reader: Any) -> None:
+        try:
+            out[name] = reader()
+        except Exception as exc:  # noqa: BLE001 - one unreadable record never hides the others
+            out[name] = {"error": type(exc).__name__}
+
+    def topics() -> dict[str, Any]:
+        from app.services.topic_policies import service
+
+        view = service.get_topic_policy_settings(db, tenant_id=tenant_id)
+        return {
+            "catalogueVersion": view["version"],
+            "usesDefaults": view["uses_defaults"],
+            "applyToAnswers": view["apply_to_answers"],
+            "categories": {c["id"]: c["action"] for c in view["categories"]},
+            "aiSystemOverrides": len(view["ai_systems"]),
+            "updatedBy": view["updated_by_email"],
+            "updatedAt": view["updated_at"],
+        }
+
+    def connectors() -> dict[str, Any]:
+        from app.services import ai_connector_policy_service
+
+        policy = ai_connector_policy_service.get_policy(db, tenant_id=tenant_id)
+        return {k: policy.get(k) for k in ("enabled", "default_action", "source_actions", "app_actions", "updated_by_email", "updated_at")}
+
+    def notice() -> dict[str, Any]:
+        from app.services import ai_use_notice_service
+
+        view = ai_use_notice_service.get_notice_settings(db, tenant_id=tenant_id)
+        return {k: view.get(k) for k in ("enabled", "uses_default_text", "updated_by_email", "updated_at")}
+
+    def guardrails() -> list[dict[str, Any]]:
+        from app.db.models.output_guardrails import OutputGuardrailProfile
+
+        rows = db.scalars(select(OutputGuardrailProfile).where(OutputGuardrailProfile.tenant_id == tenant_id)).all()
+        return [
+            {"aiSystemId": r.ai_system_id, "enabled": r.enabled, "revision": r.revision, "actions": r.actions, "groundednessThreshold": r.groundedness_threshold, "requireSources": r.require_sources, "updatedBy": r.updated_by_email, "updatedAt": _iso(r.updated_at)}
+            for r in rows
+        ]
+
+    def redteam() -> list[dict[str, Any]]:
+        from app.db.models.redteam_validation import RedTeamRun
+
+        rows = db.scalars(select(RedTeamRun).where(RedTeamRun.tenant_id == tenant_id, RedTeamRun.started_at >= since, RedTeamRun.started_at <= until).order_by(RedTeamRun.started_at)).all()
+        return [
+            {
+                "id": r.id, "aiSystemId": r.ai_system_id, "pack": r.pack_key, "trigger": r.trigger, "status": r.status,
+                "startedAt": _iso(r.started_at), "finishedAt": _iso(r.finished_at), "fingerprint": r.fingerprint_hash,
+                "summary": {k: (r.summary or {}).get(k) for k in ("total", "passed", "failed", "not_executable", "controls_not_as_agreed")},
+                "evidenceSha256": (r.evidence or {}).get("document_sha256"),
+            }
+            for r in rows
+        ]
+
+    def app_keys() -> list[dict[str, Any]]:
+        from app.db.models.model_endpoint import GatewayAppKey
+
+        rows = db.scalars(select(GatewayAppKey).where(GatewayAppKey.tenant_id == tenant_id).order_by(GatewayAppKey.created_at)).all()
+        return [
+            {"prefix": k.key_prefix, "name": k.name, "aiSystemId": k.ai_system_id, "serviceIdentity": bool(k.service_user_id), "scopes": list(k.scopes or []), "rateLimitPerMinute": k.rate_limit_per_minute, "createdAt": _iso(k.created_at), "expiresAt": _iso(k.expires_at), "lastUsedAt": _iso(k.last_used_at), "revokedAt": _iso(k.revoked_at)}
+            for k in rows
+        ]
+
+    def mcp() -> dict[str, Any]:
+        from app.db.models.audit import AuditLog
+
+        payloads = db.scalars(select(AuditLog.payload).where(AuditLog.tenant_id == tenant_id, AuditLog.action == "gateway.mcp.authorize", AuditLog.created_at >= since, AuditLog.created_at <= until).limit(MAX_ENTRIES)).all()
+        counts: dict[str, int] = {}
+        for payload in payloads:
+            word = str(payload.get("decision") or "unknown") if isinstance(payload, dict) else "unknown"
+            counts[word] = counts.get(word, 0) + 1
+        return {"total": len(payloads), "byDecision": counts}
+
+    for name, reader in (("topicPolicies", topics), ("aiConnectorPolicy", connectors), ("aiUseNotice", notice), ("answerChecks", guardrails), ("redTeamRuns", redteam), ("applicationKeys", app_keys), ("agentToolDecisions", mcp)):
+        read(name, reader)
     return out
 
 
@@ -222,7 +311,9 @@ audit-entries.jsonl  The audit entries of the window that the requirements name,
 settings.json        The settings in force (sign-in, retention, encryption, detection, AI approval policy).
 records.json         Licence acceptances, AI approvals, the AI system inventory, records made on the Compliance page,
                      self-recovery, machine checks, detector coverage and, for privacy laws, requests from data
-                     subjects (kind, dates, status and trail; never whom they are about).
+                     subjects (kind, dates, status and trail; never whom they are about); for the AI packs,
+                     topic and AI connector policies, the AI use notice, answer-check profiles, red-team runs,
+                     application keys (never the key) and agent tool-call decisions, counted.
 
 Checking it
 -----------

@@ -1,0 +1,685 @@
+{
+  "id": "hipaa-security",
+  "version": "2026.12.1",
+  "order": 65,
+  "optional": false,
+  "regions": [
+    "us"
+  ],
+  "framework": {
+    "name": "HIPAA Security Rule, with Privacy Rule minimum necessary and breach notification (45 CFR Part 164)",
+    "short": "HIPAA",
+    "version": "45 CFR 164 Subparts C, D and E (Security Rule as amended 2013)",
+    "publisher": "US Department of Health and Human Services (HHS)",
+    "jurisdiction": "United States (covered entities and business associates)",
+    "url": "https://www.hhs.gov/hipaa/for-professionals/security/index.html"
+  },
+  "summary": "The administrative, physical and technical safeguards of the Security Rule (164.308, 164.310, 164.312, 164.316), the Privacy Rule's minimum-necessary standard and de-identification, and breach risk assessment, as they apply to electronic protected health information (ePHI) going into AI services, and to the Hawk AI platform that controls it.",
+  "scope": "Section references of 45 CFR Part 164 (public law; titles in our own short words). Hawk AI covers ePHI going into and out of AI: detecting health information and identifiers in prompts and files, keeping AI services without a business associate agreement from receiving it, logging, and access to Hawk AI itself. Safeguards marked outside Hawk AI's scope (facilities, workstations and media, workforce clearance, sanctions, clearinghouse isolation) are yours and never counted as met. HHS proposed changes to the Security Rule in January 2025: check whether a final rule has changed these references. Using this pack does not make an entity HIPAA compliant; there is no HIPAA certification.",
+  "sources": [
+    {
+      "title": "45 CFR Part 164 (eCFR)",
+      "url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164"
+    },
+    {
+      "title": "HHS: Summary of the HIPAA Security Rule",
+      "url": "https://www.hhs.gov/hipaa/for-professionals/security/laws-regulations/index.html"
+    },
+    {
+      "title": "HHS: Minimum necessary requirement",
+      "url": "https://www.hhs.gov/hipaa/for-professionals/privacy/guidance/minimum-necessary-requirement/index.html"
+    },
+    {
+      "title": "HHS: De-identification of PHI (Safe Harbor and Expert Determination)",
+      "url": "https://www.hhs.gov/hipaa/for-professionals/special-topics/de-identification/index.html"
+    }
+  ],
+  "notes": [
+    {
+      "id": "ai-providers-are-business-associates",
+      "title": "AI providers that receive ePHI",
+      "text": "An AI service that creates, receives, keeps or sends ePHI for a covered entity is a business associate and needs a business associate agreement (164.308(b), 164.502(e)). Hawk AI shows which AI services are in use and can keep ePHI away from those without one; the agreements themselves are yours."
+    },
+    {
+      "id": "redaction-is-not-de-identification",
+      "title": "Redaction is not de-identification by itself",
+      "text": "Hawk AI detects and redacts the identifiers it knows (names, addresses, dates of birth, SSNs, contact details, medical content). Safe Harbor de-identification (164.514(b)(2)) needs all 18 identifier types removed and no actual knowledge that the rest identifies the person: add exact-data-match sets for medical record and health plan numbers, and decide with your privacy officer."
+    }
+  ],
+  "requirements": [
+    {
+      "id": "164.308(a)(1)(ii)(A)",
+      "title": "Risk analysis of ePHI (where ePHI goes into AI included)",
+      "applicability": "customer",
+      "controls": [
+        "ai.inventory",
+        "ai.discovery",
+        "gap.impact_assessment"
+      ],
+      "evidence": [
+        "records:ai_inventory",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(1)(ii)(B)",
+      "title": "Risk management: measures that reduce the risks to ePHI",
+      "applicability": "customer",
+      "controls": [
+        "dlp.health_data",
+        "ai.approval_policy",
+        "ai.connector_policy"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "settings:approvals",
+        "records:approvals",
+        "audit:approvals",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(1)(ii)(C)",
+      "title": "Sanction policy for workforce members who break security rules",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(1)(ii)(D)",
+      "title": "Information system activity review (audit logs, access and incident reports)",
+      "applicability": "customer",
+      "controls": [
+        "log.audit_chain",
+        "log.siem",
+        "ai.gateway_in_use"
+      ],
+      "evidence": [
+        "audit:audit",
+        "settings:compliance",
+        "audit:gateway",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(2)",
+      "title": "Assigned security official",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(3)(ii)(A)",
+      "title": "Authorisation and supervision of workforce access to ePHI",
+      "applicability": "customer",
+      "controls": [
+        "access.roles",
+        "ai.approval_policy"
+      ],
+      "evidence": [
+        "audit:people",
+        "settings:sign_in",
+        "settings:approvals",
+        "records:approvals",
+        "audit:approvals",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(3)(ii)(B)",
+      "title": "Workforce clearance procedure",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(3)(ii)(C)",
+      "title": "Access ended when employment ends",
+      "applicability": "customer",
+      "controls": [
+        "access.dormant_accounts",
+        "auth.sso"
+      ],
+      "evidence": [
+        "audit:people",
+        "settings:sign_in",
+        "audit:sign_in",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(4)(ii)(A)",
+      "title": "Health care clearinghouse functions isolated",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(4)(ii)(B)",
+      "title": "Access to ePHI authorised (AI systems and applications included)",
+      "applicability": "customer",
+      "controls": [
+        "access.roles",
+        "ai.approval_policy",
+        "ai.app_key_identity"
+      ],
+      "evidence": [
+        "audit:people",
+        "settings:sign_in",
+        "settings:approvals",
+        "records:approvals",
+        "audit:approvals",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(4)(ii)(C)",
+      "title": "Access established, reviewed and modified",
+      "applicability": "customer",
+      "controls": [
+        "access.roles",
+        "auth.sso"
+      ],
+      "evidence": [
+        "audit:people",
+        "settings:sign_in",
+        "audit:sign_in",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(5)(ii)(A)",
+      "title": "Periodic security reminders (AI use included)",
+      "applicability": "customer",
+      "controls": [
+        "ai.use_notice"
+      ],
+      "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(5)(ii)(B)",
+      "title": "Protection from malicious software (malicious prompts and agent tools included)",
+      "applicability": "customer",
+      "controls": [
+        "injection.detection",
+        "ai.mcp_tool_scan"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:detector_coverage",
+        "records:attestations"
+      ],
+      "note": "Anti-malware on workstations and servers is yours."
+    },
+    {
+      "id": "164.308(a)(5)(ii)(C)",
+      "title": "Log-in attempts monitored and discrepancies reported",
+      "applicability": "product",
+      "controls": [
+        "auth.lockout",
+        "log.audit_chain"
+      ],
+      "evidence": [
+        "audit:sign_in",
+        "settings:sign_in",
+        "audit:audit",
+        "settings:compliance",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(5)(ii)(D)",
+      "title": "Passwords created, changed and safeguarded",
+      "applicability": "product",
+      "controls": [
+        "auth.password_rule"
+      ],
+      "evidence": [
+        "audit:sign_in",
+        "settings:sign_in",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(6)(ii)",
+      "title": "Security incidents identified, responded to, mitigated and documented",
+      "applicability": "customer",
+      "controls": [
+        "ir.incident_report",
+        "notify.email"
+      ],
+      "evidence": [
+        "audit:settings",
+        "settings:compliance",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(7)(ii)(A)",
+      "title": "Data backup plan (Hawk AI's own data)",
+      "applicability": "customer",
+      "controls": [
+        "backup.schedule",
+        "crypto.backups"
+      ],
+      "evidence": [
+        "audit:backups",
+        "settings:encryption",
+        "audit:settings",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(7)(ii)(B)",
+      "title": "Disaster recovery plan (Hawk AI's own data)",
+      "applicability": "customer",
+      "controls": [
+        "backup.restore_tested",
+        "ops.self_recovery"
+      ],
+      "evidence": [
+        "audit:backups",
+        "settings:encryption",
+        "records:operations",
+        "audit:updates",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(7)(ii)(C)",
+      "title": "Emergency mode operation keeps ePHI protected",
+      "applicability": "customer",
+      "controls": [
+        "ai.fail_secure"
+      ],
+      "evidence": [
+        "audit:gateway",
+        "records:attestations"
+      ],
+      "note": "Hawk AI blocks rather than lets AI traffic through when it cannot decide."
+    },
+    {
+      "id": "164.308(a)(7)(ii)(D)",
+      "title": "Contingency plans tested and revised",
+      "applicability": "customer",
+      "controls": [
+        "backup.restore_tested"
+      ],
+      "evidence": [
+        "audit:backups",
+        "settings:encryption",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(7)(ii)(E)",
+      "title": "Applications and data criticality analysis",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(a)(8)",
+      "title": "Periodic technical and non-technical evaluation of safeguards",
+      "applicability": "customer",
+      "controls": [
+        "ai.redteam_validation",
+        "ai.adversarial_testing"
+      ],
+      "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:operations",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.308(b)(1)",
+      "title": "Business associate agreements (AI providers that receive ePHI included)",
+      "applicability": "customer",
+      "controls": [
+        "ai.inventory",
+        "ai.approval_policy"
+      ],
+      "evidence": [
+        "records:ai_inventory",
+        "settings:approvals",
+        "records:approvals",
+        "audit:approvals",
+        "records:attestations"
+      ],
+      "note": "Hawk AI lists the AI services in use and their approval; the agreements are yours."
+    },
+    {
+      "id": "164.310(a)(1)",
+      "title": "Facility access controls",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.310(b)",
+      "title": "Workstation use (how AI is used from workstations)",
+      "applicability": "customer",
+      "controls": [
+        "ai.gateway_in_use",
+        "ai.connector_policy",
+        "ai.use_notice"
+      ],
+      "evidence": [
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.310(c)",
+      "title": "Physical safeguards for workstations",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.310(d)(1)",
+      "title": "Device and media controls",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.312(a)(2)(i)",
+      "title": "Unique user identification (people and application keys)",
+      "applicability": "product",
+      "controls": [
+        "access.roles",
+        "ai.app_key_identity"
+      ],
+      "evidence": [
+        "audit:people",
+        "settings:sign_in",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.312(a)(2)(ii)",
+      "title": "Emergency access procedure",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.312(a)(2)(iii)",
+      "title": "Automatic logoff",
+      "applicability": "product",
+      "controls": [
+        "auth.idle_signout"
+      ],
+      "evidence": [
+        "audit:sign_in",
+        "settings:sign_in",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.312(a)(2)(iv)",
+      "title": "Encryption and decryption of stored ePHI (Hawk AI's own records)",
+      "applicability": "customer",
+      "controls": [
+        "crypto.disk",
+        "crypto.backups"
+      ],
+      "evidence": [
+        "settings:encryption",
+        "audit:settings",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.312(b)",
+      "title": "Audit controls record activity in systems with ePHI (AI traffic and agent tool calls)",
+      "applicability": "product",
+      "controls": [
+        "log.audit_chain",
+        "ai.gateway_in_use",
+        "ai.mcp_tool_decisions"
+      ],
+      "evidence": [
+        "audit:audit",
+        "settings:compliance",
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.312(c)(1)",
+      "title": "Integrity: records protected from improper change (Hawk AI's records)",
+      "applicability": "product",
+      "controls": [
+        "log.audit_chain",
+        "evidence.signing"
+      ],
+      "evidence": [
+        "audit:audit",
+        "settings:compliance",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.312(c)(2)",
+      "title": "Mechanism to confirm ePHI was not altered or destroyed",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.312(d)",
+      "title": "Person or entity authentication",
+      "applicability": "product",
+      "controls": [
+        "auth.two_step",
+        "auth.admin_mfa",
+        "ai.app_key_identity"
+      ],
+      "evidence": [
+        "audit:sign_in",
+        "settings:sign_in",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.312(e)(1)",
+      "title": "Transmission security: ePHI kept from AI services it should not reach",
+      "applicability": "product",
+      "controls": [
+        "crypto.transit",
+        "dlp.health_data",
+        "ai.gateway_in_use"
+      ],
+      "evidence": [
+        "settings:encryption",
+        "audit:settings",
+        "settings:detection",
+        "audit:gateway",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.312(e)(2)(ii)",
+      "title": "Encryption of ePHI in transit",
+      "applicability": "product",
+      "controls": [
+        "crypto.transit"
+      ],
+      "evidence": [
+        "settings:encryption",
+        "audit:settings",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.316(a)",
+      "title": "Security policies and procedures adopted",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.316(b)(2)(i)",
+      "title": "Documentation kept six years",
+      "applicability": "customer",
+      "controls": [
+        "log.retention",
+        "log.audit_chain"
+      ],
+      "evidence": [
+        "audit:audit",
+        "settings:compliance",
+        "records:attestations"
+      ],
+      "note": "Hawk AI's audit log is kept for good; set activity retention to what your documentation needs."
+    },
+    {
+      "id": "164.502(b)",
+      "title": "Minimum necessary: no more PHI than needed goes to AI services",
+      "applicability": "customer",
+      "controls": [
+        "dlp.health_data",
+        "ai.connector_policy",
+        "ai.gateway_in_use"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.514(d)",
+      "title": "Minimum-necessary policies for routine uses and disclosures",
+      "applicability": "customer",
+      "controls": [
+        "dlp.health_data",
+        "ai.approval_policy"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "settings:approvals",
+        "records:approvals",
+        "audit:approvals",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.514(b)",
+      "title": "De-identification before use (Safe Harbor or expert determination)",
+      "applicability": "customer",
+      "controls": [
+        "dlp.health_data"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:attestations"
+      ],
+      "note": "Redaction of detected identifiers supports it; it is not Safe Harbor de-identification by itself (see the note)."
+    },
+    {
+      "id": "164.502(e)",
+      "title": "Disclosures to business associates only with satisfactory assurances",
+      "applicability": "customer",
+      "controls": [
+        "ai.inventory",
+        "ai.approval_policy"
+      ],
+      "evidence": [
+        "records:ai_inventory",
+        "settings:approvals",
+        "records:approvals",
+        "audit:approvals",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.530(c)",
+      "title": "Administrative, technical and physical safeguards for PHI",
+      "applicability": "customer",
+      "controls": [
+        "dlp.health_data",
+        "ai.output_guardrails"
+      ],
+      "evidence": [
+        "settings:detection",
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.402",
+      "title": "Breach risk assessment (what PHI went where, to whom)",
+      "applicability": "customer",
+      "controls": [
+        "ir.incident_report",
+        "log.audit_chain"
+      ],
+      "evidence": [
+        "audit:settings",
+        "settings:compliance",
+        "audit:audit",
+        "records:attestations"
+      ]
+    },
+    {
+      "id": "164.404",
+      "title": "Notification of individuals after a breach",
+      "applicability": "out_of_scope",
+      "controls": [],
+      "evidence": [
+        "records:attestations"
+      ]
+    }
+  ]
+}

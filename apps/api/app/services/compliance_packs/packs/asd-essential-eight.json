@@ -3,6 +3,9 @@
   "version": "2026.11.1",
   "order": 100,
   "optional": false,
+  "regions": [
+    "australia"
+  ],
   "framework": {
     "name": "ASD Essential Eight Maturity Model",
     "short": "Essential Eight",

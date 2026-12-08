@@ -3,6 +3,9 @@
   "version": "2026.11.1",
   "order": 102,
   "optional": false,
+  "regions": [
+    "australia"
+  ],
   "framework": {
     "name": "Australia Voluntary AI Safety Standard (10 guardrails)",
     "short": "AU AI Safety Standard",

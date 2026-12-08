@@ -1,8 +1,12 @@
 {
   "id": "pci-dss",
-  "version": "2026.11.1",
+  "version": "2026.12.1",
   "order": 60,
   "optional": false,
+  "regions": [
+    "international",
+    "us"
+  ],
   "framework": {
     "name": "PCI DSS v4.0.1 (selected requirements)",
     "short": "PCI DSS",
@@ -175,7 +179,7 @@
     {
       "id": "6.4.2",
       "title": "Public-facing web applications protected by an automated solution",
-      "applicability": "customer",
+      "applicability": "out_of_scope",
       "controls": [],
       "evidence": [
         "records:attestations"
@@ -340,6 +344,20 @@
       ]
     },
     {
+      "id": "8.6.3",
+      "title": "Credentials of application and system accounts protected and changed periodically",
+      "applicability": "customer",
+      "controls": [
+        "ai.app_key_identity"
+      ],
+      "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
+      ],
+      "note": "For applications calling AI through Hawk AI: each application key is its own service identity with an expiry."
+    },
+    {
       "id": "10.2.1",
       "title": "Audit logs enabled and active",
       "applicability": "product",
@@ -439,7 +457,7 @@
     {
       "id": "11.3.1",
       "title": "Internal vulnerability scans every three months",
-      "applicability": "customer",
+      "applicability": "out_of_scope",
       "controls": [],
       "evidence": [
         "records:attestations"

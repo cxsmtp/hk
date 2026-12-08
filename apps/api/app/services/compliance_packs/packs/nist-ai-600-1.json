@@ -1,8 +1,12 @@
 {
   "id": "nist-ai-600-1",
-  "version": "2026.11.1",
+  "version": "2026.12.1",
   "order": 81,
   "optional": false,
+  "regions": [
+    "us",
+    "international"
+  ],
   "framework": {
     "name": "NIST AI 600-1 Generative AI Profile",
     "short": "NIST GAI Profile",
@@ -26,9 +30,12 @@
       "title": "CBRN information or capabilities",
       "applicability": "customer",
       "controls": [
-        "gap.output_content_safety"
+        "gap.output_content_safety",
+        "ai.topic_policies"
       ],
       "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -38,13 +45,16 @@
       "applicability": "customer",
       "controls": [
         "gap.output_content_safety",
-        "ai.human_oversight"
+        "ai.human_oversight",
+        "ai.output_guardrails"
       ],
       "evidence": [
-        "records:attestations",
         "settings:approvals",
         "settings:detection",
-        "records:approvals"
+        "records:approvals",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
       ]
     },
     {
@@ -52,9 +62,12 @@
       "title": "Dangerous, violent or hateful content",
       "applicability": "customer",
       "controls": [
-        "gap.output_content_safety"
+        "gap.output_content_safety",
+        "ai.topic_policies"
       ],
       "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -65,11 +78,14 @@
       "controls": [
         "dlp.personal_data",
         "dlp.secrets",
-        "ai.gateway_in_use"
+        "ai.gateway_in_use",
+        "ai.connector_policy"
       ],
       "evidence": [
         "settings:detection",
         "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -97,13 +113,16 @@
       "applicability": "customer",
       "controls": [
         "ai.human_oversight",
-        "ai.approval_policy"
+        "ai.approval_policy",
+        "ai.use_notice"
       ],
       "evidence": [
         "settings:approvals",
         "settings:detection",
         "records:approvals",
         "audit:approvals",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -112,9 +131,12 @@
       "title": "Information integrity (misinformation, disinformation)",
       "applicability": "customer",
       "controls": [
-        "gap.output_content_safety"
+        "gap.output_content_safety",
+        "ai.output_guardrails"
       ],
       "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -125,12 +147,16 @@
       "controls": [
         "injection.detection",
         "ai.mcp_tool_scan",
-        "detect.coverage:owasp_llm:LLM01"
+        "detect.coverage:owasp_llm:LLM01",
+        "ai.redteam_validation",
+        "ai.mcp_tool_decisions"
       ],
       "evidence": [
         "settings:detection",
         "audit:gateway",
         "records:detector_coverage",
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -153,9 +179,12 @@
       "title": "Obscene, degrading or abusive content",
       "applicability": "customer",
       "controls": [
-        "gap.output_content_safety"
+        "gap.output_content_safety",
+        "ai.topic_policies"
       ],
       "evidence": [
+        "records:ai_controls",
+        "audit:ai_controls",
         "records:attestations"
       ]
     },
@@ -166,13 +195,16 @@
       "controls": [
         "gap.ai_supply_chain",
         "ai.inventory",
-        "ai.mcp_tool_scan"
+        "ai.mcp_tool_scan",
+        "ai.mcp_tool_decisions"
       ],
       "evidence": [
-        "records:attestations",
         "records:ai_inventory",
         "records:detector_coverage",
-        "audit:gateway"
+        "audit:gateway",
+        "records:ai_controls",
+        "audit:ai_controls",
+        "records:attestations"
       ]
     }
   ]

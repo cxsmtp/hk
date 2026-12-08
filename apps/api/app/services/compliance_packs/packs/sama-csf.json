@@ -3,6 +3,9 @@
   "version": "2026.11.1",
   "order": 91,
   "optional": false,
+  "regions": [
+    "saudi"
+  ],
   "framework": {
     "name": "SAMA Cyber Security Framework",
     "short": "SAMA CSF",

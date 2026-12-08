@@ -3,6 +3,9 @@
   "version": "2026.11.2",
   "order": 10,
   "optional": false,
+  "regions": [
+    "india"
+  ],
   "framework": {
     "name": "India Digital Personal Data Protection Act 2023 and DPDP Rules 2025",
     "short": "DPDP",

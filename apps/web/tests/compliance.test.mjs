@@ -59,10 +59,11 @@ const control = (id, status, extra = {}) => ({ id, title: id, status, reason: ""
 const req = (id, status, applicability, controls = []) => ({ id, title: id, status, applicability, why: "", note: "", controls, evidence: [], attestation: null });
 
 test("pack helpers: labels, filters (gaps first), the next step and the evidence window", () => {
-  assert.deepEqual(Object.keys(REQUIREMENT_LABELS).sort(), ["attested", "gap", "met", "not_applicable", "partly", "yours"]);
+  assert.deepEqual(Object.keys(REQUIREMENT_LABELS).sort(), ["attested", "gap", "met", "not_applicable", "out_of_scope", "partly", "yours"]);
   assert.equal(REQUIREMENT_CHIP.gap, "bad");
-  assert.deepEqual(Object.keys(APPLICABILITY_LABELS), ["product", "customer", "organisational"]);
-  assert.deepEqual(STATUS_FILTERS.map((f) => f.key), ["all", "met", "partly", "gap", "yours"]);
+  assert.equal(REQUIREMENT_CHIP.out_of_scope, "");
+  assert.deepEqual(Object.keys(APPLICABILITY_LABELS), ["product", "customer", "organisational", "out_of_scope"]);
+  assert.deepEqual(STATUS_FILTERS.map((f) => f.key), ["all", "met", "partly", "gap", "yours", "out_of_scope"]);
   const items = [req("A", "met", "product"), req("B", "gap", "customer"), req("C", "yours", "organisational"), req("D", "partly", "product"), req("E", "attested", "organisational")];
   assert.deepEqual(filterRequirements(items, "all", "all").map((r) => r.id), ["B", "D", "C", "E", "A"]);
   assert.deepEqual(filterRequirements(items, "product", "all").map((r) => r.id), ["D", "A"]);
@@ -102,8 +103,9 @@ test("every pack file maps only to controls the API's registry has, and every co
       if (!r.controls.length) assert.notEqual(r.applicability, "product", `${file} ${r.id}`);
     }
   }
-  const hrefs = [...registry.matchAll(/^\s+Control\("[a-z_.]+", "[^"]*", "[^"]*", "[a-z]+", "(\/settings\/[a-z-]+)"/gm)].map((m) => m[1]);
-  assert.ok(hrefs.length > 30, `only ${hrefs.length} links found`);
+  const hrefs = [...registry.matchAll(/^\s+Control\("[a-z_.]+", "[^"]*", "[^"]*", "[a-z]+", "(\/[a-z-]+(?:\/[a-z-]+)*)"/gm)].map((m) => m[1]);
+  assert.ok(hrefs.length > 45, `only ${hrefs.length} links found`);
+  for (const href of ["/policies", "/protect/output-guardrails", "/validation/red-team", "/governance"]) assert.ok(hrefs.includes(href), href);
   for (const href of hrefs) assert.ok(existsSync(new URL(`../src/app${href}/page.tsx`, import.meta.url)), href);
 });
 
@@ -159,4 +161,53 @@ test("on a phone the Compliance views are one row of three segments, and an open
   assert.match(requests, /element\.scrollIntoView\(\{ block: "start", behavior: reduced \? "auto" : "smooth" \}\)/);
   assert.match(requests, /\}, \[request\.id\]\);/);
   assert.match(requests, /<h2 tabIndex=\{-1\}>/);
+});
+
+// US compliance packs (SOC 2, NIST AI RMF and GAI Profile, ISO/IEC 42001, HIPAA, PCI DSS, US state privacy, NIST CSF, CIS):
+// the region filter and setting, out-of-scope requirements, and the pack files' regions.
+const { filterPacks, regionChoices, REGION_LABELS, REGION_ORDER } = await import("../src/lib/compliance.ts");
+
+test("region filter: US first, only the regions the packs cover, and the packs of one region", () => {
+  assert.deepEqual(REGION_ORDER.slice(0, 4), ["us", "uae", "india", "international"]);
+  assert.equal(REGION_LABELS.us, "US");
+  const regions = [{ id: "india", label: "India", packs: 1 }, { id: "us", label: "United States", packs: 2 }, { id: "international", label: "International", packs: 2 }, { id: "uae", label: "UAE", packs: 1 }];
+  assert.deepEqual(regionChoices(regions).map((r) => r.key), ["all", "us", "uae", "india", "international"]);
+  assert.deepEqual(regionChoices(undefined).map((r) => r.key), ["all"]);
+  const packs = [{ id: "soc2-tsc", regions: ["us"] }, { id: "desc-isr", regions: ["uae"] }, { id: "nist-ai-rmf", regions: ["us", "international"] }, { id: "dpdp-india", regions: ["india"] }];
+  assert.deepEqual(filterPacks(packs, "all").map((p) => p.id), ["soc2-tsc", "desc-isr", "nist-ai-rmf", "dpdp-india"]);
+  assert.deepEqual(filterPacks(packs, "us").map((p) => p.id), ["soc2-tsc", "nist-ai-rmf"]);
+  assert.deepEqual(filterPacks(packs, "international").map((p) => p.id), ["nist-ai-rmf"]);
+  assert.deepEqual(filterPacks([{ id: "old" }], "us"), []);
+});
+
+test("out-of-scope requirements show apart, last, and never count as met", () => {
+  const items = [req("A", "met", "product"), req("X", "out_of_scope", "out_of_scope"), req("B", "gap", "customer")];
+  assert.deepEqual(filterRequirements(items, "all", "all").map((r) => r.id), ["B", "A", "X"]);
+  assert.deepEqual(filterRequirements(items, "all", "met").map((r) => r.id), ["A"]);
+  assert.deepEqual(filterRequirements(items, "out_of_scope", "all").map((r) => r.id), ["X"]);
+  assert.deepEqual(filterRequirements(items, "all", "out_of_scope").map((r) => r.id), ["X"]);
+  const counts = { total: 10, met: 3, attested: 0, not_applicable: 0, partly: 1, gap: 1, yours: 1, out_of_scope: 4 };
+  assert.equal(packLine(counts), "3 of 10 met or recorded · 1 partly · 1 gaps · 1 yours to record · 4 outside Hawk AI");
+});
+
+test("the packs component renders the region filter, the region setting and the out-of-scope wording", () => {
+  const packs = source("components/compliance/framework-packs.tsx");
+  for (const needle of ['data-ui="pack-filter-region"', 'data-ui="pack-region-setting"', 'data-ui="pack-scope-note"', "regionChoices(overview.regions)", "filterPacks(overview.packs, region)", "api.saveCompliance({ region: next })", "overview.maySetRegion", '"out_of_scope"', "Outside Hawk AI&apos;s scope", "they are never counted as met"]) {
+    assert.ok(packs.includes(needle), needle);
+  }
+  // The picker and the phone's list show the filtered packs.
+  assert.equal((packs.match(/\{shown\.map\(\(p\) =>/g) ?? []).length, 2);
+});
+
+test("every pack file says where it is used, and the US set is there", () => {
+  const dir = new URL("../../api/app/services/compliance_packs/packs/", import.meta.url);
+  const known = new Set(REGION_ORDER);
+  const us = [];
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
+    const pack = JSON.parse(readFileSync(new URL(file, dir), "utf8"));
+    assert.ok(Array.isArray(pack.regions) && pack.regions.length && pack.regions.every((r) => known.has(r)), file);
+    if (pack.regions.includes("us")) us.push(pack.id);
+    for (const r of pack.requirements) if (r.applicability === "out_of_scope") assert.deepEqual(r.controls, [], `${file} ${r.id}`);
+  }
+  assert.deepEqual(us.sort(), ["cis-controls", "hipaa-security", "iso-42001", "nist-ai-600-1", "nist-ai-rmf", "nist-csf", "pci-dss", "soc2-tsc", "us-state-privacy"]);
 });
