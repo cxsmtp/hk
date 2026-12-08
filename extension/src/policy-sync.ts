@@ -1,6 +1,8 @@
 import { normalizeAccountPolicy, type AccountPolicy } from "./account-identity";
 import type { BrowserRedactionPolicy } from "./redaction";
 import { buildBlockedSiteRules, managedRuleIds } from "./blocked-site-rules";
+import { installConnectorRules, normalizeAiConnectorPolicy, type AiConnectorPolicy } from "./ai-connector-guard";
+import { resolveConnectorCatalogue } from "./catalogue/connector-catalogue";
 import { safeKeywordList, safePatternList } from "./catalogue/pattern-safety";
 export type PlatformMode = "discovery" | "enforce";
 export type UnknownDomainBehavior = "discover" | "warn" | "block";
@@ -156,6 +158,11 @@ export type ExtensionPolicy = {
   /** Detection patterns and word lists (data, validated in catalogue/detection-catalogue.ts when used). */
   detection_patterns_version?: string;
   detection_patterns?: Record<string, unknown>;
+  /** AI connector connections: allow / warn / block per data source and AI app (ai-connector-guard.ts). */
+  ai_connector_policy?: AiConnectorPolicy;
+  /** How a consent to connect a data source to an AI app is recognised (catalogue/connector-catalogue.ts). */
+  connector_catalogue_version?: string;
+  connector_catalogue?: Record<string, unknown>;
 };
 
 /** The catalogue part of a policy sync, or of the public GET /downloads/extension-catalogue. */
@@ -164,6 +171,8 @@ export type CatalogueData = {
   site_profiles?: unknown[];
   detection_patterns_version?: string;
   detection_patterns?: Record<string, unknown>;
+  connector_catalogue_version?: string;
+  connector_catalogue?: Record<string, unknown>;
   /** "policy" (signed-in policy sync) or "public" (the server's public catalogue, no sign-in). */
   source?: "policy" | "public";
   fetched_at?: string;
@@ -268,6 +277,7 @@ function normalizePolicyPayload(payload: ExtensionPolicy): ExtensionPolicy {
     },
     account_policy: normalizeAccountPolicy((payload as any)?.account_policy),
     ai_use_notice: normalizeAiUseNotice((payload as any)?.ai_use_notice),
+    ai_connector_policy: normalizeAiConnectorPolicy((payload as any)?.ai_connector_policy),
     browser_automation_control: {
       policy_id: String(browserPolicy.policy_id || "browser_automation_control_default"),
       name: String(browserPolicy.name || "Browser Automation Control"),
@@ -1044,7 +1054,13 @@ export async function syncPolicyNow(): Promise<ExtensionPolicy | null> {
     ...(catalogue ? { [STORAGE_KEYS.catalogueCache]: catalogue } : {}),
   });
   await updateDynamicBlockRules(payload);
+  await updateConnectorRules(payload, catalogue).catch(() => undefined);
   return payload;
+}
+
+/** The AI connector rules (a separate update: a rule Chrome refuses never takes the blocked-site rules with it). */
+async function updateConnectorRules(policy: ExtensionPolicy, catalogue: CatalogueData | null): Promise<void> {
+  await installConnectorRules(policy.ai_connector_policy, resolveConnectorCatalogue(catalogue || await getCachedCatalogue()));
 }
 
 const MAX_CATALOGUE_BYTES = 512 * 1024;
@@ -1056,7 +1072,9 @@ export function catalogueFromPayload(payload: unknown, source: "policy" | "publi
   const hasSites = typeof raw.site_profiles_version === "string" && Array.isArray(raw.site_profiles);
   const hasDetection = typeof raw.detection_patterns_version === "string"
     && !!raw.detection_patterns && typeof raw.detection_patterns === "object" && !Array.isArray(raw.detection_patterns);
-  if (!hasSites && !hasDetection) return null;
+  const hasConnectors = typeof raw.connector_catalogue_version === "string"
+    && !!raw.connector_catalogue && typeof raw.connector_catalogue === "object" && !Array.isArray(raw.connector_catalogue);
+  if (!hasSites && !hasDetection && !hasConnectors) return null;
   const out: CatalogueData = { source, fetched_at: new Date().toISOString() };
   if (hasSites) {
     out.site_profiles_version = raw.site_profiles_version as string;
@@ -1065,6 +1083,10 @@ export function catalogueFromPayload(payload: unknown, source: "policy" | "publi
   if (hasDetection) {
     out.detection_patterns_version = raw.detection_patterns_version as string;
     out.detection_patterns = raw.detection_patterns as Record<string, unknown>;
+  }
+  if (hasConnectors) {
+    out.connector_catalogue_version = raw.connector_catalogue_version as string;
+    out.connector_catalogue = raw.connector_catalogue as Record<string, unknown>;
   }
   try {
     if (JSON.stringify(out).length > MAX_CATALOGUE_BYTES) return null;

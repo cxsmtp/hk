@@ -444,7 +444,10 @@ def public_catalogue() -> dict[str, Any]:
     tenant-specific), for a browser that knows this server's address (managed policy, downloaded package) but has
     nobody signed in yet. Signed in, the extension gets the same keys in its policy sync."""
 
-    return extension_catalogue.catalogue_payload()
+    from app.services import ai_connector_catalogue
+
+    # With the AI connector catalogue (how a consent to connect a data source to an AI app is recognised).
+    return {**extension_catalogue.catalogue_payload(), **ai_connector_catalogue.catalogue_payload()}
 
 
 def _plist_value(value: Any, indent: str) -> list[str]:

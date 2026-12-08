@@ -16,6 +16,7 @@ import { domainOfHostPattern, resolveSiteCatalogue } from "./catalogue/site-cata
 import { resolveDetectionCatalogue } from "./catalogue/detection-catalogue";
 import { syncDynamicContentScripts, type DynamicSiteState } from "./dynamic-sites";
 import { blockedDomainsFromRules, blockedHostForUrl, blockedPageUrl } from "./blocked-site-rules";
+import { installAiConnectorRuntime } from "./ai-connector-runtime";
 import {
   blockedDataTransferResult,
   blockedInteractionResult,
@@ -691,6 +692,12 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   void maybeEmitDomainDiscoveryFromTab(tab).catch((error) => {
     lastExtensionError = `tab_discovery_failed:${String(error)}`;
   });
+});
+
+// AI connector consents ("Connect Google Drive" in ChatGPT, ...): Hawk AI's blocked page or warning in place of a
+// consent the policy blocks or warns on, Continue / Cancel, and telemetry (ai-connector-runtime.ts).
+installAiConnectorRuntime((error) => {
+  lastExtensionError = `ai_connector_guard_failed:${String(error)}`;
 });
 
 // A host permission granted or taken back (Options page button, chrome://extensions site access): register again.

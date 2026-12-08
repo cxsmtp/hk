@@ -713,12 +713,15 @@ def test_extension_policy_sync_shape(test_env) -> None:
 
     assert sorted(payload.keys()) == [
         "account_policy",
+        "ai_connector_policy",
         "ai_domain_hints",
         "ai_domains",
         "ai_use_notice",
         "approved_domains",
         "blocked_domains",
         "browser_automation_control",
+        "connector_catalogue",
+        "connector_catalogue_version",
         "critical_domains",
         "detection_patterns",
         "detection_patterns_version",

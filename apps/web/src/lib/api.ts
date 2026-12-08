@@ -2,6 +2,7 @@ import { clearSession, getSession, sessionHeaders } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/api-url";
 import type { AccountObservationList, AccountPolicyResponse } from "@/lib/account-identity";
 import type { AiUseNoticeBody, AiUseNoticeSettings } from "@/lib/ai-use-notice";
+import type { AiConnectorAttempt, AiConnectorPolicyBody, AiConnectorPolicyView } from "@/lib/ai-connector-policy";
 import type { AppKeyCreated, AppKeyList, AppKey, ConnectionTestResult, ModelEndpoint, ModelEndpointInput, ModelEndpointResponse } from "@/lib/ai-system-connectivity";
 import type { AcmeStatus, HttpsCertificateReport, HttpsMode, HttpsStatus, UploadFile } from "@/lib/https-settings";
 import type { BackupEncryption, BackupFile, BackupInfo, BackupKeyShown, BackupNotice, BackupsStatus, Readiness } from "@/lib/backups-settings";
@@ -2025,6 +2026,11 @@ export const api = {
   getAiUseNotice: () => request<AiUseNoticeSettings>("/policies/ai-use-notice"),
   saveAiUseNotice: (body: AiUseNoticeBody) =>
     request<AiUseNoticeSettings>("/policies/ai-use-notice", { method: "PUT", body: JSON.stringify(body) }),
+  getAiConnectorPolicy: () => request<AiConnectorPolicyView>("/ai-connector-policy"),
+  saveAiConnectorPolicy: (body: AiConnectorPolicyBody) =>
+    request<AiConnectorPolicyView>("/ai-connector-policy", { method: "PUT", body: JSON.stringify(body) }),
+  getAiConnectorAttempts: (limit = 50) =>
+    request<{ attempts: AiConnectorAttempt[] }>(`/ai-connector-policy/attempts?limit=${limit}`),
   listAccountObservations: (query = "") =>
     request<AccountObservationList>(`/account-identity/observations${query ? `?${query}` : ""}`),
   listSimulationDefinitions: () => request<ListEnvelope<SimulationDefinition>>("/simulations/definitions"),

@@ -8,6 +8,7 @@ import { AppShell } from "@/components/app-shell";
 import { KpiStrip } from "@/components/kpi-strip";
 import { ModuleReportPanel } from "@/components/module-report-panel";
 import { PolicyPackPlatformWorkspace } from "@/components/lifecycle/policy-pack-platform-workspace";
+import { AiConnectorPolicyPanel } from "@/components/policies/ai-connector-policy-panel";
 import { AiUseNoticePanel } from "@/components/policies/ai-use-notice-panel";
 import { PageSection } from "@/components/page-section";
 import { PageHeader } from "@/components/page-header";
@@ -752,7 +753,7 @@ export default function PoliciesPage() {
 
         <nav aria-label="Policy tasks" className="grid gap-2 rounded-xl border border-white/[0.08] bg-[#0a0f16] p-3 sm:grid-cols-2 lg:grid-cols-4">
           <Link href="/protect" className="rounded-lg border border-orange-400/25 bg-orange-400/[0.08] px-3 py-2 text-xs font-semibold text-orange-100 transition hover:bg-orange-400/[0.14]">Create policy</Link>
-          {[ ["#policy-assignments", "Assignments"], ["#running-policies", "Running policies"], ["#ai-use-notice", "AI use notice"], ["#policy-tuning-tools", "Fine-tune and publish"], ["#scoped-policy-tools", "Scoped rules"], ["/simulations", "Simulations"], ["#policy-pack-tools", "Policy packs"], ["/governance", "Approvals and rollout"], ["/validation/coverage", "Validation coverage"] ].map(([href, label]) => <Link key={label} href={href} className="rounded-lg border border-white/[0.06] px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-orange-400/25 hover:text-orange-200">{label}</Link>)}
+          {[ ["#policy-assignments", "Assignments"], ["#running-policies", "Running policies"], ["#ai-use-notice", "AI use notice"], ["#ai-connectors", "AI connectors"], ["#policy-tuning-tools", "Fine-tune and publish"], ["#scoped-policy-tools", "Scoped rules"], ["/simulations", "Simulations"], ["#policy-pack-tools", "Policy packs"], ["/governance", "Approvals and rollout"], ["/validation/coverage", "Validation coverage"] ].map(([href, label]) => <Link key={label} href={href} className="rounded-lg border border-white/[0.06] px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-orange-400/25 hover:text-orange-200">{label}</Link>)}
         </nav>
 
         <PageSection title="Running Policies (Live Enforcement)" description="Current active versions available to runtime evaluation now.">
@@ -777,6 +778,7 @@ export default function PoliciesPage() {
         </PageSection>
 
         <AiUseNoticePanel />
+        <AiConnectorPolicyPanel />
 
         <KpiStrip
           items={[

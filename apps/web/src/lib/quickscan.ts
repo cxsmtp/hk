@@ -203,5 +203,6 @@ export function itemLine(item: Record<string, unknown>): string {
   if (item.app) return `${s("app")}${item.ai ? " (AI)" : ""}: ${Array.isArray(item.broadScopes) && item.broadScopes.length ? `broad scopes ${(item.broadScopes as string[]).join(", ")}` : "no broad scopes"}`;
   if (item.repository) return `${s("repository")}: ${s("client")}${s("permission") ? ` (${s("permission")})` : ""}${Array.isArray(item.writeAllowed) && item.writeAllowed.length ? ` may ${(item.writeAllowed as string[]).join(", ").toLowerCase()}` : ""}`;
   if (item.framework) return `${s("framework")}: ${s("count")} requirement(s)`;
+  if (item.aiApp && item.dataSource) return `${s("dataSource")} → ${s("aiApp")}: ${s("connected")} connected, ${Number(item.blocked || 0) + Number(item.warned || 0)} blocked or stopped at the warning${Number(item.users) ? ` · ${s("users")} users` : ""}`;
   return s("key");
 }

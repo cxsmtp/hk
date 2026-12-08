@@ -189,6 +189,11 @@ class ExtensionPolicySyncResponse(BaseModel):
     site_profiles: list[dict[str, Any]] = Field(default_factory=list)
     detection_patterns_version: str = ""
     detection_patterns: dict[str, Any] = Field(default_factory=dict)
+    # AI connector connections: allow / warn / block per data source and AI app, and the connector catalogue
+    # (app/services/ai_connector_policy_service.py, app/services/ai_connector_catalogue.py).
+    ai_connector_policy: dict[str, Any] = Field(default_factory=dict)
+    connector_catalogue_version: str = ""
+    connector_catalogue: dict[str, Any] = Field(default_factory=dict)
 
 
 class BrowserTelemetryEventRequest(BaseModel):
@@ -810,6 +815,9 @@ def extension_policy_sync(
         site_profiles=list(payload.site_profiles or []),
         detection_patterns_version=payload.detection_patterns_version,
         detection_patterns=dict(payload.detection_patterns or {}),
+        ai_connector_policy=dict(payload.ai_connector_policy or {}),
+        connector_catalogue_version=payload.connector_catalogue_version,
+        connector_catalogue=dict(payload.connector_catalogue or {}),
     )
 
 

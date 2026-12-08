@@ -28,6 +28,7 @@ import {
   isCatalogueAiHost,
 } from "./catalogue/site-catalogue";
 import { applyDetectionCatalogue } from "./catalogue/detection-catalogue";
+import { startConnectorUiSignal } from "./ai-connector-ui-signal";
 import { buildAiAction, type BrowserAiActionType } from "./ai-action";
 import { detectContentSignals } from "./content-signals";
 import { ContextValidityStateMachine } from "./context-state-machine";
@@ -3444,6 +3445,8 @@ async function bootstrap(): Promise<void> {
 
     // The server's AI site catalogue and detection data, as last synced (built-in ones until then).
     await applyStoredCatalogue();
+    // "Connect a data source" UI used on this AI site: a signal for the AI connector guard (ai-connector-ui-signal.ts).
+    if (isTopFrame) void startConnectorUiSignal().catch(() => undefined);
     let appDetection = detectAndBindAppContext(domain);
     if (appDetection.app_detected) {
       await emitTelemetry({

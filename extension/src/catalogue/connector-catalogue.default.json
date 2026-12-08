@@ -1,0 +1,253 @@
+{
+  "version": "2026.12.1",
+  "providers": [
+    {
+      "id": "google",
+      "name": "Google",
+      "hosts": [
+        "accounts.google.com"
+      ],
+      "authorize_paths": [
+        "/o/oauth2/auth",
+        "/o/oauth2/v2/auth",
+        "/signin/oauth"
+      ],
+      "scope_sources": [
+        {
+          "source": "gmail",
+          "markers": [
+            "auth/gmail",
+            "mail.google.com"
+          ]
+        },
+        {
+          "source": "google_drive",
+          "markers": [
+            "auth/drive",
+            "auth/documents",
+            "auth/spreadsheets",
+            "auth/presentations"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "microsoft",
+      "name": "Microsoft",
+      "hosts": [
+        "login.microsoftonline.com",
+        "login.live.com"
+      ],
+      "authorize_paths": [
+        "/*/oauth2/v2.0/authorize",
+        "/*/oauth2/authorize",
+        "/oauth20_authorize.srf"
+      ],
+      "scope_sources": [
+        {
+          "source": "outlook",
+          "markers": [
+            "mail.read",
+            "mail.send",
+            "calendars.read"
+          ]
+        },
+        {
+          "source": "onedrive_sharepoint",
+          "markers": [
+            "files.read",
+            "sites.read",
+            "myfiles.read",
+            "allsites.read",
+            "onedrive.read"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "hosts": [
+        "github.com"
+      ],
+      "authorize_paths": [
+        "/login/oauth/authorize"
+      ],
+      "source": "github"
+    },
+    {
+      "id": "slack",
+      "name": "Slack",
+      "hosts": [
+        "slack.com",
+        "*.slack.com"
+      ],
+      "authorize_paths": [
+        "/oauth/v2/authorize",
+        "/oauth/authorize"
+      ],
+      "source": "slack"
+    },
+    {
+      "id": "dropbox",
+      "name": "Dropbox",
+      "hosts": [
+        "www.dropbox.com",
+        "dropbox.com"
+      ],
+      "authorize_paths": [
+        "/oauth2/authorize"
+      ],
+      "source": "dropbox"
+    },
+    {
+      "id": "box",
+      "name": "Box",
+      "hosts": [
+        "account.box.com"
+      ],
+      "authorize_paths": [
+        "/api/oauth2/authorize"
+      ],
+      "source": "box"
+    },
+    {
+      "id": "notion",
+      "name": "Notion",
+      "hosts": [
+        "api.notion.com"
+      ],
+      "authorize_paths": [
+        "/v1/oauth/authorize"
+      ],
+      "source": "notion"
+    },
+    {
+      "id": "atlassian",
+      "name": "Atlassian (Jira, Confluence)",
+      "hosts": [
+        "auth.atlassian.com"
+      ],
+      "authorize_paths": [
+        "/authorize"
+      ],
+      "source": "other"
+    }
+  ],
+  "ai_apps": [
+    {
+      "id": "chatgpt",
+      "name": "ChatGPT",
+      "redirect_hosts": [
+        "chatgpt.com",
+        "chat.openai.com"
+      ],
+      "client_ids": [],
+      "site_hosts": [
+        "chatgpt.com",
+        "chat.openai.com"
+      ],
+      "connector_ui_selectors": [
+        "[data-testid*='connector' i]",
+        "a[href*='#settings/Connectors']",
+        "[role='dialog'] button[aria-label*='connect' i]"
+      ]
+    },
+    {
+      "id": "claude",
+      "name": "Claude",
+      "redirect_hosts": [
+        "claude.ai"
+      ],
+      "client_ids": [],
+      "site_hosts": [
+        "claude.ai"
+      ],
+      "connector_ui_selectors": [
+        "a[href*='/settings/connectors']",
+        "[data-testid*='connector' i]",
+        "[data-testid*='integration' i]"
+      ]
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini",
+      "redirect_hosts": [
+        "gemini.google.com",
+        "aistudio.google.com",
+        "notebooklm.google.com"
+      ],
+      "client_ids": [],
+      "site_hosts": [
+        "gemini.google.com",
+        "aistudio.google.com",
+        "notebooklm.google.com"
+      ],
+      "connector_ui_selectors": [
+        "a[href*='/extensions']",
+        "a[href*='/apps']"
+      ]
+    },
+    {
+      "id": "microsoft_copilot",
+      "name": "Microsoft Copilot",
+      "redirect_hosts": [
+        "copilot.microsoft.com",
+        "copilot.cloud.microsoft",
+        "m365.cloud.microsoft"
+      ],
+      "client_ids": [],
+      "site_hosts": [
+        "copilot.microsoft.com",
+        "copilot.cloud.microsoft",
+        "m365.cloud.microsoft"
+      ],
+      "connector_ui_selectors": [
+        "[data-testid*='connector' i]"
+      ]
+    },
+    {
+      "id": "perplexity",
+      "name": "Perplexity",
+      "redirect_hosts": [
+        "www.perplexity.ai",
+        "perplexity.ai"
+      ],
+      "client_ids": [],
+      "site_hosts": [
+        "www.perplexity.ai",
+        "perplexity.ai"
+      ],
+      "connector_ui_selectors": [
+        "a[href*='/account/connectors']",
+        "[data-testid*='connector' i]"
+      ]
+    },
+    {
+      "id": "mistral",
+      "name": "Mistral Le Chat",
+      "redirect_hosts": [
+        "chat.mistral.ai"
+      ],
+      "client_ids": [],
+      "site_hosts": [
+        "chat.mistral.ai"
+      ],
+      "connector_ui_selectors": [
+        "a[href*='/connections']"
+      ]
+    },
+    {
+      "id": "grok",
+      "name": "Grok",
+      "redirect_hosts": [
+        "grok.com"
+      ],
+      "client_ids": [],
+      "site_hosts": [
+        "grok.com"
+      ],
+      "connector_ui_selectors": []
+    }
+  ]
+}

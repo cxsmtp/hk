@@ -19,6 +19,8 @@ shadow.apis            calls to LLM API hosts seen by network, DNS, proxy, endpo
 agent.mcp              MCP tool fingerprints seen by the MCP gateway
 agent.github           the GitHub repository boundary: AI connections and app/bot grants
 agent.oauth            OAuth apps and their scopes from the identity connectors (Microsoft 365 / Entra ID, Google)
+agent.connectors       the browser extension's AI connector consents (``browser.ai_connector_connect_attempt``): an
+                       employee connecting Google Drive, Gmail, OneDrive / SharePoint, ... to an AI assistant
 compliance.mapping     the framework packs (app/services/compliance_packs): which requirements the open findings
                        touch (UAE DESC ISR and PDPL, India DPDP first)
 =====================  =========================================================================================
@@ -98,6 +100,7 @@ CHECKS: dict[str, dict[str, Any]] = {
     "agent.mcp": {"pillar": "agent", "title": "MCP servers and tools", "weight": 2, "source": "MCP gateway tool fingerprints"},
     "agent.github": {"pillar": "agent", "title": "GitHub access for AI agents", "weight": 2, "source": "GitHub repository boundary"},
     "agent.oauth": {"pillar": "agent", "title": "OAuth grants to AI apps", "weight": 2, "source": "Identity connectors (Microsoft 365 / Entra ID, Google Workspace)"},
+    "agent.connectors": {"pillar": "agent", "title": "Company data connected to AI assistants", "weight": 2, "source": "Browser extension: AI connector consents (Connect Google Drive, Gmail, OneDrive, ...)"},
     "compliance.mapping": {"pillar": None, "title": "Compliance mapping", "weight": 0, "source": "Framework packs (Settings → Compliance)"},
 }
 
@@ -182,6 +185,7 @@ CHECK_CONTROLS: dict[str, tuple[str, ...]] = {
     "agent.mcp": ("ai.mcp_tool_scan",),
     "agent.github": ("access.roles",),
     "agent.oauth": ("access.roles",),
+    "agent.connectors": ("access.roles", "ai.discovery"),
 }
 #: Packs listed first in the compliance mapping (the customer's own jurisdictions), then the rest in pack order.
 FEATURED_PACKS = ("desc-isr", "uae-pdpl", "dpdp-india")
@@ -194,7 +198,7 @@ FIX_ACTIONS: dict[str, dict[str, Any]] = {
     "enforce_dlp": {"checks": ("data.sensitive",), "mutates": True, "permission": "policies.manage", "label": "Enforce a data policy"},
     "enable_baseline_policy": {"checks": ("policy.posture",), "mutates": True, "permission": "policies.manage", "label": "Turn on the baseline policy"},
     "show_deploy": {"checks": ("browser.coverage", "browser.heartbeat"), "mutates": False, "permission": None, "label": "Deploy the extension"},
-    "open_revoke": {"checks": ("agent.mcp", "agent.github", "agent.oauth"), "mutates": False, "permission": None, "label": "Review and revoke"},
+    "open_revoke": {"checks": ("agent.mcp", "agent.github", "agent.oauth", "agent.connectors"), "mutates": False, "permission": None, "label": "Review and revoke"},
     "route_via_gateway": {"checks": ("shadow.apis",), "mutates": False, "permission": None, "label": "Route through the LLM gateway"},
     "rotate_key": {"checks": ("shadow.apis",), "mutates": False, "permission": None, "label": "Rotate the key"},
 }
@@ -1105,6 +1109,55 @@ def check_agent_oauth(ctx: ScanContext) -> dict[str, Any]:
     )
 
 
+def check_agent_connectors(ctx: ScanContext) -> dict[str, Any]:
+    """Employees connecting company data sources to AI assistants, as the browser extension saw at the consent page
+    (app/services/ai_connector_policy_service.py). Not checked without extension telemetry: no attempt seen there
+    proves nothing."""
+
+    if not ctx.browser_signals:
+        return _not_checked("agent.connectors", "high", "deploy the Hawk AI browser extension", "/deploy", "No browser extension telemetry in the last 30 days.")
+    rows: dict[tuple[str, str], dict[str, Any]] = {}
+    for signal_type, payload, created, _sev in ctx.browser_signals:
+        if signal_type != "browser.ai_connector_connect_attempt":
+            continue
+        source = _token(payload.get("connector_source"), 32) or "other"
+        app = _token(payload.get("connector_ai_app"), 40) or "unknown"
+        decision = _token(payload.get("connector_decision"), 20)
+        row = rows.setdefault((app, source), {
+            "key": f"{app}:{source}", "aiApp": _name(payload.get("connector_ai_app_name") or app, 60),
+            "dataSource": _name(payload.get("connector_source_label") or source, 60), "connected": 0, "blocked": 0, "warned": 0,
+            "users": set(), "lastSeen": None, "revoke": _name(payload.get("revoke_href"), 120) or "/integrations",
+        })
+        if decision in {"allow", "warn_continued"}:
+            row["connected"] += 1
+        elif decision == "block":
+            row["blocked"] += 1
+        else:
+            row["warned"] += 1
+        row["users"].add(str(payload.get("user_id") or payload.get("endpoint_id") or "unknown")[:64])
+        row["lastSeen"] = row["lastSeen"] or _iso(created)
+    items = [{**row, "users": len(row["users"])} for row in rows.values()]
+    items.sort(key=lambda i: (-i["connected"], -i["blocked"] - i["warned"], i["aiApp"].lower()))
+    connected = sum(i["connected"] for i in items)
+    stopped = sum(i["blocked"] + i["warned"] for i in items)
+    status = "fail" if connected else "warn" if stopped else "pass"
+    summary = (
+        f"{connected} connection(s) of company data to AI assistants went ahead and {stopped} were blocked or stopped at the warning."
+        if items else "No employee connected a company data source to an AI assistant in the browser."
+    )
+    return _check(
+        "agent.connectors", status, "high" if connected else "medium", summary,
+        evidence={"connected": connected, "stopped": stopped, "pairs": len(items)},
+        items=items,
+        remediation={
+            "text": "Revoke the AI apps' access you did not approve (Google Workspace and Microsoft 365 agent access), and set allow, warn or block per data source under Policies → AI connectors.",
+            "href": "/integrations#agent-access",
+            "label": "Integrations → agent access",
+        },
+        fixes=[{"action": "open_revoke", "target": "connectors", "label": "Review connected AI apps"}] if status != "pass" else [],
+    )
+
+
 def check_compliance_mapping(ctx: ScanContext, results: list[dict[str, Any]]) -> dict[str, Any]:
     from app.services import compliance_packs
     from app.services.compliance_packs import controls as registry
@@ -1154,6 +1207,7 @@ SCORED_CHECKS: tuple[tuple[str, Callable[[ScanContext], dict[str, Any]]], ...] =
     ("agent.mcp", check_agent_mcp),
     ("agent.github", check_agent_github),
     ("agent.oauth", check_agent_oauth),
+    ("agent.connectors", check_agent_connectors),
 )
 
 

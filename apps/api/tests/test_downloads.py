@@ -22,7 +22,7 @@ from app.api.routers import downloads as downloads_router
 from app.core.config import settings
 from app.main import app
 from app.services import activation_service
-from app.services import extension_catalogue
+from app.services import ai_connector_catalogue, extension_catalogue
 from app.services import extension_downloads as ext
 
 VERSION = "0.1.9"
@@ -376,8 +376,11 @@ def test_the_extension_catalogue_is_public_data(env):
     response = client_for("http://localhost:3080").get("/downloads/extension-catalogue", headers=PROXY)
     assert response.status_code == 200 and "set-cookie" not in response.headers
     body = response.json()
-    assert body == extension_catalogue.catalogue_payload()
-    assert sorted(body) == ["detection_patterns", "detection_patterns_version", "site_profiles", "site_profiles_version"]
+    assert body == {**extension_catalogue.catalogue_payload(), **ai_connector_catalogue.catalogue_payload()}
+    assert sorted(body) == [
+        "connector_catalogue", "connector_catalogue_version",
+        "detection_patterns", "detection_patterns_version", "site_profiles", "site_profiles_version",
+    ]
 
 
 def test_the_policy_notes_the_self_signed_certificate(env, signing_key, monkeypatch):
