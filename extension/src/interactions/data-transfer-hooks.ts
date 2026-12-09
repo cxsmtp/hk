@@ -2683,7 +2683,11 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
       }
 
       const pasteRedactionApplies = destination_surface_type === "ai_tool"
-        && redactionAppliesTo(options.policy.interaction_rules.redaction, destination_domain, options.policy.platform_mode);
+        && redactionAppliesTo(
+          options.policy.interaction_rules.redaction,
+          destination_domain,
+          options.policy.protection_mode || options.policy.platform_mode,
+        );
       const pasteSpans = pasteRedactionApplies && rawPasted
         ? findSensitiveSpans(rawPasted, options.policy.interaction_rules.sensitive_patterns)
         : [];

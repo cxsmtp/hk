@@ -8,6 +8,7 @@ import { SimpleTable } from "@/components/simple-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { AppProtectionPanel } from "@/components/shadow-ai/app-protection-panel";
 import { api } from "@/lib/api";
 import {
   ACCOUNT_APPS,
@@ -168,6 +169,7 @@ export function AccountIdentityPanel() {
 
   return (
     <div className="space-y-4">
+      <AppProtectionPanel />
       <PageSection
         title="Personal vs corporate AI accounts"
         description="Account type per person and app, as the managed browser extension saw it. Only the account's email domain, a hashed reference and the plan type are collected: never the address, a token or a prompt."
@@ -210,7 +212,7 @@ export function AccountIdentityPanel() {
       {form ? (
         <PageSection
           title="Personal account policy"
-          description="Corporate email domains and approved workspaces decide what counts as corporate. The action applies in the browser (enforce mode; discovery mode only warns)."
+          description="Corporate email domains and approved workspaces decide what counts as corporate. The action applies in the browser in Block mode; in Mask mode a block is a warning, and in Monitor mode it is only recorded."
         >
           <div className="grid gap-4">
             <label className="flex items-center gap-2 text-sm text-slate-300">
@@ -219,7 +221,7 @@ export function AccountIdentityPanel() {
                 checked={form.detectionEnabled}
                 onChange={(event) => setForm({ ...form, detectionEnabled: event.target.checked })}
               />
-              Detect the signed-in account on ChatGPT, Claude, Gemini and Copilot
+              Detect the signed-in account on ChatGPT, Claude, Gemini, Copilot and Perplexity (Mistral, DeepSeek, Grok and Meta AI by site only)
             </label>
             <label className="grid gap-1 text-sm text-slate-300">
               Corporate email domains
@@ -265,7 +267,9 @@ export function AccountIdentityPanel() {
                             onChange={(event) => setForm({ ...form, workspaceIds: { ...form.workspaceIds, [app.id]: event.target.value } })}
                           />
                         ) : (
-                          <span className="text-xs text-slate-500">Not visible to the page: decided by email domain</span>
+                          <span className="text-xs text-slate-500">
+                            {app.hostOnly ? "Classified by site only: the account is not visible" : "Not visible to the page: decided by email domain"}
+                          </span>
                         )}
                       </td>
                       <td className="py-2">

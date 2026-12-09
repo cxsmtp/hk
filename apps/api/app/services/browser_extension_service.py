@@ -76,7 +76,21 @@ from app.services.guardian_policy_engine import (
 )
 from app.services.governance_resolution import resolve_ai_system_status
 from app.services.hmair.hypothesis_service import HypothesisConflict, create_hypothesis
-from app.services.platform_mode_service import PLATFORM_MODE_DISCOVERY, get_tenant_platform_mode
+from app.services.app_protection_service import (
+    effective_mode_for_domain as app_effective_mode_for_domain,
+    policy_sync_fields as app_protection_policy_sync_fields,
+)
+from app.services.platform_mode_service import (
+    PLATFORM_MODE_DISCOVERY,
+    PROTECTION_MODE_MASK,
+    PROTECTION_MODE_MONITOR,
+    get_tenant_platform_mode,
+    get_tenant_protection_mode,
+    legacy_platform_mode,
+    mode_masks,
+    mode_records_only,
+    normalize_protection_mode,
+)
 from app.services.account_identity_service import policy_for_extension as account_policy_for_extension
 from app.services.ai_use_notice_service import notice_for_extension
 from app.services import ai_connector_catalogue, ai_connector_policy_service
@@ -262,6 +276,11 @@ class PolicySyncPayload:
     # AI connector connections (app/services/ai_connector_policy_service.py): allow / warn / block per data source and
     # AI app, and the connector catalogue (app/services/ai_connector_catalogue.py) the extension recognises them with.
     ai_connector_policy: dict[str, Any] = field(default_factory=dict)
+    # Monitor / Mask / Block (app/services/platform_mode_service.py): company-wide, the per-app overrides
+    # ({app, label, mode, domains}) and the sites of the apps blocked entirely (app/services/app_protection_service.py).
+    protection_mode: str = "block"
+    app_protection_modes: list[dict[str, Any]] = field(default_factory=list)
+    blocked_app_domains: list[str] = field(default_factory=list)
     connector_catalogue_version: str = ""
     connector_catalogue: dict[str, Any] = field(default_factory=dict)
 
@@ -1055,14 +1074,19 @@ def _guardians_redact_prompts(guardian_contracts: list[dict[str, Any]]) -> bool:
 
 
 def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPayload:
-    platform_mode = get_tenant_platform_mode(db, tenant_id=tenant_id)
+    protection_mode = get_tenant_protection_mode(db, tenant_id=tenant_id)
+    platform_mode = legacy_platform_mode(protection_mode)
+    app_protection = app_protection_policy_sync_fields(db, tenant_id=tenant_id)
     active_version = _resolve_policy_version(db, tenant_id=tenant_id)
     apps = db.scalars(select(DiscoveryApplication).where(DiscoveryApplication.tenant_id == tenant_id)).all()
 
     approved_domains = _expand_managed_domain_aliases(
         set(_domains_for_status(apps, {"approved"})) | _approved_ai_system_domains(db, tenant_id=tenant_id)
     )
-    blocked_domains = _expand_managed_domain_aliases(set(_domains_for_status(apps, {"blocked"})))
+    # An app blocked entirely in its per-app policy is blocked like one blocked on the AI tools page (every mode).
+    blocked_domains = _expand_managed_domain_aliases(
+        set(_domains_for_status(apps, {"blocked"})) | set(app_protection["blocked_app_domains"])
+    )
     warn_domains = _expand_managed_domain_aliases(set(_domains_for_status(apps, {"discovered", "monitoring"})))
     control_plane_allowlist = _control_plane_allowlist_domains()
 
@@ -1110,7 +1134,8 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
     else:
         guardian_contracts = []
     blocked_keywords, high_risk_terms, sensitive_patterns = _extract_guardian_keywords(guardian_contracts)
-    unknown_behavior = "warn" if settings.pilot_mode else ("discover" if platform_mode == PLATFORM_MODE_DISCOVERY else "warn")
+    # Monitor records unknown AI sites without a word; Mask and Block show a warning.
+    unknown_behavior = "warn" if settings.pilot_mode else ("discover" if mode_records_only(protection_mode) else "warn")
 
     try:
         provider_hints = _provider_enforcement_hints_for_browser(
@@ -1172,10 +1197,16 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
         # A guardian of the active policy redacts prompts (QuickScan "Fix now" in redact mode, or one written by hand):
         # the extension masks the values and sends, instead of blocking the whole prompt, on every AI destination.
         redaction_scope = {"enabled": True, "domains": []}
+    if protection_mode == PROTECTION_MODE_MASK:
+        # Mask: confidential data is replaced with placeholders on every AI destination, without a redact rule.
+        redaction_scope = {**redaction_scope, "enabled": True, "domains": []}
 
     return PolicySyncPayload(
         tenant_id=tenant_id,
         platform_mode=platform_mode,
+        protection_mode=protection_mode,
+        app_protection_modes=list(app_protection["app_protection_modes"]),
+        blocked_app_domains=list(app_protection["blocked_app_domains"]),
         policy_version=str(active_version.id) if active_version else "none",
         approved_domains=sorted(approved_domains),
         blocked_domains=sorted(blocked_domains),
@@ -3726,7 +3757,71 @@ def run_deferred_interaction_enrichment(
 
 
 @with_tenant_profile
+def _policy_sync_app_modes(policy_sync: PolicySyncPayload) -> dict[str, dict[str, Any]]:
+    return {
+        str(item.get("app") or ""): {"mode": str(item.get("mode") or "")}
+        for item in (policy_sync.app_protection_modes or [])
+        if isinstance(item, dict) and item.get("app")
+    }
+
+
+def protection_mode_for_domain(policy_sync: PolicySyncPayload, domain: str) -> str:
+    """The mode on this site: the app's own (per-app policy), else the company-wide one. Decided here, not by the client."""
+
+    return normalize_protection_mode(
+        app_effective_mode_for_domain(policy_sync.protection_mode, _policy_sync_app_modes(policy_sync), domain)
+    )
+
+
+def apply_monitor_mode_to_result(result: dict[str, Any], protection_mode: str) -> dict[str, Any]:
+    """Monitor records only: the person gets "allow"; what the rules decided is kept (monitored_decision, signal)."""
+
+    result["protection_mode"] = protection_mode
+    if protection_mode != PROTECTION_MODE_MONITOR:
+        return result
+    decision = str(result.get("decision") or "allow").strip().lower()
+    result["monitored_decision"] = decision
+    if decision == "block" and any("domain_blocked" in str(code) for code in result.get("reason_codes") or []):
+        # A site the admin blocked stays blocked in every mode.
+        return result
+    if decision != "allow":
+        result["decision"] = "allow"
+        result["redact_entity_types"] = []
+        signals = list(result.get("input_signal_types") or [])
+        for signal in ("monitor_mode_record_only", f"monitor_would_{decision}"):
+            if signal not in signals:
+                signals.append(signal)
+        result["input_signal_types"] = signals
+    return result
+
+
 def evaluate_browser_interaction_and_record(
+    db: Session,
+    *,
+    tenant_id: str,
+    actor_user_id: str | None,
+    payload: dict[str, Any],
+    persist_artifacts: bool = True,
+    persist_allow_decisions: bool = True,
+    degradation_reason: str | None = None,
+    defer_enrichment: bool = False,
+) -> dict[str, Any]:
+    """Evaluate a prompt / upload from the browser under the site's protection mode and record it (see _impl)."""
+
+    result = _evaluate_browser_interaction_and_record_impl(
+        db,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        payload=payload,
+        persist_artifacts=persist_artifacts,
+        persist_allow_decisions=persist_allow_decisions,
+        degradation_reason=degradation_reason,
+        defer_enrichment=defer_enrichment,
+    )
+    return apply_monitor_mode_to_result(result, str(result.pop("_protection_mode", "") or "block"))
+
+
+def _evaluate_browser_interaction_and_record_impl(
     db: Session,
     *,
     tenant_id: str,
@@ -3764,7 +3859,9 @@ def evaluate_browser_interaction_and_record(
     control_mode = "desktop_guard" if is_desktop_surface else "browser_extension"
     route_name = "/telemetry/desktop/interaction-eval" if is_desktop_surface else "/telemetry/browser/interaction-eval"
     policy_version = str(payload.get("policy_version") or policy_sync.policy_version)
-    platform_mode = str(payload.get("platform_mode") or policy_sync.platform_mode)
+    # The site's protection mode is decided here (company-wide or the app's own), not taken from the client.
+    protection_mode = protection_mode_for_domain(policy_sync, domain)
+    platform_mode = legacy_platform_mode(protection_mode)
     detection_text_inputs = [text for text in [raw_prompt, prompt_preview_redacted] if str(text).strip()]
     detection_result = detect_sensitive_data(
         text_inputs=detection_text_inputs or [prompt_preview_redacted],
@@ -4099,7 +4196,13 @@ def evaluate_browser_interaction_and_record(
         and bool(payload.get("redaction_supported"))
         and bool(redact_entity_types)
         and not is_desktop_surface
-        and platform_mode != PLATFORM_MODE_DISCOVERY
+        and mode_masks(protection_mode)
+    ) or (
+        # Mask: confidential data is replaced with placeholders without a redact rule.
+        protection_mode == PROTECTION_MODE_MASK
+        and bool(payload.get("redaction_supported"))
+        and bool(redact_entity_types)
+        and not is_desktop_surface
     )
     if scoped_policy.matched:
         scoped_decision = _map_scoped_browser_decision(scoped_policy.decision, fallback=decision)
@@ -4217,6 +4320,11 @@ def evaluate_browser_interaction_and_record(
         input_signal_types = sorted({*input_signal_types, "redaction_requested"})
     else:
         redact_entity_types = []
+    if protection_mode == PROTECTION_MODE_MASK and decision == "block" and not any("domain_blocked" in str(code) for code in reason_codes):
+        # Mask never blocks a prompt: what could not be masked is a warning the person can continue past.
+        decision = "warn"
+        reason_codes = [*reason_codes, "mask_mode_warn_instead_of_block"]
+        input_signal_types = sorted({*input_signal_types, "mask_mode_warn_instead_of_block"})
 
     resolved_interaction_action_type = "upload" if file_meta else "prompt_submit"
     destination_context = {
@@ -4252,6 +4360,7 @@ def evaluate_browser_interaction_and_record(
     if (not persist_artifacts) or (decision == "allow" and not persist_allow_decisions):
         fallback_id = str(correlation_id or f"degraded-{uuid4()}")
         return {
+            "_protection_mode": protection_mode,
             "decision": decision,
             "tier": tier,
             "reason_codes": reason_codes,
@@ -4514,6 +4623,7 @@ def evaluate_browser_interaction_and_record(
 
     db.flush()
     return {
+        "_protection_mode": protection_mode,
         "decision": decision,
         "tier": tier,
         "reason_codes": reason_codes,

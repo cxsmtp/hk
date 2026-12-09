@@ -86,7 +86,7 @@ def test_policy_round_trip_and_sync_to_the_extension(test_env) -> None:
     initial = client.get("/account-identity/policy", headers=headers)
     assert initial.status_code == 200, initial.text
     assert initial.json()["policy"]["corporate_domains"] == []
-    assert {item["id"] for item in initial.json()["apps"]} == {"chatgpt", "claude", "gemini", "copilot", "m365_copilot"}
+    assert {item["id"] for item in initial.json()["apps"]} == {"chatgpt", "claude", "gemini", "copilot", "m365_copilot", "perplexity", "mistral", "deepseek", "grok", "meta_ai"}
 
     saved = client.put("/account-identity/policy", headers=headers, json=_policy_body())
     assert saved.status_code == 200, saved.text
@@ -305,8 +305,15 @@ def test_scoped_redact_rule_answers_redact_to_a_redacting_client_and_syncs(test_
     assert legacy["decision"] in {"warn", "block"}
     assert legacy["redact_entity_types"] == []
 
-    discovery = _eval(client, headers, version_id, prompt, redaction_supported=True, platform_mode="discovery")
-    assert discovery["decision"] != "redact"
+    # The mode is the server's, not the client's: a client claiming discovery still gets the tenant's Block decision.
+    claimed = _eval(client, headers, version_id, prompt, redaction_supported=True, platform_mode="discovery")
+    assert claimed["decision"] == "redact"
+    # Monitor (the old discovery) records only: the person is never masked, warned or blocked.
+    assert client.post("/system/platform-mode", headers=headers, json={"platform_mode": "discovery"}).status_code == 200
+    monitored = _eval(client, headers, version_id, prompt, redaction_supported=True)
+    assert monitored["decision"] == "allow"
+    assert any(signal.startswith("monitor_would_") for signal in monitored["input_signal_types"])
+    assert client.post("/system/platform-mode", headers=headers, json={"platform_mode": "enforce"}).status_code == 200
 
     clean = _eval(client, headers, version_id, "summarise the complaint from [EMAIL-1]", redaction_supported=True, redaction_recheck=True)
     assert clean["decision"] in {"allow", "warn"}

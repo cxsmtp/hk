@@ -1,6 +1,7 @@
 import { clearSession, getSession, sessionHeaders } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/api-url";
 import type { AccountObservationList, AccountPolicyResponse } from "@/lib/account-identity";
+import type { AppAccess, AppPolicy, AppPolicySuggestion, AppProtectionList, AppProtectionMode, ProtectionModeResponse } from "@/lib/protection-modes";
 import type { AiUseNoticeBody, AiUseNoticeSettings } from "@/lib/ai-use-notice";
 import type { AiConnectorAttempt, AiConnectorPolicyBody, AiConnectorPolicyView } from "@/lib/ai-connector-policy";
 import type { TopicPolicyBody, TopicPolicySettings, TopicPolicyTestResult } from "@/lib/topic-policies";
@@ -193,6 +194,7 @@ import type {
   PilotHealthState,
   PlatformMode,
   PlatformModeResponse,
+  ProtectionModeValue,
   RunningPolicyStatus,
   RuntimeAISystemGraph,
   RuntimeActionGraph,
@@ -1000,10 +1002,23 @@ export const api = {
   checkIntegrity: () => request<Integrity>("/integrity/check", { method: "POST", body: "{}" }),
   getIntegrityNotice: () => request<{ notice: { state: IntegrityState; summary: string } | null }>("/integrity/notice"),
   getPlatformMode: () => request<PlatformModeResponse>("/system/platform-mode"),
-  updatePlatformMode: (platformMode: PlatformMode) =>
+  updatePlatformMode: (platformMode: PlatformMode | ProtectionModeValue) =>
     request<PlatformModeResponse>("/system/platform-mode", {
       method: "POST",
       body: JSON.stringify({ platform_mode: platformMode }),
+    }),
+  getProtectionMode: () => request<ProtectionModeResponse>("/protection/mode"),
+  updateProtectionMode: (mode: ProtectionModeValue) =>
+    request<ProtectionModeResponse>("/protection/mode", { method: "PUT", body: JSON.stringify({ mode }) }),
+  listAppProtection: () => request<AppProtectionList>("/protection/apps"),
+  updateAppProtection: (app: string, body: { mode?: AppProtectionMode; access?: AppAccess }) =>
+    request<AppPolicy>(`/protection/apps/${encodeURIComponent(app)}`, { method: "PUT", body: JSON.stringify(body) }),
+  getAppPolicySuggestion: (app: string) =>
+    request<AppPolicySuggestion>(`/protection/apps/${encodeURIComponent(app)}/suggestion`),
+  createAppPolicyFromTraffic: (app: string, body: { mode?: AppProtectionMode; access?: AppAccess } = {}) =>
+    request<{ policy: AppPolicy; suggestion: AppPolicySuggestion }>(`/protection/apps/${encodeURIComponent(app)}/from-traffic`, {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
   listAISystems: () => request<ListEnvelope<AISystem>>("/ai-systems"),
   createAISystem: (payload: Record<string, unknown>) => request("/ai-systems", { method: "POST", body: JSON.stringify(payload) }),

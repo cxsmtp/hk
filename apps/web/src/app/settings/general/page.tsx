@@ -9,7 +9,7 @@ import { AppShell } from "@/components/app-shell";
 import { api } from "@/lib/api";
 import { errorMessageFrom } from "@/lib/licence";
 import type { GeneralView } from "@/lib/settings-console";
-import type { PlatformMode } from "@/lib/types";
+import { ALWAYS_ENFORCED_NOTE, PROTECTION_MODES, confirmedProtectionMode, type ProtectionMode } from "@/lib/protection-modes";
 
 const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
 const savedAt = () => `Saved ✓ ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
@@ -17,12 +17,12 @@ const savedAt = () => `Saved ✓ ${new Date().toLocaleTimeString([], { hour: "2-
 /**
  * Settings → General, laid out and worded as FTR Command Center's (public/js/settings.js `general()`): one panel,
  * "Hosts & features", saved as it changes, a value the server refuses going back to the last one saved; what the
- * server was started with is shown "(set by …)" and cannot be changed here. Hawk's feature is its platform mode
- * (Monitor or Enforce); its hosts are the address people use and the names it answers to.
+ * server was started with is shown "(set by …)" and cannot be changed here. Hawk's feature is its protection mode
+ * (Monitor, Mask or Block); its hosts are the address people use and the names it answers to.
  */
 export default function GeneralSettingsPage() {
   const [view, setView] = useState<GeneralView | null>(null);
-  const [mode, setMode] = useState<PlatformMode | null>(null);
+  const [mode, setMode] = useState<ProtectionMode | null>(null);
   const [saved, setSaved] = useState("Saved as you change it.");
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -31,17 +31,17 @@ export default function GeneralSettingsPage() {
     Promise.all([api.getGeneralSettings(), api.getPlatformMode()])
       .then(([general, platform]) => {
         setView(general);
-        setMode(platform.platform_mode);
+        setMode(confirmedProtectionMode(platform));
       })
       .catch((failure) => setLoadError(message(failure)));
   }, []);
 
-  async function saveMode(enforce: boolean) {
-    const wanted: PlatformMode = enforce ? "enforce" : "discovery";
-    if (enforce && !window.confirm("Enforce policies? From now on the policies block, mask and ask for approval where they say so, for everyone in this organisation.")) return;
+  async function saveMode(wanted: ProtectionMode) {
+    if (wanted === mode) return;
+    if (wanted === "block" && !window.confirm("Block? From now on the policies stop prompts, uploads and sites where they say block, mask where they say redact and ask for approval where they say so, for everyone in this organisation.")) return;
     try {
       const answer = await api.updatePlatformMode(wanted);
-      setMode(answer.platform_mode);
+      setMode(confirmedProtectionMode(answer));
       setError("");
       setSaved(savedAt());
     } catch (failure) {
@@ -73,15 +73,23 @@ export default function GeneralSettingsPage() {
                 Hosts &amp; features <small>The name, logo and look are under Branding</small>
               </h2>
               <form className="form" id="sf" onSubmit={(event) => event.preventDefault()}>
-                <label className="check">
-                  <input type="checkbox" name="enforce" checked={mode === "enforce"} onChange={(event) => saveMode(event.target.checked)} />
-                  <span>
-                    Enforce policies <span className="chip warn">off by default</span>
-                    <small>
-                      Off (Monitor): Hawk AI watches, records and recommends; nothing is blocked. On: the published policies block, mask and ask for approval where they say so. For this organisation; the same switch as the one on the Overview.
-                    </small>
-                  </span>
-                </label>
+                <fieldset className="modes" data-ui="protection-mode">
+                  <legend>
+                    Protection mode <span className="chip warn">Block is off by default</span>
+                  </legend>
+                  {PROTECTION_MODES.map((item) => (
+                    <label className="check" key={item.id}>
+                      <input type="radio" name="protection_mode" value={item.id} checked={mode === item.id} onChange={() => saveMode(item.id)} />
+                      <span>
+                        {item.label}
+                        <small>{item.summary}</small>
+                      </span>
+                    </label>
+                  ))}
+                  <small className="muted">
+                    {ALWAYS_ENFORCED_NOTE} For this organisation; the same setting as the one on the Overview. An AI app can have its own mode under Shadow AI.
+                  </small>
+                </fieldset>
                 <div className="row">
                   <label className="f">
                     Server address (set by PUBLIC_URL)

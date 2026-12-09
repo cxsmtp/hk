@@ -717,7 +717,9 @@ def test_extension_policy_sync_shape(test_env) -> None:
         "ai_domain_hints",
         "ai_domains",
         "ai_use_notice",
+        "app_protection_modes",
         "approved_domains",
+        "blocked_app_domains",
         "blocked_domains",
         "browser_automation_control",
         "connector_catalogue",
@@ -729,6 +731,7 @@ def test_extension_policy_sync_shape(test_env) -> None:
         "interaction_rules",
         "platform_mode",
         "policy_version",
+        "protection_mode",
         "provider_enforcement_hints",
         "site_profiles",
         "site_profiles_version",
@@ -1423,6 +1426,9 @@ def test_browser_interaction_eval_sensitive_file_warns_in_discovery_mode(test_en
     client: TestClient = test_env["client"]
     owner = _register_owner(client, email="extension-eval-sensitive-file-discovery@example.com")
     headers = _headers(owner["access_token"], owner["tenant_id"])
+    # The mode is the tenant's (server side); a platform_mode sent by the client is not trusted.
+    switched = client.post("/system/platform-mode", headers=headers, json={"platform_mode": "discovery"})
+    assert switched.status_code == 200, switched.text
 
     response = client.post(
         "/telemetry/browser/interaction-eval",
@@ -1445,7 +1451,10 @@ def test_browser_interaction_eval_sensitive_file_warns_in_discovery_mode(test_en
     )
     assert response.status_code == 200, response.text
     payload = response.json()
-    assert payload["decision"] == "warn"
+    # Discovery is Monitor: the person is not interrupted, and what the rules would have done is recorded.
+    assert payload["decision"] == "allow"
+    assert payload["protection_mode"] == "monitor"
+    assert payload["monitored_decision"] == "warn"
 
 
 def test_browser_interaction_eval_ambiguous_returns_warn(test_env) -> None:

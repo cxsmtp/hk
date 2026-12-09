@@ -37,13 +37,68 @@ afterEach(() => {
 
 describe("probe table", () => {
   it("has one data-driven entry per app and maps hosts to apps", () => {
-    expect(ACCOUNT_PROBES.map((spec) => spec.app).sort()).toEqual(["chatgpt", "claude", "copilot", "gemini", "m365_copilot"]);
+    expect(ACCOUNT_PROBES.map((spec) => spec.app).sort()).toEqual([
+      "chatgpt", "claude", "copilot", "deepseek", "gemini", "grok", "m365_copilot", "meta_ai", "mistral", "perplexity",
+    ]);
+    expect(probeSpecForHost("www.perplexity.ai")?.app).toBe("perplexity");
+    expect(probeSpecForHost("chat.mistral.ai")?.app).toBe("mistral");
+    expect(probeSpecForHost("chat.deepseek.com")?.app).toBe("deepseek");
+    expect(probeSpecForHost("grok.com")?.app).toBe("grok");
+    expect(probeSpecForHost("www.meta.ai")?.app).toBe("meta_ai");
     expect(probeSpecForHost("chatgpt.com")?.app).toBe("chatgpt");
     expect(probeSpecForHost("claude.ai")?.app).toBe("claude");
     expect(probeSpecForHost("gemini.google.com")?.app).toBe("gemini");
     expect(probeSpecForHost("copilot.microsoft.com")?.app).toBe("copilot");
     expect(probeSpecForHost("m365.cloud.microsoft")?.app).toBe("m365_copilot");
     expect(probeSpecForHost("example.com")).toBeNull();
+  });
+});
+
+describe("detectors for more apps", () => {
+  it("Perplexity: the email domain from its own session JSON (NextAuth), plan not read", async () => {
+    const fetchImpl = vi.fn(async (input: string) => ({
+      ok: input === "/api/auth/session",
+      status: 200,
+      json: async () => ({ user: { name: "Jane", email: "Jane.Doe@Acme.example", image: "x", id: "u1" }, expires: "2027-01-01" }),
+    }));
+    const found = await detectAccount({ host: "www.perplexity.ai", fetchImpl });
+    expect(found).toEqual({
+      app: "perplexity", emailDomain: "acme.example", emailLocalPart: "jane.doe", workspaceType: "unknown", workspaceId: "", method: "session_endpoint",
+    });
+    expect(fetchImpl).toHaveBeenCalledWith("/api/auth/session", expect.objectContaining({ credentials: "same-origin" }));
+    const verdict = classifyAccount(found!, policy());
+    expect(verdict.classification).toBe("corporate");
+    expect(classifyAccount({ ...found!, emailDomain: "gmail.com" }, policy()).classification).toBe("personal");
+  });
+
+  it("Perplexity signed out (empty session): unknown, never a guess", async () => {
+    const fetchImpl = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }));
+    expect(await detectAccount({ host: "perplexity.ai", fetchImpl })).toBeNull();
+  });
+
+  it("DeepSeek and Meta AI: consumer services, classified personal by site without reading the account", async () => {
+    for (const host of ["chat.deepseek.com", "www.meta.ai"]) {
+      const fetchImpl = vi.fn();
+      const found = await detectAccount({ host, fetchImpl: fetchImpl as any });
+      expect(found?.method).toBe("host_surface");
+      expect(found?.workspaceType).toBe("personal");
+      expect(found?.emailDomain).toBe("");
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(classifyAccount(found!, policy()).classification).toBe("personal");
+    }
+  });
+
+  it("Mistral Le Chat and Grok: classified by site only (account not visible)", async () => {
+    for (const [host, app] of [["chat.mistral.ai", "mistral"], ["grok.com", "grok"]] as const) {
+      const found = await detectAccount({ host });
+      expect(found).toMatchObject({ app, method: "host_surface", workspaceType: "unknown", emailDomain: "" });
+      expect(classifyAccount(found!, policy()).reason).toBe("account_not_visible");
+    }
+  });
+
+  it("the extension policy keeps the per-app action for the new apps", () => {
+    const normalized = normalizeAccountPolicy({ personal_account_actions: { perplexity: "block", deepseek: "warn", unknown_app: "block" } });
+    expect(normalized.personal_account_actions).toEqual({ perplexity: "block", deepseek: "warn" });
   });
 });
 
@@ -148,12 +203,19 @@ describe("classification", () => {
     expect(classifyAccount({ ...base, emailDomain: "acme.example" }, normalizeAccountPolicy({})).reason).toBe("no_corporate_domains_configured");
   });
 
-  it("maps the per-app action, and turns block into warn outside enforce mode", () => {
-    const p = policy({ personal_account_actions: { chatgpt: "block" } });
+  it("maps the per-app action under the protection mode: Block blocks, Mask warns, Monitor records only", () => {
+    const p = policy({ personal_account_actions: { chatgpt: "block" }, unknown_account_action: "warn" });
     const verdict = classifyAccount({ ...base, emailDomain: "gmail.com" }, p);
+    expect(accountPolicyAction("chatgpt", verdict, p, "block")).toBe("block");
     expect(accountPolicyAction("chatgpt", verdict, p, "enforce")).toBe("block");
-    expect(accountPolicyAction("chatgpt", verdict, p, "discovery")).toBe("warn");
+    expect(accountPolicyAction("chatgpt", verdict, p, "mask")).toBe("warn");
+    expect(accountPolicyAction("chatgpt", verdict, p, "monitor")).toBe("allow");
+    // The old discovery mode is Monitor now.
+    expect(accountPolicyAction("chatgpt", verdict, p, "discovery")).toBe("allow");
     expect(accountPolicyAction("claude", verdict, p, "enforce")).toBe("allow");
+    const unknown = classifyAccount(base, p);
+    expect(accountPolicyAction("chatgpt", unknown, p, "mask")).toBe("warn");
+    expect(accountPolicyAction("chatgpt", unknown, p, "monitor")).toBe("allow");
   });
 
   it("sends the domain and a salted hash of the local part, never the email, token or workspace id", async () => {
@@ -236,10 +298,20 @@ describe("in-page enforcement", () => {
     expect(document.getElementById("ai-control-plane-account-banner")).toBeNull();
   });
 
-  it("discovery mode never blocks: block becomes warn", async () => {
+  it("Mask never blocks a personal account: block becomes a warning", async () => {
     installChrome();
-    const p = extensionPolicy(policy({ personal_account_actions: { chatgpt: "block" } }), "discovery");
+    const p = { ...extensionPolicy(policy({ personal_account_actions: { chatgpt: "block" } }), "discovery"), protection_mode: "mask" as const };
     await __contentScriptTestHooks.applyAccountVerdict(p, "chatgpt.com", personal, classifyAccount(personal, p.account_policy!));
     expect(document.getElementById("ai-control-plane-account-banner")?.getAttribute("data-hawk-account-mode")).toBe("warn");
+  });
+
+  it("Monitor (the old discovery) shows nothing and records what the rule would have done", async () => {
+    const sendMessage = installChrome();
+    __contentScriptTestHooks.resetAccountState();
+    const p = extensionPolicy(policy({ personal_account_actions: { chatgpt: "block" } }), "discovery");
+    await __contentScriptTestHooks.applyAccountVerdict(p, "chatgpt.com", personal, classifyAccount(personal, p.account_policy!));
+    expect(document.getElementById("ai-control-plane-account-banner")).toBeNull();
+    const events = sendMessage.mock.calls.map(([message]) => message as Record<string, any>).filter((m) => m.type === "TELEMETRY_EVENT");
+    expect(events.find((m) => m.payload?.event_type === "ai_account_detected")?.payload.action_taken).toBe("personal:allow");
   });
 });

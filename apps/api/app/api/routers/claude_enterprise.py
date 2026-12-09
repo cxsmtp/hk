@@ -49,6 +49,7 @@ def evaluate_policy(binding, frame):
     from app.core.config import settings
     from app.db.session import SessionLocal
     from app.db.models.tenant import Tenant
+    from app.services.platform_mode_service import normalize_platform_mode
     from app.services.gateway_service import llm_intercept
     from app.services.fail_secure_service import enforce_fail_secure_or_raise
     from app.services.rate_limit_service import tenant_rate_limiter
@@ -57,7 +58,7 @@ def evaluate_policy(binding, frame):
     with SessionLocal() as db:
         try:
             tenant = db.get(Tenant, binding['tenant_id'])
-            if (tenant is None or not tenant.is_active or tenant.platform_mode != 'enforce'
+            if (tenant is None or not tenant.is_active or normalize_platform_mode(tenant.platform_mode) != 'enforce'
                     or settings.gateway_intercept_minimal_mode):
                 return deny()
             req_id = 'claude-hook-' + hashlib.sha256((binding['organization_id'] + ':' + frame['request_id']).encode()).hexdigest()
