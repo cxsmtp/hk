@@ -751,3 +751,11 @@ def test_migration_0119_gives_every_key_a_service_principal_and_downgrades(tmp_p
         migration.upgrade()
         assert dict(connection.execute(text("SELECT id, service_user_id FROM gateway_app_keys")).all()) == links
         assert connection.execute(text("SELECT is_active FROM users WHERE id = :id"), {"id": links["k1"]}).scalar() == 1
+
+
+def test_an_app_key_prefix_is_never_taken_for_a_phone_number() -> None:
+    from app.services.privacy_sanitizer import redact_sensitive_text
+
+    # A key's 12 random hex characters can hold a long digit run (hk_app_e627763269bd).
+    assert redact_sensitive_text("service:app-key:hk_app_e627763269bd") == "service:app-key:hk_app_e627763269bd"
+    assert redact_sensitive_text("call +1 415 555 0100") == "call [phone]"

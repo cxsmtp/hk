@@ -62,8 +62,9 @@ EMAIL_RE = re.compile(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")
 PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d[\d\-\s().]{7,}\d)(?!\d)")
 # Record ids and hex digests are kept as they are (a UUID's digit run is not a phone number).
 # An erased person's pseudonym (data_subject_requests.pseudonym) is an identifier too: its hex can end in a digit run.
+# So is a gateway app key's public prefix (hk_app_ + 12 hex), which names its service principal in audit and evidence.
 IDENTIFIER_RE = re.compile(
-    r"(?<![0-9A-Fa-f])(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32,}|erased-[0-9a-f]{12})(?![0-9A-Fa-f])"
+    r"(?<![0-9A-Fa-f])(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32,}|erased-[0-9a-f]{12}|hk_app_[0-9a-f]{12})(?![0-9A-Fa-f])"
 )
 ISO_DATETIME_RE = re.compile(
     r"\b\d{4}-\d{2}-\d{2}"

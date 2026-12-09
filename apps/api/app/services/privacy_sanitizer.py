@@ -95,8 +95,9 @@ PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d[\d\-\s().]{7,}\d)(?!\d)")
 # Record ids (UUIDs) and hex digests: a digit run inside one is not a phone or card number, and masking it would make
 # the id stop matching its record.
 # An erased person's pseudonym (data_subject_requests.pseudonym) is an identifier too: its hex can end in a digit run.
+# So is a gateway app key's public prefix (hk_app_ + 12 hex), which names its service principal in audit and evidence.
 IDENTIFIER_RE = re.compile(
-    r"(?<![0-9A-Fa-f])(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32,}|erased-[0-9a-f]{12})(?![0-9A-Fa-f])"
+    r"(?<![0-9A-Fa-f])(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32,}|erased-[0-9a-f]{12}|hk_app_[0-9a-f]{12})(?![0-9A-Fa-f])"
 )
 CC_RE = re.compile(r"\b(?:\d[ -]*?){13,19}\b")
 # A date, or a date and time, as the system writes them (ISO 8601, also inside a file name such as
