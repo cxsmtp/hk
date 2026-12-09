@@ -5,6 +5,7 @@
 import { approvals } from "./topics/approvals";
 import { audit } from "./topics/audit";
 import { backups } from "./topics/backups";
+import { browserExtensionRollout } from "./topics/browser-extension-rollout";
 import { compliance } from "./topics/compliance";
 import { email } from "./topics/email";
 import { firstSignIn } from "./topics/first-sign-in";
@@ -44,6 +45,7 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
   approvals,
   compliance,
   network,
+  browserExtensionRollout,
   selfCheck,
   troubleshooting,
 ];

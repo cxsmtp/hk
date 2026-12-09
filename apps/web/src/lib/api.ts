@@ -4,6 +4,7 @@ import type { AccountObservationList, AccountPolicyResponse } from "@/lib/accoun
 import type { AiUseNoticeBody, AiUseNoticeSettings } from "@/lib/ai-use-notice";
 import type { AiConnectorAttempt, AiConnectorPolicyBody, AiConnectorPolicyView } from "@/lib/ai-connector-policy";
 import type { TopicPolicyBody, TopicPolicySettings, TopicPolicyTestResult } from "@/lib/topic-policies";
+import type { CreatedToken, DeviceListing, EnrollmentToken, RolloutInfo } from "@/lib/extension-devices";
 import type { AppKeyCreated, AppKeyList, AppKey, ConnectionTestResult, ModelEndpoint, ModelEndpointInput, ModelEndpointResponse } from "@/lib/ai-system-connectivity";
 import type { AcmeStatus, HttpsCertificateReport, HttpsMode, HttpsStatus, UploadFile } from "@/lib/https-settings";
 import type { BackupEncryption, BackupFile, BackupInfo, BackupKeyShown, BackupNotice, BackupsStatus, Readiness } from "@/lib/backups-settings";
@@ -2199,6 +2200,16 @@ export const api = {
   browserExtensionHealth: () => request<BrowserExtensionHealth>("/extension/health"),
   browserExtensionRemovalGovernance: () =>
     request<BrowserExtensionRemovalGovernance>("/extension/governance/removal"),
+  // Deployments → Browser devices and Silent rollout (lib/extension-devices.ts; app/api/routers/extension_devices.py).
+  extensionDevices: (query = "") => request<DeviceListing>(`/extension/devices${query ? `?${query}` : ""}`),
+  exportExtensionDevices: (query = "") => requestBlob(`/extension/devices/export.csv${query ? `?${query}` : ""}`),
+  revokeExtensionDevice: (id: string) => request<{ device_id: string; status: string }>(`/extension/devices/${encodeURIComponent(id)}/revoke`, { method: "POST", body: "{}" }),
+  restoreExtensionDevice: (id: string) => request<{ device_id: string; status: string }>(`/extension/devices/${encodeURIComponent(id)}/restore`, { method: "POST", body: "{}" }),
+  extensionRollout: () => request<RolloutInfo>("/extension/rollout"),
+  enrollmentTokens: () => request<{ tokens: EnrollmentToken[] }>("/extension/enrollment-tokens"),
+  createEnrollmentToken: (body: { label?: string; expires_in_days?: number | null; rotate?: boolean }) =>
+    request<CreatedToken>("/extension/enrollment-tokens", { method: "POST", body: JSON.stringify(body) }),
+  revokeEnrollmentToken: (id: string) => request<EnrollmentToken>(`/extension/enrollment-tokens/${encodeURIComponent(id)}/revoke`, { method: "POST", body: "{}" }),
   aiToolsUsage: () => request<AIToolsUsageWorkspace>("/ai-tools-usage?limit=250"),
   getEndpointFloorStatus: () =>
     request<EndpointEnforcementFloorSummary>("/endpoint-agent/floor/status"),
