@@ -180,3 +180,40 @@ def mcp_client_config(
         return _refused(error.status, error.message)
     except mcp.ConfigRequestInvalid as error:
         return _refused(422, str(error))
+
+
+# Silent rollout (app/services/extension_rollout_scripts.py): the per-OS scripts as templates, with no tenant and no
+# enrolment token (placeholders). The console's Deployments → Silent rollout gives them filled in for the tenant, and
+# with a fresh enrolment token when an administrator makes one.
+_ROLLOUT_FILES = {
+    "hawk-ai-extension-rollout.ps1": ("windows", "text/plain; charset=utf-8"),
+    "hawk-ai-extension-rollout.sh": ("macos", "text/x-shellscript; charset=utf-8"),
+    "hawk-ai-extension-rollout-linux.sh": ("linux", "text/x-shellscript; charset=utf-8"),
+}
+
+
+@router.get("/downloads/silent-rollout/{file_name}")
+def silent_rollout_script(file_name: str, request: Request):
+    from app.services import extension_rollout_scripts as rollout
+
+    if (refused := _limited(request, "downloads.rollout", LIMIT_PER_MINUTE)) is not None:
+        return refused
+    if file_name not in _ROLLOUT_FILES:
+        return _refused(404, "No such rollout script.")
+    try:
+        origin, release = _origin_and_release(request, need_release=False)
+    except ext.DownloadUnavailable as error:
+        return _refused(error.status, error.message)
+    key, media_type = _ROLLOUT_FILES[file_name]
+    scripts = rollout.scripts(
+        extension_id=release.extension_id if release and release.signed else None,
+        update_url=origin.url(ext.UPDATES_PATH),
+        api_base_url=origin.api,
+        tenant_id=None,
+        token=None,
+    )
+    return Response(
+        content=scripts[key]["text"],
+        media_type=media_type,
+        headers={**NO_STORE, "Content-Disposition": f'attachment; filename="{file_name}"'},
+    )

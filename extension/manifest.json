@@ -5,6 +5,9 @@
   "version": "0.1.9",
   "incognito": "spanning",
   "options_page": "options.html",
+  "storage": {
+    "managed_schema": "managed_schema.json"
+  },
   "background": {
     "service_worker": "dist/service-worker.js",
     "type": "module"
@@ -12,6 +15,8 @@
   "permissions": [
     "storage",
     "alarms",
+    "identity",
+    "identity.email",
     "tabs",
     "nativeMessaging",
     "declarativeNetRequest",

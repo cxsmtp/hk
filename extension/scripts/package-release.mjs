@@ -31,22 +31,9 @@ const extensionRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)),
 const CRX_NAME = "hawk-ai-extension.crx";
 const SCHEMA_NAME = "managed_schema.json";
 
-/** The keys src/policy-sync.ts reads from chrome.storage.managed (getSettings), as a Chrome policy schema. */
-export const MANAGED_SCHEMA = {
-  type: "object",
-  properties: {
-    api_base_url: { title: "Hawk AI server", description: "The address of the Hawk AI API, e.g. https://hawk.example.com/api.", type: "string" },
-    backendUrl: { title: "Hawk AI server (alias)", description: "Same as api_base_url.", type: "string" },
-    tenant_id: { title: "Workspace ID", description: "Optional: the workspace the extension signs in to.", type: "string" },
-    enterprise_managed: { title: "Managed by the organisation", type: "boolean" },
-    policy_locked: { title: "Settings locked", description: "People cannot change the server in the extension's options.", type: "boolean" },
-    browser: { title: "Browser", type: "string", enum: ["chrome", "edge", "brave"] },
-    browser_profile: { title: "Browser profile", type: "string" },
-    hostname: { title: "Device name", type: "string" },
-    device_type: { title: "Device type", type: "string", enum: ["laptop", "desktop", "vm"] },
-    os_version: { title: "Operating system version", type: "string" },
-  },
-};
+/** The keys src/policy-sync.ts and src/device-enrollment.ts read from chrome.storage.managed, as a Chrome policy schema
+ * (managed_schema.json, declared in the source manifest too, so Load unpacked gets the same managed settings). */
+export const MANAGED_SCHEMA = JSON.parse(readFileSync(path.join(extensionRoot, SCHEMA_NAME), "utf8"));
 
 function option(name) {
   const index = process.argv.indexOf(`--${name}`);

@@ -118,6 +118,14 @@ def require_tenant(
     token: str | None = Depends(_tenant_credential),
 ) -> TenantContext:
     from app.services.gateway_app_key_service import credential_from_request
+    from app.services import extension_device_service
+
+    # A browser extension's device credential (silent rollout): the extension's own routes only, deployments.view only.
+    device_credential = extension_device_service.credential_from_request(request)
+    if device_credential:
+        context = extension_device_service.tenant_context(db, request=request, raw=device_credential, x_tenant_id=x_tenant_id)
+        update_log_context(tenant_id=context.tenant.id, user_id=context.user.id if context.user else None)
+        return context
 
     app_key = credential_from_request(request)
     if app_key:

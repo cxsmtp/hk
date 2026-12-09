@@ -38,6 +38,11 @@ export type EndpointAgentIdentity = {
   endpointId?: string;
   userId?: string;
   userEmail?: string;
+  /** The machine's facts from the agent (silent rollout: preferred to what managed policy says). */
+  hostname?: string;
+  serialNumber?: string;
+  osUser?: string;
+  osType?: string;
   error?: string;
 };
 
@@ -231,6 +236,10 @@ export function getEndpointIdentityWithEndpointAgent(
             endpointId,
             userId: String(response.user_id || "").trim() || undefined,
             userEmail: String(response.user_email || "").trim().toLowerCase() || undefined,
+            hostname: String(response.hostname || "").trim().slice(0, 255) || undefined,
+            serialNumber: String(response.serial_number || "").trim().slice(0, 128) || undefined,
+            osUser: String(response.os_user || "").trim().slice(0, 128) || undefined,
+            osType: String(response.os_type || "").trim().slice(0, 32) || undefined,
           });
         }
       );

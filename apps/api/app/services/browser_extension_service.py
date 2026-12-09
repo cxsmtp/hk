@@ -563,6 +563,11 @@ def _domain_from_url(raw_url: str | None) -> str:
     return normalize_domain(raw_url)
 
 
+def _is_service_principal(db: Session, user_id: str) -> bool:
+    user = db.get(User, user_id)
+    return bool(user is not None and getattr(user, "is_service_account", False))
+
+
 def _resolve_actor_user_email(db: Session, user_id: str | None) -> str | None:
     candidate = str(user_id or "").strip()
     if not candidate:
@@ -1528,9 +1533,13 @@ def _record_account_detection(
     domain: str,
 ) -> dict[str, Any]:
     """The signed-in AI account the extension saw: domain, hashed local part, type and method only."""
+    if actor_user_id and _is_service_principal(db, actor_user_id):
+        # A silently rolled-out device not mapped to a person: keyed by its profile email or its device, not the
+        # tenant's shared managed-extension principal (app/services/extension_device_service.py).
+        actor_user_id = None
     user_email = (
         _resolve_actor_user_email(db, actor_user_id) if actor_user_id else None
-    ) or _payload_text(payload, "user_email", "email")
+    ) or _payload_text(payload, "user_email", "email", "profile_email")
     observation = record_account_observation(
         db,
         tenant_id=tenant_id,

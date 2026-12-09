@@ -23,10 +23,12 @@ from app.api.routers import ai_system_connectivity
 from app.api.routers import integrations_m365
 from app.api.routers import output_guardrails
 from app.api.routers import ai_connectors
+from app.api.routers import extension_devices
 from app.core.access_gate import AccessRequired, access_required_response
 from app.core.config import configured_secret_sources, settings
 from app.core.licence_gate import licence_gate
 from app.core.app_key_fence import app_key_route_fence
+from app.core.extension_device_fence import extension_device_route_fence
 from app.core.log_config import (
     bind_log_context,
     configure_logging,
@@ -315,6 +317,8 @@ app.middleware("http")(licence_gate)
 
 # Application keys reach only the gateway's call routes (app/core/app_key_fence.py).
 app.middleware("http")(app_key_route_fence)
+# Browser-extension device credentials reach only the extension's own routes (app/core/extension_device_fence.py).
+app.middleware("http")(extension_device_route_fence)
 
 app.add_middleware(
     CORSMiddleware,
@@ -831,6 +835,7 @@ app.include_router(discovery_source_connections.router)
 app.include_router(discovery_collectors.router)
 app.include_router(discovery_targets.router)
 app.include_router(extension.router)
+app.include_router(extension_devices.router)
 app.include_router(endpoint_agent.router)
 app.include_router(activity_audit.router)
 app.include_router(user_visibility.router)

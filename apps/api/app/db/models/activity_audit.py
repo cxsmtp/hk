@@ -57,6 +57,17 @@ class DeploymentEndpoint(Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
     metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    # Silent rollout (app/services/extension_device_service.py; migration 0123_extension_devices): the machine and the
+    # person, as the managed policy, the endpoint agent or the browser reported them.
+    serial_number: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    asset_tag: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    os_user: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    profile_email: Mapped[Optional[str]] = mapped_column(String(320), nullable=True)
+    identity_source: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    hardware_source: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    last_policy_version: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    enrolled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AISession(Base):

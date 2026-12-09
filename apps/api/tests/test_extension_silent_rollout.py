@@ -1,0 +1,373 @@
+"""Silent rollout of the browser extension (app/services/extension_device_service.py, extension_rollout_scripts.py,
+app/api/routers/extension_devices.py): enrolment tokens, device credentials and their fence, heartbeats, the Devices
+list and its CSV, and the per-OS scripts."""
+
+from __future__ import annotations
+
+import csv
+import io
+import logging
+import os
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+
+os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
+
+from app.db.models.account_identity import AIAccountObservation
+from app.db.models.activity_audit import DeploymentEndpoint
+from app.db.models.audit import AuditLog
+from app.db.models.extension_device import ExtensionDeviceCredential, ExtensionEnrollmentToken
+from app.db.session import Base, get_db
+from app.main import app
+from app.services import extension_device_service as devices
+from app.services import extension_rollout_scripts as rollout
+
+PASSWORD = "Password123!"
+
+
+@pytest.fixture()
+def test_env(tmp_path):
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'rollout.sqlite3'}", connect_args={"check_same_thread": False})
+    session_local = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db():
+        db = session_local()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    devices.enroll_rate_limiter._events.clear()
+    client = TestClient(app)
+    try:
+        yield {"client": client, "SessionLocal": session_local}
+    finally:
+        client.close()
+        app.dependency_overrides.clear()
+        devices.enroll_rate_limiter._events.clear()
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
+
+
+def _owner(client: TestClient, email: str) -> dict[str, str]:
+    response = client.post("/auth/register", json={"email": email, "password": PASSWORD, "full_name": "Rollout Owner"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    return {"token": body["access_token"], "tenant_id": body["tenants"][0]["id"], "user_id": body["user"]["id"], "email": email}
+
+
+def _admin(owner: dict[str, str]) -> dict[str, str]:
+    return {"Authorization": f"Bearer {owner['token']}", "X-Tenant-ID": owner["tenant_id"]}
+
+
+def _device(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+FACTS = {
+    "endpoint_id": "ep_localrandom0001",
+    "hostname": "FIN-LAPTOP-042",
+    "serial_number": "5CD1234XYZ",
+    "asset_tag": "ACME-0042",
+    "os_type": "windows",
+    "os_version": "Windows 11 Pro 10.0.22631",
+    "os_user": "ACME\\jane",
+    "browser_type": "chrome",
+    "browser_version": "131.0.6778.86",
+    "browser_profile": "Default",
+    "extension_version": "0.1.9",
+    "identity_source": "browser_profile",
+    "hardware_source": "managed_policy",
+}
+
+
+def _make_token(client, owner, **body) -> dict:
+    response = client.post("/extension/enrollment-tokens", headers=_admin(owner), json={"label": "Wave 1", **body})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _enroll(client, raw_token, **extra):
+    return client.post("/extension/enroll", json={"enrollment_token": raw_token, **FACTS, **extra})
+
+
+def test_enrolment_gives_a_device_credential_that_works_without_sign_in(test_env) -> None:
+    client = test_env["client"]
+    owner = _owner(client, "rollout-owner@example.com")
+    made = _make_token(client, owner)
+    raw = made["token"]
+    assert raw.startswith("hket_") and made["enrollmentToken"]["prefix"] in raw
+    assert made["enrollmentToken"]["state"] == "active"
+
+    enrolled = _enroll(client, raw, tenant_id=owner["tenant_id"], profile_email=owner["email"])
+    assert enrolled.status_code == 200, enrolled.text
+    body = enrolled.json()
+    assert body["device_token"].startswith("hkd_")
+    assert body["device_id"] == FACTS["endpoint_id"]
+    assert body["tenant_id"] == owner["tenant_id"]
+    assert body["person"] == {"email": owner["email"], "os_user": "ACME\\jane", "source": "browser_profile", "user_id": owner["user_id"]}
+
+    device = _device(body["device_token"])
+    sync = client.get("/extension/policy-sync", headers=device)
+    assert sync.status_code == 200, sync.text
+    assert sync.json()["tenant_id"] == owner["tenant_id"]
+    status_report = client.post("/extension/status", headers=device, json={"status": "healthy", "reason": "startup"})
+    assert status_report.status_code in (200, 422), status_report.text
+
+    with test_env["SessionLocal"]() as db:
+        endpoint = db.get(DeploymentEndpoint, FACTS["endpoint_id"])
+        assert endpoint.serial_number == "5CD1234XYZ" and endpoint.hostname == "FIN-LAPTOP-042"
+        assert endpoint.user_id == owner["user_id"] and endpoint.enrolled_at is not None
+        credential = db.scalar(select(ExtensionDeviceCredential))
+        assert credential.credential_hash != body["device_token"] and len(credential.credential_hash) == 64
+        token_row = db.scalar(select(ExtensionEnrollmentToken))
+        assert token_row.token_hash != raw and token_row.use_count == 1
+        actions = [row.action for row in db.scalars(select(AuditLog)).all()]
+        assert "extension.enrollment_token.created" in actions and "extension.device.enrolled" in actions
+
+
+def test_the_same_machine_enrolling_again_is_one_device(test_env) -> None:
+    client = test_env["client"]
+    owner = _owner(client, "rollout-reinstall@example.com")
+    raw = _make_token(client, owner)["token"]
+    first = _enroll(client, raw).json()
+    # Reinstalled: a new random local id, same serial, browser and profile.
+    second = _enroll(client, raw, endpoint_id="ep_localrandom0002").json()
+    assert second["device_id"] == first["device_id"]
+    assert client.get("/extension/policy-sync", headers=_device(first["device_token"])).status_code == 401
+    assert client.get("/extension/policy-sync", headers=_device(second["device_token"])).status_code == 200
+
+
+def test_invalid_revoked_and_expired_tokens_are_refused(test_env) -> None:
+    client = test_env["client"]
+    owner = _owner(client, "rollout-refused@example.com")
+    assert _enroll(client, "hket_000000000000_nope").status_code == 401
+    assert _enroll(client, "not-a-token").status_code == 401
+
+    made = _make_token(client, owner)
+    revoked = client.post(f"/extension/enrollment-tokens/{made['enrollmentToken']['id']}/revoke", headers=_admin(owner))
+    assert revoked.status_code == 200 and revoked.json()["state"] == "revoked"
+    refused = _enroll(client, made["token"])
+    assert refused.status_code == 401 and refused.json()["detail"]["code"] == "enrollment_token_revoked"
+
+    expiring = _make_token(client, owner, expires_in_days=1)
+    with test_env["SessionLocal"]() as db:
+        row = db.get(ExtensionEnrollmentToken, expiring["enrollmentToken"]["id"])
+        row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+    expired = _enroll(client, expiring["token"])
+    assert expired.status_code == 401 and expired.json()["detail"]["code"] == "enrollment_token_expired"
+
+    other = _make_token(client, owner)
+    mismatch = _enroll(client, other["token"], tenant_id="some-other-tenant")
+    assert mismatch.status_code == 403
+
+
+def test_rotation_revokes_the_old_token(test_env) -> None:
+    client = test_env["client"]
+    owner = _owner(client, "rollout-rotate@example.com")
+    old = _make_token(client, owner)
+    new = _make_token(client, owner, rotate=True)
+    assert new["revokedPrefixes"] == [old["enrollmentToken"]["prefix"]]
+    assert _enroll(client, old["token"]).status_code == 401
+    assert _enroll(client, new["token"]).status_code == 200
+    listing = client.get("/extension/enrollment-tokens", headers=_admin(owner)).json()["tokens"]
+    assert [t["state"] for t in listing] == ["active", "revoked"]
+    assert all("token" not in t and "token_hash" not in t for t in listing)
+
+
+def test_enrolment_is_rate_limited(test_env, monkeypatch) -> None:
+    client = test_env["client"]
+    owner = _owner(client, "rollout-limit@example.com")
+    raw = _make_token(client, owner)["token"]
+    monkeypatch.setattr(devices, "ENROLL_LIMIT_PER_ADDRESS", 2)
+    codes = [_enroll(client, raw).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    limited = _enroll(client, raw)
+    assert limited.status_code == 429 and int(limited.headers["retry-after"]) >= 1
+
+
+def test_a_device_credential_cannot_reach_admin_or_console_routes(test_env) -> None:
+    client = test_env["client"]
+    owner = _owner(client, "rollout-scope@example.com")
+    device = _device(_enroll(client, _make_token(client, owner)["token"]).json()["device_token"])
+    for method, path in (
+        ("GET", "/extension/devices"),
+        ("GET", "/extension/devices/export.csv"),
+        ("GET", "/extension/enrollment-tokens"),
+        ("POST", "/extension/enrollment-tokens"),
+        ("GET", "/extension/rollout"),
+        ("GET", "/extension/health"),
+        ("POST", "/extension/admin/removal-authorizations"),
+        ("GET", "/auth/me"),
+        ("GET", "/policies"),
+        ("GET", "/account-identity/policy"),
+    ):
+        response = client.request(method, path, headers=device, json={} if method == "POST" else None)
+        assert response.status_code == 403, (path, response.status_code, response.text)
+        assert response.json()["detail"]["code"] == "device_route_not_allowed"
+    # The same with the credential in its own header.
+    header_only = {"X-Hawk-Device-Token": device["Authorization"].split(" ", 1)[1]}
+    assert client.get("/extension/devices", headers=header_only).status_code == 403
+    # A device of one tenant naming another tenant is refused.
+    assert client.get("/extension/policy-sync", headers={**device, "X-Tenant-ID": "another"}).status_code == 403
+    # The context holds deployments.view only.
+    assert devices.DEVICE_PERMISSIONS == frozenset({"deployments.view"})
+
+
+def test_heartbeat_upserts_the_device_and_refresh_rotates_the_credential(test_env) -> None:
+    client = test_env["client"]
+    owner = _owner(client, "rollout-heartbeat@example.com")
+    enrolled = _enroll(client, _make_token(client, owner)["token"]).json()
+    device = _device(enrolled["device_token"])
+    for version in ("v1", "v2"):
+        beat = client.post("/extension/heartbeat", headers=device, json={**FACTS, "extension_version": "0.2.0", "policy_version": version, "reason": "alarm"})
+        assert beat.status_code == 200, beat.text
+        assert beat.json()["status"] == "online" and beat.json()["refresh_credential"] is False
+    with test_env["SessionLocal"]() as db:
+        rows = db.scalars(select(DeploymentEndpoint).where(DeploymentEndpoint.tenant_id == owner["tenant_id"])).all()
+        assert len(rows) == 1
+        assert rows[0].last_policy_version == "v2" and rows[0].extension_version == "0.2.0" and rows[0].last_heartbeat_at
+
+    refreshed = client.post("/extension/device/refresh", headers=device)
+    assert refreshed.status_code == 200, refreshed.text
+    new_token = refreshed.json()["device_token"]
+    assert new_token != enrolled["device_token"] and refreshed.json()["device_id"] == enrolled["device_id"]
+    assert client.post("/extension/heartbeat", headers=device, json=FACTS).status_code == 401
+    assert client.post("/extension/heartbeat", headers=_device(new_token), json=FACTS).status_code == 200
+    # A signed-in person cannot use the refresh route.
+    assert client.post("/extension/device/refresh", headers=_admin(owner)).status_code == 400
+
+
+def test_signed_in_installs_send_heartbeats_too(test_env) -> None:
+    client = test_env["client"]
+    owner = _owner(client, "rollout-signed-in@example.com")
+    beat = client.post("/extension/heartbeat", headers=_admin(owner), json={**FACTS, "endpoint_id": "ep_signedin0001", "identity_source": ""})
+    assert beat.status_code == 200, beat.text
+    assert beat.json()["person"]["source"] == "signed_in" and beat.json()["person"]["user_id"] == owner["user_id"]
+
+
+def test_revoked_devices_stop_and_cannot_enrol_again_until_restored(test_env) -> None:
+    client = test_env["client"]
+    owner = _owner(client, "rollout-revoke-device@example.com")
+    raw = _make_token(client, owner)["token"]
+    enrolled = _enroll(client, raw).json()
+    revoke = client.post(f"/extension/devices/{enrolled['device_id']}/revoke", headers=_admin(owner))
+    assert revoke.status_code == 200 and revoke.json()["status"] == "revoked"
+    assert client.get("/extension/policy-sync", headers=_device(enrolled["device_token"])).status_code == 401
+    again = _enroll(client, raw)
+    assert again.status_code == 403 and again.json()["detail"]["code"] == "device_revoked"
+    assert client.post(f"/extension/devices/{enrolled['device_id']}/restore", headers=_admin(owner)).status_code == 200
+    assert _enroll(client, raw).status_code == 200
+
+
+def test_devices_list_summary_accounts_and_csv(test_env) -> None:
+    client = test_env["client"]
+    owner = _owner(client, "rollout-list@example.com")
+    raw = _make_token(client, owner)["token"]
+    device = _device(_enroll(client, raw, profile_email="someone.else@example.com").json()["device_token"])
+    _enroll(client, raw, endpoint_id="ep_mac0001", hostname="Janes-MacBook", serial_number="C02XG0FDH7JY", os_type="macos", browser_type="edge")
+    with test_env["SessionLocal"]() as db:
+        stale = DeploymentEndpoint(
+            endpoint_id="ep_old0001", tenant_id=owner["tenant_id"], hostname="=cmd|calc", os_type="linux",
+            first_seen_at=datetime.now(timezone.utc) - timedelta(days=30), last_seen_at=datetime.now(timezone.utc) - timedelta(days=9),
+            status="active", metadata_json={"source_surface": "browser_extension"},
+        )
+        db.add(stale)
+        db.commit()
+    # A Claude account seen on the Windows laptop (the device's own telemetry).
+    account = client.post("/telemetry/browser", headers=device, json={
+        "event_type": "ai_account_detected", "action_taken": "personal:warn", "domain": "claude.ai", "url": "https://claude.ai/",
+        "account_app": "claude", "account_email_domain": "gmail.com", "account_email_local_hash": "b" * 64,
+        "account_workspace_type": "personal", "account_detection_method": "session_endpoint", "account_workspace_match": "unknown",
+        "endpoint_id": FACTS["endpoint_id"], "hostname": FACTS["hostname"],
+    })
+    assert account.status_code == 200, account.text
+    with test_env["SessionLocal"]() as db:
+        observation = db.scalar(select(AIAccountObservation).where(AIAccountObservation.app == "claude"))
+        assert observation.device_id == FACTS["endpoint_id"] and observation.hostname == FACTS["hostname"]
+        assert observation.subject_key.startswith("email:") or observation.subject_key.startswith("endpoint:")
+
+    listing = client.get("/extension/devices", headers=_admin(owner))
+    assert listing.status_code == 200, listing.text
+    body = listing.json()
+    assert body["summary"]["installed"] == 3 and body["summary"]["active"] == 2 and body["summary"]["not_seen"] == 1
+    assert body["summary"]["managed"] == 2
+    laptop = next(d for d in body["devices"] if d["device_id"] == FACTS["endpoint_id"])
+    assert laptop["serial_number"] == "5CD1234XYZ" and laptop["status"] == "online" and laptop["managed"] is True
+    assert laptop["person"]["email"] == "someone.else@example.com" and laptop["person"]["mapped"] is False
+    assert laptop["accounts"][0]["app"] == "claude" and laptop["accounts"][0]["classification"] == "personal"
+    assert "Claude" in " ".join(laptop["ai_apps"])
+
+    macs = client.get("/extension/devices", headers=_admin(owner), params={"os": "macos"}).json()["devices"]
+    assert [d["hostname"] for d in macs] == ["Janes-MacBook"]
+    assert [d["device_id"] for d in client.get("/extension/devices", headers=_admin(owner), params={"q": "c02xg"}).json()["devices"]] == ["ep_mac0001"]
+    assert [d["device_id"] for d in client.get("/extension/devices", headers=_admin(owner), params={"status": "not_seen"}).json()["devices"]] == ["ep_old0001"]
+
+    exported = client.get("/extension/devices/export.csv", headers=_admin(owner))
+    assert exported.status_code == 200 and exported.headers["content-type"].startswith("text/csv")
+    rows = list(csv.reader(io.StringIO(exported.text)))
+    assert rows[0] == devices.CSV_COLUMNS and len(rows) == 4
+    # A host name a spreadsheet would run as a formula is kept as text.
+    assert any(row[1] == "'=cmd|calc" for row in rows[1:])
+
+
+def test_scripts_carry_the_forcelist_and_the_token_only_when_made(test_env, caplog) -> None:
+    client = test_env["client"]
+    owner = _owner(client, "rollout-scripts@example.com")
+    template = client.get("/extension/rollout", headers=_admin(owner))
+    assert template.status_code == 200, template.text
+    body = template.json()
+    assert body["tenantId"] == owner["tenant_id"] and body["tokens"]["state"] == "none"
+    assert {g["id"] for g in body["guides"]} == {"intune", "gpo", "sccm", "jamf", "kandji", "linux", "google-admin"}
+    for key in ("windows", "macos", "linux"):
+        assert rollout.TOKEN_PLACEHOLDER in body["scripts"][key]["text"]
+        assert owner["tenant_id"] in body["scripts"][key]["text"]
+
+    with caplog.at_level(logging.DEBUG):
+        made = _make_token(client, owner)
+        enrolled = _enroll(client, made["token"])
+    raw = made["token"]
+    scripts = made["scripts"]
+    windows, macos, linux = scripts["windows"]["text"], scripts["macos"]["text"], scripts["linux"]["text"]
+    for text in (windows, macos, linux):
+        assert f"'{raw}'" in text
+        assert "ExtensionInstallForcelist" in text
+        assert f"'{rollout.TOKEN_PLACEHOLDER}'" in text  # only in the "no token" check
+    assert "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome" in windows and "Policies\\Microsoft\\Edge" in windows and "BraveSoftware" in windows
+    assert "Win32_BIOS" in windows and "$env:COMPUTERNAME" in windows and "3rdparty\\extensions" in windows
+    assert "IOPlatformSerialNumber" in macos and "scutil --get ComputerName" in macos and "LocalHostName" in macos
+    for folder in rollout.LINUX_POLICY_DIRS:
+        assert folder in linux
+    assert "/sys/class/dmi/id/$1" in linux and "product_serial" in linux
+    assert scripts["googleAdmin"]["text"].count(raw) == 1
+
+    # The token is never logged or put in the audit log (its prefix only).
+    assert raw not in caplog.text and enrolled.json()["device_token"] not in caplog.text
+    with test_env["SessionLocal"]() as db:
+        for entry in db.scalars(select(AuditLog)).all():
+            assert raw not in str(entry.payload) and enrolled.json()["device_token"] not in str(entry.payload)
+    # The template stays a template: the token is not in any later answer.
+    assert raw not in client.get("/extension/rollout", headers=_admin(owner)).text
+    assert client.get("/extension/rollout", headers=_admin(owner)).json()["tokens"]["state"] == "ready"
+
+
+def test_public_script_templates_carry_no_tenant_or_token(test_env) -> None:
+    client = test_env["client"]
+    for name in ("hawk-ai-extension-rollout.ps1", "hawk-ai-extension-rollout.sh", "hawk-ai-extension-rollout-linux.sh"):
+        response = client.get(f"/downloads/silent-rollout/{name}")
+        assert response.status_code == 200, response.text
+        assert rollout.TOKEN_PLACEHOLDER in response.text and rollout.TENANT_PLACEHOLDER in response.text
+        assert "hket_" not in response.text
+    assert client.get("/downloads/silent-rollout/other.sh").status_code == 404
+
+
+def test_script_values_that_could_break_out_are_refused() -> None:
+    with pytest.raises(ValueError):
+        rollout.scripts(extension_id="a" * 32, update_url="https://x/u.xml", api_base_url="https://x/api'; rm -rf /", tenant_id="t", token=None)

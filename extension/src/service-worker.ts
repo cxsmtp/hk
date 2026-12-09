@@ -30,6 +30,7 @@ import {
   normalizeEndpointDecisionAction,
   type EndpointAgentDecision,
 } from "./endpoint-agent";
+import { ensureDeviceEnrollment, installDeviceHeartbeat, rememberAttestedDeviceFacts, sendHeartbeat } from "./device-enrollment";
 import {
   createCorrelationId,
   applyAttestedEndpointIdentity,
@@ -344,6 +345,7 @@ async function syncAttestedEndpointIdentity(): Promise<boolean> {
     return false;
   }
   await applyAttestedEndpointIdentity(identity);
+  await rememberAttestedDeviceFacts(identity).catch(() => undefined);
   if (lastExtensionError === "endpoint_identity_user_mismatch") {
     lastExtensionError = null;
   }
@@ -382,7 +384,7 @@ let protectionInactiveReason: string | null = null;
 async function reportExtensionStatus(trigger: string): Promise<void> {
   const settings = await getSettings();
   if (!settings.tenantId || !settings.backendUrl) return;
-  if (!settings.accessToken && !settings.refreshToken) return;
+  if (!settings.accessToken && !settings.refreshToken && !settings.deviceToken) return;
 
   // The native host can become available after the MV3 worker starts (for
   // example after endpoint-agent repair or a browser restart). Re-attest on
@@ -610,13 +612,20 @@ async function initializeExtensionRuntime(): Promise<void> {
   await chrome.alarms.create(TELEMETRY_ALARM, { periodInMinutes: 1 });
   await chrome.alarms.create(HEALTH_ALARM, { periodInMinutes: 2 });
   await syncAttestedEndpointIdentity();
+  // Silent rollout (device-enrollment.ts): a managed enrolment token is traded for a device credential, no sign-in.
+  await ensureDeviceEnrollment().catch((error) => {
+    lastExtensionError = `device_enrollment_failed:${String(error)}`;
+  });
   // The server address is known without a sign-in (managed policy, saved, or the downloaded package): fetch the public
   // catalogue first, then the signed-in policy when there is a session (it carries the catalogue too).
   await safeRefreshPublicCatalogue();
   await safeSyncPolicyNow();
   scheduleTelemetryFlush();
   scheduleHealthReport("startup", true);
+  void sendHeartbeat("startup").catch(() => undefined);
 }
+
+installDeviceHeartbeat();
 
 chrome.runtime.onInstalled.addListener(() => {
   void initializeExtensionRuntime();
@@ -646,7 +655,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === POLICY_ALARM) {
     void (async () => {
       const settings = await getSettings();
-      if (!settings.tenantId || (!settings.accessToken && !settings.refreshToken)) await safeRefreshPublicCatalogue();
+      if (!settings.tenantId || (!settings.accessToken && !settings.refreshToken && !settings.deviceToken)) await safeRefreshPublicCatalogue();
       await safeSyncPolicyNow();
     })();
     return;

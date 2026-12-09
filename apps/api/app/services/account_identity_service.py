@@ -427,6 +427,12 @@ def record_account_observation(
     row.last_seen = now
     if domain:
         row.domain = domain
+    # The device it was seen on (Deployments → Browser devices: which account is used on which machine).
+    if endpoint:
+        row.device_id = endpoint[:128]
+    hostname = str(payload.get("hostname") or "").strip()[:255]
+    if hostname:
+        row.hostname = hostname
     db.flush()
     return observation_to_dict(row)
 

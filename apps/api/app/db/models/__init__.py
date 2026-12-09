@@ -170,6 +170,7 @@ from app.db.models.endpoint_identity import (
     EndpointEnrollmentAuthorization,
     EndpointProofReplay,
 )
+from app.db.models.extension_device import ExtensionDeviceCredential, ExtensionEnrollmentToken
 from app.db.models.endpoint_metadata_inventory import (
     EndpointMetadataInventoryAssignment,
     EndpointMetadataInventoryRun,
@@ -511,6 +512,8 @@ __all__ = [
     "ExecutionIntegrityResult",
     "EnforcementEvent",
     "EndpointDeviceIdentity",
+    "ExtensionDeviceCredential",
+    "ExtensionEnrollmentToken",
     "EndpointEnrollmentAuthorization",
     "EndpointAuthChallenge",
     "EndpointProofReplay",

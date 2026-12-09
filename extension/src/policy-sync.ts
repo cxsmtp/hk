@@ -432,6 +432,9 @@ export type ExtensionSettings = {
    * browser (options page or sign-in), the downloaded package (hawk-server.json), or the built-in default.
    */
   backendUrlSource: BackendUrlSource;
+  /** Silent rollout (device-enrollment.ts): this install's device credential, when it enrolled with a managed token. */
+  deviceToken?: string;
+  deviceId?: string;
 };
 
 export type BackendUrlSource = "managed" | "saved" | "package" | "default";
@@ -477,6 +480,8 @@ export const STORAGE_KEYS = {
   dynamicRuleIds: "dynamicRuleIds",
   // The latest site catalogue and detection data from the server (policy sync, or the public catalogue).
   catalogueCache: "catalogueCache",
+  // Silent rollout (device-enrollment.ts): the device credential from POST /extension/enroll.
+  deviceCredential: "hawkDeviceCredential",
 } as const;
 
 type AuthTokenPair = {
@@ -749,6 +754,7 @@ export async function getSettings(): Promise<ExtensionSettings> {
   const managedDeviceType = firstManagedValue(managed, ["device_type", "pilot_device_type", "pilotDeviceType"]);
   const managedOsVersion = firstManagedValue(managed, ["os_version", "pilot_os_version", "pilotOsVersion"]);
   const pilotDeviceType = String(managedDeviceType || stored[STORAGE_KEYS.pilotDeviceType] || "laptop").trim().toLowerCase();
+  const device = await readStoredDeviceCredential();
   const backendUrlSource: BackendUrlSource = managedBackendUrl
     ? "managed"
     : stored[STORAGE_KEYS.backendUrl]
@@ -756,11 +762,12 @@ export async function getSettings(): Promise<ExtensionSettings> {
       : bundled?.backendUrl
         ? "package"
         : "default";
+  const backendUrl = String(managedBackendUrl || stored[STORAGE_KEYS.backendUrl] || bundled?.backendUrl || "http://localhost:8000").replace(/\/+$/, "");
   return {
-    backendUrl: String(managedBackendUrl || stored[STORAGE_KEYS.backendUrl] || bundled?.backendUrl || "http://localhost:8000").replace(/\/+$/, ""),
+    backendUrl,
     accessToken: tokens.accessToken,
     refreshToken: tokens.refreshToken,
-    tenantId: String(managedTenantId || stored[STORAGE_KEYS.tenantId] || ""),
+    tenantId: String(managedTenantId || stored[STORAGE_KEYS.tenantId] || device?.tenantId || ""),
     browser: normalizeBrowserType(managedBrowser || stored[STORAGE_KEYS.browser]),
     browserProfile: String(managedBrowserProfile || stored[STORAGE_KEYS.browserProfile] || "default"),
     authEmail: String(stored[STORAGE_KEYS.authEmail] || ""),
@@ -772,7 +779,46 @@ export async function getSettings(): Promise<ExtensionSettings> {
     enterpriseManaged,
     policyLocked,
     backendUrlSource,
+    ...(device && device.backendUrl === backendUrl ? { deviceToken: device.token, deviceId: device.deviceId } : {}),
   };
+}
+
+export type StoredDeviceCredential = {
+  token: string;
+  deviceId: string;
+  tenantId: string;
+  backendUrl: string;
+  expiresAt?: string;
+  refreshAfter?: string;
+};
+
+/** The device credential saved by device-enrollment.ts (chrome.storage.local), or null. */
+export async function readStoredDeviceCredential(): Promise<StoredDeviceCredential | null> {
+  if (!hasLocalStorageApi()) return null;
+  try {
+    const stored = await chrome.storage.local.get([STORAGE_KEYS.deviceCredential]);
+    const value = stored?.[STORAGE_KEYS.deviceCredential] as Partial<StoredDeviceCredential> | undefined;
+    if (!value || typeof value !== "object") return null;
+    const token = String(value.token || "");
+    if (!token.startsWith("hkd_")) return null;
+    return {
+      token,
+      deviceId: String(value.deviceId || ""),
+      tenantId: String(value.tenantId || ""),
+      backendUrl: String(value.backendUrl || "").replace(/\/+$/, ""),
+      expiresAt: value.expiresAt ? String(value.expiresAt) : undefined,
+      refreshAfter: value.refreshAfter ? String(value.refreshAfter) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+let deviceCredentialRecovery: (() => Promise<string | null>) | null = null;
+
+/** device-enrollment.ts: how to get a new device credential when the server refuses the saved one (enrol again). */
+export function setDeviceCredentialRecovery(recover: (() => Promise<string | null>) | null): void {
+  deviceCredentialRecovery = recover;
 }
 
 function normalizedApiPath(path: string): string {
@@ -882,6 +928,16 @@ export async function fetchWithTenantAuth(
   if (!settings.accessToken && settings.refreshToken) {
     const refreshed = await refreshAccessToken(settings);
     if (refreshed) settings = refreshed;
+  }
+
+  if (!settings.accessToken && !settings.refreshToken && settings.deviceToken) {
+    // Silent rollout: no one signed in; the device credential from the managed enrolment token.
+    let response = await doRequest(settings.deviceToken);
+    if (response.status === 401 && deviceCredentialRecovery) {
+      const recovered = await deviceCredentialRecovery().catch(() => null);
+      if (recovered) response = await doRequest(recovered);
+    }
+    return response;
   }
 
   if (!settings.accessToken) {

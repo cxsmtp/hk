@@ -16,7 +16,7 @@ from app.core.config import settings
 from app.core.control_engine.canonical_action import CanonicalProjectionError
 from app.core.observability import log_structured
 from app.core.rbac import require_permission
-from app.core.tenant import TenantContext
+from app.core.tenant import TenantContext, require_tenant
 from app.db.models.user import User
 from app.db.models.monitoring import MonitoringSignal
 from app.db.session import get_db
@@ -40,6 +40,16 @@ from app.services.browser_extension_service import (
 
 
 router = APIRouter(tags=["extension"])
+
+
+def extension_actor(ctx: TenantContext = Depends(require_tenant)) -> User:
+    """Who the extension's call is recorded as: the signed-in person (require_tenant checked their token, as
+    get_current_user does), or, for a device credential of a silently rolled-out extension, the person the device is
+    mapped to, else the tenant's managed-extension service principal (app/services/extension_device_service.py)."""
+
+    if ctx.user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+    return ctx.user
 error_logger = logging.getLogger("uvicorn.error")
 SQLITE_LOCK_RETRY_ATTEMPTS = 8
 SQLITE_LOCK_RETRY_BACKOFF_SECONDS = 0.1
@@ -774,7 +784,7 @@ def _extension_removal_governance_from_health(
 @router.get("/extension/policy-sync", response_model=ExtensionPolicySyncResponse)
 def extension_policy_sync(
     ctx: TenantContext = Depends(require_permission("deployments.view")),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(extension_actor),
     db: Session = Depends(get_db),
 ):
     payload = build_extension_policy_sync(db, tenant_id=ctx.tenant.id)
@@ -973,7 +983,7 @@ def ingest_browser_telemetry(
     request: Request,
     payload: BrowserTelemetryEventRequest,
     ctx: TenantContext = Depends(require_permission("deployments.view")),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(extension_actor),
     db: Session = Depends(get_db),
 ):
     if payload.tenant_id and payload.tenant_id != ctx.tenant.id:
@@ -1062,7 +1072,7 @@ def extension_status_report(
     request: Request,
     payload: ExtensionStatusReportRequest,
     ctx: TenantContext = Depends(require_permission("deployments.view")),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(extension_actor),
     db: Session = Depends(get_db),
 ):
     if payload.tenant_id and payload.tenant_id != ctx.tenant.id:
@@ -1108,7 +1118,7 @@ def browser_interaction_eval(
     payload: BrowserInteractionEvalRequest,
     background_tasks: BackgroundTasks,
     ctx: TenantContext = Depends(require_permission("deployments.view")),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(extension_actor),
     db: Session = Depends(get_db),
 ):
     if payload.tenant_id and payload.tenant_id != ctx.tenant.id:
