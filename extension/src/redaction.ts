@@ -370,13 +370,18 @@ export type BrowserRedactionPolicy = {
   domains: string[];
 };
 
-/** Redaction rewrites what the person typed: enforce mode only (discovery mode observes and never changes input). */
+/**
+ * Redaction rewrites what the person typed: in Mask (always, on every AI destination) and in Block (where a redact rule
+ * says so). Monitor never changes input. The old two-value mode is accepted: enforce is Block, discovery is Monitor.
+ */
 export function redactionAppliesTo(
   policy: BrowserRedactionPolicy | undefined | null,
   domain: string,
-  platformMode: string = "enforce",
+  mode: string = "block",
 ): boolean {
-  if (String(platformMode || "").toLowerCase() !== "enforce") return false;
+  const normalized = String(mode || "").toLowerCase();
+  if (normalized === "mask") return true;
+  if (normalized !== "block" && normalized !== "enforce") return false;
   if (!policy?.enabled) return false;
   if (!policy.domains?.length) return true;
   const host = String(domain || "").replace(/^www\./, "").toLowerCase();

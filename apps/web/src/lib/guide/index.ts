@@ -14,6 +14,7 @@ import { install } from "./topics/install";
 import { licence } from "./topics/licence";
 import { network } from "./topics/network";
 import { people } from "./topics/people";
+import { protectionModes } from "./topics/protection-modes";
 import { selfCheck } from "./topics/self-check";
 import { troubleshooting } from "./topics/troubleshooting";
 import { updates } from "./topics/updates";
@@ -43,6 +44,7 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
   licence,
   audit,
   approvals,
+  protectionModes,
   compliance,
   network,
   browserExtensionRollout,

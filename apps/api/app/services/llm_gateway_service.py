@@ -54,6 +54,12 @@ from app.services.llm_gateway_secure.document_codec import (
     validate_draft_response,
     validate_transform_edits_response,
 )
+from app.services.platform_mode_service import (
+    PROTECTION_MODE_BLOCK,
+    PROTECTION_MODE_MASK,
+    PROTECTION_MODE_MONITOR,
+    get_tenant_protection_mode,
+)
 from app.services.policy_service import evaluate_business_purpose_boundary
 from app.services.output_guardrails import Outcome as OutputGuardrailsOutcome, run_output_guardrails
 
@@ -711,6 +717,51 @@ def evaluate_post_response_guardian(
     return [result], controls_impacted
 
 
+_DATA_GUARDIANS = {"data_guardian", "output_guardian"}
+
+
+def _apply_protection_mode_to_results(mode: str, results: list[dict[str, Any]]) -> None:
+    """The tenant's protection mode on each guardian's decision (app/services/platform_mode_service.py), in place.
+
+    Monitor: nothing is blocked, redacted, warned or held; the decision each guardian reached is kept in
+    original_decision. Mask: a block becomes redact for the data / output guardians and a warning for the rest (a
+    warning masks the prompt here as well). Block: unchanged.
+    """
+
+    if mode == PROTECTION_MODE_BLOCK:
+        return
+    for row in results:
+        if not isinstance(row, dict):
+            continue
+        decision = str(row.get("decision") or "allow").strip().lower()
+        if mode == PROTECTION_MODE_MONITOR:
+            target = "allow"
+        elif decision == "block":
+            target = "redact" if str(row.get("guardian_id") or "") in _DATA_GUARDIANS else "warn"
+        else:
+            target = decision
+        if target != decision:
+            row.setdefault("original_decision", decision)
+            row["decision"] = target
+            actions_taken = dict(row.get("actions_taken") or {})
+            actions_taken["protection_mode"] = {"mode": mode, "from_decision": decision, "to_decision": target}
+            row["actions_taken"] = actions_taken
+
+
+def _protection_mode_final(mode: str, decision: str) -> str:
+    if mode == PROTECTION_MODE_MONITOR:
+        return "allow"
+    if mode == PROTECTION_MODE_MASK and decision == "block":
+        return "warn"
+    return decision
+
+
+def _mask_mode_rollout_decision(mode: str, decision: str, results: list[dict[str, Any]]) -> str:
+    if mode == PROTECTION_MODE_MASK and decision == "block":
+        return "redact" if any(str(row.get("guardian_id") or "") in _DATA_GUARDIANS and row.get("original_decision") == "block" for row in results) else "warn"
+    return _protection_mode_final(mode, decision)
+
+
 def _redact_prompt_for_request(prompt: str) -> str:
     redacted = prompt
     for pattern in DATA_SENSITIVE_PATTERNS:
@@ -1166,6 +1217,8 @@ def gateway_request_only(
     request_topic_guardian = _topic_policy_guardian(db, tenant_id=tenant_id, ai_system_id=ai_system_id, prompt=prompt)
     if request_topic_guardian is not None:
         pre_results.append(request_topic_guardian)
+    request_protection_mode = get_tenant_protection_mode(db, tenant_id=tenant_id)
+    _apply_protection_mode_to_results(request_protection_mode, pre_results)
     final_decision = _aggregate_decision([item["decision"] for item in pre_results])
     control_decision = evaluate_control_engine(
         AIAction(
@@ -1200,7 +1253,7 @@ def gateway_request_only(
             {
                 "guardian_contract_id": "control_engine.llm_gateway.request",
                 "guardian_id": "control_engine",
-                "decision": final_decision,
+                "decision": _protection_mode_final(request_protection_mode, final_decision),
                 "confidence": 1.0,
                 "matched_conditions": ["central_control_engine"],
                 "reason": "control_engine_escalation",
@@ -1212,6 +1265,7 @@ def gateway_request_only(
                 "threat_types": list(control_decision.risk_tags or []),
             }
         )
+    final_decision = _protection_mode_final(request_protection_mode, final_decision)
     pre_controls = _augment_control_impacts(
         pre_controls,
         triggered_controls=list(control_decision.triggered_controls),
@@ -1820,6 +1874,8 @@ def _gateway_chat_complete_impl(
     if topic_guardian is not None:
         pre_results.append(topic_guardian)
     topic_actions = dict(topic_guardian.get("actions_taken") or {}) if topic_guardian is not None else {}
+    chat_protection_mode = get_tenant_protection_mode(db, tenant_id=tenant_id)
+    _apply_protection_mode_to_results(chat_protection_mode, pre_results)
     topic_blocks = topic_guardian is not None and topic_guardian["decision"] == "block"
     pre_decision = _aggregate_decision([item["decision"] for item in pre_results])
     scope = dict(policy_version.scope or {}) if isinstance(policy_version.scope, dict) else {}
@@ -1959,6 +2015,7 @@ def _gateway_chat_complete_impl(
         if topic_blocks:
             # The administrator's topic block holds whatever the trusted pre-action path decided.
             pre_decision = "block"
+        pre_decision = _mask_mode_rollout_decision(chat_protection_mode, pre_decision, pre_results)
         effective_prompt = (
             _redact_prompt_for_request(user_prompt)
             if pre_decision in {"redact", "warn"} and not masking_policy.enabled
@@ -2327,7 +2384,7 @@ def _gateway_chat_complete_impl(
             {
                 "guardian_contract_id": "control_engine.llm_gateway.chat_complete",
                 "guardian_id": "control_engine",
-                "decision": final_decision,
+                "decision": _protection_mode_final(chat_protection_mode, final_decision),
                 "confidence": 1.0,
                 "matched_conditions": ["central_control_engine"],
                 "reason": "control_engine_escalation",
@@ -2339,6 +2396,8 @@ def _gateway_chat_complete_impl(
                 "threat_types": list(control_decision.risk_tags or []),
             }
         )
+    _apply_protection_mode_to_results(chat_protection_mode, all_results)
+    final_decision = _protection_mode_final(chat_protection_mode, final_decision)
     combined_controls = _augment_control_impacts(
         combined_controls,
         triggered_controls=list(control_decision.triggered_controls),

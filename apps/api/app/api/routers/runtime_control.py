@@ -125,6 +125,9 @@ class DataTransferDecisionResponse(BaseModel):
     decision: Literal["allow", "warn", "block", "require_justification", "redact"]
     # With decision "redact" (only for a client that sent redaction_supported): the entity types to replace.
     redact_entity_types: list[str] = Field(default_factory=list)
+    # The destination's protection mode, and what the rules decided before it applied (Monitor records only).
+    protection_mode: str | None = None
+    monitored_decision: str | None = None
     reason_code: str
     explanation: str
     recommended_action: str

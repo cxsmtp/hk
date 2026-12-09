@@ -77,8 +77,13 @@ from app.services.maturity_service import recalculate_control_maturity
 from app.services.mcp_session_service import validate_persisted_mcp_session
 from app.services.platform_mode_service import (
     PLATFORM_MODE_DISCOVERY,
-    get_tenant_platform_mode,
-    is_explicitly_critical,
+    PROTECTION_MODE_BLOCK,
+    PROTECTION_MODE_MASK,
+    PROTECTION_MODE_MONITOR,
+    get_tenant_protection_mode,
+    is_kill_switch,
+    legacy_platform_mode,
+    normalize_protection_mode,
 )
 from app.services.policy_scope_service import resolve_scoped_policy_decision
 from app.services.policy_service import get_latest_policy_for_ai_system
@@ -1282,52 +1287,63 @@ def _apply_discovery_mode_decision_override(
     final_actions: dict[str, Any],
     risk_tier: str,
     reason_hint: str | None = None,
+    protection_mode: str | None = None,
 ) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
+    """The tenant's protection mode is the final word on a gateway decision (app/services/platform_mode_service.py).
+
+    Block: the decision stands. Monitor: nothing is blocked; a block is recorded and the call proceeds as a warning.
+    Mask: a block for sensitive data becomes redact, anything else a warning. In Monitor and Mask only the emergency
+    kill switch still blocks (an administrator's decision, not a detection).
+    """
+
     actions_out = dict(final_actions or {})
     guardians_out = [dict(item) for item in guardian_results]
+    mode = normalize_protection_mode(protection_mode or platform_mode)
 
-    if platform_mode != PLATFORM_MODE_DISCOVERY:
+    if mode == PROTECTION_MODE_BLOCK:
         actions_out["platform_mode_override"] = {
             "platform_mode": "enforce",
+            "protection_mode": mode,
             "override_applied": False,
             "reason": "enforce_mode",
         }
         return final_decision, guardians_out, actions_out
 
     threat_types = _collect_threat_types(guardians_out)
-    severity_hint = _highest_ticket_severity(guardians_out)
-    critical = is_explicitly_critical(
-        risk_tier=risk_tier,
-        threat_types=threat_types,
-        severity_hint=severity_hint,
-        reason_hint=reason_hint,
-    )
+    kill_switch = is_kill_switch(reason_hint)
+    target = "redact" if mode == PROTECTION_MODE_MASK and "sensitive_data_leakage" in threat_types else "warn"
 
-    if final_decision == "block" and not critical:
+    if final_decision == "block" and not kill_switch:
         for row in guardians_out:
             if str(row.get("decision")).strip().lower() != "block":
                 continue
             row["original_decision"] = "block"
-            row["decision"] = "warn"
+            row["decision"] = target
             actions_taken = dict(row.get("actions_taken") or {})
-            actions_taken["monitor"] = {"enabled": True, "mode": PLATFORM_MODE_DISCOVERY}
+            actions_taken["monitor"] = {"enabled": True, "mode": PLATFORM_MODE_DISCOVERY, "protection_mode": mode}
             row["actions_taken"] = actions_taken
 
-        actions_out["monitor"] = {"enabled": True, "mode": PLATFORM_MODE_DISCOVERY}
+        actions_out["monitor"] = {"enabled": True, "mode": PLATFORM_MODE_DISCOVERY, "protection_mode": mode}
         actions_out["platform_mode_override"] = {
             "platform_mode": PLATFORM_MODE_DISCOVERY,
+            "protection_mode": mode,
             "override_applied": True,
             "from_decision": "block",
-            "to_decision": "warn",
-            "reason": "non_critical_discovery_mode",
+            "to_decision": target,
+            "reason": "monitor_mode_record_only" if mode == PROTECTION_MODE_MONITOR else "mask_mode_never_blocks",
             "threat_types": threat_types,
         }
-        return "warn", guardians_out, actions_out
+        return target, guardians_out, actions_out
 
+    previous = actions_out.get("platform_mode_override")
+    if isinstance(previous, dict) and previous.get("override_applied"):
+        # Reconciled again after the overlays: the earlier override still explains the decision.
+        return final_decision, guardians_out, actions_out
     actions_out["platform_mode_override"] = {
         "platform_mode": PLATFORM_MODE_DISCOVERY,
+        "protection_mode": mode,
         "override_applied": False,
-        "reason": "critical_threat" if critical else "no_block_decision",
+        "reason": "kill_switch" if kill_switch else "no_block_decision",
         "threat_types": threat_types,
     }
     return final_decision, guardians_out, actions_out
@@ -2112,9 +2128,11 @@ def llm_intercept(
         )
         final_decision = evaluated_decision if guardians_v1 else default_decision
 
-    platform_mode = get_tenant_platform_mode(db, tenant_id=tenant_id)
+    protection_mode = get_tenant_protection_mode(db, tenant_id=tenant_id)
+    platform_mode = legacy_platform_mode(protection_mode)
     final_decision, guardian_results, final_actions = _apply_discovery_mode_decision_override(
         platform_mode=platform_mode,
+        protection_mode=protection_mode,
         final_decision=final_decision,
         guardian_results=guardian_results,
         final_actions=final_actions,
@@ -2441,6 +2459,7 @@ def llm_intercept(
     # so a later escalation cannot silently undo the tenant mode contract.
     final_decision, guardian_results, final_actions = _apply_discovery_mode_decision_override(
         platform_mode=platform_mode,
+        protection_mode=protection_mode,
         final_decision=final_decision,
         guardian_results=guardian_results,
         final_actions=final_actions,
@@ -3565,7 +3584,8 @@ def mcp_authorize(
     if purpose_confirmation_pending and decision == "allow":
         decision = "hold_for_approval"
         reason = "purpose_confirmation_required"
-    platform_mode = get_tenant_platform_mode(db, tenant_id=tenant_id)
+    protection_mode = get_tenant_protection_mode(db, tenant_id=tenant_id)
+    platform_mode = legacy_platform_mode(protection_mode)
     mcp_guardian_results = [
         {
             "guardian_id": "mcp_scope_guard",
@@ -3633,6 +3653,7 @@ def mcp_authorize(
         )
     decision, mcp_guardian_results, mcp_final_actions = _apply_discovery_mode_decision_override(
         platform_mode=platform_mode,
+        protection_mode=protection_mode,
         final_decision=decision,
         guardian_results=mcp_guardian_results,
         final_actions={

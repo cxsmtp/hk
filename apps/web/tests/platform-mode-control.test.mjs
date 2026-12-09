@@ -44,23 +44,37 @@ test("Command Center can use the compact admin control without changing authorit
 test("platform mode control is server-confirmed, admin-gated, and fail-safe", () => {
   assert.match(controlSource, /api\.getPlatformMode\(\)/);
   assert.match(controlSource, /api\.updatePlatformMode\(targetMode\)/);
-  assert.match(controlSource, /const \[confirmingEnforce, setConfirmingEnforce\]/);
+  assert.match(controlSource, /const \[confirmingBlock, setConfirmingBlock\]/);
   assert.match(controlSource, /\["owner", "admin"\]\.includes\(role\)/);
-  assert.match(controlSource, /if \(targetMode === "enforce"\)[\s\S]*?setConfirmingEnforce\(true\)/);
+  assert.match(controlSource, /if \(targetMode === "block"\)[\s\S]*?setConfirmingBlock\(true\)/);
   assert.match(controlSource, /window\.addEventListener\("focus", refreshConfirmedMode\)/);
   assert.match(controlSource, /const updated = await api\.updatePlatformMode\(targetMode\)/);
-  assert.match(controlSource, /setConfirmedMode\(updated\.platform_mode\)/);
-  assert.match(controlSource, /setConfirmingEnforce\(false\)[\s\S]*?await api\.getPlatformMode\(\)/);
-  assert.match(controlSource, /setConfirmedMode\(refreshed\.platform_mode\)/);
+  assert.match(controlSource, /setConfirmedMode\(confirmedProtectionMode\(updated\)\)/);
+  assert.match(controlSource, /setConfirmingBlock\(false\)[\s\S]*?await api\.getPlatformMode\(\)/);
+  assert.match(controlSource, /setConfirmedMode\(confirmedProtectionMode\(refreshed\)\)/);
   assert.match(controlSource, /Mode changed to[\s\S]*?revalidation/i);
   assert.match(controlSource, /href="\/interaction-security"/);
   assert.match(controlSource, /does not prove endpoint acknowledgement/i);
 });
 
-test("monitor rollback is immediate while Enforce requires confirmation", () => {
-  assert.match(controlSource, /onClick=\{\(\) => requestMode\("discovery"\)\}/);
-  assert.match(controlSource, /onClick=\{\(\) => requestMode\("enforce"\)\}/);
-  assert.match(controlSource, /confirmingEnforce \?/);
-  assert.match(controlSource, /Confirm Enforce/);
+test("Monitor and Mask apply at once while Block requires confirmation", () => {
+  assert.match(controlSource, /PROTECTION_MODES\.map\(\(item\) =>/);
+  assert.match(controlSource, /onClick=\{\(\) => requestMode\(item\.id\)\}/);
+  assert.match(controlSource, /confirmingBlock \?/);
+  assert.match(controlSource, /Confirm Block/);
   assert.match(controlSource, /Cancel/);
+  assert.match(controlSource, /ALWAYS_ENFORCED_NOTE/);
+});
+
+test("the three modes, their legacy mapping and the always-enforced note", () => {
+  const lib = readFileSync(new URL("../src/lib/protection-modes.ts", import.meta.url), "utf8");
+  assert.match(lib, /export type ProtectionMode = "monitor" \| "mask" \| "block"/);
+  for (const label of ["Monitor", "Mask", "Block"]) assert.match(lib, new RegExp(`label: "${label}"`));
+  assert.match(lib, /if \(mode === "discovery"\) return "monitor"/);
+  assert.match(lib, /if \(mode === "enforce"\) return "block"/);
+  assert.match(lib, /return mode === "block" \? "enforce" : "discovery"/);
+  assert.match(lib, /kill switch still block/);
+  assert.match(typesSource, /protection_mode\?: ProtectionModeValue/);
+  assert.match(apiSource, /"\/protection\/mode"/);
+  assert.match(apiSource, /\/protection\/apps\/\$\{encodeURIComponent\(app\)\}\/from-traffic/);
 });

@@ -13,6 +13,7 @@ import { SimpleTable } from "@/components/simple-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { APP_ACCESS_OPTIONS, PROTECTION_MODES, appKeyForDiscoveryApp, protectionModeLabel, type AppAccess, type AppPolicySuggestion, type AppProtectionMode } from "@/lib/protection-modes";
 import type { DiscoveryApplication, Finding, ShadowAIEntity, ShadowAIEntityDetail } from "@/lib/types";
 
 
@@ -52,6 +53,7 @@ export default function DiscoveryApplicationsPage() {
   const [shadowSourceFilter, setShadowSourceFilter] = useState<(typeof SHADOW_SOURCE_OPTIONS)[number]>("");
   const [loadState, setLoadState] = useState<"loading" | "ready" | "stale" | "unavailable">("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [policyDraft, setPolicyDraft] = useState<{ appId: string; suggestion: AppPolicySuggestion; mode: AppProtectionMode; access: AppAccess } | null>(null);
 
   async function load() {
     setLoadState((current) => current === "ready" || current === "stale" ? "stale" : "loading");
@@ -183,6 +185,35 @@ export default function DiscoveryApplicationsPage() {
     if (id) {
       setSelectedShadowId(id);
       await loadShadowDetail(id);
+    }
+  }
+
+  /** "Create policy": a per-app policy pre-filled from what was observed (e.g. "14 personal Claude accounts on 9 machines"). */
+  async function prepareAppPolicy(app: DiscoveryApplication) {
+    const key = `${app.id}:policy`;
+    setBusyAction(key);
+    try {
+      const suggestion = await api.getAppPolicySuggestion(appKeyForDiscoveryApp(app));
+      setPolicyDraft({ appId: app.id, suggestion, mode: suggestion.suggested.mode, access: suggestion.suggested.access });
+      setSelectedId(app.id);
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : "Could not prepare a policy for this app");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function createAppPolicy() {
+    if (!policyDraft) return;
+    setBusyAction(`${policyDraft.appId}:policy`);
+    try {
+      await api.createAppPolicyFromTraffic(policyDraft.suggestion.app, { mode: policyDraft.mode, access: policyDraft.access });
+      toast.success(`Policy for ${policyDraft.suggestion.label} created. Browsers pick it up at their next policy sync.`);
+      setPolicyDraft(null);
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : "Could not create the policy");
+    } finally {
+      setBusyAction(null);
     }
   }
 
@@ -335,6 +366,7 @@ export default function DiscoveryApplicationsPage() {
         />
 
         <PageSection title="AI Tools" description="Lifecycle from discovered to governed and enforced.">
+          <p className="mb-2 text-xs text-slate-500">Users counts distinct people (not events). Create policy pre-fills a per-app policy from what was observed.</p>
           <SimpleTable
             columns={["Tool", "Vendor", "Status", "Last Seen", "Users", "Risk Score", "Owner", "Recommended Action", "Details"]}
             rows={sortedApps.map((app) => [
@@ -342,13 +374,18 @@ export default function DiscoveryApplicationsPage() {
               app.vendor,
               <Badge key={`${app.id}-status`}>{app.status}</Badge>,
               formatDate(app.last_seen_at),
-              app.findings_total,
+              app.users_distinct ?? "-",
               app.risk_score,
               app.owner_label || "-",
               app.recommended_action.length > 90 ? `${app.recommended_action.slice(0, 90)}...` : app.recommended_action,
-              <Button key={`${app.id}-details`} size="sm" variant="outline" onClick={() => setSelectedId(app.id)}>
-                View
-              </Button>,
+              <div key={`${app.id}-details`} className="flex gap-2">
+                <Button size="sm" variant="outline" onClick={() => setSelectedId(app.id)}>
+                  View
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => prepareAppPolicy(app)} disabled={busyAction === `${app.id}:policy`}>
+                  Create policy
+                </Button>
+              </div>,
             ])}
             emptyLabel={loadState === "unavailable" ? "Application data is unavailable." : loadState === "loading" ? "Loading observed applications…" : "No observed applications match this view."}
           />
@@ -462,8 +499,63 @@ export default function DiscoveryApplicationsPage() {
                 <Button variant="outline" onClick={() => runAction(selected, "set_risk")} disabled={busyAction === `${selected.id}:set_risk`}>
                   Set Provisional Risk Tier
                 </Button>
+                <Button variant="outline" onClick={() => prepareAppPolicy(selected)} disabled={busyAction === `${selected.id}:policy`}>
+                  Create policy
+                </Button>
               </div>
             </PageSection>
+
+            {policyDraft && policyDraft.appId === selected.id ? (
+              <PageSection title="Create policy from traffic" description={policyDraft.suggestion.summary}>
+                <div className="grid gap-3 text-sm text-slate-300" data-ui="create-policy-from-traffic">
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <label className="grid gap-1">
+                      Protection mode
+                      <select
+                        aria-label="Protection mode"
+                        className="rounded-md border border-[#2a3348] bg-[#0f1520] px-2 py-1 text-sm"
+                        value={policyDraft.mode}
+                        onChange={(event) => setPolicyDraft({ ...policyDraft, mode: event.target.value as AppProtectionMode })}
+                      >
+                        <option value="inherit">Company-wide ({protectionModeLabel(policyDraft.suggestion.company_mode)})</option>
+                        {PROTECTION_MODES.map((item) => (
+                          <option key={item.id} value={item.id}>{item.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="grid gap-1">
+                      Accounts
+                      <select
+                        aria-label="Accounts allowed"
+                        className="rounded-md border border-[#2a3348] bg-[#0f1520] px-2 py-1 text-sm"
+                        value={policyDraft.access}
+                        onChange={(event) => setPolicyDraft({ ...policyDraft, access: event.target.value as AppAccess })}
+                      >
+                        {APP_ACCESS_OPTIONS.map((item) => (
+                          <option key={item.id} value={item.id}>{item.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <ul className="list-disc pl-5 text-xs text-slate-400">
+                    {policyDraft.suggestion.reasons.map((reason) => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                    {policyDraft.suggestion.observed.account_detection !== "account" ? (
+                      <li>Classified by site only: the signed-in account is not visible for this app.</li>
+                    ) : null}
+                  </ul>
+                  <div className="flex gap-2">
+                    <Button onClick={() => createAppPolicy()} disabled={busyAction === `${selected.id}:policy`}>
+                      Create policy
+                    </Button>
+                    <Button variant="ghost" onClick={() => setPolicyDraft(null)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              </PageSection>
+            ) : null}
 
             <PageSection title="Linked Findings" description="Traceability into discovery findings and evidence.">
               <SimpleTable

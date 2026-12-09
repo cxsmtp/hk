@@ -176,7 +176,13 @@ class ExtensionPolicySyncResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tenant_id: str
+    # The two-value mode for older extensions: "enforce" for Block, "discovery" for Monitor and Mask.
     platform_mode: str
+    # Monitor / Mask / Block, company-wide, and the per-app overrides with the sites they cover.
+    protection_mode: str = "block"
+    app_protection_modes: list[dict[str, Any]] = Field(default_factory=list)
+    # Sites of the apps blocked entirely (also on blocked_domains / critical_domains for older extensions).
+    blocked_app_domains: list[str] = Field(default_factory=list)
     policy_version: str
     approved_domains: list[str]
     blocked_domains: list[str]
@@ -546,6 +552,9 @@ class BrowserInteractionEvalResponse(BaseModel):
     # Topic policies (reason codes topic:<id>): the message to show the person, and the matched categories.
     user_message: str | None = None
     topic_categories: list[str] = Field(default_factory=list)
+    # Monitor / Mask / Block for this site; under Monitor, what the rules would have decided.
+    protection_mode: str | None = None
+    monitored_decision: str | None = None
 
 
 def _as_iso(value: Any) -> str | None:
@@ -808,6 +817,9 @@ def extension_policy_sync(
     return ExtensionPolicySyncResponse(
         tenant_id=payload.tenant_id,
         platform_mode=payload.platform_mode,
+        protection_mode=payload.protection_mode,
+        app_protection_modes=list(payload.app_protection_modes or []),
+        blocked_app_domains=list(payload.blocked_app_domains or []),
         policy_version=payload.policy_version,
         approved_domains=payload.approved_domains,
         blocked_domains=payload.blocked_domains,

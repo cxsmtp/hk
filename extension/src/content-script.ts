@@ -6,8 +6,11 @@ import { aiUseNoticeFor, applyNoticeToField, stripNotice } from "./ai-use-notice
 import { classifyDiscoveryEligibility, discoveryOptionsFromPolicy } from "./discovery-heuristics";
 import {
   classifyDomainStatus,
+  decisionUnderMode,
   fileConfirmationBudgetMs,
   getSettings,
+  policyForHost,
+  policyProtectionMode,
   serverConfirmationBudgetMs,
   serverConfirmationRequired,
   SUPPORTED_AI_DOMAINS,
@@ -2610,7 +2613,7 @@ const REDACTABLE_LOCAL_REASONS = new Set([
 let personalAccountBlock: { active: boolean; message: string } = { active: false, message: "" };
 
 function redactionCandidate(policy: ExtensionPolicy, domain: string, action: InputGuardAction): boolean {
-  if (!redactionAppliesTo(policy.interaction_rules.redaction, domain, policy.platform_mode)) return false;
+  if (!redactionAppliesTo(policy.interaction_rules.redaction, domain, policyProtectionMode(policy))) return false;
   if (action.fileMeta.length) return false;
   if (action.decision === "block" && !action.reasonCodes.every((code) => REDACTABLE_LOCAL_REASONS.has(code))) return false;
   return findSensitiveSpans(action.promptText, policy.interaction_rules.sensitive_patterns).length > 0;
@@ -2767,7 +2770,8 @@ async function applyAccountVerdict(
   verdict: AccountVerdict,
 ): Promise<void> {
   const accountPolicy = policy.account_policy || DEFAULT_ACCOUNT_POLICY;
-  const action = accountPolicyAction(account.app, verdict, accountPolicy, policy.platform_mode);
+  // The app's protection mode decides how the account rule applies: Monitor records, Mask warns, Block blocks.
+  const action = accountPolicyAction(account.app, verdict, accountPolicy, policyProtectionMode(policy));
   const fingerprint = [account.app, account.emailDomain, account.workspaceType, verdict.classification, verdict.reason, action].join("|");
   if (fingerprint !== lastAccountFingerprint) {
     lastAccountFingerprint = fingerprint;
@@ -2879,6 +2883,44 @@ function installAccountIdentityMonitor(policy: ExtensionPolicy, domain: string):
   window.setInterval(() => void run(location.href !== lastHref), 15_000);
 }
 
+/**
+ * Monitor: the prompt goes as typed, with no banner. What the checks would have done is recorded; a prompt the local
+ * checks flagged is also sent to the server check (which records it and answers allow in Monitor), without waiting.
+ */
+async function recordMonitoredPrompt(policy: ExtensionPolicy, domain: string, action: InputGuardAction): Promise<void> {
+  const wouldHave = action.decision === "hold_for_backend" ? "check" : action.decision;
+  await emitTelemetry({
+    event_type: "prompt_submitted",
+    action_taken: action.decision === "allow" ? "allow" : `monitor_only:${wouldHave}`,
+    input_signal_types: Array.from(new Set([
+      ...action.inputSignalTypes,
+      "protection_mode:monitor",
+      ...(action.decision === "allow" ? [] : ["monitor_mode_record_only", `monitor_would_${wouldHave}`]),
+    ])),
+    prompt_preview_redacted: action.redactedPreview,
+    file_meta: action.fileMeta,
+    policy_version: policy.policy_version,
+    platform_mode: policy.platform_mode,
+  });
+  if (action.decision !== "allow") {
+    const budgetMs = serverConfirmationBudgetMs(policy);
+    void sha256(action.promptText)
+      .then((promptHash) => evaluateContextAwarePolicyDecision({
+        policy,
+        promptText: action.promptText,
+        promptHash,
+        redactedPreview: action.redactedPreview,
+        fileMeta: action.fileMeta,
+        inputSignalTypes: [...action.inputSignalTypes, "monitor_mode_record_only"],
+        actionType: "prompt_submitted",
+        inputMethod: resolveInputMethodFromPromptNode(document.activeElement as HTMLElement | null),
+        timeoutMs: budgetMs,
+      }))
+      .catch(() => undefined);
+  }
+  safelyResumeSubmission(action, domain);
+}
+
 async function handleDecision(policy: ExtensionPolicy, domain: string, action: InputGuardAction): Promise<void> {
   if (personalAccountBlock.active) {
     await emitTelemetry({
@@ -2892,9 +2934,22 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
     showRedactionBlockedNotice(policy, domain, personalAccountBlock.message);
     return;
   }
+  const protectionMode = policyProtectionMode(policy);
+  if (protectionMode === "monitor") {
+    await recordMonitoredPrompt(policy, domain, action);
+    return;
+  }
   if (redactionCandidate(policy, domain, action)) {
     await redactAndSend(policy, domain, action, "local_policy");
     return;
+  }
+  if (protectionMode === "mask" && action.decision === "block") {
+    // Mask never blocks a prompt: what could not be masked is a warning the person can continue past.
+    action = {
+      ...action,
+      decision: "warn",
+      inputSignalTypes: Array.from(new Set([...action.inputSignalTypes, "mask_mode_warn_instead_of_block"])),
+    };
   }
 
   if (action.fileMeta.length) {
@@ -3209,7 +3264,7 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
       timeoutPromise,
     ]);
     clearHoldBanner();
-    const decision = result.decision;
+    const decision = decisionUnderMode(policy, result.decision);
     const reasons = result.reasonCodes || action.reasonCodes;
     const mergedSignals = Array.from(new Set([...(result.inputSignalTypes || []), ...action.inputSignalTypes]));
     if (decision === "allow") {
@@ -3508,6 +3563,9 @@ async function bootstrap(): Promise<void> {
       return;
     }
     void postRuntimeMessage({ type: "PROTECTION_STATE", active: true, domain }, { bestEffortNoAck: true }).catch(() => undefined);
+    // The mode of this site's AI app (its own, or the company-wide one): every check below follows it.
+    policy = policyForHost(policy, domain);
+    const pageMode = policyProtectionMode(policy);
 
     const discoveryEligibility = classifyDiscoveryEligibility(
       {
@@ -3644,17 +3702,23 @@ async function bootstrap(): Promise<void> {
           });
         }
       },
+      // Monitor never shows a warning or asks for a justification: the transfer goes and is recorded.
       onWarn: ({ domain: warnDomain, reasons, recommendation }) =>
-        showWarnBanner({
-          domain: warnDomain,
-          reasons,
-          recommendation,
-          canContinue: true,
-        }),
+        pageMode === "monitor"
+          ? Promise.resolve("continue" as const)
+          : showWarnBanner({
+            domain: warnDomain,
+            reasons,
+            recommendation,
+            canContinue: true,
+          }),
       onBlock: async ({ domain: blockedDomain, reason }) => {
         showNonBlockingBlockedActionNotice(policy, blockedDomain, reason);
       },
       onRequireJustification: async ({ domain: justificationDomain, reason, recommendation }) => {
+        if (pageMode === "monitor") {
+          return { action: "submit" as const, justification: "Monitor mode: recorded without asking the person." };
+        }
         const settings = await getSettings();
         return showJustificationModal({
           domain: justificationDomain,
@@ -3695,6 +3759,13 @@ async function bootstrap(): Promise<void> {
           },
         });
         const response = confirm ? await withLatencyBudget(request, budgetMs) : await request;
+        if (response && response.ok !== false && response.result && pageMode !== "block") {
+          // The server applies the mode as well; Monitor allows, Mask never blocks.
+          const underMode = decisionUnderMode(policy, response.result.decision);
+          if (underMode !== response.result.decision) {
+            return { ...response.result, decision: underMode as typeof response.result.decision };
+          }
+        }
         if (!response || response.ok === false || !response.result) {
           if (confirm) {
             throw new Error("data_transfer_check_unavailable");
@@ -3712,6 +3783,14 @@ async function bootstrap(): Promise<void> {
         return response.result;
       },
       onDataTransferJustify: async (transferPayload) => {
+        if (pageMode === "monitor") {
+          return {
+            decision: "allow" as const,
+            reason_code: "monitor_mode_record_only",
+            explanation: "Monitor mode records only.",
+            recommended_action: "none",
+          };
+        }
         const response = await postRuntimeMessage<{
           ok?: boolean;
           result: {
@@ -3767,7 +3846,7 @@ async function bootstrap(): Promise<void> {
         mustIntercept: (promptText) =>
           personalAccountBlock.active
           || Boolean(aiUseNotice)
-          || (redactionAppliesTo(policy.interaction_rules.redaction, domain, policy.platform_mode)
+          || (redactionAppliesTo(policy.interaction_rules.redaction, domain, policyProtectionMode(policy))
             && findSensitiveSpans(promptText, policy.interaction_rules.sensitive_patterns).length > 0),
         preparePromptText: (promptText) => stripNotice(promptText, aiUseNotice?.text || null),
         // The site profile's own composer and send-button selectors (catalogue data), on top of the guard's own.
@@ -3798,12 +3877,14 @@ async function bootstrap(): Promise<void> {
             policy_version: policy.policy_version,
             platform_mode: policy.platform_mode,
           });
-          await showWarnBanner({
-            domain,
-            reasons: [reason],
-            recommendation: "Potential risky output detected.",
-            canContinue: false,
-          });
+          if (pageMode !== "monitor") {
+            await showWarnBanner({
+              domain,
+              reasons: [reason],
+              recommendation: "Potential risky output detected.",
+              canContinue: false,
+            });
+          }
         },
       });
     }
@@ -3827,6 +3908,7 @@ export const __contentScriptTestHooks = {
   handleDecision,
   shouldEmitAgentRuntimeDiscovery,
   applyAccountVerdict,
+  recordMonitoredPrompt,
   toUserFacingPolicyMessage,
   applyAiUseNotice,
   setAiUseNotice: (value: typeof aiUseNotice) => {

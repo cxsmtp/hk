@@ -1,6 +1,16 @@
 // Personal vs corporate AI accounts (API: /account-identity/*; extension: extension/src/account-identity.ts).
 
-export type AccountApp = "chatgpt" | "claude" | "gemini" | "copilot" | "m365_copilot";
+export type AccountApp =
+  | "chatgpt"
+  | "claude"
+  | "gemini"
+  | "copilot"
+  | "m365_copilot"
+  | "perplexity"
+  | "mistral"
+  | "deepseek"
+  | "grok"
+  | "meta_ai";
 export type PersonalAccountAction = "allow" | "warn" | "block";
 export type AccountClassification = "corporate" | "personal" | "unknown";
 
@@ -87,12 +97,19 @@ export type AccountObservationList = {
   };
 };
 
-export const ACCOUNT_APPS: Array<{ id: AccountApp; label: string; supportsWorkspaceIds: boolean }> = [
+export const ACCOUNT_APPS: Array<{ id: AccountApp; label: string; supportsWorkspaceIds: boolean; hostOnly?: boolean }> = [
   { id: "chatgpt", label: "ChatGPT", supportsWorkspaceIds: true },
   { id: "claude", label: "Claude", supportsWorkspaceIds: true },
   { id: "gemini", label: "Gemini", supportsWorkspaceIds: false },
   { id: "copilot", label: "Microsoft Copilot (consumer)", supportsWorkspaceIds: false },
   { id: "m365_copilot", label: "Microsoft 365 Copilot", supportsWorkspaceIds: false },
+  { id: "perplexity", label: "Perplexity", supportsWorkspaceIds: false },
+  // Mistral, DeepSeek, Grok and Meta AI: the signed-in account is not visible to the page, so they are classified
+  // by site only (DeepSeek and Meta AI have no company accounts: always personal).
+  { id: "mistral", label: "Mistral Le Chat", supportsWorkspaceIds: false, hostOnly: true },
+  { id: "deepseek", label: "DeepSeek", supportsWorkspaceIds: false, hostOnly: true },
+  { id: "grok", label: "Grok", supportsWorkspaceIds: false, hostOnly: true },
+  { id: "meta_ai", label: "Meta AI", supportsWorkspaceIds: false, hostOnly: true },
 ];
 
 const REASON_LABELS: Record<string, string> = {

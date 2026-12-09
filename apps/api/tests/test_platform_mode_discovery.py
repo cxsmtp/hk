@@ -190,6 +190,7 @@ def _findings_for_enforcement(client: TestClient, *, headers: dict[str, str]) ->
 
 
 def test_discovery_mode_downgrades_non_critical_block_to_warn(test_env) -> None:
+    # discovery is the old name of Monitor: record only, the call proceeds as a warning.
     client: TestClient = test_env["client"]
     owner = _register_owner(client, email="pm-discovery-noncritical@example.com")
     headers = _headers(owner["access_token"], owner["tenant_id"])
@@ -218,11 +219,14 @@ def test_discovery_mode_downgrades_non_critical_block_to_warn(test_env) -> None:
         "platform_mode_override": result["final_actions"].get("platform_mode_override"),
     }
     assert result["final_actions"]["platform_mode_override"]["override_applied"] is True
-    assert result["final_actions"]["platform_mode_override"]["reason"] == "non_critical_discovery_mode"
+    assert result["final_actions"]["platform_mode_override"]["reason"] == "monitor_mode_record_only"
+    assert result["final_actions"]["platform_mode_override"]["protection_mode"] == "monitor"
     assert all(row.get("decision") != "block" for row in result["guardian_results"])
 
 
-def test_discovery_mode_keeps_critical_threats_blocked(test_env) -> None:
+def test_monitor_mode_never_blocks_even_a_critical_threat(test_env) -> None:
+    # Monitor (the old discovery) never interferes: a critical finding is recorded, not blocked. Only the emergency
+    # kill switch (an administrator's decision) still blocks there.
     client: TestClient = test_env["client"]
     owner = _register_owner(client, email="pm-discovery-critical@example.com")
     headers = _headers(owner["access_token"], owner["tenant_id"])
@@ -237,9 +241,33 @@ def test_discovery_mode_keeps_critical_threats_blocked(test_env) -> None:
     ai_system_id = _create_ai_system(client, headers=headers, name="Discovery Mode Critical")
 
     result = _intercept(client, headers=headers, ai_system_id=ai_system_id, token=token)
-    assert result["final_decision"] == "block"
-    assert result["final_actions"]["platform_mode_override"]["override_applied"] is False
-    assert result["final_actions"]["platform_mode_override"]["reason"] == "critical_threat"
+    assert result["final_decision"] != "block"
+    assert result["final_actions"]["platform_mode_override"]["override_applied"] is True
+    assert result["final_actions"]["platform_mode_override"]["reason"] == "monitor_mode_record_only"
+
+
+def test_block_mode_blocks_and_mask_mode_redacts_sensitive_data(test_env) -> None:
+    client: TestClient = test_env["client"]
+    owner = _register_owner(client, email="pm-mask@example.com")
+    headers = _headers(owner["access_token"], owner["tenant_id"])
+    token = "mask-trigger"
+    _create_active_policy(
+        client,
+        headers=headers,
+        guardian=_build_guardian(guardian_id="sensitive_data_leakage", token=token, ticket_severity="critical"),
+    )
+    ai_system_id = _create_ai_system(client, headers=headers, name="Mask Mode")
+
+    body = _set_platform_mode(client, headers=headers, mode="enforce")
+    assert body["protection_mode"] == "block"
+    assert _intercept(client, headers=headers, ai_system_id=ai_system_id, token=token)["final_decision"] == "block"
+
+    update = client.post("/system/platform-mode", headers=headers, json={"platform_mode": "mask"})
+    assert update.status_code == 200, update.text
+    assert update.json() == {"tenant_id": owner["tenant_id"], "platform_mode": "discovery", "protection_mode": "mask"}
+    result = _intercept(client, headers=headers, ai_system_id=ai_system_id, token=token)
+    assert result["final_decision"] == "redact"
+    assert result["final_actions"]["platform_mode_override"]["reason"] == "mask_mode_never_blocks"
 
 
 def test_findings_generation_remains_identical_across_modes(test_env) -> None:

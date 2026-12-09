@@ -20,9 +20,14 @@ export type LoginResponse = {
 
 export type PlatformMode = "discovery" | "enforce";
 
+/** Monitor (record only), Mask (placeholders, never blocks) or Block (full enforcement): see lib/protection-modes.ts. */
+export type ProtectionModeValue = "monitor" | "mask" | "block";
+
 export type PlatformModeResponse = {
   tenant_id: string;
+  /** Legacy two-value form: Block is "enforce", Monitor and Mask are "discovery". */
   platform_mode: PlatformMode;
+  protection_mode?: ProtectionModeValue;
 };
 
 export type AISystem = {
@@ -3318,6 +3323,10 @@ export type DiscoveryApplication = {
   risk_score: number;
   findings_total: number;
   findings_open: number;
+  /** Distinct people seen using the app (findings and account observations); older APIs leave it out. */
+  users_distinct?: number;
+  /** Distinct machines, where the extension reported a device. */
+  machines_distinct?: number;
   recommended_action: string;
   metadata_json: Record<string, unknown>;
   /** The hosts the app was seen on: attributes of its one record (chat.deepseek.com for DeepSeek). */

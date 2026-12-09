@@ -64,6 +64,7 @@ from app.db.models.access import ComplianceAttestation, CompliancePolicy, FirstR
 from app.db.models.activation import ActivationState
 from app.db.models.data_subject import DataSubjectRequest, DataSubjectRequestEvent, DataSubjectRequestSettings
 from app.db.models.account_identity import AIAccountObservation, TenantAccountPolicy
+from app.db.models.app_protection import TenantAppProtectionPolicy
 from app.db.models.ai_use_notice import TenantAIUseNotice
 from app.db.models.ai_connector_policy import TenantAIConnectorPolicy
 from app.db.models.topic_policy import TenantTopicPolicy
@@ -345,6 +346,7 @@ __all__ = [
     "DataSubjectRequestSettings",
     "AIAccountObservation",
     "TenantAccountPolicy",
+    "TenantAppProtectionPolicy",
     "TenantAIUseNotice",
     "TenantAIConnectorPolicy",
     "TenantTopicPolicy",

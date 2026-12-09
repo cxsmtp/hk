@@ -12,10 +12,12 @@ from app.api.envelopes import ListEnvelope, paginate_rows
 from app.core.auth import get_current_user
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
+from app.db.models.account_identity import AIAccountObservation
 from app.db.models.discovery import DiscoveryApplication
 from app.db.models.finding import Finding
 from app.db.models.user import User
 from app.db.session import get_db
+from app.services.app_protection_service import app_domains
 from app.services.discovery_service import (
     DiscoveryAppGroup,
     assign_discovery_application_owner,
@@ -48,6 +50,10 @@ class DiscoveryApplicationResponse(BaseModel):
     risk_score: int
     findings_total: int
     findings_open: int
+    # Distinct people (user id or email) and machines seen using the app: from its findings and the account
+    # detections of the browser extension. findings_total counts events, not people.
+    users_distinct: int = 0
+    machines_distinct: int = 0
     recommended_action: str
     metadata_json: dict
     # The hosts the app was seen on (chat.deepseek.com ...): attributes of its one record.
@@ -95,9 +101,16 @@ def _build_finding_map(findings: list[Finding]) -> dict[str, dict]:
                 "risk_score": 0,
                 "latest_recommended_action": "",
                 "latest_updated_at": datetime.min.replace(tzinfo=finding.updated_at.tzinfo if finding.updated_at else None),
+                "users": set(),
+                "machines": set(),
             },
         )
         bucket["total"] += 1
+        person = str(finding.user_id or "").strip() or str(finding.user_email or "").strip().lower()
+        if person:
+            bucket["users"].add(person if finding.user_id else f"email:{person}")
+        if str(finding.machine_id or "").strip():
+            bucket["machines"].add(str(finding.machine_id).strip())
         if finding.status in {"open", "reviewing"}:
             bucket["open"] += 1
             bucket["risk_score"] += _severity_weight(finding.severity) + 4
@@ -107,6 +120,22 @@ def _build_finding_map(findings: list[Finding]) -> dict[str, dict]:
             bucket["latest_updated_at"] = finding.updated_at
             bucket["latest_recommended_action"] = finding.recommended_action
     return out
+
+
+def _add_account_observations(db: Session, tenant_id: str, finding_map: dict[str, dict]) -> dict[str, dict]:
+    """Count the people the extension saw signed in to each app (account detections) among its users."""
+
+    rows = db.scalars(select(AIAccountObservation).where(AIAccountObservation.tenant_id == tenant_id)).all()
+    for row in rows:
+        names = [row.domain] if row.domain else [domain for domain in app_domains(row.app)]
+        for name in names[:1]:
+            key = discovery_key_for_name(name)
+            bucket = finding_map.setdefault(key, {"total": 0, "open": 0, "risk_score": 0, "users": set(), "machines": set()})
+            bucket.setdefault("users", set())
+            bucket["users"].add(row.user_id or (f"email:{row.user_email}" if row.user_email else row.subject_key))
+            if str(row.subject_key or "").startswith("endpoint:"):
+                bucket.setdefault("machines", set()).add(row.subject_key[len("endpoint:"):])
+    return finding_map
 
 
 def _to_response(row: DiscoveryApplication, finding_map: dict[str, dict], group: DiscoveryAppGroup | None = None) -> DiscoveryApplicationResponse:
@@ -132,6 +161,8 @@ def _to_response(row: DiscoveryApplication, finding_map: dict[str, dict], group:
         risk_score=risk_score,
         findings_total=int(metrics.get("total", 0)),
         findings_open=int(metrics.get("open", 0)),
+        users_distinct=len(metrics.get("users") or ()),
+        machines_distinct=len(metrics.get("machines") or ()),
         recommended_action=recommended,
         metadata_json=row.metadata_json or {},
         hosts=group.hosts,
@@ -148,6 +179,7 @@ def _response_for(db: Session, tenant_id: str, row: DiscoveryApplication) -> Dis
     group = discovery_application_group(db, tenant_id=tenant_id, application=row)
     findings = db.scalars(select(Finding).where(Finding.tenant_id == tenant_id)).all()
     finding_map = _build_finding_map([f for f in findings if discovery_key_for_name(f.ai_tool or "unknown") == group.key])
+    finding_map = _add_account_observations(db, tenant_id, finding_map)
     return _to_response(group.primary, finding_map, group)
 
 
@@ -167,7 +199,7 @@ def list_discovery_applications(
         groups = [group for group in groups if group.status == status_filter]
     groups.sort(key=lambda group: group.last_seen_at, reverse=True)
     finding_rows = db.scalars(select(Finding).where(Finding.tenant_id == ctx.tenant.id)).all()
-    finding_map = _build_finding_map(finding_rows)
+    finding_map = _add_account_observations(db, ctx.tenant.id, _build_finding_map(finding_rows))
     dto_rows = [_to_response(group.primary, finding_map, group) for group in groups]
     page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
     return ListEnvelope[DiscoveryApplicationResponse](
