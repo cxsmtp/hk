@@ -4,6 +4,7 @@ Every release, newest first: the version shown bottom-left in the console (HK-xx
 
 ## HK-00.03.21 — pending · [#30](https://github.com/cxsmtp/hk/pull/30)
 
+- **Silent browser rollout, no sign-in.** IT can push the Hawk AI browser extension silently to Windows (Intune, Group Policy, SCCM), macOS (Jamf, Kandji), Linux and ChromeOS. Make an enrolment token under Deployments → Silent rollout and download the ready-made script for each OS; it fills in the machine's host name and serial. Each browser enrols itself with no sign-in, identifies the person from the browser profile or the computer's user, and checks in at start-up, when the machine comes back online and every 15 minutes. The new Deployments → Browser devices page shows every machine, its person, last check-in, and which AI apps and which accounts (personal or company) are used on it, with CSV export. Devices can be removed and tokens rotated or revoked.
 - **Checkmarx One scans without AI.** Scans that Hawk AI starts in Checkmarx One use only the classic engines: SAST, SCA, KICS, API security and containers. A request for Fusion or any other AI or LLM engine is refused, and every scan names its engines, so a tenant default can't add one. Any scan setting or tag that mentions AI, LLM or Fusion is removed before the request is sent. The audit log records each scan as started without AI.
 
 ## HK-00.03.20 — 2026-12-08 18:48 UTC · [#29](https://github.com/cxsmtp/hk/pull/29)
