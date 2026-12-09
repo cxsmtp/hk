@@ -24,6 +24,7 @@ paths = [
   '''apps/api/tests/test_dashboard_command_center\.py$''',
   '''extension/src/interactions/data-transfer-hooks\.test\.ts$''',
   '''extension/src/interactions/input-guard\.test\.ts$''',  # fake keys in the lightweight-check fixtures
+  '''extension/src/device-enrollment\.test\.ts$''',  # a made-up enrolment token in the managed-policy fixture
   '''extension/src/interactions/response-inspector\.jsdom\.test\.ts$''',
   '''extension/src/ui/connector-page\.jsdom\.test\.ts$''',  # a made-up one-time warn-page token  # AWS's example key id in an AI reply fixture
   '''apps/api/tests/test_generic_keyword_defaults\.py$''',  # fake keys proving value detection
