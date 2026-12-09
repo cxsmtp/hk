@@ -2,7 +2,11 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.20 — pending · [#29](https://github.com/cxsmtp/hk/pull/29)
+## HK-00.03.21 — pending · [#30](https://github.com/cxsmtp/hk/pull/30)
+
+- **Checkmarx One scans without AI.** Scans that Hawk AI starts in Checkmarx One use only the classic engines: SAST, SCA, KICS, API security and containers. A request for Fusion or any other AI or LLM engine is refused, and every scan names its engines, so a tenant default can't add one. Any scan setting or tag that mentions AI, LLM or Fusion is removed before the request is sent. The audit log records each scan as started without AI.
+
+## HK-00.03.20 — 2026-12-08 18:48 UTC · [#29](https://github.com/cxsmtp/hk/pull/29)
 
 - **US compliance packs.** Settings → Compliance now has packs for SOC 2, HIPAA and US state privacy laws (California, plus the pattern Virginia and Colorado follow). They join NIST AI RMF, the NIST generative AI profile, ISO 42001, PCI DSS, NIST CSF and CIS. Each pack shows, from live checks, what Hawk AI evidences for your AI use: AI inventory, data going into and out of AI, topic and connector policies, answer checks, red-team runs, application-key identities and agent tool decisions. It also shows which parts of the framework are outside Hawk AI's scope; those never count as met. No pack claims certification. The signed evidence export includes the new AI-control records.
 - **Region.** Filter packs by US, UAE, India or International. A server administrator can set the installation's region, and that region's packs are listed first.
