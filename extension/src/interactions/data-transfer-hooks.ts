@@ -651,11 +651,13 @@ export function clearBlockedAttachmentArtifacts(root: ParentNode = document): nu
 function scheduleBlockedArtifactCleanup(target: EventTarget | null | undefined): void {
   if (typeof window === "undefined" || typeof document === "undefined") return;
   const root = rootForArtifactCleanup(target);
+  // Keep the document this cleanup belongs to: a page (or a test environment) can be gone by the time the timer runs.
+  const pageDocument = document;
   for (const delay of BLOCKED_ARTIFACT_CLEANUP_DELAYS_MS) {
     window.setTimeout(() => {
       clearBlockedAttachmentArtifacts(root);
-      if (root !== document) {
-        clearBlockedAttachmentArtifacts(document);
+      if (root !== pageDocument) {
+        clearBlockedAttachmentArtifacts(pageDocument);
       }
     }, delay);
   }
