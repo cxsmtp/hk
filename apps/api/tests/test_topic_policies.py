@@ -287,6 +287,8 @@ def test_browser_confirmation_blocks_with_the_message_and_warns_in_discovery(tes
     assert result["user_message"] == "Malware help is not allowed here."
     assert "malware" in result["topic_categories"]
 
+    # The server decides the mode, not the client: in Mask (which never blocks) the topic is a warning.
+    assert client.put("/protection/mode", headers=headers, json={"mode": "mask"}).status_code == 200
     discovery = _browser_eval(client, headers, _match("malware"), platform_mode="discovery")
     assert discovery["decision"] == "warn"
     assert "topic:malware" in discovery["reason_codes"]
