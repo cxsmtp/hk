@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.envelopes import ListEnvelope, paginate_rows
+from app.core.input_guard import column_max_length
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.models.policy import (
@@ -628,6 +629,7 @@ def upsert_business_purpose_profile(
         db.add(row)
     for field, value in payload.model_dump().items():
         setattr(row, field, value)
+    db.flush()  # the new row's id, for the audit record
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,
@@ -681,6 +683,7 @@ def upsert_business_purpose_function(
     for field, value in payload.model_dump(exclude={"name"}).items():
         setattr(row, field, value)
     row.name = name
+    db.flush()  # the new row's id, for the audit record
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,
@@ -723,6 +726,7 @@ def create_business_purpose_mapping(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="At least one match condition is required")
     row = UserBusinessFunctionMapping(tenant_id=ctx.tenant.id, **payload.model_dump())
     db.add(row)
+    db.flush()  # the new row's id, for the audit record
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,
@@ -815,19 +819,70 @@ def test_business_purpose_mapping(
     )
 
 
+_CSV_TEXT_LIMITS = {
+    "email": column_max_length(UserBusinessFunctionMapping.email),
+    "business_function": column_max_length(UserBusinessFunctionMapping.business_function),
+    "role_name": column_max_length(UserBusinessFunctionMapping.role_name),
+    "department": column_max_length(UserBusinessFunctionMapping.department),
+    "team": column_max_length(UserBusinessFunctionMapping.team),
+}
+
+
+def _csv_refusal(line: int, message: str) -> HTTPException:
+    return HTTPException(status_code=422, detail={"code": "csv_invalid", "line": line, "message": f"Line {line}: {message}"})
+
+
+def _parse_business_purpose_csv(text: str) -> dict[str, dict[str, Any]]:
+    """The rows of a business-purpose CSV, one per email (a later line for the same email wins). A line that cannot
+    be stored is a 422 that names it, before anything is written."""
+
+    out: dict[str, dict[str, Any]] = {}
+    reader = csv.DictReader(StringIO(text))
+    try:
+        for row_payload in reader:
+            line = reader.line_num
+            email = str(row_payload.get("email") or "").strip().lower()
+            business_function = str(row_payload.get("business_function") or "").strip().lower()
+            if not email or not business_function:
+                continue
+            values: dict[str, Any] = {
+                "email": email,
+                "business_function": business_function,
+                "role_name": str(row_payload.get("role") or row_payload.get("role_name") or "").strip() or None,
+                "department": str(row_payload.get("department") or "").strip() or None,
+                "team": str(row_payload.get("team") or "").strip() or None,
+                "policy_groups": [
+                    item.strip()
+                    for item in str(row_payload.get("policy_group") or row_payload.get("policy_groups") or "").split(";")
+                    if item.strip()
+                ],
+            }
+            for field, limit in _CSV_TEXT_LIMITS.items():
+                if limit and values.get(field) and len(values[field]) > limit:
+                    raise _csv_refusal(line, f"{field} is longer than {limit} characters.")
+            raw_priority = str(row_payload.get("priority") or "").strip()
+            try:
+                values["priority"] = int(raw_priority) if raw_priority else 80
+            except ValueError:
+                raise _csv_refusal(line, f"priority must be a whole number, not {raw_priority[:40]!r}.") from None
+            if not -1_000_000 <= values["priority"] <= 1_000_000:
+                raise _csv_refusal(line, "priority is out of range.")
+            out.pop(email, None)
+            out[email] = values
+    except csv.Error as exc:
+        raise _csv_refusal(reader.line_num, f"the CSV could not be read ({exc}).") from None
+    return out
+
+
 @router.post("/business-purpose/csv-import")
 def import_business_purpose_mappings_csv(
     payload: BusinessPurposeCsvImportRequest,
     ctx: TenantContext = Depends(require_permission("policies.manage")),
     db: Session = Depends(get_db),
 ):
-    reader = csv.DictReader(StringIO(payload.csv_text))
+    rows = _parse_business_purpose_csv(payload.csv_text)
     created = 0
-    for row_payload in reader:
-        email = str(row_payload.get("email") or "").strip().lower()
-        business_function = str(row_payload.get("business_function") or "").strip().lower()
-        if not email or not business_function:
-            continue
+    for email, values in rows.items():
         existing = db.scalar(
             select(UserBusinessFunctionMapping).where(
                 UserBusinessFunctionMapping.tenant_id == ctx.tenant.id,
@@ -841,16 +896,8 @@ def import_business_purpose_mappings_csv(
             target = UserBusinessFunctionMapping(tenant_id=ctx.tenant.id, email=email, source="csv")
             db.add(target)
             created += 1
-        target.business_function = business_function
-        target.role_name = str(row_payload.get("role") or row_payload.get("role_name") or "").strip() or None
-        target.department = str(row_payload.get("department") or "").strip() or None
-        target.team = str(row_payload.get("team") or "").strip() or None
-        target.policy_groups = [
-            item.strip()
-            for item in str(row_payload.get("policy_group") or row_payload.get("policy_groups") or "").split(";")
-            if item.strip()
-        ]
-        target.priority = int(row_payload.get("priority") or 80)
+        for field, value in values.items():
+            setattr(target, field, value)
         target.enabled = True
     write_audit_log(
         db,
@@ -859,7 +906,7 @@ def import_business_purpose_mappings_csv(
         actor_type="human",
         action="business_purpose.mapping.csv_import",
         resource_type="user_business_function_mapping",
-        resource_id=None,
+        resource_id=ctx.tenant.id,
         payload={"created_or_updated": created},
     )
     db.commit()
@@ -905,6 +952,7 @@ def create_business_purpose_exception(
         expires_at=payload.expires_at,
     )
     db.add(row)
+    db.flush()  # the new row's id, for the audit record
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,
