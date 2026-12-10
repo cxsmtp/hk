@@ -33,6 +33,7 @@ import { detectAppProfile, GENERIC_AI_APP_PROFILE, type AppDetectionConfidence, 
 import {
   activeSiteCatalogue,
   applySiteCatalogue,
+  catalogueDomains,
   GENERIC_APP_ID,
   genericSiteProfile,
   isCatalogueAiHost,
@@ -598,6 +599,15 @@ function _isKnownAiDomain(domain: string): boolean {
   return SUPPORTED_AI_DOMAINS.some((item) => domainMatches(normalized, normalizeDomain(item)))
     // A site of the synced catalogue (possibly one the manifest does not list: dynamic-sites.ts registers it).
     || isCatalogueAiHost(normalized);
+}
+
+/**
+ * The policy's AI domain list plus the hosts of the site catalogue: a site the server's catalogue added (the content
+ * script registered for it at runtime, dynamic-sites.ts) is an AI site, even before the policy's own list names it.
+ */
+function discoveryOptionsWithCatalogue(policy: Parameters<typeof discoveryOptionsFromPolicy>[0]): ReturnType<typeof discoveryOptionsFromPolicy> {
+  const options = discoveryOptionsFromPolicy(policy);
+  return { ...options, aiDomains: Array.from(new Set([...options.aiDomains, ...catalogueDomains()])) };
 }
 
 /**
@@ -3785,7 +3795,7 @@ async function bootstrap(): Promise<void> {
       {
         policyManagedDomains: POLICY_MANAGED_DOMAINS,
         scopedDomains: CONTENT_SCRIPT_SCOPED_DOMAINS,
-        ...discoveryOptionsFromPolicy(policy),
+        ...discoveryOptionsWithCatalogue(policy),
       }
     );
     const bootstrapAutomationContext = detectBrowserAutomationContext({
