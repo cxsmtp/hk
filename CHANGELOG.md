@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.25 — pending · [#34](https://github.com/cxsmtp/hk/pull/34)
+## HK-00.03.25 — 2026-12-10 14:33 UTC · [#34](https://github.com/cxsmtp/hk/pull/34)
 
 - **The Podman fixes from HK-00.03.24 are published.** HK-00.03.24's images were not released, because one automated test mistook a random record id for a card number. That test is fixed, and this version carries everything from HK-00.03.24. Nothing else changes.
 
