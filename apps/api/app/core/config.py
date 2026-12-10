@@ -203,6 +203,11 @@ class Settings(BaseSettings):
     # The MCP proxy as one file (infra/Dockerfile.api, stage "mcp-proxy"): hawk-mcp-proxy.mjs and release.json
     # (app/services/mcp_proxy_downloads.py; GET /downloads/hawk-mcp-proxy.mjs).
     hawk_mcp_proxy_release_dir: str = "/workspace/mcp-proxy-release"
+    # Governance → Model & keys → Connect an MCP client (app/services/mcp_connection_service.py): the longest owner
+    # attestation an administrator may give a desktop MCP connection's agent, in minutes. Every MCP session and tool
+    # call checks it, so when it runs out the client's tool calls stop until someone renews it. The default keeps the
+    # 60 minutes POST /ai-iam/agents/{id}/owner-attestation/refresh allows; raising it is a product decision.
+    mcp_connection_attestation_max_minutes: int = 60
     # Make the first administrator when the API starts on an empty database (deploy/compose.yaml turns it on).
     first_run_access: bool = False
 

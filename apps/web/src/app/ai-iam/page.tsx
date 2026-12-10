@@ -115,7 +115,11 @@ export default function AIIAMPage() {
   const [selectedEventId, setSelectedEventId] = useState("");
   const [tokenScope, setTokenScope] = useState("tool_execution");
   const [tokenTtlMinutes, setTokenTtlMinutes] = useState("60");
-  const [mintedTokenPreview, setMintedTokenPreview] = useState("");
+  const [tokenAiSystemId, setTokenAiSystemId] = useState("");
+  const [tokenApprovalId, setTokenApprovalId] = useState("");
+  // The whole capability token, shown only once (the API keeps its hash).
+  const [mintedToken, setMintedToken] = useState<{ token: string; tokenId: string; expiresAt: string; agentId: string } | null>(null);
+  const [mintedCopied, setMintedCopied] = useState("");
   const [revokeTokenId, setRevokeTokenId] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [search, setSearch] = useState("");
@@ -362,12 +366,34 @@ export default function AIIAMPage() {
 
   async function createAgent(e: FormEvent) {
     e.preventDefault();
+    let created: { id?: string } | null = null;
     try {
-      await api.createAgent({ name, description: "New agent", max_chain_depth: 2 });
-      toast.success("Agent created");
-      await load();
+      created = (await api.createAgent({ name, description: "New agent", max_chain_depth: 2 })) as { id?: string };
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Create agent failed");
+      return;
+    }
+    // MCP sessions and tool calls need the owner's attestation: the person who makes the agent gives it (server-issued,
+    // 60 minutes; renew it with "Renew owner attestation").
+    try {
+      if (created?.id) await api.refreshOwnerAttestation(created.id, 60);
+      toast.success("Agent created. You attested it as its owner for 60 minutes.");
+    } catch (err) {
+      toast.error(`Agent created, but the owner attestation failed: ${err instanceof Error ? err.message : "unknown error"}`);
+    }
+    await load();
+  }
+
+  async function renewAttestation(agentId: string) {
+    setBusyAction(`attest:${agentId}`);
+    try {
+      await api.refreshOwnerAttestation(agentId, 60);
+      toast.success("Owner attestation renewed for 60 minutes.");
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Owner attestation failed");
+    } finally {
+      setBusyAction("");
     }
   }
 
@@ -387,23 +413,55 @@ export default function AIIAMPage() {
   async function mintScopedToken(e: FormEvent) {
     e.preventDefault();
     if (!selectedAgentId) return;
+    const scopes = tokenScope.split(",").map((scope) => scope.trim()).filter(Boolean);
+    if (!tokenAiSystemId) {
+      toast.error("Choose the AI system the token is for");
+      return;
+    }
+    if (!scopes.length) {
+      toast.error("Enter at least one scope");
+      return;
+    }
     setBusyAction(`mint:${selectedAgentId}`);
     try {
       const payload = await api.mintAgentToken(selectedAgentId, {
-        action_scope: [tokenScope],
-        ttl_minutes: Number(tokenTtlMinutes) || 60,
+        ai_system_id: tokenAiSystemId,
+        scopes,
+        expires_minutes: Math.max(1, Number(tokenTtlMinutes) || 60),
+        chain_depth: 1,
+        approval_request_id: tokenApprovalId.trim() || null,
       });
-      const token = String((payload as Record<string, unknown>).token || "");
-      if (token) {
-        setMintedTokenPreview(`${token.slice(0, 12)}...${token.slice(-6)}`);
-      } else {
-        setMintedTokenPreview("Token issued");
-      }
-      toast.success("Scoped token issued");
+      setMintedToken({ token: payload.capability_token, tokenId: payload.token_id, expiresAt: payload.expires_at, agentId: selectedAgentId });
+      setMintedCopied("");
+      setTokenApprovalId("");
+      toast.success("Capability token made. Copy it now: it is shown only once.");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Token mint failed");
+      const text = err instanceof Error ? err.message : "";
+      let detail: Record<string, unknown> = {};
+      try {
+        const parsed = JSON.parse(text) as { detail?: unknown };
+        detail = parsed.detail && typeof parsed.detail === "object" ? (parsed.detail as Record<string, unknown>) : { message: parsed.detail };
+      } catch {
+        detail = { message: text };
+      }
+      if (detail.code === "jit_approval_required" && detail.approval_request_id) {
+        setTokenApprovalId(String(detail.approval_request_id));
+        toast.error("This is a high-risk AI system: an owner or administrator approves the token under Approvals within 30 minutes. Then press Mint Scoped Token again.");
+      } else {
+        toast.error(String(detail.message || "Token mint failed"));
+      }
     } finally {
       setBusyAction("");
+    }
+  }
+
+  async function copyMintedToken() {
+    if (!mintedToken) return;
+    try {
+      await navigator.clipboard.writeText(mintedToken.token);
+      setMintedCopied("Copied.");
+    } catch {
+      setMintedCopied("Could not copy: select the text and copy it.");
     }
   }
 
@@ -1418,6 +1476,14 @@ export default function AIIAMPage() {
                     </Button>
                     <Button
                       variant="outline"
+                      onClick={() => void renewAttestation(selectedAgent.id)}
+                      disabled={busyAction === `attest:${selectedAgent.id}`}
+                      title="You attest that you own this agent, for 60 minutes. MCP sessions and tool calls need it."
+                    >
+                      Renew owner attestation
+                    </Button>
+                    <Button
+                      variant="outline"
                       onClick={() => runAgentDecisionSample("safe")}
                       disabled={busyAction === "sample:safe"}
                     >
@@ -1437,21 +1503,48 @@ export default function AIIAMPage() {
                     <Badge>{`control effectiveness: ${identityControlEffectivenessPct}`}</Badge>
                   </div>
 
-                  <form className="grid min-w-0 gap-2 rounded-lg border border-[#2a3348] bg-[#0f1218] p-3 md:grid-cols-[minmax(0,1fr)_140px_auto]" onSubmit={mintScopedToken}>
+                  <form className="grid min-w-0 gap-2 rounded-lg border border-[#2a3348] bg-[#0f1218] p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px_auto]" onSubmit={mintScopedToken}>
+                    <select
+                      aria-label="AI system for the token"
+                      className="h-10 w-full rounded-md border border-[#1e2433] bg-[#0e1018] px-3 text-sm text-slate-100"
+                      value={tokenAiSystemId}
+                      onChange={(e) => setTokenAiSystemId(e.target.value)}
+                    >
+                      <option value="">AI system…</option>
+                      {aiSystems.map((system) => (
+                        <option key={system.id} value={system.id}>{system.name}</option>
+                      ))}
+                    </select>
                     <Input
+                      aria-label="Token scopes"
                       value={tokenScope}
                       onChange={(e) => setTokenScope(e.target.value)}
-                      placeholder="action scope (tool_execution, api_call)"
+                      placeholder="scopes, comma-separated (e.g. file_read, tool_execution)"
                     />
                     <Input
+                      aria-label="Token lifetime in minutes"
                       value={tokenTtlMinutes}
                       onChange={(e) => setTokenTtlMinutes(e.target.value)}
-                      placeholder="TTL min"
+                      placeholder="minutes"
                     />
                     <Button type="submit" disabled={busyAction === `mint:${selectedAgent.id}`}>Mint Scoped Token</Button>
+                    {tokenApprovalId ? (
+                      <p className="text-xs text-amber-200 md:col-span-4">
+                        Waiting for approval {tokenApprovalId}: approve it under Approvals, then press Mint Scoped Token again.
+                      </p>
+                    ) : null}
                   </form>
-                  {mintedTokenPreview ? (
-                    <p className="break-all text-xs text-slate-400">Latest token preview: {mintedTokenPreview}</p>
+                  {mintedToken && mintedToken.agentId === selectedAgent.id ? (
+                    <div className="grid gap-2 rounded-lg border border-amber-500/40 bg-amber-500/[0.08] p-3" data-ui="capability-token-created">
+                      <p className="text-sm font-semibold text-amber-100">Copy this capability token now: it is shown only once.</p>
+                      <code className="break-all rounded-md bg-black/40 px-2 py-1.5 font-mono text-xs text-slate-100" translate="no">{mintedToken.token}</code>
+                      <p className="text-xs text-slate-400">Token ID {mintedToken.tokenId} · expires {formatDate(mintedToken.expiresAt)}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button size="sm" type="button" onClick={() => void copyMintedToken()}>Copy token</Button>
+                        <Button size="sm" type="button" variant="outline" onClick={() => setMintedToken(null)}>Done</Button>
+                        {mintedCopied ? <span className="text-xs text-slate-400">{mintedCopied}</span> : null}
+                      </div>
+                    </div>
                   ) : null}
                   <form
                     className="grid min-w-0 gap-2 rounded-lg border border-[#2a3348] bg-[#0f1218] p-3 md:grid-cols-[minmax(0,1fr)_auto]"
