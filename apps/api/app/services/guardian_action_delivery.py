@@ -186,9 +186,32 @@ def deliver(db: Any, *, tenant_id: str, event_id: str, ai_system_id: str | None,
     from app.db.models.user import User, UserTenantRole
     from app.services.audit_service import write_audit_log
 
+    import hashlib
+    import json
+
+    from app.db.models.audit import AuditLog
+
+    # The task can run twice for one event (a worker lost mid-run is redelivered, task_acks_late): an item already
+    # delivered, said by its audit record, is not sent again. Each outcome is committed as soon as it is known.
+    already = {
+        str((row.payload or {}).get("delivery_key") or "")
+        for row in db.scalars(
+            select(AuditLog).where(
+                AuditLog.tenant_id == tenant_id,
+                AuditLog.resource_type == "enforcement_event",
+                AuditLog.resource_id == event_id,
+                AuditLog.action == "guardian.action.delivered",
+            )
+        )
+        if isinstance(row.payload, dict)
+    }
     outcomes: list[dict[str, Any]] = []
     subject = f"Hawk AI: a guardian decided {final_decision} (event {event_id[:8]})"
-    for item in items:
+    for position, item in enumerate(items):
+        delivery_key = f"{position}:" + hashlib.sha256(json.dumps(item, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:24]
+        if delivery_key in already:
+            outcomes.append({**item, "status": "delivered", "delivery_key": delivery_key, "repeat": True})
+            continue
         guardian_id = str(item.get("guardian_id") or "guardian")
         text = (
             f"Guardian {guardian_id} decided {item.get('decision')} for a request of AI system {ai_system_id or '-'}.\n"
@@ -196,6 +219,7 @@ def deliver(db: Any, *, tenant_id: str, event_id: str, ai_system_id: str | None,
             "Open the event in the Hawk AI console for the details. No prompt text is included in this message."
         )
         outcome: dict[str, Any] = {k: v for k, v in item.items()}
+        outcome["delivery_key"] = delivery_key
         try:
             if item.get("kind") == "notify" and item.get("channel") == "email":
                 from app.services import mailer
@@ -231,8 +255,8 @@ def deliver(db: Any, *, tenant_id: str, event_id: str, ai_system_id: str | None,
             resource_id=event_id,
             payload=outcome,
         )
+        db.commit()
         outcomes.append(outcome)
-    db.commit()
     return outcomes
 
 
