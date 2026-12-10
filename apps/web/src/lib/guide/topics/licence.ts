@@ -4,7 +4,7 @@ import type { GuideTopic } from "../types";
 export const licence: GuideTopic = {
   slug: "licence",
   title: "Licence",
-  summary: "The 3-day trial every installation starts with, the installation ID, the licence request, the .hawkai licence file, licensed users and the grace period, the five modules, the banner and the deactivation page.",
+  summary: "The 3-day trial every installation starts with, the installation ID, the licence request, the .hawkai licence file, licensed users and the grace period, the five modules, the banner and the deactivation page, and a proof-of-value (POV) licence with its report.",
   sections: [
     {
       id: "trial",
@@ -119,12 +119,58 @@ export const licence: GuideTopic = {
             "Once the trial is over without a licence, or the licence has expired, every page shows that the product has been deactivated, whom to contact, and the installation ID with its **Copy** button. The API answers every other request the same way, and background work stops.",
             "Nothing is deleted. An owner or admin of the server signs in on that page, downloads the licence request if needed, and uploads the `.hawkai` licence: everything comes back as it was.",
             "The health checks, first-run setup, signing in and the licence itself stay open, and so does Let's Encrypt's renewal check.",
+            "The **POV / value report** stays open too, for owners and admins: after a POV licence ends, its report and its snapshots can still be read and exported (see below).",
           ],
         },
         {
           kind: "note",
           tone: "info",
           text: "The licence and the trial are kept in the database and checked each time they are read: a date or an installation ID changed by hand counts for nothing (a changed installation ID gets a new ID, without a trial).",
+        },
+      ],
+    },
+    {
+      id: "pov",
+      title: "A proof-of-value (POV) licence",
+      who: "Owners and admins",
+      blocks: [
+        {
+          kind: "p",
+          text: "A licence is either a **production** licence or a **POV** (proof of value) licence for a set period: its first day, and its last day, which is the day the licence ends. A licence made before licence types existed counts as production.",
+        },
+        {
+          kind: "list",
+          items: [
+            "[Settings → Licence](/settings/activation) shows the type beside the licence and, for a POV, its dates, a **POV** badge with the days left and a link to the POV report.",
+            "Owners and admins see a POV line at the top of every page with the days left. Once the POV has ended it says so, and that its report is available.",
+            "When the POV licence ends, Hawk AI stops as with any licence (see above), except for the POV report. Upload a production licence to carry on: nothing is deleted.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "pov-report",
+      title: "The POV / value report",
+      who: "Owners and admins",
+      blocks: [
+        {
+          kind: "p",
+          text: "**Reports → POV / value report** shows, for the POV's dates (or any period, with a production licence), what Hawk AI observed, detected and did, and what that is worth. It starts with the answer in one sentence and four headline numbers, then each part in turn: the AI tools seen and who used them, the sensitive data and attacks detected, what was blocked, masked or held, the value, the success criteria, the administrators' activity, what is proven and what comes next, and the next steps. The words are made from the numbers; no AI writes them.",
+        },
+        {
+          kind: "list",
+          items: [
+            "The value is an **estimate**, shown as a range (low to expected): data exposure avoided, analyst time saved triaging, shadow-AI licences that could be consolidated, and compliance evidence time saved. Each assumption behind it names its source (for example the IBM Cost of a Data Breach report and US Bureau of Labor Statistics wages); change any of them under **Assumptions**, and empty a value to put its default back.",
+            "Six success criteria are built in and measured from the data. Add the ones agreed with you: measured against a target, or marked met, in progress or not met by the POV team with the evidence.",
+            "**Save a snapshot** freezes the report as it is now. Hawk AI also saves one each day of a POV and a final one when it ends, and freezes the POV report before a new licence replaces a POV licence. Snapshots are never removed by data retention.",
+            "**Printable report** saves a report to open in a browser and print or save as PDF; **Deck (.pptx)** saves an editable PowerPoint deck in the same order; **Datasheets (CSV)** saves the tables behind it. Each export and each snapshot is in the audit log.",
+            "People are counted, not named; administrators are named in the admin activity, as in the audit log.",
+          ],
+        },
+        {
+          kind: "note",
+          tone: "info",
+          text: "The report stays open after a POV licence ends: sign in as an owner or admin and open the link on the deactivation page, or go straight to the report.",
         },
       ],
     },

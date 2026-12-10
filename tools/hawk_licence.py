@@ -15,6 +15,12 @@ or with the installation ID and organisation given directly:
     python3 tools/hawk_licence.py --key ~/keys/hawk-owner.pem --installation-id HK-ABCD-EFGH-JKLM-NPQR \\
         --org "Acme Corp" --users 250 --expires 2027-12-31 --modules all [--tenants 3] [--out acme.hawkai]
 
+A proof-of-value (POV) licence: ``--type pov``, with the POV's first day (default: today, UTC); the POV ends when the
+licence expires. Hawk AI then builds the POV report for that window, and keeps it available after the licence ends:
+
+    python3 tools/hawk_licence.py --key ~/keys/hawk-owner.pem --request hawk-ai-HK-ABCD-....hawkai-request \\
+        --type pov --pov-start 2027-01-04 --expires 2027-02-03 --users 50 --modules all
+
 Inspect a licence file (no key needed):
 
     python3 tools/hawk_licence.py --inspect acme.hawkai
@@ -50,6 +56,8 @@ REQUEST_FORMAT = "hawkai-licence-request"
 FILE_EXTENSION = ".hawkai"
 MODULES = ("discover", "browser", "govern", "gateway", "redteam")
 MAX_FILE_BYTES = 16 * 1024
+#: The kinds of licence (signed as "licenceType"): a proof of value, or production. A licence without it is production.
+LICENCE_TYPES = ("pov", "production")
 
 
 class LicenceError(Exception):
@@ -137,6 +145,8 @@ def make_payload(
     issued: datetime,
     licence_id: str | None = None,
     tenants: int | None = None,
+    licence_type: str = "production",
+    pov_start: date | None = None,
 ) -> dict[str, Any]:
     installation_id = normalize_installation_id(installation_id)
     org = str(org or "").strip()
@@ -157,6 +167,18 @@ def make_payload(
         "issued": iso(issued),
         "expires": iso(expires),
     }
+    licence_type = str(licence_type or "production").strip().lower()
+    if licence_type not in LICENCE_TYPES:
+        raise LicenceError(f"--type must be one of: {', '.join(LICENCE_TYPES)}.")
+    payload["licenceType"] = licence_type
+    if licence_type == "pov":
+        start = pov_start or issued.date()
+        start_at = datetime(start.year, start.month, start.day, tzinfo=timezone.utc)
+        if start_at >= expires:
+            raise LicenceError("--pov-start must be before the licence's last day (--expires).")
+        payload["povStart"] = iso(start_at)
+    elif pov_start is not None:
+        raise LicenceError("--pov-start is only for a POV licence (--type pov).")
     if tenants is not None:
         if tenants < 1:
             raise LicenceError("--tenants must be at least 1.")
@@ -211,6 +233,10 @@ def licence_file(licence: str, payload: dict[str, Any]) -> bytes:
         "modules": [m for m in MODULES if payload["modules"].get(m)],
         "expires": payload["expires"],
     }
+    if payload.get("licenceType"):
+        body["licenceType"] = payload["licenceType"]
+    if payload.get("povStart"):
+        body["povStart"] = payload["povStart"]
     data = (json.dumps(body, indent=2) + "\n").encode("utf-8")
     if len(data) > MAX_FILE_BYTES:
         raise LicenceError("The licence file would be too large for Hawk AI to take.")
@@ -231,12 +257,40 @@ def read_licence_file(path: str) -> str:
     return body["licence"]
 
 
+def licence_type_of(payload: dict[str, Any]) -> str:
+    """'pov' or 'production': a licence without the field (all licences made before it) is production."""
+    value = str(payload.get("licenceType") or "production").strip().lower()
+    return value if value in LICENCE_TYPES else "production"
+
+
+def licence_type_text(payload: dict[str, Any]) -> str:
+    if licence_type_of(payload) != "pov":
+        return "Production"
+    start = str(payload.get("povStart") or "")[:10] or "?"
+    try:
+        expires = datetime.fromisoformat(str(payload.get("expires")).replace("Z", "+00:00"))
+        last_day = (expires - timedelta(milliseconds=1)).date().isoformat()
+    except ValueError:
+        last_day = "?"
+    return f"POV (proof of value), {start} to {last_day}"
+
+
+def parse_pov_start(text: str | None) -> date | None:
+    if text is None:
+        return None
+    try:
+        return date.fromisoformat(str(text).strip())
+    except ValueError:
+        raise LicenceError(f"--pov-start must be a date as YYYY-MM-DD, not {text!r}.") from None
+
+
 def describe(payload: dict[str, Any], *, now: datetime) -> list[str]:
     lines = [
         f"Version:          {payload.get('v')}",
         f"Licence ID:       {payload.get('id')}",
         f"Organisation:     {payload.get('org')}",
         f"Installation ID:  {payload.get('installationId')}",
+        f"Type:             {licence_type_text(payload)}",
         f"Issued:           {payload.get('issued')}",
         f"Expires:          {payload.get('expires')}",
     ]
@@ -271,6 +325,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--expires", metavar="YYYY-MM-DD", help="the last day the licence works (UTC)")
     parser.add_argument("--modules", default="all", help="'all', or a comma list of: " + ", ".join(MODULES))
     parser.add_argument("--tenants", type=int, help="allow several tenants: how many (optional)")
+    parser.add_argument("--type", dest="licence_type", choices=LICENCE_TYPES, default="production", help="pov (proof of value) or production (the default)")
+    parser.add_argument("--pov-start", metavar="YYYY-MM-DD", help="a POV licence's first day (default: today, UTC); the POV ends when the licence expires")
     parser.add_argument("--id", dest="licence_id", help="the licence ID (default: made up)")
     parser.add_argument("--out", metavar="FILE", help="where to write the .hawkai file (default: hawk-ai-<installation ID>.hawkai)")
     parser.add_argument("--force", action="store_true", help="overwrite --out if it exists")
@@ -303,6 +359,8 @@ def run(argv: list[str] | None = None, *, now: datetime | None = None, out=sys.s
         issued=now,
         licence_id=args.licence_id,
         tenants=args.tenants,
+        licence_type=args.licence_type,
+        pov_start=parse_pov_start(args.pov_start),
     )
     private_key = load_private_key(args.key)
     if public_key_text(private_key) not in ISSUER_KEYS:

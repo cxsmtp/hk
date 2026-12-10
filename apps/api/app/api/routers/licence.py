@@ -41,7 +41,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 
 def _licence_details(result: dict[str, Any]) -> dict[str, Any]:
-    details = {key: result.get(key) for key in ("version", "id", "org", "installationId", "scopes", "issued", "expires")}
+    details = {key: result.get(key) for key in ("version", "id", "org", "installationId", "scopes", "issued", "expires", "licenceType", "povStart", "povEnd")}
     if result.get("version") == 3:
         details["maxUsers"] = result.get("maxUsers")
         details["modules"] = result.get("modules")
@@ -100,6 +100,9 @@ def _view(db: Session, store: activation_service.ActivationStore, *, can_manage:
         "maxFileBytes": activation_service.MAX_FILE_BYTES,
         "modules": product.get("modules"),
         "licensedUsers": product.get("licensedUsers"),
+        # "pov" or "production" (None without a licence), and a POV licence's window (start, end, days left).
+        "licenceType": product.get("licenceType"),
+        "pov": product.get("pov"),
         "usage": _usage_status(db),
     }
 
@@ -175,6 +178,8 @@ def licence_request(db: Session = Depends(get_db), ctx: TenantContext = Depends(
 
 def _imported(result: dict[str, Any]) -> str:
     what = f"Hawk AI licensed to {result['org']} until {result['expires'][:10]}"
+    if result.get("licenceType") == "pov":
+        what += f" (POV from {str(result.get('povStart') or '')[:10]})"
     if result.get("version") == 3:
         on = [m for m in activation_service.MODULES if (result.get("modules") or {}).get(m)]
         what += f", for {activation_service.plural(int(result['maxUsers']), 'user')} with {', '.join(on) if on else 'no modules'}"
@@ -182,6 +187,20 @@ def _imported(result: dict[str, Any]) -> str:
         users = f", with up to {result['memberCap']} active users in each" if result.get("memberCap") else ""
         what += f", for up to {activation_service.plural(result['maxTenants'], 'tenant')}{users}"
     return what
+
+
+def _freeze_pov_report(db: Session, result: dict[str, Any], by: str) -> None:
+    """A POV licence being replaced: its final POV report is frozen first (app/services/pov_report_service.py), so
+    the POV's report outlives it. A failure here never stops the import."""
+    from app.services import pov_report_service
+
+    try:
+        with db.begin_nested():
+            pov_report_service.freeze_before_replacing(db, new_licence_id=str(result.get("id") or ""), by=by)
+    except Exception:  # noqa: BLE001
+        import logging
+
+        logging.getLogger(__name__).warning("pov_report_not_frozen_before_licence_import", exc_info=True)
 
 
 @router.post("/licence/import")
@@ -206,6 +225,7 @@ def licence_import(
         db.commit()
         return JSONResponse(status_code=400, content={"error": refused}, headers=NO_STORE)
     what = _imported(result)
+    _freeze_pov_report(db, result, by)
     store.record(result, by)
     _audit(db, ctx, outcome="changed", reason=f"Licence imported: {what}.", action="licence.imported", result=result, filename=filename)
     view = _view(db, store, can_manage=True)

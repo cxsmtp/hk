@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -13,11 +14,14 @@ import {
   historyLine,
   lastDayOf,
   LICENCE_CHANGED_EVENT,
+  licenceTypeText,
+  povBadgeText,
   productStatusLine,
   shortDate,
   shortMoment,
   tenantsStatusLine,
   timeLeftText,
+  VALUE_REPORT_HREF,
 } from "@/lib/licence";
 import type { LicenceImported, LicenceView } from "@/lib/licence";
 import { SET_BY_SERVER } from "@/lib/settings-console";
@@ -26,8 +30,8 @@ import { SET_BY_SERVER } from "@/lib/settings-console";
  * Settings → Licence (/settings/guide/licence): this installation's ID, its 3-day trial or the licence in force and
  * how long is left, the licence request to send to the owner of Hawk AI, the upload of the .hawkai licence they make
  * for this installation, and what was imported or refused; the modules the licence turns on, and the licensed users
- * (people using AI through Hawk AI in 30 days) against its number. Owners and admins; only the server's
- * administrators import a licence.
+ * (people using AI through Hawk AI in 30 days) against its number; the licence's type (production, or a POV with its
+ * window and a link to the POV report). Owners and admins; only the server's administrators import a licence.
  */
 export default function LicencePage() {
   const [view, setView] = useState<LicenceView | null>(null);
@@ -91,6 +95,23 @@ export default function LicencePage() {
                 ) : (
                   <li className="text-slate-500">No licence has been imported on this installation.</li>
                 )}
+                {licence ? (
+                  <li data-ui="licence-type" className="flex flex-wrap items-center gap-2 break-words">
+                    <span>
+                      Type: <strong>{licenceTypeText(licence.licenceType ?? "production", product.pov)}</strong>
+                    </span>
+                    {product.pov ? (
+                      <>
+                        <span className="rounded border border-blue-400/40 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-blue-200">
+                          {povBadgeText(product.pov)}
+                        </span>
+                        <Link href={VALUE_REPORT_HREF} className="text-brand-300 underline underline-offset-2">
+                          POV report
+                        </Link>
+                      </>
+                    ) : null}
+                  </li>
+                ) : null}
                 {tenants ? (
                   <li data-ui="licence-tenants" className="break-words">
                     {tenantsStatusLine(tenants)}

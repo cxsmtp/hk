@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { InstallationId, LicenceRequestButton, LicenceUpload } from "@/components/licence-tools";
 import { api } from "@/lib/api";
 import { getSession, setSession } from "@/lib/auth";
-import { activatedText, LICENCE_DEACTIVATED_EVENT } from "@/lib/licence";
+import { activatedText, isOpenAfterLicenceEnds, lastDayOf, LICENCE_DEACTIVATED_EVENT, VALUE_REPORT_HREF } from "@/lib/licence";
 import type { LicenceView } from "@/lib/licence";
 import { isTwoStepChallenge, refusalFrom } from "@/lib/sign-in";
 import type { TwoStepChallenge } from "@/lib/sign-in";
@@ -16,10 +18,12 @@ import type { LoginResponse } from "@/lib/types";
  * its licence has expired, every page shows that Hawk AI has been deactivated, with this installation's ID. An owner
  * or admin of the server signs in here (the API lets sign-in and the licence routes through) to download the
  * licence request and upload the .hawkai licence; the page then reloads and everything works again as it was.
+ * The POV / value report stays open (the API lets it through too), so a proof of value's report outlives its licence.
  */
 export function LicenceGate({ children }: { children: React.ReactNode }) {
   const [deactivated, setDeactivated] = useState(false);
   const [installationId, setInstallationId] = useState("");
+  const pathname = usePathname();
 
   useEffect(() => {
     const show = () => setDeactivated(true);
@@ -36,6 +40,16 @@ export function LicenceGate({ children }: { children: React.ReactNode }) {
   }, []);
 
   if (!deactivated) return <>{children}</>;
+  if (isOpenAfterLicenceEnds(pathname)) {
+    return (
+      <>
+        <div role="status" data-ui="licence-ended-report-banner" className="border-b border-amber-900/60 bg-amber-950/40 px-4 py-2 text-[13px] leading-5 text-amber-200 sm:px-6 sm:py-2.5 sm:text-sm">
+          The licence has ended: only this report is open. Upload a new licence under Settings → Licence to use everything else again.
+        </div>
+        {children}
+      </>
+    );
+  }
   return <DeactivatedScreen installationId={installationId} />;
 }
 
@@ -196,6 +210,14 @@ function DeactivatedScreen({ installationId }: { installationId: string }) {
 
           {phase === "ready" && view ? (
             <div className="mt-3 space-y-4">
+              {view.product.pov ? (
+                <p data-ui="licence-pov-report-link" className="rounded-lg border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-[13px] text-blue-200">
+                  POV ended on {lastDayOf(view.product.pov.end)}: its report is available.{" "}
+                  <Link href={VALUE_REPORT_HREF} className="font-semibold text-blue-100 underline underline-offset-2">
+                    Open the POV report
+                  </Link>
+                </p>
+              ) : null}
               <LicenceRequestButton installationId={view.installationId} />
               <LicenceUpload
                 onImported={(result) => {

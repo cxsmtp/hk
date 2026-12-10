@@ -20,7 +20,23 @@ export const MAX_LICENCE_FILE_BYTES = 16 * 1024;
 /** GET /licence: open to everyone, also on the deactivation page. */
 export type LicenceStatus = { active: boolean; until: string; trial?: boolean; installationId?: string; message: string };
 
-export type LicenceActivation = { org: string; expires: string; at?: string | null; id?: string; scopes?: string[]; version?: number };
+/** A proof-of-value licence or a production one (the signed "licenceType"; a licence without one is production). */
+export type LicenceType = "pov" | "production";
+
+/** A POV licence's window: its first day, its end (the licence's end), the days left, and whether it has ended. */
+export type PovWindow = { start: string; end: string; daysLeft: number; ended: boolean };
+
+export type LicenceActivation = {
+  org: string;
+  expires: string;
+  at?: string | null;
+  id?: string;
+  scopes?: string[];
+  version?: number;
+  licenceType?: LicenceType;
+  povStart?: string | null;
+  povEnd?: string | null;
+};
 
 /** The product licence's end, as /auth/me gives it to owners and admins. */
 export type AdminLicence = {
@@ -37,6 +53,10 @@ export type AdminLicence = {
   licensedUsers?: number | null;
   /** The licensed users, when they need attention (/auth/me): 90% or more used, in the grace period, or over. */
   usage?: LicenceUsage | null;
+  /** "pov" or "production"; null without a licence (the trial). */
+  licenceType?: LicenceType | null;
+  /** A POV licence's window, kept after it ends (the POV report stays open); null otherwise. */
+  pov?: PovWindow | null;
 };
 
 export type ProductLicence = AdminLicence & { active: boolean; message: string; trialEnds?: string };
@@ -58,6 +78,9 @@ export type InstalledLicence = {
   daysLeft: number;
   valid: boolean;
   warn: boolean;
+  licenceType?: LicenceType;
+  povStart?: string | null;
+  povEnd?: string | null;
 };
 
 export type TenantsActivation = {
@@ -365,4 +388,37 @@ export function modulesLine(modules: Partial<LicenceModules> | null | undefined)
   if (on.length) parts.push(`${on.join(", ")} on`);
   if (off.length) parts.push(`${off.join(", ")} off`);
   return parts.join(" · ");
+}
+
+// ---- Proof of value (POV): the licence type, its window and its report --------------------------------------------
+
+/** The POV / value report (app/reports/value/page.tsx): open also once the licence has ended. */
+export const VALUE_REPORT_HREF = "/reports/value";
+
+/** Whether a console page stays open after the licence ends: the POV / value report (the API's licence gate agrees). */
+export function isOpenAfterLicenceEnds(pathname: string | null | undefined): boolean {
+  const path = String(pathname || "").split("?")[0].replace(/\/+$/, "");
+  return path === VALUE_REPORT_HREF || path.startsWith(`${VALUE_REPORT_HREF}/`);
+}
+
+/** The licence's kind, in words: "Production", or "POV (proof of value), 4 Jan 2027 to 2 Feb 2027". */
+export function licenceTypeText(type: LicenceType | null | undefined, pov?: Pick<PovWindow, "start" | "end"> | null): string {
+  if (type !== "pov") return type === "production" ? "Production" : "";
+  if (!pov) return "POV (proof of value)";
+  return `POV (proof of value), ${shortDate(pov.start)} to ${lastDayOf(pov.end, "short")}`;
+}
+
+/** The POV's line at the top of every page for owners and admins: the days left, or that it has ended. */
+export function povBannerText(pov: PovWindow | null | undefined): string {
+  if (!pov) return "";
+  if (pov.ended) return `POV ended on ${lastDayOf(pov.end)}: its report is available under Reports → POV / value report.`;
+  const days = pov.daysLeft === 1 ? "1 day" : `${pov.daysLeft} days`;
+  return `Proof of value: ${days} left (until the end of ${lastDayOf(pov.end)}, UTC). The POV report is under Reports → POV / value report.`;
+}
+
+/** The short badge beside it: "POV · 12 days left", or "POV ended". */
+export function povBadgeText(pov: PovWindow | null | undefined): string {
+  if (!pov) return "";
+  if (pov.ended) return "POV ended";
+  return `POV · ${pov.daysLeft === 1 ? "1 day" : `${pov.daysLeft} days`} left`;
 }

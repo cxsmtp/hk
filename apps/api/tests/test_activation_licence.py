@@ -482,7 +482,7 @@ def test_after_the_trial_every_request_is_refused_but_sign_in_and_the_licence_st
     headers = owner_headers(client)
     assert client.get("/auth/me", headers=headers).status_code == 200
     env["clock"].add(72)
-    for path in ("/auth/me", "/settings/about", "/system/platform-mode", "/no-such-route"):
+    for path in ("/settings/about", "/system/platform-mode", "/no-such-route"):
         response = client.get(path, headers=headers)
         assert response.status_code == 503, path
         assert response.json() == {"error": DEACTIVATED, "deactivated": True}
@@ -502,9 +502,11 @@ def test_after_the_trial_every_request_is_refused_but_sign_in_and_the_licence_st
     assert imported.status_code == 200, imported.text
     assert imported.json()["product"]["active"] is True and imported.json()["product"]["until"] == "2027-08-01T00:00:00.000Z"
     assert client.get("/auth/me", headers=headers).status_code == 200
-    # The token got on the deactivation page reaches nothing else while deactivated.
+    # The token got on the deactivation page reaches nothing else while deactivated: only the session itself
+    # (who is signed in, for the console), the licence and the POV / value report.
     env["clock"].set("2027-08-02T00:00:00")
-    assert client.get("/auth/me", headers=signed_in).status_code == 503
+    assert client.get("/auth/me", headers=signed_in).status_code == 200
+    assert client.get("/settings/about", headers=signed_in).status_code == 503
 
 
 def test_an_administrator_with_a_temporary_password_can_still_import_on_the_deactivation_page(env):

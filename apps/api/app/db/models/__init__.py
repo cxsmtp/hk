@@ -63,6 +63,7 @@ from app.db.models.execution_effect import (
 from app.db.models.access import ComplianceAttestation, CompliancePolicy, FirstRunState, SignInPolicy, TermsAcceptance, TermsCopyEmail, TermsTextRecord
 from app.db.models.activation import ActivationState
 from app.db.models.licence_usage import LicenceUsageDay, LicenceUsageState, LicenceUser
+from app.db.models.value_report import ValueReportSettings, ValueReportSnapshot
 from app.db.models.data_subject import DataSubjectRequest, DataSubjectRequestEvent, DataSubjectRequestSettings
 from app.db.models.account_identity import AIAccountObservation, TenantAccountPolicy
 from app.db.models.app_protection import TenantAppProtectionPolicy
@@ -342,6 +343,8 @@ __all__ = [
     "LicenceUsageDay",
     "LicenceUsageState",
     "LicenceUser",
+    "ValueReportSettings",
+    "ValueReportSnapshot",
     "FirstRunState",
     "SignInPolicy",
     "ComplianceAttestation",

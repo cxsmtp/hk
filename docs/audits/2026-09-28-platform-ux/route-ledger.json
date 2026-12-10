@@ -2420,5 +2420,24 @@
     "notes": "Added with the silent extension rollout. Pure helpers covered by tests/extension-devices.test.mjs and the API by apps/api/tests/test_extension_silent_rollout.py; the page itself was not opened in a browser.",
     "desktop": "not-observed",
     "mobile": "not-observed"
+  },
+  {
+    "route": "/reports/value",
+    "file": "apps/web/src/app/reports/value/page.tsx",
+    "owner": "W3",
+    "local_views": [],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-observed",
+      "unavailable": "not-observed",
+      "stale": "not-observed"
+    },
+    "notes": "Reports → POV / value report: the answer, KPI tiles, daily chart, observed / detected / actions / value / criteria / adoption sections, editable assumptions and success criteria, snapshots and the HTML, .pptx and CSV exports; open after a POV licence ends. Covered by apps/web/tests/value-report.test.mjs (pure view logic and source checks) and the API tests in apps/api/tests/test_value_report.py; not yet observed in a browser.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
   }
 ]

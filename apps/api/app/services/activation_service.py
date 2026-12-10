@@ -16,6 +16,11 @@ with tools/hawk_licence.py. The signed head includes the prefix, so an older ``H
 code can never be passed off as a licence. A licence is checked here, offline: nothing is sent anywhere. A licence for
 another installation ID is refused.
 
+A licence is a proof-of-value (POV) licence or a production one: the signed ``licenceType`` is ``"pov"`` or
+``"production"``, and a POV licence names its first day (``povStart``; the POV ends when the licence expires). A
+licence without ``licenceType`` (every licence made before it, and every v2 licence) is production. The POV window is
+what the POV report covers (app/services/pov_report_service.py), and that report stays open after the licence ends.
+
 Licences of the earlier format (``HK2``, ``v: 2``, scopes required, ``maxUsers`` = active console users in each tenant)
 still load: every module is on, there is no cap on licensed users, and their per-tenant console cap still applies.
 
@@ -118,6 +123,9 @@ NO_MODULES: dict[str, bool] = {module: False for module in MODULES}
 
 #: The test key is trusted only under pytest, and never in production (see trusted_keys()).
 TEST_KEY_ENV = "HAWK_ACTIVATION_TEST_KEY"
+
+#: The kinds of licence (the signed "licenceType"). A licence without one is production.
+LICENCE_TYPES: tuple[str, ...] = ("pov", "production")
 
 NOT_A_LICENCE = "This file is not a Hawk AI licence."
 NOT_VALID = "This licence is not valid: it was not signed by the owner of Hawk AI, or it was changed."
@@ -316,6 +324,19 @@ def check_licence(
             well_formed = False
         else:
             modules = {module: bool(raw_modules.get(module, False)) for module in MODULES}
+    licence_type = "production"
+    pov_start: float | None = None
+    if well_formed and "licenceType" in p:
+        raw_type = p.get("licenceType")
+        if not isinstance(raw_type, str) or raw_type.strip().lower() not in LICENCE_TYPES:
+            well_formed = False
+        else:
+            licence_type = raw_type.strip().lower()
+    if well_formed and licence_type == "pov":
+        # The POV's first day; without one, the day the licence was issued.
+        pov_start = parse_ms(p.get("povStart")) if p.get("povStart") is not None else parse_ms(p.get("issued"))
+        if pov_start is None or pov_start >= expires:
+            well_formed = False
     if not well_formed:
         return _fail(NOT_VALID)
     days_left = math.ceil((expires - now) / DAY_MS)
@@ -337,6 +358,10 @@ def check_licence(
         "issued": _text(p.get("issued")),
         "expires": iso(expires),
         "daysLeft": days_left,
+        # "pov" (proof of value) or "production"; the POV runs from povStart to the licence's end.
+        "licenceType": licence_type,
+        "povStart": iso(pov_start) if pov_start is not None else None,
+        "povEnd": iso(expires) if licence_type == "pov" else None,
         # The signed licence itself: what the store keeps, and checks again whenever it is read.
         "code": _text(code).strip(),
     }
@@ -605,6 +630,9 @@ class ActivationStore:
             "daysLeft": days_left,
             "valid": days_left > 0 and (parse_ms(lic["expires"]) or 0) > t,
             "warn": 0 < days_left <= WARN_DAYS,
+            "licenceType": lic.get("licenceType") or "production",
+            "povStart": lic.get("povStart"),
+            "povEnd": lic.get("povEnd"),
         }
 
     def tenants(self, now: float | None = None) -> dict[str, Any] | None:
@@ -649,12 +677,38 @@ class ActivationStore:
             "licensedUsers": lic["licensedUsers"] if lic and lic["valid"] and not in_trial else None,
             "installationId": self._state["installationId"],
             "activation": (
-                {"org": lic["org"], "expires": lic["expires"], "at": lic.get("at"), "id": lic["id"], "scopes": lic["scopes"], "version": lic["version"]}
+                {
+                    "org": lic["org"],
+                    "expires": lic["expires"],
+                    "at": lic.get("at"),
+                    "id": lic["id"],
+                    "scopes": lic["scopes"],
+                    "version": lic["version"],
+                    "licenceType": lic["licenceType"],
+                    "povStart": lic["povStart"],
+                    "povEnd": lic["povEnd"],
+                }
                 if lic
                 else None
             ),
+            # The licence's kind and, for a POV licence, its window (kept after it ends, for the POV report).
+            "licenceType": lic["licenceType"] if lic else None,
+            "pov": pov_window(lic, t),
             "message": "" if active else DEACTIVATED_MESSAGE,
         }
+
+
+def pov_window(lic: dict[str, Any] | None, now: float) -> dict[str, Any] | None:
+    """A POV licence's window: {start, end, daysLeft, ended}, or None for a production licence (or none)."""
+    if not lic or lic.get("licenceType") != "pov" or not lic.get("povStart"):
+        return None
+    end = parse_ms(lic.get("povEnd") or lic.get("expires")) or 0
+    return {
+        "start": lic["povStart"],
+        "end": iso(end),
+        "daysLeft": max(0, math.ceil((end - now) / DAY_MS)),
+        "ended": end <= now,
+    }
 
 
 # ---- Kept in the database ---------------------------------------------------------------------------------------
@@ -757,7 +811,10 @@ def licensed_user_cap(now: float | None = None) -> int | None:
 def licence_for_admins(db: Session) -> dict[str, Any]:
     """The product licence's end, for the admins' banner during the trial and in a licence's last 30 days."""
     product = load_store(db).product()
-    return {key: product[key] for key in ("until", "daysLeft", "hoursLeft", "warn", "trial", "activation", "installationId", "modules", "licensedUsers")}
+    return {
+        key: product.get(key)
+        for key in ("until", "daysLeft", "hoursLeft", "warn", "trial", "activation", "installationId", "modules", "licensedUsers", "licenceType", "pov")
+    }
 
 
 def start_installation(session_factory: Callable[[], Session] | None = None, log: Callable[[str], None] | None = None) -> None:

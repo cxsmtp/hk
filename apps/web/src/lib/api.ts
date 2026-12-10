@@ -25,6 +25,8 @@ import type { TermsAcceptPayload, TermsAcceptance, TermsAcceptances, TermsState,
 import type { SignInPerson, SignInSettings, TwoStepChallenge, TwoStepSetup, TwoStepState } from "@/lib/sign-in";
 import type { IamJoinSettings, IamRole, IamView, JoinLink } from "@/lib/iam";
 import type { AdminLicence, LicenceImported, LicenceModules, LicenceStatus, LicenceUsageView, LicenceView } from "@/lib/licence";
+import type { Criterion, ValueReport, ValueReportExportFormat, ValueReportSettings, ValueReportSnapshot, ValueReportSnapshotWithReport } from "@/lib/value-report";
+import { exportPath, periodQuery } from "@/lib/value-report";
 import { mcpConfigQuery } from "@/lib/downloads";
 import type { ChromePolicy, DownloadsList, McpConfig, McpConfigParams } from "@/lib/downloads";
 import type { McpConnection, McpConnectionList, McpToolFingerprint } from "@/lib/mcp-connect-installer";
@@ -800,6 +802,16 @@ export const api = {
   // The licensed users: the count, the grace period, the trend, inactive people (Settings → Licence), and as CSV.
   getLicenceUsage: () => request<LicenceUsageView>("/licence/usage"),
   downloadLicenceUsageCsv: () => requestBlob("/licence/usage.csv"),
+  // The POV / value report (Reports → POV / value report): live for a period, its settings, frozen snapshots, exports.
+  getValueReport: (start?: string, end?: string) => request<ValueReport>(`/reports/value${periodQuery(start, end)}`),
+  getValueReportSettings: () => request<ValueReportSettings>("/reports/value/settings"),
+  saveValueReportSettings: (body: { assumptions?: Record<string, number | null>; criteria?: Criterion[] }) =>
+    request<ValueReportSettings>("/reports/value/settings", { method: "PUT", body: JSON.stringify(body) }),
+  listValueReportSnapshots: () => request<{ items: ValueReportSnapshot[] }>("/reports/value/snapshots"),
+  getValueReportSnapshot: (id: string) => request<ValueReportSnapshotWithReport>(`/reports/value/snapshots/${encodeURIComponent(id)}`),
+  createValueReportSnapshot: (start?: string, end?: string) =>
+    request<ValueReportSnapshotWithReport>("/reports/value/snapshots", { method: "POST", body: JSON.stringify({ ...(start ? { start } : {}), ...(end ? { end } : {}) }) }),
+  downloadValueReport: (format: ValueReportExportFormat, source: { snapshotId?: string | null; start?: string; end?: string }) => requestBlob(exportPath(format, source)),
   // Red team & validation exports (/validation/expectations/export, /validation/runs/{id}/evidence): signed files.
   downloadValidationFile: (path: string) => requestBlob(path),
   importLicence: (file: File) => uploadLicence(file),
