@@ -637,7 +637,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 permission="the Microsoft Graph application permission Sites.Read.All",
             ),
             SignalMapping(
-                signal_key="m365_delegated_grants",
+                signal_key="m365_delegated_grants",  # gitleaks:allow - a signal name, not a key
                 signal_type="saas.microsoft365.delegated_grants",
                 control_id="CTRL-RAG-001",
                 severity="med",
