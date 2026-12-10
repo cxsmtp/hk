@@ -2,6 +2,17 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.38 — pending · [#47](https://github.com/cxsmtp/hk/pull/47)
+
+- **No more server errors on bad input.** Text with hidden NUL characters, values too long for their field, a gateway system id that isn't text, or a malformed approval action now get a clear message saying what to fix instead of a server error. On PostgreSQL, 32 kinds of request used to fail this way.
+- **Business purpose works first time.** The first save of a business-purpose profile, new mappings and the CSV import work; a bad CSV line is refused with its line number, and each email gets one row.
+- **Faster, bounded lists.** Page numbers and page sizes are capped, and the busiest lists page in the database instead of loading everything first.
+- **Background work stays correct.** A tenant whose daily snapshot or POV report fails no longer stops the others; guardian follow-up emails and tickets are sent once even if a task runs twice; and the user registry no longer fails when the first events for a person arrive together.
+- **Safer updates.** If restoring the database fails during a rollback, Hawk AI no longer starts the previous version on the new version's database: it stays stopped and is flagged for attention, with the reason.
+- **Containers heal themselves.** On Docker and Podman alike, the API, worker and scheduler restart themselves after five failed health checks in a row, and the proxy waits for a healthy API and web app before it serves pages.
+- **Readable errors in the console.** The console shows plain sentences instead of raw error data, and the join, two-step, single sign-on and findings pages have clearer loading and empty states.
+- Missing indexes added for faster lookups, and duplicate profiles and mappings removed (migration 0129).
+
 ## HK-00.03.37 — 2026-12-11 02:26 UTC · [#46](https://github.com/cxsmtp/hk/pull/46)
 
 - **Connectors no longer drop data.** Each pull now reads everything new since the last pull, every page, instead of a fixed 7 days with low caps that kept only the newest records (Microsoft Graph kept only the newest 200). A large backlog carries on at the next pull instead of being lost.
