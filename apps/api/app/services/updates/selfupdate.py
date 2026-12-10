@@ -591,7 +591,15 @@ def self_replace(
         return {**base, "state": "failed", "error": str(error)}
     except Exception as error:  # noqa: BLE001 - whatever went wrong, the version before comes back
         restored = _put_back(engine, old, name, parked=parked, created=created, database=database if kept else None, step=step)
-        return {**base, "state": "rolled-back", "error": str(error), "databaseRestored": restored}
+        out = {**base, "state": "rolled-back", "error": str(error), "databaseRestored": restored}
+        if kept and not restored:
+            out.update(
+                needsAttention=True,
+                stopped=True,
+                error=f"{error} The data kept aside could not be put back, so Hawk AI was left stopped. Restore the backup taken "
+                "before the update, then start the container.",
+            )
+        return out
     try:
         engine.remove(old["Id"])
     except EngineError as error:
@@ -608,9 +616,21 @@ def _put_back(engine: EngineClient, old: dict[str, Any], name: str, *, parked: b
                 action()
             except EngineError:
                 pass
-    restored = database.put_back() if database else False
+    restored = False
+    if database is not None:
+        try:
+            restored = database.put_back()
+        except Exception as error:  # noqa: BLE001 - a failed put-back is said, and the version before is not started on it
+            step(f"The database kept aside could not be put back ({error})")
     if parked:
-        engine.rename(old["Id"], name)
+        try:
+            engine.rename(old["Id"], name)
+        except EngineError as error:
+            step(f"The container before could not get its name back ({error})")
+    if database is not None and not restored:
+        # The version before would run on the new version's data: it stays stopped, for an operator.
+        step("Leaving Hawk AI stopped: its data could not be put back")
+        return restored
     engine.start(old["Id"])
     return restored
 

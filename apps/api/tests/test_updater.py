@@ -293,6 +293,46 @@ def test_a_version_that_does_not_come_up_in_time_is_rolled_back_and_its_database
     assert "Restoring the database from the backup taken before the update" in steps
 
 
+def test_a_failed_restore_leaves_the_previous_version_stopped_rather_than_on_the_new_schema(world):
+    engine, cfg = world
+    engine.healthy_versions.discard("0.3.0")
+    engine.one_off["app.cli.restore"] = (2, "restore: the archive could not be read")
+    result, steps = run(engine, cfg, request())
+    assert result["state"] == "rolled-back" and result["databaseRestored"] is False, result
+    assert result["needsAttention"] is True and result["stopped"] is True
+    assert "could not be restored" in result["error"] and "app.cli.restore" in result["error"]
+    assert any("The restore of" in problem for problem in result["rollbackErrors"])
+    assert engine.running() == {}, "nothing runs: 0.2.0 would run on 0.3.0's database"
+    assert sorted(engine.names()) == sorted(f"hawk-{s}-1" for s in up.SERVICES), "the previous containers are back under their names"
+    assert "Leaving Hawk AI stopped: the database could not be restored" in steps
+
+
+def test_a_failed_rename_or_start_during_the_rollback_does_not_stop_the_rest_coming_back(world):
+    engine, cfg = world
+    engine.crashing_versions.add("0.3.0")
+    real_rename, real_start = engine.rename, engine.start
+
+    def rename(cid, name):
+        if name == "hawk-worker-1":
+            raise EngineError("rename refused", 500)
+        return real_rename(cid, name)
+
+    def start(cid):
+        if engine._find(cid)["Name"] == "/hawk-web-1" and engine._find(cid).get("version") is None:
+            raise EngineError("start refused", 500)
+        return real_start(cid)
+
+    engine.rename, engine.start = rename, start
+    result, _ = run(engine, cfg, request())
+    assert result["state"] == "rolled-back" and result["databaseRestored"] is True, result
+    assert result["needsAttention"] is True
+    assert any("Renaming hawk-worker-1 back" in p for p in result["rollbackErrors"])
+    assert any("Starting the previous web" in p for p in result["rollbackErrors"])
+    running = engine.running()
+    assert running.get("api") == "0.2.0" and running.get("beat") == "0.2.0" and running.get("proxy") == "0.2.0", running
+    assert "worker" in running and running["worker"] == "0.2.0", "a container that kept its parked name is still started"
+
+
 ENV_BEFORE = (
     "HAWK_RELEASE=latest\nSMTP_PASS=keep-me\n"
     "# --- Kept by deploy/install.sh and the updater: what compose runs. Do not edit: change HAWK_RELEASE instead. ---\n"

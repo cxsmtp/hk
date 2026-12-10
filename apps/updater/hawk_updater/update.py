@@ -493,14 +493,27 @@ def full_update(
             if not state.get("Running"):
                 raise RuntimeError(f"The new {service} stopped (exit code {state.get('ExitCode', '?')}).")
     except _NothingChanged as error:
-        _put_back(engine, stack, parked, created, step=step)
+        problems = _put_back(engine, stack, parked, created, step=step)
         write_deploy_env(config.deploy_env, _previous_refs(config, stack, old_images))
-        return {"state": "failed", "error": str(error), "from": from_version, "to": version}
+        out = {"state": "failed", "error": str(error), "from": from_version, "to": version}
+        if problems:
+            out.update(needsAttention=True, rollbackErrors=problems, error=f"{error} Putting it back did not fully work: {'; '.join(problems)}")
+        return out
     except Exception as error:  # noqa: BLE001 - whatever went wrong, the previous version comes back
-        restored = _roll_back(engine, config, stack, old_images, parked, created, migrations_ran=migrations_ran, backup=backup, step=step)
+        restored, started, problems = _roll_back(engine, config, stack, old_images, parked, created, migrations_ran=migrations_ran, backup=backup, step=step)
         # deploy/.env may name a tag that now points at the version that failed: name the images put back instead.
         write_deploy_env(config.deploy_env, _previous_refs(config, stack, old_images))
-        return {"state": "rolled-back", "error": str(error), "from": from_version, "to": version, "backup": backup, "databaseRestored": restored}
+        out = {"state": "rolled-back", "error": str(error), "from": from_version, "to": version, "backup": backup, "databaseRestored": restored}
+        if not started:
+            out.update(
+                needsAttention=True,
+                stopped=True,
+                error=f"{error} The database could not be restored from {backup}, so Hawk AI was left stopped rather than run "
+                f"{from_version} on {version}'s database. Restore that backup (python -m app.cli.restore), then start Hawk AI.",
+            )
+        if problems:
+            out.update(needsAttention=True, rollbackErrors=problems)
+        return out
 
     # It runs: the previous containers are no longer needed (their images stay, to go back to from the page).
     for service in parked:
@@ -547,34 +560,67 @@ def _remove_created(engine, created: dict[str, str]) -> None:
             pass
 
 
-def _put_back(engine, stack: dict[str, dict[str, Any]], parked: list[str], created: dict[str, str], *, step: Step) -> None:
-    step("Going back to the previous version")
-    _remove_created(engine, created)
+def _each(action, errors: list[str], what: str) -> bool:
+    """One step of putting the previous version back: its failure is noted and the other steps still run."""
+
+    try:
+        action()
+        return True
+    except Exception as error:  # noqa: BLE001 - every container gets its chance to come back
+        errors.append(f"{what}: {error}")
+        print(f"! [updater] {what} failed: {error}", flush=True)
+        return False
+
+
+def _rename_back(engine, stack: dict[str, dict[str, Any]], parked: list[str], errors: list[str]) -> None:
     for service in parked:
         container = stack[service]
-        engine.rename(container["Id"], container_name(container))
+        _each(lambda c=container: engine.rename(c["Id"], container_name(c)), errors, f"Renaming {container_name(container)} back")
+
+
+def _start_parked(engine, stack: dict[str, dict[str, Any]], parked: list[str], errors: list[str]) -> None:
     for service in START_ORDER:
         if service in parked:
-            engine.start(stack[service]["Id"])
+            _each(lambda s=service: engine.start(stack[s]["Id"]), errors, f"Starting the previous {service}")
 
 
-def _roll_back(engine, config: Config, stack, old_images, parked: list[str], created: dict[str, str], *, migrations_ran: bool, backup: str, step: Step) -> bool:
+def _put_back(engine, stack: dict[str, dict[str, Any]], parked: list[str], created: dict[str, str], *, step: Step) -> list[str]:
     step("Going back to the previous version")
+    errors: list[str] = []
+    _remove_created(engine, created)
+    _rename_back(engine, stack, parked, errors)
+    _start_parked(engine, stack, parked, errors)
+    return errors
+
+
+def _roll_back(engine, config: Config, stack, old_images, parked: list[str], created: dict[str, str], *, migrations_ran: bool, backup: str, step: Step) -> tuple[bool, bool, list[str]]:
+    """Put the previous version back. Returns (database restored, previous version started, what failed).
+
+    When the migrations ran and the database could not be restored, the previous version is NOT started: it would run
+    against the new version's schema. Its containers are put back under their names, stopped, for an operator."""
+
+    step("Going back to the previous version")
+    errors: list[str] = []
     _remove_created(engine, created)
     restored = False
     if migrations_ran and backup:
         step("Restoring the database from the backup taken before the update")
-        code, output = run_one_off(engine, stack["migrate"], old_images["migrate"], stack["migrate"]["Image"], ["python", "-m", "app.cli.restore", backup, "--yes"], "restore", config.one_off_timeout)
+        try:
+            code, output = run_one_off(engine, stack["migrate"], old_images["migrate"], stack["migrate"]["Image"], ["python", "-m", "app.cli.restore", backup, "--yes"], "restore", config.one_off_timeout)
+        except Exception as error:  # noqa: BLE001 - the restore not running is a failed restore
+            code, output = -1, str(error)
         restored = code == 0
         if not restored:
-            print(f"! [updater] The restore of {backup} failed (exit code {code}): {(output.strip().splitlines() or [''])[-1]}", flush=True)
-    for service in parked:
-        container = stack[service]
-        engine.rename(container["Id"], container_name(container))
-    for service in START_ORDER:
-        if service in parked:
-            engine.start(stack[service]["Id"])
-    return restored
+            last = (output.strip().splitlines() or [""])[-1]
+            errors.append(f"The restore of {backup} failed (exit code {code}): {last}")
+            print(f"! [updater] The restore of {backup} failed (exit code {code}): {last}", flush=True)
+    _rename_back(engine, stack, parked, errors)
+    safe_to_start = restored or not migrations_ran
+    if safe_to_start:
+        _start_parked(engine, stack, parked, errors)
+    else:
+        step("Leaving Hawk AI stopped: the database could not be restored")
+    return restored, safe_to_start, errors
 
 
 def restart(engine, config: Config, *, step: Step = lambda _t: None, services: Any = None) -> dict[str, Any]:
