@@ -1253,6 +1253,26 @@ def _apply_threat_detectors(
     return final_decision
 
 
+def _active_signal_types(guardian_results: list[dict[str, Any]]) -> list[str]:
+    """Threat types the control engine may treat as signals: only from guardians that did not allow.
+
+    Each guardian lists the threat types it *covers* whatever it decided, so passing every guardian's list made the
+    control engine see prompt injection, leakage and so on in every prompt once a policy pack was active ("Hello" was
+    blocked). A guardian that allowed is evidence of nothing. A row without a decision is counted (fail closed)."""
+
+    out: list[str] = []
+    for row in guardian_results:
+        if not isinstance(row, dict):
+            continue
+        decision = str(row.get("decision") or "").strip().lower()
+        if decision == "allow":
+            continue
+        for item in row.get("threat_types") or []:
+            if str(item).strip():
+                out.append(str(item))
+    return out
+
+
 def _collect_threat_types(guardian_results: list[dict[str, Any]]) -> list[str]:
     out: set[str] = set()
     for row in guardian_results:
@@ -2405,12 +2425,7 @@ def llm_intercept(
                     for item in guardian_results
                     if isinstance(item, dict)
                 ],
-                "input_signal_types": [
-                    str(item)
-                    for row in guardian_results
-                    for item in (row.get("threat_types") or [])
-                    if str(item).strip()
-                ],
+                "input_signal_types": _active_signal_types(guardian_results),
                 "contains_sensitive": bool(trace_payload.get("contains_sensitive")),
                 "data_classification": str(trace_payload.get("data_classification") or "unknown"),
                 "destination_domain": str(trace_payload.get("api_endpoint") or ""),
