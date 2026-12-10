@@ -3560,10 +3560,17 @@ export type FindingValidationPackResponse = {
 
 export type FindingTicketResponse = {
   finding: Finding;
+  /** The real Jira/ServiceNow key when created there; empty for a local note. */
   ticket_id: string;
   ticket_system: string;
   severity: "low" | "med" | "high" | "critical";
   created_at: string;
+  /** created (in Jira/ServiceNow), local_note (no integration connected) or failed (sending failed). */
+  delivery?: "created" | "local_note" | "failed";
+  external_url?: string;
+  created_externally?: boolean;
+  local_note_id?: string;
+  message?: string;
 };
 
 export type NotetakerPlatformActionRequest = {

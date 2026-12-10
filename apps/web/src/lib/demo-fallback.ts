@@ -34,6 +34,7 @@ import type {
   SimulationRun,
 } from "@/lib/types";
 import type { Session } from "@/lib/auth";
+import { LOCAL_TICKET_NOTE_MESSAGE } from "@/lib/finding-ticket";
 
 const DEMO_TENANT_ID = "tenant-acme";
 const DEMO_TENANT_NAME = "Acme Enterprise";
@@ -1932,10 +1933,14 @@ function demoFallbackResponse(
     if (!finding) return null;
     const response: FindingTicketResponse = {
       finding: deepClone(finding),
-      ticket_id: nextId("jira"),
+      ticket_id: "",
       ticket_system: stringValue(body.system, "jira"),
       severity: finding.severity,
       created_at: new Date().toISOString(),
+      delivery: "local_note",
+      created_externally: false,
+      local_note_id: nextId("note"),
+      message: LOCAL_TICKET_NOTE_MESSAGE,
     };
     return response;
   }

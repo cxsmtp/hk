@@ -1528,9 +1528,11 @@ def _append_ticket_note_to_finding(
     if finding is None:
         return
     finding.status = "reviewing" if finding.status == "open" else finding.status
-    finding.recommended_action = (
-        f"{finding.recommended_action}\n\nTicket {ticket_system.upper()}:{ticket_id} opened by remediation {remediation_id}."
-    )
+    if str(ticket_id).startswith("note-"):
+        line = f"Tracking note {ticket_id} ({ticket_system}, local only) saved by remediation {remediation_id}."
+    else:
+        line = f"Ticket {ticket_system.upper()}:{ticket_id} opened by remediation {remediation_id}."
+    finding.recommended_action = f"{finding.recommended_action}\n\n{line}"
     db.flush()
 
 
@@ -1542,17 +1544,31 @@ def _create_ticket_artifact(
     context: dict[str, Any],
     ticket_system: str,
 ) -> dict[str, Any]:
+    from app.services.ai_orchestration.itsm import send_ticket
+
     now = _now()
-    prefix = "JIRA" if ticket_system == "jira" else "SNOW"
-    ticket_id = f"{prefix}-{remediation.id[:8].upper()}-{int(now.timestamp())}"
+    severity = _normalize_risk_level(remediation.risk_level)
+    title = _normalize_text(context.get("ticket_title"), fallback=f"[{str(remediation.risk_level).upper()}] Remediation action")
+    description = _normalize_text(context.get("ticket_description"), fallback=remediation.recommendation_text)
+    # A real Jira/ServiceNow ticket when that integration is configured; otherwise a local tracking note, said
+    # plainly. No made-up external ticket ids.
+    sent = send_ticket(system=ticket_system, title=title, description=description, severity=severity, attempts=1)
+    local_note_id = f"note-{remediation.id[:8]}-{ticket_system}-{int(now.timestamp())}"
+    ticket_id = sent["ticket_id"] or local_note_id
     details = {
         "ticket_id": ticket_id,
         "ticket_system": ticket_system,
-        "severity": _normalize_risk_level(remediation.risk_level),
-        "title": _normalize_text(context.get("ticket_title"), fallback=f"[{str(remediation.risk_level).upper()}] Remediation action"),
-        "description": _normalize_text(context.get("ticket_description"), fallback=remediation.recommendation_text),
+        "severity": severity,
+        "title": title,
+        "description": description,
         "created_at": now.isoformat(),
-        "status": "open",
+        "status": "open" if sent["delivery"] == "created" else "local_note",
+        "delivery": sent["delivery"],
+        "created_externally": bool(sent.get("created_externally")),
+        "external_url": sent.get("external_url") or "",
+        "error": sent.get("error") or "",
+        "message": sent.get("message") or "",
+        "local_note_id": "" if sent["delivery"] == "created" else local_note_id,
     }
     _append_ticket_note_to_finding(
         db,
@@ -1578,7 +1594,11 @@ def _create_ticket_artifact(
         tenant_id=tenant_id,
         node_type="remediation_ticket",
         signal_type="remediation.ticket.created",
-        label=f"{ticket_system.upper()} ticket created for remediation {remediation.id}",
+        label=(
+            f"{ticket_system.upper()} ticket created for remediation {remediation.id}"
+            if details["delivery"] == "created"
+            else f"Tracking note ({ticket_system}, not sent) for remediation {remediation.id}"
+        ),
         payload={**details, "remediation_id": remediation.id},
         correlation_id=remediation.id,
     )

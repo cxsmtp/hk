@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { resolvePresentationState } from "@/lib/presentation-state";
 import type { Finding } from "@/lib/types";
+import { ticketResultMessage } from "@/lib/finding-ticket";
 
 
 type FindingFilters = {
@@ -187,7 +188,7 @@ export default function DiscoveryFindingsPage() {
           system,
           note: note || undefined,
         });
-        toast.success(`Ticket created: ${result.ticket_id}`);
+        toast.success(ticketResultMessage(result));
       }
 
       if (action === "accept_risk") {
