@@ -5,7 +5,7 @@ import type { GuideTopic } from "../types";
 export const install: GuideTopic = {
   slug: "install",
   title: "Install on one Linux machine",
-  summary: "One command that pulls Hawk AI as one image and runs it, how to update it, and for larger installations the installer, the settings in deploy/.env and the first administrator's sign-in.",
+  summary: "One command that pulls Hawk AI as one image and runs it, how to update it, the same on macOS and Windows with Podman (and how to trust its certificate), and for larger installations the installer, the settings in deploy/.env and the first administrator's sign-in.",
   sections: [
     {
       id: "one-command",
@@ -63,6 +63,78 @@ export const install: GuideTopic = {
         {
           kind: "p",
           text: "The new container finds the database, the secrets and the settings in the volume, brings the database up to its version and starts; `docker logs hawk-ai` shows it. Make a backup first from [Settings → Backups & health](/settings/backups): backups and restores work as described in [Backups](/settings/guide/backups), and the page shows the one-container commands where they differ.",
+        },
+      ],
+    },
+    {
+      id: "podman-mac-windows",
+      title: "macOS and Windows (Podman)",
+      who: "Whoever runs the server",
+      blocks: [
+        {
+          kind: "p",
+          text: "To try Hawk AI on a Mac or a Windows PC, run the same one container in Podman. Podman runs containers in a small Linux machine of its own, so the steps are the same on both.",
+        },
+        {
+          kind: "steps",
+          items: [
+            "Install **Podman Desktop** from podman-desktop.io and open it once: it installs Podman itself.",
+            "Make and start Podman's Linux machine (once; after a restart of the computer, only `podman machine start`).",
+            "Start Hawk AI with the command below. It uses ports 8443 (HTTPS) and 8080 (plain http), which need no administrator rights.",
+            "Read the first administrator's sign-in with `podman logs hawk-ai` (after a minute or two), then open https://localhost:8443 and sign in. The browser warns about the self-signed certificate: see the next section.",
+          ],
+        },
+        {
+          kind: "code",
+          caption: "In a terminal (macOS) or PowerShell (Windows):",
+          lines: ["podman machine init", "podman machine start"],
+        },
+        {
+          kind: "code",
+          caption: "Install and start Hawk AI:",
+          lines: ["podman run -d --name hawk-ai -p 8443:8443 -p 8080:8080 -e PORT=8443 -e HTTP_REDIRECT_PORT=8080 -e HAWK_HOST=localhost -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"],
+        },
+        {
+          kind: "code",
+          caption: "Update: make the container again from the newest image, on the same volume (the data, secrets and settings are kept):",
+          lines: [
+            "podman stop -t 60 hawk-ai && podman rm hawk-ai",
+            "podman run -d --pull=always --name hawk-ai -p 8443:8443 -p 8080:8080 -e PORT=8443 -e HTTP_REDIRECT_PORT=8080 -e HAWK_HOST=localhost -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest",
+          ],
+        },
+        {
+          kind: "note",
+          tone: "info",
+          text: "Installed with the installer image instead (`ghcr.io/cxsmtp/hk-installer`, which needs `podman machine set --rootful`)? Update by running that same installer command again: it pulls the newer version and keeps your settings and data. Other people on your network reach Hawk AI only if `HAWK_HOST` is a name or address they can type, not `localhost`.",
+        },
+      ],
+    },
+    {
+      id: "trust-certificate",
+      title: "Trust the self-signed certificate (for the browser extension)",
+      who: "Whoever runs the server, and each person testing the browser extension",
+      blocks: [
+        {
+          kind: "p",
+          text: "Until you upload your own certificate on [Settings → HTTPS](/settings/https), Hawk AI uses a self-signed one. You can click past the browser's warning for the console, but the browser extension cannot: it does not reach the server until the computer trusts the certificate. Copy it out of the container, then trust it as below, and restart the browser.",
+        },
+        {
+          kind: "code",
+          caption: "Copy the certificate to the current folder (use `docker` in place of `podman` if that is what runs Hawk AI):",
+          lines: ["podman cp hawk-ai:/data/hawk/tls/self-signed.crt hawk-ai.crt"],
+        },
+        {
+          kind: "steps",
+          items: [
+            "**macOS:** double-click `hawk-ai.crt`: Keychain Access opens and adds it to the **login** keychain (choose **System** to trust it for every user of the Mac). Double-click the certificate in the list, open **Trust**, set **When using this certificate** to **Always Trust**, close the window and enter your password.",
+            "**Windows:** press Windows+R, type `certmgr.msc` and press Enter. Right-click **Trusted Root Certification Authorities** → **All Tasks** → **Import**, choose `hawk-ai.crt`, keep the store **Trusted Root Certification Authorities**, finish, and answer **Yes** to the security warning.",
+            "Restart the browser, open https://localhost:8443 (or the name in `HAWK_HOST`): it should open without a warning. Then sign in from the extension's options.",
+          ],
+        },
+        {
+          kind: "note",
+          tone: "warn",
+          text: "Trust only a certificate you copied from your own Hawk AI server. Hawk AI makes a new self-signed certificate when `HAWK_HOST` changes or the old one is about to expire; trust the new one the same way.",
         },
       ],
     },
