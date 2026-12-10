@@ -10,6 +10,17 @@
 #   docker stop -t 60 hawk-ai && docker rm hawk-ai && docker run -d --name hawk-ai --restart unless-stopped \
 #     -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest
 #
+# (podman in place of docker works the same.) Self-update, opt-in: started with the container engine's socket and the
+# label it finds itself by, the container updates itself from Settings → Updates (Update now and auto-update), through a
+# short-lived helper container of the new image (app/services/updates/selfupdate.py). Rootless Podman is the one to
+# prefer (its socket gives no more than its user has; Docker's and rootful Podman's are as powerful as root):
+#
+#   systemctl --user enable --now podman.socket
+#   podman run -d --name hawk-ai --restart unless-stopped --label ai.hawk.appliance=app --security-opt label=disable \
+#     -v "$XDG_RUNTIME_DIR/podman/podman.sock:/run/hawk/engine.sock" -p 8443:8443 -p 8080:8080 -e PORT=8443 \
+#     -e HTTP_REDIRECT_PORT=8080 -v hawk-ai:/data -e HAWK_HOST=hawk.example.com ghcr.io/cxsmtp/hk-appliance:latest
+#   (rootful Podman: -v /run/podman/podman.sock:/run/hawk/engine.sock; Docker: -v /var/run/docker.sock:/run/hawk/engine.sock)
+#
 # One container runs what deploy/compose.yaml runs in eight, under s6-overlay (a small, proper supervisor: PID 1 reaps
 # and forwards signals, every service is restarted when it stops, and a stop brings them down in order):
 #
@@ -24,10 +35,13 @@
 #   beat      appuser (1000)    -                     the api image (Celery beat)
 #   web       hawkweb (1001)    127.0.0.1:3000        the web image (infra/Dockerfile.web, target runtime)
 #   proxy     hawkproxy (1002)  8443, 8080 (+8081)    the proxy image's Caddy (infra/Dockerfile.proxy)
+#   selfupdate root             -                     hawk-appliance self-update: only with the engine's socket
+#                                                     mounted (opt-in), the one process that uses it; otherwise it
+#                                                     only says that it is not there
 #
 # Only Caddy answers outside the container (8443 HTTPS, 8080 plain http; 8081 is its health check, not published).
 # Everything Hawk AI keeps is in the one volume /data (infra/appliance/rootfs/usr/local/bin/hawk-appliance says where).
-# PID 1 is s6-overlay's /init, as root: it needs root to give each service its own user, and nothing else runs as root.
+# PID 1 is s6-overlay's /init, as root: it needs root to give each service its own user; only selfupdate stays root.
 #
 # Building: the api, web and proxy images are built from their own Dockerfiles, then handed to this one by name, so
 # the appliance carries exactly their files (and their signed file lists):

@@ -1,0 +1,9 @@
+#!/command/with-contenv sh
+# Self-update (app/services/updates/selfupdate.py): the in-container updater of Hawk AI in one container. It runs as
+# root because it is the only process that uses the container engine's socket, mounted at /run/hawk/engine.sock only
+# when the container was started for self-update (opt-in); the API never has it. Without the socket it only says so
+# (/data/updater/updater.json), and Settings → Updates shows the two commands instead. With it: the requests the API
+# writes in /data/updater (a version it has checked) are pulled by digest, backed up, and handed to a helper container
+# of the new image (hawk-appliance self-replace), through the allowlisted calls of app/services/updates/engine.py.
+exec 2>&1
+exec /usr/local/bin/hawk-appliance self-update

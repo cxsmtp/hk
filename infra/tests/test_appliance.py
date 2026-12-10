@@ -202,7 +202,38 @@ def test_the_start_order_is_init_then_the_database_then_the_migrations_then_the_
         assert (S6 / name / "type").read_text().strip() == "oneshot"
         assert (S6 / name / "up").read_text().startswith("/command/with-contenv /usr/local/"), name
     bundle = {p.name for p in (S6 / "user" / "contents.d").iterdir()}
-    assert bundle == set(SERVICE_USERS) | {"init", "migrate"}
+    assert bundle == set(SERVICE_USERS) | {"init", "migrate", "selfupdate"}
+    assert deps("selfupdate") == {"init"}
+
+
+def test_self_update_is_the_one_root_service_and_only_uses_the_engine_socket_through_the_allowlisted_client() -> None:
+    """Self-update (app/services/updates/selfupdate.py): opt-in (only with the socket mounted at /run/hawk/engine.sock),
+    run by root because it is the only process that may use the socket; the API never has it."""
+
+    run = (S6 / "selfupdate" / "run").read_text(encoding="utf-8")
+    assert (S6 / "selfupdate" / "type").read_text().strip() == "longrun"
+    assert run.rstrip().endswith("exec /usr/local/bin/hawk-appliance self-update")
+    assert (S6 / "selfupdate" / "run").stat().st_mode & 0o111
+    assert subprocess.run(["sh", "-n", str(S6 / "selfupdate" / "run")], capture_output=True, text=True).returncode == 0
+    tool = load_tool()
+    assert tool.ENGINE_SOCKET == "/run/hawk/engine.sock" and tool.UPDATER == Path("/data/updater")
+    source = TOOL.read_text(encoding="utf-8")
+    # The engine is only ever reached through EngineClient (its allowlist), never with a raw socket or a CLI.
+    assert "from app.services.updates.engine import EngineClient" in source
+    assert "AF_UNIX" not in source and "docker.sock" not in source and '"docker"' not in source and '"podman"' not in source
+    for command in ('"self-update"', '"self-replace"', '"commands"'):
+        assert command in source, command
+    # No other service reaches the socket: each drops to its own user (above), and none names it.
+    for name in SERVICE_USERS:
+        assert "engine.sock" not in (S6 / name / "run").read_text(), name
+
+
+def test_the_settings_every_process_gets_are_read_back_as_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tool = load_tool()
+    env_file = tmp_path / "appliance.env"
+    monkeypatch.setattr(tool, "APP_ENV", env_file)
+    env_file.write_text("# header\nexport UPDATE_IMAGE=ghcr.io/cxsmtp/hk\nexport HAWK_HOST='a b'\nexport TOKEN='x'\\''y'\n", encoding="utf-8")
+    assert tool.read_app_env() == {"UPDATE_IMAGE": "ghcr.io/cxsmtp/hk", "HAWK_HOST": "a b", "TOKEN": "x'y"}
 
 
 def test_postgres_stops_with_a_fast_shutdown_and_listens_inside_the_container_only() -> None:

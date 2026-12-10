@@ -8,6 +8,12 @@
 # Update:   docker compose -f deploy/appliance/compose.yaml pull && docker compose -f deploy/appliance/compose.yaml up -d
 # Podman:   podman compose -f deploy/appliance/compose.yaml up -d            (or podman run with the command above)
 #
+# Self-update (opt-in, /settings/guide/install): uncomment the two lines marked "self-update" below and give the
+# container the engine's socket, so Settings → Updates installs new versions by itself (Update now and auto-update).
+# Prefer rootless Podman (ENGINE_SOCKET=$XDG_RUNTIME_DIR/podman/podman.sock, after systemctl --user enable --now
+# podman.socket): Docker's socket (/var/run/docker.sock) and rootful Podman's (/run/podman/podman.sock) are as powerful
+# as root on this machine.
+#
 # Everything Hawk AI keeps is in the one volume `hawk-ai` (/data): the database, Redis, the secrets made at the first
 # start, the settings, the backups and the certificates. `docker compose down` keeps it; `down -v` deletes it.
 # Settings given here (HAWK_HOST, TZ, …) are kept in the volume, so leaving them out later changes nothing; give one
@@ -51,6 +57,8 @@ services:
       - NO_PROXY
     volumes:
       - hawk-ai:/data
+      # self-update: - ${ENGINE_SOCKET:-/var/run/docker.sock}:/run/hawk/engine.sock
+    # self-update: labels: { ai.hawk.appliance: app }
     # PID 1 (s6-overlay) starts as root only to give each service its own user; these are the only capabilities it
     # keeps for that: owning /data's folders (CHOWN, FOWNER, DAC_OVERRIDE), switching user (SETUID, SETGID) and
     # stopping them (KILL). No privilege escalation; the root file system is read-only (s6 works in /run).
@@ -65,6 +73,8 @@ services:
       - KILL
     security_opt:
       - no-new-privileges:true
+      # SELinux (Fedora, RHEL) refuses the container the engine's socket unless its label is off (self-update only):
+      # - label=disable
     read_only: true
     tmpfs:
       - /run:exec,mode=0755
