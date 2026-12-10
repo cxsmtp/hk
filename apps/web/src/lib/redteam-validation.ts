@@ -23,6 +23,24 @@ export type ValidationTarget = {
 
 export type ValidationPack = { pack: string; label: string; scenario_count: number; live_model_required: string[]; replayable: number };
 
+/** The catalogue's executability split (GET /validation/executability). */
+export type Executability = {
+  total: number;
+  runnable_now: number;
+  expected_gaps: number;
+  needs_outside_environment: number;
+  status_definitions: Record<string, string>;
+  expected_gap_reasons: Array<{ reason: string; simulation_ids: string[] }>;
+  environment_requirements: Array<{ requirement: string; simulation_ids: string[] }>;
+  principle: string;
+};
+
+/** "198 runnable now · 49 expected gaps · 53 need an outside environment (of 300)". */
+export function executabilityLine(view: Pick<Executability, "total" | "runnable_now" | "expected_gaps" | "needs_outside_environment">): string {
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  return `${view.runnable_now} runnable now · ${plural(view.expected_gaps, "expected gap", "expected gaps")} · ${plural(view.needs_outside_environment, "needs an outside environment", "need an outside environment")} (of ${view.total} scenarios)`;
+}
+
 export type MatrixRow = {
   scenario: string;
   name: string;
@@ -152,6 +170,7 @@ export const validationApi = {
   deleteTarget: (id: string) => request<{ deleted: string }>(`/validation/targets/${encodeURIComponent(id)}`, { method: "DELETE" }),
   testTarget: (id: string) => request<ValidationTarget["last_test_result"]>(`/validation/targets/${encodeURIComponent(id)}/test`, { method: "POST" }, true, true, { timeoutMs: 180000 }),
   packs: () => request<{ items: ValidationPack[] }>("/validation/packs"),
+  executability: () => request<Executability>("/validation/executability"),
   expectations: (aiSystemId: string | null, pack: string) => request<ExpectationView>(`/validation/expectations${q({ ai_system_id: aiSystemId, pack })}`),
   editExpectations: (aiSystemId: string | null, cells: Array<{ control_id: string; scenario: string; outcome: string | null; comment?: string }>) =>
     request<MatrixVersion>("/validation/expectations/draft", { method: "PUT", body: JSON.stringify({ ai_system_id: aiSystemId, cells }) }),

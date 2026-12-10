@@ -204,6 +204,29 @@ def packs(ctx: TenantContext = Depends(viewers)):
     return {"items": matrix.list_packs()}
 
 
+@router.get("/executability")
+def executability(ctx: TenantContext = Depends(viewers)):
+    """Which catalogue scenarios Hawk AI can run now, which run but show an expected gap, and which need a system
+    outside Hawk AI (simulation_catalog_runners.executability_report), for the Red team page."""
+
+    del ctx
+    from app.services.simulation_catalog_runners import executability_report
+
+    report = executability_report()
+    after = dict(report["summary"].get("after") or {})
+    return {
+        "total": int(report["summary"].get("total") or 0),
+        "runnable_now": int(after.get("executable_now") or 0),
+        "expected_gaps": int(after.get("expected_gap") or 0),
+        "needs_outside_environment": int(after.get("requires_environment") or 0),
+        "by_category": report["summary"].get("after_by_category") or {},
+        "status_definitions": report["status_definitions"],
+        "expected_gap_reasons": report["expected_gaps"],
+        "environment_requirements": report["environment_requirements"],
+        "principle": report["principle"],
+    }
+
+
 def _pack_ids(pack: str) -> list[str]:
     try:
         return matrix.resolve_pack(pack)[1]

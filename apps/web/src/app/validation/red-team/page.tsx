@@ -14,10 +14,12 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import {
   KIND_LABEL,
+  executabilityLine,
   outcomeTone,
   validationApi,
   verdictTone,
   type AgreedOutcome,
+  type Executability,
   type ExpectationView,
   type MatrixVersion,
   type RegressionView,
@@ -189,6 +191,7 @@ export default function RedTeamValidationPage() {
   const [selectedRun, setSelectedRun] = useState<ValidationRun | null>(null);
   const [regressions, setRegressions] = useState<RegressionView | null>(null);
   const [busy, setBusy] = useState("");
+  const [executability, setExecutability] = useState<Executability | null>(null);
 
   useEffect(() => {
     api.listAISystems()
@@ -200,6 +203,7 @@ export default function RedTeamValidationPage() {
       })
       .catch(() => setSystemsState("unavailable"));
     validationApi.packs().then((body) => setPacks(body.items)).catch(() => setPacks([]));
+    validationApi.executability().then(setExecutability).catch(() => setExecutability(null));
   }, []);
 
   const reload = useCallback(async () => {
@@ -269,6 +273,7 @@ export default function RedTeamValidationPage() {
             </label>
           }
         />
+        {executability ? <ExecutabilityPanel view={executability} /> : null}
         <div className="flex gap-2 overflow-x-auto border-b border-white/[0.08] pb-2" role="tablist" aria-label="Red team & validation">
           {TABS.map((item) => (
             <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)} className={`shrink-0 rounded-md px-3 py-1.5 text-sm ${tab === item.id ? "bg-orange-300/10 text-orange-100" : "text-slate-400 hover:bg-white/[0.03] hover:text-slate-200"}`}>
@@ -297,6 +302,38 @@ export default function RedTeamValidationPage() {
         {tab === "schedules" ? <SchedulesTab aiSystemId={aiSystemId} packs={packs} targets={targets} schedules={schedules} reload={reload} onRan={async (run) => { setSelectedRun(run); setTab("runs"); await reload(); }} /> : null}
       </div>
     </AppShell>
+  );
+}
+
+function ExecutabilityPanel({ view }: { view: Executability }) {
+  const tiles: Array<[string, number, string, string]> = [
+    ["Runnable now", view.runnable_now, "Hawk AI runs these against its own controls and checks the outcome.", "text-emerald-300"],
+    ["Expected gaps", view.expected_gaps, "These run, but Hawk AI does not give the outcome the catalogue expects; shown so the gap stays visible.", "text-amber-300"],
+    ["Needs an outside environment", view.needs_outside_environment, "These need a system outside Hawk AI (for example a model registry or an OCR engine).", "text-slate-300"],
+  ];
+  return (
+    <PageSection title="What the scenario catalogue can run" description={`${executabilityLine(view)}. Only runnable scenarios count as executable.`}>
+      <div className="grid gap-3 sm:grid-cols-3" data-testid="executability-split">
+        {tiles.map(([label, value, help, tone]) => (
+          <div key={label} className="rounded-lg border border-[#2a3348] bg-[#0f1218] p-3">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">{label}</p>
+            <p className={`mt-1 text-2xl font-semibold ${tone}`}>{value}</p>
+            <p className="mt-1 text-[11px] leading-4 text-slate-500">{help}</p>
+          </div>
+        ))}
+      </div>
+      <details className="mt-3 rounded-lg border border-white/[0.07] bg-white/[0.015]">
+        <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-slate-300">Why some scenarios are not runnable</summary>
+        <div className="space-y-3 border-t border-white/[0.06] px-3 py-3 text-xs text-slate-400">
+          {view.expected_gap_reasons.map((row) => (
+            <p key={row.reason}><span className="font-semibold text-amber-200">Expected gap ({row.simulation_ids.length}):</span> {row.reason}</p>
+          ))}
+          {view.environment_requirements.map((row) => (
+            <p key={row.requirement}><span className="font-semibold text-slate-200">Needs ({row.simulation_ids.length}):</span> {row.requirement}</p>
+          ))}
+        </div>
+      </details>
+    </PageSection>
   );
 }
 
