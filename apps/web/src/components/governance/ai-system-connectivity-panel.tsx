@@ -283,8 +283,9 @@ function McpConnectSection({ aiSystemId, aiSystemName }: { aiSystemId: string; a
               onChange={(event) => setAttestationMinutes(event.target.value)}
             />
             <span className="text-xs text-slate-500">
-              You attest that you own this connection. Every tool call checks it, so when it runs out the client&apos;s tool calls stop until you press
-              Renew below (nothing changes on the computer). At most {attestationMax} minutes on this server.
+              You attest that you own this connection. Every tool call checks it. Hawk AI renews it automatically every hour while you are still an
+              owner or administrator, the AI system is active and the keys are not revoked or expired; each renewal is in the audit log. If any of
+              that stops, tool calls stop too. At most {attestationMax} minutes for the first one on this server.
             </span>
           </label>
         </div>

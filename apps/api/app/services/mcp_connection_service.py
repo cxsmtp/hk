@@ -645,3 +645,123 @@ def list_connections(db: Session, *, tenant_id: str, ai_system_id: str, now: dat
         })
     items.sort(key=lambda item: item.get("created_at") or "", reverse=True)
     return items
+
+
+#: How long each automatic renewal lasts, and how close to its end the sign-off is renewed.
+AUTO_RENEW_MINUTES = 60
+AUTO_RENEW_WINDOW_MINUTES = 15
+AUTO_RENEW_ROLES = ("owner", "admin")
+
+
+def _vouching_administrator(db: Session, *, tenant_id: str, user_id: str | None) -> bool:
+    """True while the person who made the connection is still an active (non-service) owner or administrator here."""
+
+    if not user_id:
+        return False
+    from app.db.models.user import User, UserTenantRole
+
+    return (
+        db.scalar(
+            select(User.id)
+            .join(UserTenantRole, UserTenantRole.user_id == User.id)
+            .where(
+                User.id == user_id,
+                UserTenantRole.tenant_id == tenant_id,
+                UserTenantRole.role.in_(AUTO_RENEW_ROLES),
+                User.is_active.is_(True),
+                User.is_service_account.is_(False),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def auto_renew_if_due(db: Session, *, tenant_id: str, agent: AgentIdentity | None, now: datetime | None = None) -> bool:
+    """Renew a desktop MCP connection's owner sign-off in the backend, so nobody has to press Renew.
+
+    Called where the sign-off is checked (MCP session open, every tool call, capability token checks). It renews only a
+    connection made by Connect an MCP client (agent_type ``desktop_mcp_connection``), only within the last
+    AUTO_RENEW_WINDOW_MINUTES of the sign-off (or after it ran out), and only while every one of these still holds:
+
+    - the administrator who made the connection (the token's issuer) is still an active owner or administrator;
+    - the AI system is active;
+    - the agent is active, and a capability token and an "mcp" key for it are neither revoked nor expired.
+
+    Each renewal lasts AUTO_RENEW_MINUTES (never past the token or the key) and is written to the audit log as
+    ``ai_system.mcp_connection.auto_renewed``. If any condition fails, nothing is renewed and the normal check refuses
+    the call: removing the administrator, revoking the key or token, or retiring the AI system stops the connection
+    within the hour. Commits when it renews. Never raises.
+    """
+
+    if agent is None or agent.agent_type != AGENT_TYPE or agent.status != "active":
+        return False
+    now = now or datetime.now(timezone.utc)
+    expiry = _aware(agent.owner_attestation_expiry)
+    if expiry is not None and expiry - now > timedelta(minutes=AUTO_RENEW_WINDOW_MINUTES):
+        return False
+    try:
+        tokens = [
+            row
+            for row in db.scalars(
+                select(CapabilityToken).where(
+                    CapabilityToken.tenant_id == tenant_id,
+                    CapabilityToken.agent_identity_id == agent.id,
+                    CapabilityToken.revoked_at.is_(None),
+                )
+            ).all()
+            if _aware(row.expires_at) and _aware(row.expires_at) > now
+        ]
+        for token in sorted(tokens, key=lambda row: _aware(row.expires_at), reverse=True):
+            if not _vouching_administrator(db, tenant_id=tenant_id, user_id=token.issued_by_user_id):
+                continue
+            ai_system = db.scalar(select(AISystem).where(AISystem.id == token.ai_system_id, AISystem.tenant_id == tenant_id))
+            if ai_system is None or not ai_system_is_active(ai_system):
+                continue
+            keys = _connection_keys(db, tenant_id=tenant_id, ai_system_id=ai_system.id, agent_id=agent.id, now=now)
+            if not keys:
+                continue
+            token_expiry = _aware(token.expires_at)
+            new_expiry = min(now + timedelta(minutes=AUTO_RENEW_MINUTES), token_expiry)
+            agent.owner_attested_at = now
+            agent.owner_attestation_expiry = new_expiry
+            key_users = {key.service_user_id: key for key in keys}
+            extended: list[str] = []
+            for purpose in db.scalars(
+                select(BusinessPurposeSession).where(
+                    BusinessPurposeSession.tenant_id == tenant_id,
+                    BusinessPurposeSession.user_id.in_(list(key_users)),
+                    BusinessPurposeSession.status == "active",
+                )
+            ).all():
+                scope = purpose.approved_scope if isinstance(purpose.approved_scope, dict) else {}
+                if str(scope.get("identity_id") or "") != agent.id:
+                    continue
+                key = key_users[purpose.user_id]
+                purpose.expires_at = min(new_expiry, _aware(key.expires_at) or new_expiry)
+                extended.append(purpose.id)
+            write_audit_log(
+                db,
+                tenant_id=tenant_id,
+                actor_user_id=token.issued_by_user_id,
+                actor_type="system",
+                action="ai_system.mcp_connection.auto_renewed",
+                resource_type="agent_identity",
+                resource_id=agent.id,
+                payload={
+                    "source": "mcp_connection",
+                    "ai_system_id": ai_system.id,
+                    "agent_id": agent.id,
+                    "vouched_by_user_id": token.issued_by_user_id,
+                    "capability_token_id": token.id,
+                    "owner_attested_at": now.isoformat(),
+                    "owner_attestation_expiry": new_expiry.isoformat(),
+                    "app_key_prefixes": [key.key_prefix for key in keys],
+                    "purpose_session_ids": extended,
+                },
+            )
+            db.commit()
+            return True
+    except Exception:  # pragma: no cover - a failed renewal must never break the check that called it
+        db.rollback()
+    return False

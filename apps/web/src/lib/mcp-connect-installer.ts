@@ -395,8 +395,9 @@ export function attestationNote(expiresAt: string | null, now: Date = new Date()
   const expiry = new Date(expiresAt);
   if (Number.isNaN(expiry.getTime())) return "No owner attestation.";
   const minutes = Math.round((expiry.getTime() - now.getTime()) / 60000);
-  if (minutes <= 0) return "Owner attestation has run out: tool calls are refused until you renew it.";
-  if (minutes < 120) return `Owner attestation runs out in ${minutes} minute${minutes === 1 ? "" : "s"}.`;
+  if (minutes <= 0)
+    return "Owner attestation has run out and was not renewed automatically (the administrator who connected it is no longer one, or its keys or AI system stopped): tool calls are refused until you renew it.";
+  if (minutes < 120) return `Owner attestation renews automatically; the current one lasts ${minutes} more minute${minutes === 1 ? "" : "s"}.`;
   const hours = Math.round(minutes / 60);
   if (hours < 48) return `Owner attestation runs out in ${hours} hours.`;
   return `Owner attestation runs out in ${Math.round(hours / 24)} days.`;

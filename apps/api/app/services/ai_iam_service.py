@@ -2838,6 +2838,9 @@ def validate_capability_token(
     if chain_depth > token.chain_depth or chain_depth > agent.max_chain_depth:
         return False, "chain_depth_exceeded", token, agent, []
 
+    from app.services.mcp_connection_service import auto_renew_if_due
+
+    auto_renew_if_due(db, tenant_id=tenant_id, agent=agent)
     if agent.owner_attestation_expiry is not None:
         expiry = _normalize_dt(agent.owner_attestation_expiry)
         if expiry < datetime.now(timezone.utc):

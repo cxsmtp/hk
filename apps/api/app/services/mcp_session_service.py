@@ -29,6 +29,14 @@ class MCPSessionAuthorityError(ValueError):
         super().__init__(reason)
 
 
+
+def _auto_renew_connection(db: Session, *, tenant_id: str, agent: AgentIdentity, now: datetime) -> None:
+    """A desktop MCP connection's sign-off is renewed in the backend while its conditions hold (mcp_connection_service)."""
+
+    from app.services.mcp_connection_service import auto_renew_if_due
+
+    auto_renew_if_due(db, tenant_id=tenant_id, agent=agent, now=now)
+
 def _utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
@@ -252,6 +260,7 @@ def open_mcp_session(
     )
     if agent is None or agent.status != "active":
         raise MCPSessionAuthorityError("mcp_session_agent_inactive")
+    _auto_renew_connection(db, tenant_id=tenant_id, agent=agent, now=issued_at)
     if agent.owner_attested_at is None or agent.owner_attestation_expiry is None:
         raise MCPSessionAuthorityError("mcp_session_owner_attestation_required")
     owner_attested_at = _utc(agent.owner_attested_at)
@@ -528,6 +537,7 @@ def validate_persisted_mcp_session(
     if current_agent is None or current_agent.status != "active":
         result["reason"] = "agent_session_agent_inactive"
         return result
+    _auto_renew_connection(db, tenant_id=tenant_id, agent=current_agent, now=checked_at)
     if current_agent.owner_attested_at is None or current_agent.owner_attestation_expiry is None:
         result["reason"] = "agent_session_owner_attestation_required"
         return result

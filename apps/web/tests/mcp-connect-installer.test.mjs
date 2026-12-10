@@ -114,7 +114,7 @@ test("plain words for running it and for the attestation", async () => {
   assert.match(lib.runInstructions("macos").join(" "), /bash ~\/Downloads\/hawk-mcp-connect\.command/);
   assert.match(lib.runInstructions("windows").join(" "), /Run anyway/);
   const now = new Date("2026-12-10T12:00:00Z");
-  assert.equal(lib.attestationNote("2026-12-10T12:45:00Z", now), "Owner attestation runs out in 45 minutes.");
+  assert.equal(lib.attestationNote("2026-12-10T12:45:00Z", now), "Owner attestation renews automatically; the current one lasts 45 more minutes.");
   assert.match(lib.attestationNote("2026-12-10T11:00:00Z", now), /run out/);
 });
 

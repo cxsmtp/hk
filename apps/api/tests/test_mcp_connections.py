@@ -191,7 +191,17 @@ def test_a_high_risk_system_waits_for_a_jit_approval_then_finishes(env):
     assert again.status_code == 409
 
 
+def _expire_sign_off(env, agent_id: str) -> None:
+    with env["SessionLocal"]() as db:
+        agent = db.get(AgentIdentity, agent_id)
+        agent.owner_attested_at = datetime.now(timezone.utc) - timedelta(hours=2)
+        agent.owner_attestation_expiry = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+
+
 def test_the_attestation_is_bounded_and_renewed_without_a_new_key(env, monkeypatch):
+    # The manual Renew button, with the backend's own renewal switched off.
+    monkeypatch.setattr(connections, "auto_renew_if_due", lambda *args, **kwargs: False)
     assert _connect(env, attestation_minutes=61).status_code == 422
     made = _connect(env, attestation_minutes=30).json()
     assert _open(env, made).status_code == 201
@@ -267,3 +277,52 @@ def test_a_self_signed_server_reports_its_certificate_but_never_its_key(env, mon
     assert "PRIVATE KEY" not in json.dumps(made)
     monkeypatch.setattr(ext, "https_state", lambda: ("https", False))
     assert _connect(env).json()["server_certificate_pem"] is None
+
+
+def test_the_backend_renews_the_sign_off_while_the_administrator_and_the_keys_last(env):
+    made = _connect(env).json()
+    _expire_sign_off(env, made["agent_id"])
+    # Nobody presses Renew: opening a session renews the sign-off for an hour, and the purpose with it.
+    assert _open(env, made).status_code == 201
+    now = datetime.now(timezone.utc)
+    with env["SessionLocal"]() as db:
+        agent = db.get(AgentIdentity, made["agent_id"])
+        expiry = connections._aware(agent.owner_attestation_expiry)
+        assert timedelta(minutes=55) < expiry - now <= timedelta(minutes=60)
+        purpose = db.get(BusinessPurposeSession, made["purpose_session_id"])
+        assert connections._aware(purpose.expires_at) == expiry
+        renewal = db.scalars(
+            select(AuditLog).where(AuditLog.tenant_id == env["tenant_id"], AuditLog.action == "ai_system.mcp_connection.auto_renewed")
+        ).all()
+        assert len(renewal) == 1
+        assert renewal[0].payload["vouched_by_user_id"] == renewal[0].actor_user_id
+        assert renewal[0].payload["capability_token_id"] == made["capability_token_id"]
+        # Far from its end, the sign-off is left as it is.
+        assert connections.auto_renew_if_due(db, tenant_id=env["tenant_id"], agent=agent) is False
+
+
+def test_the_backend_stops_renewing_once_the_administrator_is_no_longer_one(env):
+    made = _connect(env).json()
+    with env["SessionLocal"]() as db:
+        issuer = db.get(CapabilityToken, made["capability_token_id"]).issued_by_user_id
+        role = db.scalar(select(UserTenantRole).where(UserTenantRole.user_id == issuer, UserTenantRole.tenant_id == env["tenant_id"]))
+        role.role = "viewer"
+        db.commit()
+    _expire_sign_off(env, made["agent_id"])
+    refused = _open(env, made)
+    assert refused.status_code == 403 and refused.json()["detail"]["reason_code"] == "mcp_session_owner_attestation_expired"
+
+
+def test_the_backend_does_not_renew_a_revoked_key_or_an_agent_made_by_hand(env):
+    made = _connect(env).json()
+    _expire_sign_off(env, made["agent_id"])
+    with env["SessionLocal"]() as db:
+        db.get(GatewayAppKey, made["app_key_id"]).revoked_at = datetime.now(timezone.utc)
+        db.commit()
+        agent = db.get(AgentIdentity, made["agent_id"])
+        assert connections.auto_renew_if_due(db, tenant_id=env["tenant_id"], agent=agent) is False
+        assert connections._aware(agent.owner_attestation_expiry) < datetime.now(timezone.utc)
+        agent.agent_type = "custom"
+        db.get(GatewayAppKey, made["app_key_id"]).revoked_at = None
+        db.commit()
+        assert connections.auto_renew_if_due(db, tenant_id=env["tenant_id"], agent=agent) is False
