@@ -232,6 +232,8 @@ export default function IntegrationsPage() {
   const [microsoftConsentUrl, setMicrosoftConsentUrl] = useState("");
   const [microsoftScopes, setMicrosoftScopes] = useState<string[]>([]);
   const [microsoftWorking, setMicrosoftWorking] = useState(false);
+  // Microsoft Defender: the Defender for Endpoint API region (catalog setup_fields "defender_endpoint_region").
+  const [defenderRegion, setDefenderRegion] = useState("");
   const [loadState, setLoadState] = useState<"loading" | "loaded" | "error">("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
   const selectedConnectorRef = useRef<string | null>(null);
@@ -369,7 +371,11 @@ export default function IntegrationsPage() {
     toast.info(flow.family === "github" ? "Open GitHub controls to connect an account and choose a repository." : `${flow.title} setup selected`);
   }, [providers]);
 
-  const setupFields = useMemo(() => provider?.setup_fields ?? [], [provider]);
+  const setupFields = useMemo(() => (isMicrosoftProvider ? [] : provider?.setup_fields ?? []), [isMicrosoftProvider, provider]);
+  const defenderRegionField = useMemo(
+    () => (selectedProvider === "microsoft_defender" ? provider?.setup_fields?.find((field) => field.key === "defender_endpoint_region") ?? null : null),
+    [provider, selectedProvider],
+  );
   const setupRepairTarget = useMemo(() => {
     if (!setupFields.length) return null;
     const selected = connectors.find((connector) => connector.id === selectedConnectorId);
@@ -474,6 +480,7 @@ export default function IntegrationsPage() {
       enabled: true,
       polling_interval_minutes: 15,
       ...(createConnector ? { client_secret: microsoftClientSecret } : {}),
+      ...(selectedProvider === "microsoft_defender" && defenderRegion ? { defender_endpoint_region: defenderRegion } : {}),
       state: crypto.randomUUID(),
     };
   }
@@ -829,7 +836,21 @@ export default function IntegrationsPage() {
           {microsoftConsentUrl ? <div className="border-t border-cyan-400/15 bg-cyan-400/[0.035] p-4"><a href={microsoftConsentUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Open Microsoft admin consent <ExternalLink className="h-3.5 w-3.5" /></a><p className="mt-2 text-[11px] leading-5 text-slate-400">Microsoft must confirm consent. Returning to Hawk does not itself prove that the permissions were granted; only a successful live pull changes connector evidence.</p>{microsoftScopes.length ? <p className="mt-2 font-mono text-[9px] leading-4 text-slate-500">Requested: {microsoftScopes.join(" · ")}</p> : null}</div> : null}
           {selectedProvider === "microsoft_defender" ? (
             <div className="border-t border-cyan-400/15 p-4 text-[11px] leading-5 text-slate-400" data-ui="defender-permissions">
-              <p><span className="font-semibold text-slate-200">Microsoft Defender reads alerts and incidents through Microsoft Graph.</span> On the app registration add the Microsoft Graph <span className="font-semibold text-slate-200">application</span> permissions <span className="font-mono text-cyan-100">SecurityAlert.Read.All</span> and <span className="font-mono text-cyan-100">SecurityIncident.Read.All</span>, then <span className="font-semibold text-slate-200">Grant admin consent</span>. The permission profile above does not change what Defender asks for.</p>
+              {defenderRegionField ? (
+                <div className="mb-3 max-w-xl" data-ui="defender-endpoint-region">
+                  <label htmlFor="defender-endpoint-region" className="text-xs font-medium text-slate-400">{defenderRegionField.label} (optional)</label>
+                  <select
+                    id="defender-endpoint-region"
+                    className="mt-1 h-10 w-full rounded-md border border-[#303a50] bg-[#0b1018] px-3 text-sm text-slate-200"
+                    value={defenderRegion || String(microsoftRepairTarget?.config?.defender_endpoint_region || "") || defenderRegionField.options?.[0]?.value || "global"}
+                    onChange={(event) => setDefenderRegion(event.target.value)}
+                  >
+                    {(defenderRegionField.options ?? []).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </select>
+                  {defenderRegionField.help ? <p className="mt-1 text-[10px] leading-4 text-slate-500">{defenderRegionField.help}</p> : null}
+                </div>
+              ) : null}
+              <p><span className="font-semibold text-slate-200">Microsoft Defender reads alerts and incidents through Microsoft Graph,</span> and devices, AI apps installed on them, their vulnerabilities and endpoint alerts through the Defender for Endpoint API, with the same app registration. Add the Microsoft Graph <span className="font-semibold text-slate-200">application</span> permissions <span className="font-mono text-cyan-100">SecurityAlert.Read.All</span> and <span className="font-mono text-cyan-100">SecurityIncident.Read.All</span>, and under APIs my organization uses → <span className="font-mono text-cyan-100">WindowsDefenderATP</span> the application permissions <span className="font-mono text-cyan-100">Machine.Read.All</span>, <span className="font-mono text-cyan-100">Software.Read.All</span>, <span className="font-mono text-cyan-100">Vulnerability.Read.All</span>, <span className="font-mono text-cyan-100">Alert.Read.All</span> and optionally <span className="font-mono text-cyan-100">AdvancedQuery.Read.All</span>; then <span className="font-semibold text-slate-200">Grant admin consent</span>. The permission profile above does not change what Defender asks for.</p>
               {provider?.setup_guide_href ? <a href={provider.setup_guide_href} className="mt-2 inline-flex text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Step-by-step setup for Microsoft Defender</a> : null}
             </div>
           ) : null}

@@ -2364,7 +2364,7 @@ export type ConnectorItemPage = {
 export type ConnectorTestResult = {
   ok: boolean;
   message: string;
-  steps: Array<{ step: string; ok: boolean; message: string }>;
+  steps: Array<{ step: string; ok: boolean; message: string; skipped?: boolean }>;
 };
 
 /** A field the setup form asks for a provider (catalog setup_fields): saved in config, or encrypted in secrets. */

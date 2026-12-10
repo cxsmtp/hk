@@ -55,6 +55,20 @@ type ConnectorControlRoomProps = {
   loadError?: string | null;
 };
 
+
+/** What the card's per-kind counts are called (connector_items item_type). */
+const ITEM_KIND_LABELS: Record<string, string> = {
+  finding: "findings",
+  project: "projects",
+  scan: "scans",
+  alerts: "alerts",
+  incidents: "incidents",
+  device: "devices",
+  ai_app: "AI apps on endpoints",
+  vulnerability: "vulnerabilities",
+  endpoint_alert: "endpoint alerts",
+  ai_traffic: "AI domains reached",
+};
 const COVERAGE_TONE: Record<ConnectorCoverageState, string> = {
   covered: "border-emerald-400/25 bg-emerald-400/[0.08] text-emerald-200",
   not_covered: "border-rose-400/25 bg-rose-400/[0.08] text-rose-200",
@@ -260,6 +274,16 @@ function ConnectorFleet({
                     <div className="text-slate-600">Credential</div>
                     <div className="mt-1 text-slate-300">{connector.has_secrets ? "Present" : "Missing"}</div>
                   </div>
+                  {connector.item_counts && Object.keys(connector.item_counts).length > 1 ? (
+                    <div className="col-span-2" data-ui="connector-item-counts">
+                      <div className="text-slate-600">Fetched by kind</div>
+                      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-slate-300">
+                        {Object.entries(connector.item_counts).map(([kind, count]) => (
+                          <span key={kind}><span className="font-mono text-slate-200">{count}</span> {ITEM_KIND_LABELS[kind] || kind.replaceAll("_", " ")}</span>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
                   <div className="col-span-2">
                     <div className="text-slate-600">Coverage</div>
                     <div className="mt-1 text-amber-200">{connectorCoverageLabel(connector)}</div>
