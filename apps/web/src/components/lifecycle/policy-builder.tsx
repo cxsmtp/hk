@@ -25,7 +25,7 @@ const DEPLOYMENT_METHODS = [
   { value: "browser", label: "Browser Extension", helper: "Observe browser AI activity and inline browser decisions." },
   { value: "mcp", label: "MCP Gateway", helper: "Observe MCP server and tool calls with gateway control evidence." },
   { value: "llm_gateway", label: "LLM Gateway", helper: "Observe provider and model requests through the governed gateway." },
-  { value: "endpoint", label: "Endpoint Agent", helper: "Observe device actions where endpoint evidence is supplied." },
+  { value: "endpoint", label: "Endpoint Agent (preview)", helper: "Preview — not yet available for download. Matches only where endpoint evidence is supplied." },
 ] as const;
 const ADVANCED_EVENT_CONTEXTS = ["agent", "foundry", "copilot"] as const;
 
