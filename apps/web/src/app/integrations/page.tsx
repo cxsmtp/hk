@@ -871,6 +871,16 @@ export default function IntegrationsPage() {
                     >
                       {(field.options ?? []).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
+                  ) : field.kind === "multiline" ? (
+                    <textarea
+                      id={`setup-${field.key}`}
+                      className="mt-1 h-24 w-full rounded-md border border-[#1e2433] bg-[#0e1018] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+                      value={setupValues[field.key] ?? ""}
+                      onChange={(event) => setSetupValues((current) => ({ ...current, [field.key]: event.target.value }))}
+                      spellCheck={false}
+                      autoComplete="off"
+                      placeholder="-----BEGIN CERTIFICATE-----"
+                    />
                   ) : field.kind === "secret_multiline" ? (
                     <textarea
                       id={`setup-${field.key}`}

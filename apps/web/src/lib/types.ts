@@ -2371,7 +2371,7 @@ export type ConnectorTestResult = {
 export type ConnectorSetupField = {
   key: string;
   label: string;
-  kind: "text" | "secret" | "secret_multiline" | "select";
+  kind: "text" | "secret" | "secret_multiline" | "multiline" | "select";
   target: "config" | "secrets";
   required: boolean;
   help?: string;
