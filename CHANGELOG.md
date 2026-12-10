@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.29 — pending · [#38](https://github.com/cxsmtp/hk/pull/38)
+## HK-00.03.29 — 2026-12-10 19:56 UTC · [#38](https://github.com/cxsmtp/hk/pull/38)
 
 - **The guided demo finishes again.** Its last step was refused with "dsl_json.tenant_id must match request tenant". The demo no longer sends a tenant of its own in its simulations; your server fills in your organisation, and still refuses a simulation that names a different one.
 - **A policy pack no longer blocks every prompt.** Once any policy pack was created, the gateway blocked even "Hello" as prompt injection, because every check's list of what it looks for was counted as a finding, also when the check had found nothing. Now only checks that actually found something count. Ordinary prompts are allowed; prompt injection is still blocked and card numbers are still masked or blocked, through the gateway check and through chat completions alike. Chat completions also catch "ignore all previous instructions".
