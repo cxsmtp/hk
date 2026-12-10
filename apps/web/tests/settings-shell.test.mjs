@@ -6,7 +6,7 @@ import { inline, mdBlocks, splitVersions } from "../src/lib/changelog.mjs";
 import { isSettingsItemActive, jumpMatches, mayOpen, SETTINGS_ENTRY, SETTINGS_GROUPS, settingsJumpEntries, settingsNav } from "../src/lib/settings-menu.mjs";
 
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
-const ALL = ["dashboard.view", "teams.manage", "users.manage", "roles.manage", "security.sso", "activation.manage", "audit.view", "settings.manage", "security.https", "system.update", "backup.manage", "network.manage", "support.manage"];
+const ALL = ["dashboard.view", "teams.manage", "users.manage", "roles.manage", "security.sso", "activation.manage", "audit.view", "settings.manage", "security.https", "system.update", "backup.manage", "network.manage", "support.manage", "policies.manage"];
 const labels = (groups) => groups.map((g) => [g.label, g.items.map((i) => i.label)]);
 
 test("the Settings menu has FTR's groups and items, in FTR's order, with Licensing where FTR has Pricing", () => {
@@ -15,6 +15,7 @@ test("the Settings menu has FTR's groups and items, in FTR's order, with Licensi
     ["Licensing", ["Licence"]],
     ["Records", ["Audit log", "Connector API activity", "Compliance"]],
     ["Workflow", ["AI system approvals"]],
+    ["Data protection", ["Exact data match"]],
     ["System", ["General", "Branding", "Email (SMTP)", "Single sign-on", "HTTPS", "Updates", "Backups & health", "Hands-off", "Network & proxy", "Get help", "Guide", "About"]],
   ]);
   // Every item is a page.
