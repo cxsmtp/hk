@@ -272,6 +272,8 @@ class PolicySyncPayload:
     # The extension's catalogue as data (app/services/extension_catalogue.py): AI site profiles and detection patterns.
     site_profiles_version: str = ""
     site_profiles: list[dict[str, Any]] = field(default_factory=list)
+    # Sites an administrator turned off (Deployments → AI sites): the extension falls back to the generic profile.
+    site_profiles_disabled: list[str] = field(default_factory=list)
     detection_patterns_version: str = ""
     detection_patterns: dict[str, Any] = field(default_factory=dict)
     # AI connector connections (app/services/ai_connector_policy_service.py): allow / warn / block per data source and

@@ -68,6 +68,7 @@ from app.db.models.data_subject import DataSubjectRequest, DataSubjectRequestEve
 from app.db.models.account_identity import AIAccountObservation, TenantAccountPolicy
 from app.db.models.app_protection import TenantAppProtectionPolicy
 from app.db.models.ai_use_notice import TenantAIUseNotice
+from app.db.models.extension_ai_site import ExtensionAiSite
 from app.db.models.ai_connector_policy import TenantAIConnectorPolicy
 from app.db.models.topic_policy import TenantTopicPolicy
 from app.db.models.output_guardrails import OutputCheckResult, OutputDriftSettings, OutputGuardrailProfile
@@ -329,6 +330,7 @@ from app.services.pci_controls import install_persistence_guard
 install_persistence_guard()
 
 __all__ = [
+    "ExtensionAiSite",
     "AISystemModelEndpoint",
     "GatewayAppKey",
     "Tenant",

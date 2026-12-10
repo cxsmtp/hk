@@ -445,15 +445,15 @@ def extension_settings(extension_id: str, update_url: str) -> dict[str, Any]:
     }
 
 
-def public_catalogue() -> dict[str, Any]:
-    """GET /downloads/extension-catalogue: the extension's site profiles and detection patterns (the defaults, nothing
-    tenant-specific), for a browser that knows this server's address (managed policy, downloaded package) but has
+def public_catalogue(db: Any = None) -> dict[str, Any]:
+    """GET /downloads/extension-catalogue: the extension's site profiles and detection patterns (the defaults and the
+    server-wide AI sites of Deployments → AI sites, nothing of one workspace), for a browser that knows this server's address (managed policy, downloaded package) but has
     nobody signed in yet. Signed in, the extension gets the same keys in its policy sync."""
 
     from app.services import ai_connector_catalogue
 
     # With the AI connector catalogue (how a consent to connect a data source to an AI app is recognised).
-    return {**extension_catalogue.catalogue_payload(), **ai_connector_catalogue.catalogue_payload()}
+    return {**extension_catalogue.catalogue_payload(db), **ai_connector_catalogue.catalogue_payload()}
 
 
 def _plist_value(value: Any, indent: str) -> list[str]:

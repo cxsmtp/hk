@@ -735,6 +735,7 @@ def test_extension_policy_sync_shape(test_env) -> None:
         "protection_mode",
         "provider_enforcement_hints",
         "site_profiles",
+        "site_profiles_disabled",
         "site_profiles_version",
         "tenant_id",
         "topic_policies",

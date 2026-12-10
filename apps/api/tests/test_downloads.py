@@ -392,7 +392,7 @@ def test_the_extension_catalogue_is_public_data(env):
     assert body == {**extension_catalogue.catalogue_payload(), **ai_connector_catalogue.catalogue_payload()}
     assert sorted(body) == [
         "connector_catalogue", "connector_catalogue_version",
-        "detection_patterns", "detection_patterns_version", "site_profiles", "site_profiles_version",
+        "detection_patterns", "detection_patterns_version", "site_profiles", "site_profiles_disabled", "site_profiles_version",
     ]
 
 
