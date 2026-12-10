@@ -329,8 +329,13 @@ class PinnedHTTPTransport(httpx.HTTPTransport):
         destination: ValidatedDestination,
         *,
         verify: Any = True,
+        keepalive: bool = False,
     ) -> None:
         self.hostname = destination.hostname
+        # A connector's pull reuses one client per validated destination (app/services/connector_http.py): it may keep
+        # its one connection to the pinned address open between requests. Everything else opens one per request.
+        keep = 1 if keepalive else 0
+        expiry = 30.0 if keepalive else 0
         # The public roots plus the certificates an administrator trusts (app/services/trust_store.py): read again
         # when that list changes, so "Trust and connect" applies at once.
         ssl_context = httpx.create_ssl_context(verify=verify, trust_env=True)
@@ -348,8 +353,8 @@ class PinnedHTTPTransport(httpx.HTTPTransport):
                 proxy_auth=auth,
                 ssl_context=ssl_context,
                 max_connections=1,
-                max_keepalive_connections=0,
-                keepalive_expiry=0,
+                max_keepalive_connections=keep,
+                keepalive_expiry=expiry,
                 http1=True,
                 http2=False,
                 retries=0,
@@ -359,8 +364,8 @@ class PinnedHTTPTransport(httpx.HTTPTransport):
         self._pool = httpcore.ConnectionPool(
             ssl_context=ssl_context,
             max_connections=1,
-            max_keepalive_connections=0,
-            keepalive_expiry=0,
+            max_keepalive_connections=keep,
+            keepalive_expiry=expiry,
             http1=True,
             http2=False,
             retries=0,

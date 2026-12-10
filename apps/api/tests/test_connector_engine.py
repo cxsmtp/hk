@@ -1,0 +1,303 @@
+"""The connectors' shared engine (HK-00.03.36): one HTTP layer (retries, Retry-After, timeouts, the destination policy
+on every request and redirect), incremental cursors kept in pull_state, every page of a read, a light health probe,
+Test connection with the pull's own parameters, and stable ids for records without one.
+
+The fake vendors are real sockets on 127.0.0.1 (as in tests/test_connector_vendor_e2e.py) and answer as the vendors
+do: newest first, 429 with Retry-After, @odata.nextLink pages, limits below what is asked, list keys left out of an
+empty answer.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Callable
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+
+from app.core.config import settings
+from app.services import connector_http, integration_connector_service as ics, outbound_destination_policy
+from tests.test_connector_vendor_e2e import _REAL_CLIENT, _ToLocalServer
+
+Route = Callable[["Request"], tuple[int, dict[str, str], Any]]
+
+
+class Request:
+    def __init__(self, method: str, host: str, path: str, query: dict[str, list[str]], headers: Any, body: bytes) -> None:
+        self.method, self.host, self.path, self.query, self.headers, self.body = method, host, path, query, headers, body
+
+    def q(self, name: str, default: str = "") -> str:
+        return (self.query.get(name) or [default])[0]
+
+
+class Fake:
+    def __init__(self) -> None:
+        self.routes: list[tuple[str, str, Route]] = []
+        self.requests: list[Request] = []
+        self.clients = 0
+        self.sleeps: list[float] = []
+
+    def on(self, host: str, prefix: str, route: Route) -> None:
+        self.routes.insert(0, (host, prefix, route))
+
+    def paths(self, prefix: str = "") -> list[str]:
+        return [f"{r.method} {r.path}?{'&'.join(f'{k}={v[0]}' for k, v in r.query.items())}" for r in self.requests if r.path.startswith(prefix)]
+
+
+def _handler(fake: Fake):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args: Any) -> None:
+            return
+
+        def _go(self) -> None:
+            parts = urlsplit(self.path)
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            host = str(self.headers.get("Host") or "").split(":")[0].lower()
+            request = Request(self.command, host, parts.path, parse_qs(parts.query, keep_blank_values=True), self.headers, body)
+            fake.requests.append(request)
+            for route_host, prefix, route in fake.routes:
+                if host == route_host and parts.path.startswith(prefix):
+                    status, headers, payload = route(request)
+                    break
+            else:
+                status, headers, payload = 404, {}, {"error": "not found"}
+            data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+            self.send_response(status)
+            for key, value in {"Content-Type": "application/json", **headers}.items():
+                self.send_header(key, value)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        do_GET = do_POST = _go  # noqa: N815
+
+    return Handler
+
+
+@pytest.fixture()
+def fake(monkeypatch: pytest.MonkeyPatch):
+    state = Fake()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(state))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+
+    def client_factory(*args: Any, transport: Any = None, timeout: Any = None, **kwargs: Any) -> httpx.Client:
+        state.clients += 1
+        return _REAL_CLIENT(transport=_ToLocalServer(port), timeout=timeout)
+
+    monkeypatch.setattr(httpx, "Client", client_factory)
+    monkeypatch.setattr(connector_http, "_sleep", lambda seconds: state.sleeps.append(seconds))
+    monkeypatch.setattr(outbound_destination_policy, "_system_resolver", lambda _h, _p: ("93.184.216.34",))
+    monkeypatch.setattr(settings, "outbound_destination_allowlist", "{}")
+    try:
+        yield state
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _policy():
+    return ics.build_monitoring_destination_policy()
+
+
+# ── The HTTP layer ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_429_is_tried_again_after_the_retry_after_the_vendor_asks_for(fake: Fake) -> None:
+    answers = iter([(429, {"Retry-After": "7"}, {"error": "slow down"}), (503, {}, {}), (200, {}, {"ok": True})])
+    fake.on("graph.microsoft.com", "/x", lambda r: next(answers))
+    with connector_http.ConnectorHttp(policy=_policy(), source="monitoring:entra_id") as http:
+        response = http.get("https://graph.microsoft.com/x")
+    assert response.status_code == 200
+    assert http.calls == 3
+    assert fake.sleeps[0] == 7.0 and 0.5 <= fake.sleeps[1] <= 2.0  # the vendor's wait, then backoff with jitter
+    assert fake.clients == 1  # one client for the destination, reused
+
+
+def test_waits_are_capped_and_reset_headers_in_epoch_time_are_understood() -> None:
+    class Answer:
+        def __init__(self, headers: dict[str, str]) -> None:
+            self.headers = headers
+
+    now = 2_000_000_000.0
+    assert connector_http.retry_wait(Answer({"Retry-After": "3600"}), 0, now=now) == 30.0
+    assert connector_http.retry_wait(Answer({"X-RateLimit-RetryAfter": str(int(now) + 4)}), 0, now=now) == 4.0
+    assert connector_http.retry_wait(Answer({"RateLimit-Reset": "2"}), 0, now=now) == 2.0
+    assert connector_http.retry_wait(Answer({}), 3, now=now) <= 8.0
+
+
+def test_a_post_answered_502_is_not_sent_again_and_gives_up_after_four_tries(fake: Fake) -> None:
+    fake.on("graph.microsoft.com", "/post", lambda r: (502, {}, {}))
+    fake.on("graph.microsoft.com", "/busy", lambda r: (429, {"Retry-After": "1"}, {}))
+    with connector_http.ConnectorHttp(policy=_policy(), source="monitoring:entra_id") as http:
+        assert http.post("https://graph.microsoft.com/post", json={}).status_code == 502
+        assert http.calls == 1
+        assert http.get("https://graph.microsoft.com/busy").status_code == 429
+        assert http.calls == 1 + connector_http.MAX_TRIES
+
+
+def test_a_connection_that_fails_is_tried_again(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake.on("graph.microsoft.com", "/x", lambda r: (200, {}, {"ok": True}))
+    real = connector_http.request_with_redirect_validation
+    failures = iter([httpx.ConnectError("refused")])
+
+    def flaky(*args: Any, **kwargs: Any) -> Any:
+        for exc in failures:
+            raise exc
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(connector_http, "request_with_redirect_validation", flaky)
+    with connector_http.ConnectorHttp(policy=_policy(), source="monitoring:entra_id") as http:
+        assert http.get("https://graph.microsoft.com/x").status_code == 200
+    assert len(fake.sleeps) == 1
+
+
+def test_the_destination_policy_still_refuses_a_redirect_elsewhere(fake: Fake) -> None:
+    fake.on("graph.microsoft.com", "/moved", lambda r: (302, {"Location": "https://evil.example.net/steal"}, {}))
+    with connector_http.ConnectorHttp(policy=_policy(), source="monitoring:entra_id") as http, pytest.raises(Exception) as error:
+        http.get("https://graph.microsoft.com/moved")
+    assert isinstance(error.value, outbound_destination_policy.OutboundDestinationPolicyError)
+    assert "evil.example.net" in str(error.value) or "redirect" in str(error.value).lower()
+    assert not [r for r in fake.requests if r.host == "evil.example.net"]
+
+
+# ── Cursors and paging ─────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def _graph_token(fake: Fake) -> None:
+    fake.on("login.microsoftonline.com", "/", lambda r: (200, {}, {"access_token": "tok", "token_type": "Bearer", "expires_in": 3600}))
+
+
+def _graph_log(fake: Fake, path: str, field: str, rows: list[dict[str, Any]], page: int = 1000) -> None:
+    """A Graph audit log: newest first, $filter on the time field (ge/le), $top capped at 1000, @odata.nextLink."""
+
+    def route(r: Request) -> tuple[int, dict[str, str], Any]:
+        flt = r.q("$filter")
+        low = high = None
+        for part in flt.split(" and "):
+            bits = part.strip().split(" ")
+            if len(bits) == 3 and bits[0] == field and bits[1] in {"ge", "gt"}:
+                low = bits[2]
+            if len(bits) == 3 and bits[0] == field and bits[1] in {"le", "lt"}:
+                high = bits[2]
+        if "startswith(" in flt:
+            return 400, {}, {"error": {"code": "BadRequest", "message": "Invalid filter clause"}}
+        chosen = sorted((x for x in rows if (low is None or x[field] >= low) and (high is None or x[field] <= high)), key=lambda x: x[field], reverse=True)
+        top = min(int(r.q("$top", "100")), page)
+        skip = int(r.q("$skiptoken", "0"))
+        out: dict[str, Any] = {"value": chosen[skip : skip + top]}
+        if skip + top < len(chosen):
+            query = "&".join(f"{k}={v[0]}" for k, v in r.query.items() if k != "$skiptoken")
+            out["@odata.nextLink"] = f"https://graph.microsoft.com{r.path}?{query}&$skiptoken={skip + top}"
+        return 200, {}, out
+
+    fake.on("graph.microsoft.com", path, route)
+
+
+def _signins(n: int, *, start: datetime, step: timedelta, app: str = "Microsoft Teams") -> list[dict[str, Any]]:
+    return [{"id": f"s-{start.timestamp():.0f}-{i}", "createdDateTime": (start + step * i).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "appDisplayName": app, "userPrincipalName": f"u{i}@example.com"} for i in range(n)]
+
+
+ENTRA = {"tenant_id": "11111111-2222-3333-4444-555555555555", "client_id": "app", "client_secret": "s"}  # gitleaks:allow - test value
+
+
+def _pull(provider: str, state: dict[str, Any] | None, *, config: dict[str, Any] | None = None, secrets: dict[str, Any] | None = None) -> Any:
+    return ics.run_provider_pull(provider_key=provider, connector_config=config or {}, secrets=secrets or ENTRA, state=state)
+
+
+def test_entra_sign_ins_are_read_page_by_page_and_then_from_the_cursor(fake: Fake) -> None:
+    _graph_token(fake)
+    now = datetime.now(timezone.utc)
+    rows = _signins(2500, start=now - timedelta(days=3), step=timedelta(seconds=90))
+    _graph_log(fake, "/v1.0/auditLogs/signIns", "createdDateTime", rows)
+    _graph_log(fake, "/v1.0/auditLogs/directoryAudits", "activityDateTime", [])
+    _graph_log(fake, "/v1.0/auditLogs/provisioning", "activityDateTime", [])
+    fake.on("graph.microsoft.com", "/v1.0/servicePrincipals", lambda r: (200, {}, {"value": []}))
+    fake.on("graph.microsoft.com", "/v1.0/oauth2PermissionGrants", lambda r: (200, {}, {"value": []}))
+    result = _pull("entra_id", {})
+    assert result.status == "success", result.error
+    signins = [i for i in result.items if i["item_type"] == "signins"]
+    # Before: 200 newest records, 4 days of history lost. Now: every sign-in of the window, over three pages.
+    assert len(signins) == 2500
+    asked = [r for r in fake.requests if r.path.endswith("/signIns")]
+    assert len(asked) == 3
+    first_filter = asked[0].q("$filter")
+    since = datetime.strptime(first_filter.split(" ge ")[1].split(" ")[0], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    assert abs((now - since) - timedelta(days=7)) < timedelta(minutes=5)  # the first pull looks back 7 days
+    reads = result.state["reads"]
+    assert reads and all("since" in entry for entry in reads.values())
+    # The next pull reads only what is newer than the cursor (less the overlap).
+    rows.extend(_signins(5, start=datetime.now(timezone.utc) - timedelta(minutes=5), step=timedelta(seconds=1), app="ChatGPT"))
+    fake.requests.clear()
+    again = _pull("entra_id", result.state)
+    new_signins = [i for i in again.items if i["item_type"] == "signins"]
+    assert 5 <= len(new_signins) < 50
+    since2 = [r for r in fake.requests if r.path.endswith("/signIns")][0].q("$filter").split(" ge ")[1].split(" ")[0]
+    assert since2 > first_filter.split(" ge ")[1].split(" ")[0]
+
+
+def test_a_read_that_reaches_its_cap_continues_from_there_at_the_next_pull(fake: Fake) -> None:
+    _graph_token(fake)
+    now = datetime.now(timezone.utc)
+    rows = _signins(2500, start=now - timedelta(days=2), step=timedelta(seconds=60))
+    _graph_log(fake, "/v1.0/auditLogs/signIns", "createdDateTime", rows)
+    provider = ics.PROVIDERS["entra_id"]
+    mapping = replace(next(m for m in provider.signal_mappings if m.signal_key == "signins"), max_records=1000)
+    seen: set[str] = set()
+    state: dict[str, Any] = {}
+    for _ in range(4):
+        items: list[dict[str, Any]] = []
+        new_state: dict[str, Any] = {}
+        policy = _policy()
+        with ics.connector_http_session(policy, source="monitoring:entra_id"):
+            ics._pull_http_signals(provider, connector_config={}, secrets={}, headers={}, base_url="https://graph.microsoft.com/v1.0", mappings=(mapping,), destination_policy=policy, items=items, errors=[], state=state, new_state=new_state)
+        seen.update(i["external_id"] for i in items)
+        state = new_state
+    # Nothing dropped: the two capped pulls read the newest 2,000, the next ones the rest.
+    assert seen == {r["id"] for r in rows}
+    entry = next(iter(state["reads"].values()))
+    assert "until" not in entry  # caught up
+
+
+def test_a_list_key_left_out_of_an_empty_answer_is_no_records() -> None:
+    assert ics._extract_records({"kind": "admin#reports#activities", "etag": "x"}, "items") == []
+    assert ics._extract_records({"resultSizeEstimate": 0}, "messages") == []
+    assert ics._extract_records({"value": [{"id": 1}]}, "value") == [{"id": 1}]
+
+
+def test_usage_buckets_keep_their_id_when_read_again() -> None:
+    provider = ics.PROVIDERS["openai"]
+    mapping = next(m for m in provider.signal_mappings if m.signal_key == "usage_completions")
+    bucket = {"object": "bucket", "start_time": 1765324800, "end_time": 1765411200, "results": [{"object": "organization.usage.completions.result", "input_tokens": 10, "model": "gpt-5", "project_id": "proj_1"}]}
+    first = ics._record_item(provider, mapping, ics._flatten([bucket], "results")[0], details={})
+    bucket["results"][0]["input_tokens"] = 99  # the day's bucket grew
+    second = ics._record_item(provider, mapping, ics._flatten([bucket], "results")[0], details={})
+    other = dict(bucket, results=[dict(bucket["results"][0], model="gpt-5-mini")])
+    third = ics._record_item(provider, mapping, ics._flatten([other], "results")[0], details={})
+    assert first["external_id"] == second["external_id"] != third["external_id"]
+
+
+# ── Health probe and Test connection ───────────────────────────────────────────────────────────────────────────────
+
+
+def test_the_health_probe_signs_in_and_reads_one_record_of_the_last_hour(fake: Fake) -> None:
+    _graph_token(fake)
+    _graph_log(fake, "/v1.0/auditLogs/signIns", "createdDateTime", _signins(50, start=datetime.now(timezone.utc) - timedelta(minutes=30), step=timedelta(seconds=10)))
+    ics.check_connector_health(provider_key="entra_id", connector_config={}, secrets=ENTRA)
+    reads = [r for r in fake.requests if r.host == "graph.microsoft.com"]
+    assert len(reads) == 1 and reads[0].q("$top") == "1"
+    since = datetime.strptime(reads[0].q("$filter").split(" ge ")[1].split(" ")[0], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    assert datetime.now(timezone.utc) - since < timedelta(hours=1, minutes=5)
+
+
+def test_the_netskope_health_probe_never_moves_the_pull_iterator(fake: Fake) -> None:
+    fake.on("acme.goskope.com", "/api/v2/events/dataexport", lambda r: (200, {}, {"ok": 1, "result": [], "wait_time": 0}))
+    ics.check_connector_health(provider_key="netskope", connector_config={"base_url": "https://acme.goskope.com"}, secrets={"api_token": "t"})
+    (probe,) = fake.requests
+    assert probe.q("operation") != "next" and probe.q("operation").isdigit()
+    assert not probe.q("index").startswith("hawkai_")
