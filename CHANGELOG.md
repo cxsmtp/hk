@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.27 — pending · [#36](https://github.com/cxsmtp/hk/pull/36)
+## HK-00.03.27 — 2026-12-10 17:14 UTC · [#36](https://github.com/cxsmtp/hk/pull/36)
 
 - **Every menu entry is reachable at any zoom.** On a short window or at a high zoom, the bottom of the left menu (Specialist tools) was cut off and could only be reached by zooming out. The menu now scrolls under the logo, and opening Specialist tools brings the whole list into view. In the collapsed menu, the list opens beside it and scrolls by itself.
 - **The version is under Settings.** The left menu shows this installation's version (HK-xx.xx.xx) under Settings, as in Mission Zero. Clicking it opens Settings → About, with what is new in each version.
