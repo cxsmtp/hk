@@ -28,6 +28,12 @@ const tasks = [
     format: "iife",
   },
   {
+    // The page-world hook for file pickers (manifest "world": "MAIN"): self-contained, no imports from the rest.
+    entryPoints: ["src/page-world/file-picker-hook.ts"],
+    outfile: "dist/file-picker-hook.js",
+    format: "iife",
+  },
+  {
     entryPoints: ["src/options.ts"],
     outfile: "dist/options.js",
   },

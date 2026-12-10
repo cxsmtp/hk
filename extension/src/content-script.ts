@@ -1,4 +1,5 @@
 import { installInputGuard, type InputGuardAction } from "./interactions/input-guard";
+import { installEarlyUploadHold } from "./interactions/early-upload-hold";
 import { installDataTransferHooks } from "./interactions/data-transfer-hooks";
 import { installOutputGuard } from "./interactions/output-guard";
 import { installResponseInspector } from "./interactions/response-inspector";
@@ -7,6 +8,8 @@ import { classifyDiscoveryEligibility, discoveryOptionsFromPolicy } from "./disc
 import {
   classifyDomainStatus,
   decisionUnderMode,
+  fileDecisionUnderMode,
+  fileUploadsEnforced,
   fileConfirmationBudgetMs,
   getSettings,
   masksAiResponsesOnPage,
@@ -19,6 +22,7 @@ import {
   type BrowserAutomationAction,
   type BrowserAutomationPolicy,
   type ExtensionPolicy,
+  type ProtectionMode,
 } from "./policy-sync";
 import { sanitizeTelemetryPayload } from "./content-redaction";
 import { detectAgentRuntimeProfile, type AgentRuntimeProfile } from "./agent-runtime-discovery";
@@ -3542,8 +3546,145 @@ function installAiResponseInspection(policy: ExtensionPolicy): () => void {
   });
 }
 
+/**
+ * The data-transfer check of a paste or file as the hooks get it, under the page's protection mode: Monitor allows,
+ * Mask turns a text's block into a warning but keeps a file's (a file cannot be masked), Block leaves it. A file in
+ * Block or Mask mode fails closed (throws) when the check cannot be answered; the hooks then hold it back.
+ */
+async function checkDataTransferForPage(
+  policy: ExtensionPolicy,
+  pageMode: ProtectionMode,
+  transferPayload: Parameters<Parameters<typeof installDataTransferHooks>[0]["onDataTransferCheck"]>[0],
+): ReturnType<Parameters<typeof installDataTransferHooks>[0]["onDataTransferCheck"]> {
+  // Pastes and file content are checked by the server detectors within the latency budget (a longer one for
+  // file text extraction / OCR); a timeout rejects, and the hooks then fail closed (Block, and a file in Mask).
+  const isFile = Boolean(transferPayload.file_meta?.length);
+  // A file in Block or Mask mode is held until the server answers and fails closed when it cannot: it cannot be
+  // masked, and letting it through unchecked is what an upload block exists to prevent.
+  const fileHeld = isFile && fileUploadsEnforced(policy);
+  const confirm = serverConfirmationRequired(policy) || fileHeld;
+  const budgetMs = isFile
+    ? fileConfirmationBudgetMs(policy)
+    : serverConfirmationBudgetMs(policy);
+  const request = postRuntimeMessage<{
+    ok?: boolean;
+    result: {
+      decision: "allow" | "warn" | "block" | "require_justification";
+      reason_code: string;
+      explanation: string;
+      recommended_action: string;
+      justification_required: boolean;
+      policy_version: string;
+      platform_mode: string;
+    };
+    error?: string;
+  }>({
+    type: "DATA_TRANSFER_CHECK",
+    payload: {
+      ...transferPayload,
+      correlation_id: transferPayload.correlation_id || createCorrelationId(),
+    },
+  });
+  const maskFallback = !confirm && !isFile && serverUnavailableFallback(policy) === "mask_locally";
+  const maskModeUnavailable = {
+    decision: "warn" as const,
+    reason_code: "mask_mode_server_unavailable",
+    explanation: "Hawk AI could not reach the server to check this content. Continue only if it holds no confidential data.",
+    recommended_action: "retry_if_needed",
+    justification_required: false,
+    policy_version: policy.policy_version,
+    platform_mode: policy.platform_mode,
+  };
+  let response: Awaited<typeof request> | null;
+  try {
+    response = confirm ? await withLatencyBudget(request, budgetMs) : await request;
+  } catch (error) {
+    // Mask mode does not let content through unchecked: the person is asked first.
+    if (maskFallback) return maskModeUnavailable;
+    throw error;
+  }
+  if (response && response.ok !== false && response.result && pageMode !== "block") {
+    // The server applies the mode as well; Monitor allows, Mask never blocks a text. A file cannot be masked, so
+    // Mask keeps a file's block or justification.
+    const underMode = isFile
+      ? fileDecisionUnderMode(policy, response.result.decision)
+      : decisionUnderMode(policy, response.result.decision);
+    if (underMode !== response.result.decision) {
+      return { ...response.result, decision: underMode as typeof response.result.decision };
+    }
+  }
+  if (!response || response.ok === false || !response.result) {
+    if (confirm) {
+      throw new Error("data_transfer_check_unavailable");
+    }
+    if (maskFallback) return maskModeUnavailable;
+    return {
+      decision: "allow",
+      reason_code: "extension_context_unavailable",
+      explanation: "Extension context unavailable during data-transfer policy check; allowing action.",
+      recommended_action: "retry_if_needed",
+      justification_required: false,
+      policy_version: policy.policy_version,
+      platform_mode: policy.platform_mode,
+    };
+  }
+  return response.result;
+}
+
+/** The justification for a held paste or file; a file's justification that cannot be recorded does not let it go. */
+async function justifyDataTransferForPage(
+  policy: ExtensionPolicy,
+  pageMode: ProtectionMode,
+  transferPayload: Parameters<Parameters<typeof installDataTransferHooks>[0]["onDataTransferJustify"]>[0],
+): ReturnType<Parameters<typeof installDataTransferHooks>[0]["onDataTransferJustify"]> {
+  if (pageMode === "monitor") {
+    return {
+      decision: "allow" as const,
+      reason_code: "monitor_mode_record_only",
+      explanation: "Monitor mode records only.",
+      recommended_action: "none",
+    };
+  }
+  const response = await postRuntimeMessage<{
+    ok?: boolean;
+    result: {
+      decision: "allow" | "block";
+      reason_code: string;
+      explanation: string;
+      recommended_action: string;
+    };
+    error?: string;
+  }>({
+    type: "DATA_TRANSFER_JUSTIFY",
+    payload: {
+      ...transferPayload,
+      correlation_id: transferPayload.correlation_id || createCorrelationId(),
+    },
+  });
+  if (!response || response.ok === false || !response.result) {
+    if (transferPayload.file_meta?.length && fileUploadsEnforced(policy)) {
+      // A file's justification that could not be recorded does not let the file through.
+      return {
+        decision: "block" as const,
+        reason_code: "justification_backend_failed",
+        explanation: "Hawk AI could not record your justification with the server, so the file was not uploaded. Try again.",
+        recommended_action: "retry_if_needed",
+      };
+    }
+    return {
+      decision: "allow",
+      reason_code: "extension_context_unavailable",
+      explanation: "Extension context unavailable during justification check; allowing action.",
+      recommended_action: "retry_if_needed",
+    };
+  }
+  return response.result;
+}
+
 async function bootstrap(): Promise<void> {
   const removeBootstrapGuard = installBootstrapGuard();
+  // A file attached before the upload checks are installed waits for them instead of going unchecked.
+  const earlyUploadHold = installEarlyUploadHold({ onHold: () => showHoldBanner("Applying security policy…") });
   try {
     await hydrateExtensionIdentityContext();
     await emitHealthTelemetry("extension_connected", "content_script_bootstrap");
@@ -3794,109 +3935,8 @@ async function bootstrap(): Promise<void> {
       onNotice: ({ domain: noticeDomain, message }) => {
         showMonitoringBanner({ domain: noticeDomain, message });
       },
-      onDataTransferCheck: async (transferPayload) => {
-        // Pastes and file content are checked by the server detectors within the latency budget (a longer one for
-        // file text extraction / OCR); a timeout rejects, and the hooks then fail closed in enforce mode.
-        const confirm = serverConfirmationRequired(policy);
-        const budgetMs = transferPayload.file_meta?.length
-          ? fileConfirmationBudgetMs(policy)
-          : serverConfirmationBudgetMs(policy);
-        const request = postRuntimeMessage<{
-          ok?: boolean;
-          result: {
-            decision: "allow" | "warn" | "block" | "require_justification";
-            reason_code: string;
-            explanation: string;
-            recommended_action: string;
-            justification_required: boolean;
-            policy_version: string;
-            platform_mode: string;
-          };
-          error?: string;
-        }>({
-          type: "DATA_TRANSFER_CHECK",
-          payload: {
-            ...transferPayload,
-            correlation_id: transferPayload.correlation_id || createCorrelationId(),
-          },
-        });
-        const maskFallback = !confirm && serverUnavailableFallback(policy) === "mask_locally";
-        const maskModeUnavailable = {
-          decision: "warn" as const,
-          reason_code: "mask_mode_server_unavailable",
-          explanation: "Hawk AI could not reach the server to check this content. Continue only if it holds no confidential data.",
-          recommended_action: "retry_if_needed",
-          justification_required: false,
-          policy_version: policy.policy_version,
-          platform_mode: policy.platform_mode,
-        };
-        let response: Awaited<typeof request> | null;
-        try {
-          response = confirm ? await withLatencyBudget(request, budgetMs) : await request;
-        } catch (error) {
-          // Mask mode does not let content through unchecked: the person is asked first.
-          if (maskFallback) return maskModeUnavailable;
-          throw error;
-        }
-        if (response && response.ok !== false && response.result && pageMode !== "block") {
-          // The server applies the mode as well; Monitor allows, Mask never blocks.
-          const underMode = decisionUnderMode(policy, response.result.decision);
-          if (underMode !== response.result.decision) {
-            return { ...response.result, decision: underMode as typeof response.result.decision };
-          }
-        }
-        if (!response || response.ok === false || !response.result) {
-          if (confirm) {
-            throw new Error("data_transfer_check_unavailable");
-          }
-          if (maskFallback) return maskModeUnavailable;
-          return {
-            decision: "allow",
-            reason_code: "extension_context_unavailable",
-            explanation: "Extension context unavailable during data-transfer policy check; allowing action.",
-            recommended_action: "retry_if_needed",
-            justification_required: false,
-            policy_version: policy.policy_version,
-            platform_mode: policy.platform_mode,
-          };
-        }
-        return response.result;
-      },
-      onDataTransferJustify: async (transferPayload) => {
-        if (pageMode === "monitor") {
-          return {
-            decision: "allow" as const,
-            reason_code: "monitor_mode_record_only",
-            explanation: "Monitor mode records only.",
-            recommended_action: "none",
-          };
-        }
-        const response = await postRuntimeMessage<{
-          ok?: boolean;
-          result: {
-            decision: "allow" | "block";
-            reason_code: string;
-            explanation: string;
-            recommended_action: string;
-          };
-          error?: string;
-        }>({
-          type: "DATA_TRANSFER_JUSTIFY",
-          payload: {
-            ...transferPayload,
-            correlation_id: transferPayload.correlation_id || createCorrelationId(),
-          },
-        });
-        if (!response || response.ok === false || !response.result) {
-          return {
-            decision: "allow",
-            reason_code: "extension_context_unavailable",
-            explanation: "Extension context unavailable during justification check; allowing action.",
-            recommended_action: "retry_if_needed",
-          };
-        }
-        return response.result;
-      },
+      onDataTransferCheck: (transferPayload) => checkDataTransferForPage(policy, pageMode, transferPayload),
+      onDataTransferJustify: (transferPayload) => justifyDataTransferForPage(policy, pageMode, transferPayload),
     });
 
     if (isTopFrame) {
@@ -3975,10 +4015,13 @@ async function bootstrap(): Promise<void> {
   } finally {
     removeBootstrapGuard();
     clearHoldBanner();
+    earlyUploadHold.release();
   }
 }
 
 export const __contentScriptTestHooks = {
+  checkDataTransferForPage,
+  justifyDataTransferForPage,
   reportProtectionInactive,
   withLatencyBudget,
   evaluateBrowserAutomationPolicyDecision: _evaluateBrowserAutomationPolicyDecision,

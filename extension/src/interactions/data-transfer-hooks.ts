@@ -1,5 +1,11 @@
 import type { ExtensionPolicy } from "../policy-sync";
-import { serverConfirmationRequired, unknownContentAction } from "../policy-sync";
+import {
+  fileUploadsEnforced,
+  MASK_MODE_FILE_BLOCK_MESSAGE,
+  policyProtectionMode,
+  serverConfirmationRequired,
+  unknownContentAction,
+} from "../policy-sync";
 import { redactSensitivePreview, sanitizeTelemetryPayload, sha256Hex } from "../content-redaction";
 import {
   describeRedaction,
@@ -11,6 +17,13 @@ import {
   type RedactionCategory,
 } from "../redaction";
 import { showRedactionNotice } from "../ui/account-banner";
+import {
+  DOCUMENT_TEXT_MAX_CHARS,
+  documentKind,
+  extractDocumentText,
+  readZipEntries,
+  xmlToText,
+} from "./document-text";
 
 type DataTransferWarnInput = {
   domain: string;
@@ -225,7 +238,11 @@ const UAE_EMIRATES_ID_CONTEXT_PATTERN =
   /\b(?:emirates\s*id|uae\s*(?:id|national\s*id)|eid)\b[^\n\r]{0,40}\b\d{10,18}\b/i;
 const BLOCKED_ARTIFACT_CLEANUP_DELAYS_MS = [0, 120, 500, 1500];
 const DROP_OVERLAY_RELEASE_DELAYS_MS = [0, 50, 150, 500];
-const OCR_INLINE_FILE_MAX_BYTES = 350_000;
+// File bytes sent to the server check (text extraction / OCR), per request: the API accepts request bodies up to
+// 2 MiB, and base64 adds a third. A larger document is read in the browser instead (document-text.ts).
+const OCR_INLINE_FILE_MAX_BYTES = 1_300_000;
+const INLINE_FILE_BYTES_TOTAL_MAX = 1_300_000;
+const OFFICE_BYTES_FALLBACK_MAX = 300_000;
 const TEXT_INLINE_FILE_MAX_BYTES = 64_000;
 const SPREADSHEET_INLINE_FILE_MAX_BYTES = 500_000;
 const TEXT_INLINE_PREVIEW_MAX_CHARS = 16_000;
@@ -607,12 +624,21 @@ function rootForArtifactCleanup(target: EventTarget | null | undefined): ParentN
   return document;
 }
 
-export function clearBlockedAttachmentArtifacts(root: ParentNode = document): number {
+// When Hawk last handed an allowed selection back to a file input: a cleanup scheduled for an earlier blocked file
+// leaves that selection alone.
+const allowedSelectionAt = new WeakMap<HTMLInputElement, number>();
+
+export function markAllowedFileSelection(input: HTMLInputElement): void {
+  allowedSelectionAt.set(input, Date.now());
+}
+
+export function clearBlockedAttachmentArtifacts(root: ParentNode = document, blockedAt = Number.NEGATIVE_INFINITY): number {
   if (typeof document === "undefined") return 0;
   let cleared = 0;
 
   const scope = root || document;
   for (const input of Array.from(scope.querySelectorAll<HTMLInputElement>("input[type='file']"))) {
+    if ((allowedSelectionAt.get(input) ?? Number.NEGATIVE_INFINITY) >= blockedAt) continue;
     if (input.value || (input.files && input.files.length > 0)) {
       input.value = "";
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -653,11 +679,12 @@ function scheduleBlockedArtifactCleanup(target: EventTarget | null | undefined):
   const root = rootForArtifactCleanup(target);
   // Keep the document this cleanup belongs to: a page (or a test environment) can be gone by the time the timer runs.
   const pageDocument = document;
+  const blockedAt = Date.now();
   for (const delay of BLOCKED_ARTIFACT_CLEANUP_DELAYS_MS) {
     window.setTimeout(() => {
-      clearBlockedAttachmentArtifacts(root);
+      clearBlockedAttachmentArtifacts(root, blockedAt);
       if (root !== pageDocument) {
-        clearBlockedAttachmentArtifacts(pageDocument);
+        clearBlockedAttachmentArtifacts(pageDocument, blockedAt);
       }
     }, delay);
   }
@@ -1167,7 +1194,8 @@ export function classifyVisibleOutputActionControl(
 function shouldIncludeInlineOcrPayload(file: File): boolean {
   const type = toLower(file.type || "");
   const name = toLower(file.name || "");
-  const ocrCandidate = type.startsWith("image/") || type.includes("pdf") || name.endsWith(".pdf");
+  const ocrCandidate = type.startsWith("image/") || type.includes("pdf") || name.endsWith(".pdf")
+    || /\.(?:png|jpe?g|webp|gif|bmp|tiff?)$/.test(name);
   return ocrCandidate && Number(file.size || 0) > 0 && Number(file.size || 0) <= OCR_INLINE_FILE_MAX_BYTES;
 }
 
@@ -1243,11 +1271,11 @@ export function classifyVisualUploadControl(
   destinationSurface: "email" | "slack" | "ai_tool" | "saas" | "unknown",
 ): VisualUploadControlResult {
   const visualFiles = fileMeta.filter((item) => isVisualUploadMeta(item));
-  if (!visualFiles.length || policy.platform_mode !== "enforce") {
+  if (!visualFiles.length || !fileUploadsEnforced(policy)) {
     return {
       decision: "allow",
       reasonCode: "visual_upload_not_applicable",
-      explanation: "No enforce-mode visual upload control applied.",
+      explanation: "No visual upload control applied (Monitor mode or no image/PDF).",
       signalTypes: [],
     };
   }
@@ -1306,8 +1334,9 @@ export function classifyVisualUploadControl(
 }
 
 /**
- * The server could not read the text of an image or PDF: apply the policy's unknown-content action (default warn)
- * and say so in the banner.
+ * The server could not read the text of a file: apply the policy's unknown-content action and say so in the banner.
+ * Its default "warn" asks for a business justification in Block and Mask mode (a click-through warning in Monitor,
+ * where the upload goes anyway); "allow" and "block" apply as set.
  */
 export function resolveUnverifiedContentDecision<T extends { decision: string; reason_code: string; explanation: string; content_unverified?: boolean }>(
   decision: T,
@@ -1315,7 +1344,7 @@ export function resolveUnverifiedContentDecision<T extends { decision: string; r
 ): T {
   if (decision.decision !== "allow" || !decision.content_unverified) return decision;
   const action = unknownContentAction(policy);
-  const base = "Hawk AI could not read the text in this image or PDF, so it was not checked for sensitive data.";
+  const base = "Hawk AI could not read the text in this file, so it was not checked for sensitive data.";
   if (action === "allow") {
     return { ...decision, reason_code: "unverified_file_content_allowed", explanation: `${base} Your policy allows unreadable content.` };
   }
@@ -1325,6 +1354,17 @@ export function resolveUnverifiedContentDecision<T extends { decision: string; r
       decision: "block",
       reason_code: "unverified_file_content_blocked",
       explanation: `${base} Your policy blocks content that cannot be checked.`,
+    };
+  }
+  if (fileUploadsEnforced(policy)) {
+    // Block and Mask mode: a file nobody could check is not sent on a click-through warning; the person gives a
+    // business reason first (recorded with the upload), or the policy's "block" stops it.
+    return {
+      ...decision,
+      decision: "require_justification",
+      reason_code: "unverified_file_content_justification",
+      explanation: `${base} Give a business reason to upload it anyway, or cancel.`,
+      justification_required: true,
     };
   }
   return {
@@ -1396,7 +1436,7 @@ export function classifyDroppedFileTransferForDestination(
   }
 
   const sensitiveFileName = fileMeta.some((item) => fileIsSensitive(String(item.name || "")));
-  if (policy.platform_mode === "enforce" && sensitiveFileName) {
+  if (fileUploadsEnforced(policy) && sensitiveFileName) {
     return {
       decision: "block",
       reasonCode: "sensitive_file_upload",
@@ -1424,76 +1464,6 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function readUint16(bytes: Uint8Array, offset: number): number {
-  return bytes[offset] | (bytes[offset + 1] << 8);
-}
-
-function readUint32(bytes: Uint8Array, offset: number): number {
-  return (
-    bytes[offset]
-    | (bytes[offset + 1] << 8)
-    | (bytes[offset + 2] << 16)
-    | (bytes[offset + 3] << 24)
-  ) >>> 0;
-}
-
-async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array | null> {
-  const Decompression = globalThis.DecompressionStream;
-  if (typeof Decompression !== "function") return null;
-  try {
-    const stream = new Blob([new Uint8Array(bytes).buffer]).stream().pipeThrough(new Decompression("deflate-raw"));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
-  } catch {
-    return null;
-  }
-}
-
-async function readZipEntries(bytes: Uint8Array, wanted: (name: string) => boolean): Promise<Map<string, Uint8Array>> {
-  const entries = new Map<string, Uint8Array>();
-  const decoder = new TextDecoder();
-  let offset = 0;
-  while (offset + 30 <= bytes.length && readUint32(bytes, offset) === 0x04034b50) {
-    const flags = readUint16(bytes, offset + 6);
-    const method = readUint16(bytes, offset + 8);
-    const compressedSize = readUint32(bytes, offset + 18);
-    const uncompressedSize = readUint32(bytes, offset + 22);
-    const nameLength = readUint16(bytes, offset + 26);
-    const extraLength = readUint16(bytes, offset + 28);
-    const nameStart = offset + 30;
-    const dataStart = nameStart + nameLength + extraLength;
-    const name = decoder.decode(bytes.slice(nameStart, nameStart + nameLength));
-
-    if ((flags & 0x08) !== 0 || compressedSize <= 0 || dataStart + compressedSize > bytes.length) {
-      break;
-    }
-    const compressed = bytes.slice(dataStart, dataStart + compressedSize);
-    if (wanted(name)) {
-      if (method === 0) {
-        entries.set(name, compressed);
-      } else if (method === 8) {
-        const inflated = await inflateRaw(compressed);
-        if (inflated && (!uncompressedSize || inflated.length === uncompressedSize)) {
-          entries.set(name, inflated);
-        }
-      }
-    }
-    offset = dataStart + compressedSize;
-  }
-  return entries;
-}
-
-function xmlToText(xml: string): string {
-  return xml
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, "\"")
-    .replace(/&apos;/g, "'")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 async function extractSpreadsheetTextPreview(file: File): Promise<string> {
   const type = toLower(file.type || "");
   const name = toLower(file.name || "");
@@ -1517,13 +1487,15 @@ async function extractSpreadsheetTextPreview(file: File): Promise<string> {
   return parts.join(" ").replace(/\s+/g, " ").trim().slice(0, TEXT_INLINE_PREVIEW_MAX_CHARS);
 }
 
-async function fileMeta(input: HTMLInputElement): Promise<Array<Record<string, unknown>>> {
-  const files = input.files ? Array.from(input.files) : [];
-  return buildRuntimeControlFileMeta(files);
-}
-
 export async function buildRuntimeControlFileMeta(files: File[]): Promise<Array<Record<string, unknown>>> {
-  const mapped = await Promise.all(files.map(async (file) => {
+  // Which files go to the server as bytes: images and PDFs, in order, while they fit in one request.
+  let inlineBudget = INLINE_FILE_BYTES_TOTAL_MAX;
+  const sendsBytes = files.map((file) => {
+    if (!shouldIncludeInlineOcrPayload(file) || Number(file.size || 0) > inlineBudget) return false;
+    inlineBudget -= Number(file.size || 0);
+    return true;
+  });
+  const mapped = await Promise.all(files.map(async (file, index) => {
     const entry: Record<string, unknown> = {
       name: file.name,
       size: file.size,
@@ -1561,7 +1533,27 @@ export async function buildRuntimeControlFileMeta(files: File[]): Promise<Array<
     } catch {
       // Fall through with metadata-only payload.
     }
-    if (!shouldIncludeInlineOcrPayload(file)) return entry;
+    const kind = documentKind(file.name, file.type);
+    if (kind && !sendsBytes[index]) {
+      // A Word / PowerPoint / Excel file, or a PDF too large to send: its text is read here, so the server checks the
+      // content (customer records, card numbers...) and not only the file name.
+      const document = await extractDocumentText(file);
+      if (document.text) {
+        entry.text_preview = document.text.slice(0, DOCUMENT_TEXT_MAX_CHARS);
+        entry.text_preview_truncated = document.text.length > DOCUMENT_TEXT_MAX_CHARS;
+        entry.inline_text_preview = true;
+        entry.inline_text_source = `${kind}_local`;
+        return entry;
+      }
+    }
+    // An Office file the browser could not read goes to the server as bytes when it is small (the server reads its
+    // XML parts too).
+    const officeFallback = kind !== "" && kind !== "pdf" && Number(file.size || 0) > 0
+      && Number(file.size || 0) <= OFFICE_BYTES_FALLBACK_MAX;
+    if (!sendsBytes[index] && !officeFallback) {
+      if (kind || isVisualRuntimeControlFile(file)) entry.content_not_sent_reason = "too_large_or_unreadable_in_browser";
+      return entry;
+    }
     try {
       const buffer = await file.arrayBuffer();
       entry.content_b64 = bytesToBase64(new Uint8Array(buffer));
@@ -1896,6 +1888,9 @@ async function sha256(value: string): Promise<string> {
   return Array.from(bytes).map((item) => item.toString(16).padStart(2, "0")).join("");
 }
 
+/** Sent on the document by the page-world hook, with relatedTarget = a file input about to open its picker. */
+export const FILE_INPUT_ARMED_EVENT = "hawk-file-input-armed";
+
 // Events Hawk re-sends after allowing a held drop/paste: its own listeners let them through untouched.
 const redispatchedTransferEvents = new WeakSet<Event>();
 
@@ -1947,6 +1942,28 @@ function makeTransferEvent(
   return event;
 }
 
+/**
+ * Send files to a target as a fresh drop or paste that Hawk's own listeners check like a person's (it is not marked as
+ * re-sent): used for uploads held while the extension was still starting. Returns false when no event can be built.
+ */
+export function dispatchFileTransferForCheck(input: {
+  kind: "drop" | "paste";
+  target: EventTarget | null;
+  files: File[];
+  clientX?: number;
+  clientY?: number;
+}): boolean {
+  const transfer = buildFileDataTransfer(input.files);
+  if (!transfer) return false;
+  const target = input.target instanceof Element && input.target.isConnected ? input.target : document.body;
+  if (!target) return false;
+  const types: Array<"dragenter" | "dragover" | "drop" | "paste"> = input.kind === "drop"
+    ? ["dragenter", "dragover", "drop"]
+    : ["paste"];
+  for (const type of types) target.dispatchEvent(makeTransferEvent(type, transfer, input));
+  return true;
+}
+
 function composerFileInput(target: Element | null): HTMLInputElement | null {
   const scoped = target?.closest("form")?.querySelector<HTMLInputElement>("input[type='file']");
   return scoped || document.querySelector<HTMLInputElement>("input[type='file']");
@@ -1991,8 +2008,14 @@ export function redispatchFileTransfer(input: {
   if (fileInput) {
     try {
       fileInput.files = transfer.files;
+      markAllowedFileSelection(fileInput);
       input.markFileInputBypass?.(fileInput);
-      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      const inputEvent = new Event("input", { bubbles: true, composed: true });
+      const changeEvent = new Event("change", { bubbles: true });
+      redispatchedTransferEvents.add(inputEvent);
+      redispatchedTransferEvents.add(changeEvent);
+      fileInput.dispatchEvent(inputEvent);
+      fileInput.dispatchEvent(changeEvent);
       return "file_input";
     } catch {
       // Fall through: the page gets a notice to attach the file itself.
@@ -2006,34 +2029,79 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
   let lastCopyContext: CopyContextPayload | null = null;
   let composerQuarantineBypass = false;
   const lastComposerText = new WeakMap<HTMLElement, string>();
-  const bypassUploadChange = new WeakMap<HTMLInputElement, number>();
-  const BYPASS_UPLOAD_EVENT_FLAG = Symbol("hawkBypassUploadSyntheticChange");
   const trackedFileInputs = new Set<HTMLInputElement>();
+  // Change events Hawk has already held, so a second Hawk listener on the same path does not gate them twice.
+  const gatedChangeEvents = new WeakSet<Event>();
   // Telemetry never carries file content or full texts: those go on the evaluation call only.
   const emitHookTelemetry = (payload: Record<string, unknown>): Promise<boolean> =>
     emitNonBlockingDataTransferTelemetry(options.onTelemetry, sanitizeTelemetryPayload(payload));
 
-  const markBypassUploadChange = (input: HTMLInputElement): void => {
-    const pending = bypassUploadChange.get(input) ?? 0;
-    bypassUploadChange.set(input, pending + 1);
+  // Files Hawk took out of a file input while it checks them: the page cannot read input.files meanwhile. They are
+  // put back only when the upload is allowed.
+  const heldInputFiles = new WeakMap<HTMLInputElement, File[]>();
+
+  const holdInputFiles = (input: HTMLInputElement, files: File[]): void => {
+    // Only when the files can be put back (DataTransfer); otherwise they stay, and the held change event still keeps
+    // the page's own handlers from seeing them.
+    if (!buildFileDataTransfer(files)) return;
+    try {
+      input.value = "";
+      heldInputFiles.set(input, files);
+    } catch {
+      // A page-defined value setter: leave the selection where it is.
+    }
   };
 
-  const shouldBypassUploadChange = (event: Event, input: HTMLInputElement): boolean => {
-    const eventRecord = event as Event & Record<string | symbol, unknown>;
-    if (eventRecord[BYPASS_UPLOAD_EVENT_FLAG] === true) {
-      return true;
+  // A selection that does not go through: the input is emptied and gets "cancel", as when the person closes the
+  // picker (the page-world showOpenFilePicker hook reads it as a cancelled picker).
+  const dropHeldInputFiles = (input: HTMLInputElement): void => {
+    const wasHeld = heldInputFiles.delete(input);
+    try {
+      input.value = "";
+    } catch {
+      // Nothing more to clear.
     }
-    const pending = bypassUploadChange.get(input) ?? 0;
-    if (pending <= 0) {
-      return false;
+    if (wasHeld || !input.isConnected) {
+      try {
+        input.dispatchEvent(new Event("cancel"));
+      } catch {
+        // Best effort.
+      }
     }
-    eventRecord[BYPASS_UPLOAD_EVENT_FLAG] = true;
-    if (pending <= 1) {
-      bypassUploadChange.delete(input);
-    } else {
-      bypassUploadChange.set(input, pending - 1);
+  };
+
+  // An allowed selection is handed back to the page: the files are put back and "input" + "change" are re-sent,
+  // marked so Hawk's own listeners let them through. Each event is marked, not the input, so a re-sent event that no
+  // Hawk listener sees cannot let a later selection through unchecked.
+  const releaseHeldInput = (input: HTMLInputElement, domain: string): void => {
+    const held = heldInputFiles.get(input);
+    heldInputFiles.delete(input);
+    if (held && !(input.files && input.files.length)) {
+      const transfer = buildFileDataTransfer(held);
+      try {
+        if (!transfer) throw new Error("no_data_transfer");
+        input.files = transfer.files;
+      } catch {
+        const message = "Hawk AI checked this file and allowed it, but could not hand it back to the page. "
+          + "Attach it again; it will be checked again.";
+        if (options.onNotice) options.onNotice({ domain, message });
+        return;
+      }
     }
-    return true;
+    markAllowedFileSelection(input);
+    const inputEvent = new Event("input", { bubbles: true, composed: true });
+    const changeEvent = new Event("change", { bubbles: true });
+    redispatchedTransferEvents.add(inputEvent);
+    redispatchedTransferEvents.add(changeEvent);
+    input.dispatchEvent(inputEvent);
+    input.dispatchEvent(changeEvent);
+  };
+
+  // The banner text for a file stopped by policy: Mask mode says the file could not be masked.
+  const fileBlockReason = (explanation: string | undefined, fallback: string): string => {
+    const reason = String(explanation || "").trim() || fallback;
+    if (policyProtectionMode(options.policy) !== "mask") return reason;
+    return reason === MASK_MODE_FILE_BLOCK_MESSAGE ? reason : `${MASK_MODE_FILE_BLOCK_MESSAGE} ${reason}`;
   };
 
   const blockWithArtifactCleanup = async (
@@ -2075,7 +2143,6 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
   }): ReturnType<typeof redispatchFileTransfer> => {
     const result = redispatchFileTransfer({
       ...input,
-      markFileInputBypass: (fileInput) => markBypassUploadChange(fileInput),
     });
     if (result === "unavailable") {
       const message = "Hawk AI checked this file and allowed it, but this site did not accept the re-sent "
@@ -2185,7 +2252,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
     await telemetry("block");
     await blockWithArtifactCleanup(input.blockTarget, {
       domain: input.domain,
-      reason: decision.explanation || "File transfer blocked by runtime policy.",
+      reason: fileBlockReason(decision.explanation, "File transfer blocked by runtime policy."),
     });
   };
 
@@ -2201,7 +2268,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
     const destinationSurface = inferDestinationSurface(destinationDomain);
     const highRiskDestination =
       destinationSurface === "email" || destinationSurface === "slack" || destinationSurface === "ai_tool";
-    if (options.policy.platform_mode !== "enforce" || !highRiskDestination) return false;
+    if (!fileUploadsEnforced(options.policy) || !highRiskDestination) return false;
 
     // Held until the server has checked the image/PDF; an allowed transfer is re-sent to the page.
     event.preventDefault();
@@ -2269,7 +2336,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
         });
         await blockWithArtifactCleanup(originalTarget, {
           domain: destinationDomain,
-          reason: visualUploadDecision.explanation,
+          reason: fileBlockReason(visualUploadDecision.explanation, "File transfer blocked by runtime policy."),
         });
         return;
       }
@@ -2306,7 +2373,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           });
           await blockWithArtifactCleanup(originalTarget, {
             domain: destinationDomain,
-            reason: "Hawk AI could not check this image/PDF with the server in time. Enforce mode blocks it until the check succeeds; try again.",
+            reason: "Hawk AI could not check this image/PDF with the server in time, so it was not shared. Files are held back until the check succeeds; try again.",
           });
           return;
         }
@@ -2427,6 +2494,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
 
   const pasteListener = (event: ClipboardEvent): void => {
     if (isHawkRedispatchedEvent(event)) return;
+    if (maybeGateDroppedFileTransfer(event, event.clipboardData, "paste")) return;
     if (maybeBlockVisualTransfer(event, event.clipboardData, "clipboard_paste")) return;
 
     const editableTarget = resolvePromptFieldTarget(event);
@@ -3220,25 +3288,32 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
     })();
   };
 
-  const maybeGateDroppedFileTransfer = (event: DragEvent): boolean => {
-    const droppedFiles = runtimeControlFilesFromTransfer(event.dataTransfer);
+  // Any file dropped or pasted (pdf, docx, xlsx, zip, images...) in Mask or Block mode: held, checked, then re-sent or
+  // blocked. A pasted file used to reach the page unchecked unless it was an image/PDF.
+  const maybeGateDroppedFileTransfer = (
+    event: Event,
+    transfer: RuntimeControlTransferLike | null | undefined,
+    kind: "drop" | "paste" = "drop",
+  ): boolean => {
+    const droppedFiles = runtimeControlFilesFromTransfer(transfer);
     if (!droppedFiles.length) return false;
 
     const destinationDomain = normalizeDomain(location.hostname);
     const destinationSurface = inferDestinationSurface(destinationDomain);
     const highRiskDestination =
       destinationSurface === "email" || destinationSurface === "slack" || destinationSurface === "ai_tool";
-    if (options.policy.platform_mode !== "enforce" || !highRiskDestination) return false;
+    if (!fileUploadsEnforced(options.policy) || !highRiskDestination) return false;
 
-    // The drop is held while Hawk decides; an allowed drop is then re-sent to the page with the same files, so the
+    // The drop/paste is held while Hawk decides; an allowed one is then re-sent to the page with the same files, so the
     // person does not have to attach the file again.
     event.preventDefault();
     event.stopImmediatePropagation();
     event.stopPropagation();
     scheduleNativeDropOverlayRelease(event.target);
     const dropTarget = event.target;
-    const clientX = event.clientX;
-    const clientY = event.clientY;
+    const pointer = event as Partial<MouseEvent>;
+    const clientX = pointer.clientX;
+    const clientY = pointer.clientY;
 
     void (async () => {
       const files = await buildRuntimeControlFileMeta(droppedFiles);
@@ -3269,6 +3344,12 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
         ? classifySpreadsheetUploadForAi(files)
         : classifySpreadsheetUploadForAi([]);
       const localDecision = classifyDroppedFileTransferForDestination(files, options.policy, destinationSurface);
+      if (kind === "paste") {
+        localDecision.signalTypes = localDecision.signalTypes.map((signal) =>
+          signal === "drag_drop_file_upload" ? "clipboard_file_paste" : signal
+        );
+      }
+      const actionPrefix = kind === "paste" ? "clipboard_file_paste" : "drag_drop_file_upload";
       const filesWithVisualEvidence = attachVisualClassificationEvidence(files, visualUploadDecision);
       const filesWithTransferEvidence = filesWithVisualEvidence.map((item) => ({
         ...item,
@@ -3293,7 +3374,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
         platform_mode: options.policy.platform_mode,
       };
       const proceed = () => proceedWithOriginalTransfer({
-        kind: "drop",
+        kind,
         target: dropTarget,
         files: droppedFiles,
         domain: destinationDomain,
@@ -3304,7 +3385,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
       if (localDecision.decision === "block") {
         await emitHookTelemetry({
           event_type: "file_upload_detected",
-          action_taken: "block_drag_drop_file_upload",
+          action_taken: `block_${actionPrefix}`,
           input_signal_types: localDecision.signalTypes,
           file_meta: filesWithTransferEvidence,
           source_context: sourceContext,
@@ -3313,7 +3394,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
         });
         await blockWithArtifactCleanup(dropTarget, {
           domain: destinationDomain,
-          reason: localDecision.explanation,
+          reason: fileBlockReason(localDecision.explanation, "File transfer blocked by runtime policy."),
         });
         return;
       }
@@ -3333,7 +3414,9 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
         } catch {
           await emitHookTelemetry({
             event_type: "file_upload_detected",
-            action_taken: "data_transfer_backend_timeout_block_drag_drop",
+            action_taken: kind === "paste"
+              ? "data_transfer_backend_timeout_block_clipboard_file_paste"
+              : "data_transfer_backend_timeout_block_drag_drop",
             input_signal_types: [...localDecision.signalTypes, "timeout_fallback"],
             file_meta: filesWithTransferEvidence,
             source_context: sourceContext,
@@ -3341,7 +3424,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           });
           await blockWithArtifactCleanup(dropTarget, {
             domain: destinationDomain,
-            reason: "Hawk AI could not check this dropped file with the server in time. Enforce mode blocks it until the check succeeds; drop it again to retry.",
+            reason: `Hawk AI could not check this ${kind === "paste" ? "pasted" : "dropped"} file with the server in time, so it was not uploaded. Files are held back until the check succeeds; ${kind === "paste" ? "paste" : "drop"} it again to retry.`,
           });
           return;
         }
@@ -3350,7 +3433,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
       await applyServerFileDecision({
         decision,
         eventType: "file_upload_detected",
-        actionPrefix: "drag_drop_file_upload",
+        actionPrefix,
         signalTypes: localDecision.signalTypes,
         fileMeta: filesWithTransferEvidence,
         sourceContext,
@@ -3366,7 +3449,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
 
   const dropListener = (event: DragEvent): void => {
     if (isHawkRedispatchedEvent(event)) return;
-    if (maybeGateDroppedFileTransfer(event)) return;
+    if (maybeGateDroppedFileTransfer(event, event.dataTransfer, "drop")) return;
     maybeBlockVisualTransfer(event, event.dataTransfer, "drag_drop");
   };
 
@@ -3380,24 +3463,56 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
     scheduleNativeDropOverlayRelease(event.target);
   };
 
-  const fileChangeListener = (event: Event): void => {
+  // The file input an event came from, also from inside an open shadow root (composedPath) at window level.
+  const fileInputFromEvent = (event: Event): HTMLInputElement | null => {
+    const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+    const origin = path.length ? path[0] : event.target;
+    if (origin instanceof HTMLInputElement && origin.type === "file") return origin;
     const target = event.target;
-    if (!(target instanceof HTMLInputElement) || target.type !== "file") return;
-    if (shouldBypassUploadChange(event, target)) {
+    if (target instanceof HTMLInputElement && target.type === "file") return target;
+    return null;
+  };
+
+  // "input" fires on a file input just before "change": a page that listens to it would get the files before the
+  // check. It is held too (and re-sent with "change" when the files are allowed).
+  const fileInputEventListener = (event: Event): void => {
+    if (isHawkRedispatchedEvent(event)) return;
+    const target = fileInputFromEvent(event);
+    if (!target) return;
+    attachFileInputListener(target);
+    if (!target.files || !target.files.length) return;
+    event.stopImmediatePropagation();
+    event.stopPropagation();
+  };
+
+  const fileChangeListener = (event: Event): void => {
+    if (isHawkRedispatchedEvent(event)) return;
+    const target = fileInputFromEvent(event);
+    if (!target) return;
+    attachFileInputListener(target);
+    if (gatedChangeEvents.has(event)) {
+      // Already held by a Hawk listener earlier on the path and seen again (on the input itself).
+      event.stopImmediatePropagation();
+      event.stopPropagation();
       return;
     }
     const selectedFiles = target.files ? Array.from(target.files) : [];
     if (!selectedFiles.length) return;
 
-    // Gate file uploads before destination handlers consume the selection.
+    // Gate file uploads before destination handlers consume the selection: the event stops here (capture phase) and
+    // the files are taken out of the input until the verdict, so the page cannot read input.files meanwhile.
+    gatedChangeEvents.add(event);
     event.preventDefault();
     event.stopImmediatePropagation();
     event.stopPropagation();
+    holdInputFiles(target, selectedFiles);
+    const domainForRelease = normalizeDomain(location.hostname);
+    const allowUpload = (): void => releaseHeldInput(target, domainForRelease);
 
     void (async () => {
-      const files = await fileMeta(target);
+      const files = await buildRuntimeControlFileMeta(selectedFiles);
       if (!files.length) {
-        target.value = "";
+        dropHeldInputFiles(target);
         scheduleBlockedArtifactCleanup(target);
         return;
       }
@@ -3464,7 +3579,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
       for (const signal of spreadsheetDecision.signalTypes) signalTypes.push(signal);
 
       if (visualUploadDecision.decision === "block") {
-        target.value = "";
+        dropHeldInputFiles(target);
         scheduleBlockedArtifactCleanup(target);
         await emitHookTelemetry({
           event_type: "file_upload_detected",
@@ -3483,7 +3598,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
         });
         await blockWithArtifactCleanup(target, {
           domain: destinationDomain,
-          reason: visualUploadDecision.explanation,
+          reason: fileBlockReason(visualUploadDecision.explanation, "File upload blocked by runtime policy."),
         });
         return;
       }
@@ -3504,7 +3619,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           recommendation: policyDecision.explanation,
         });
         if (justificationResult.action === "cancel") {
-          target.value = "";
+          dropHeldInputFiles(target);
           scheduleBlockedArtifactCleanup(target);
           await emitHookTelemetry({
             event_type: "file_upload_detected",
@@ -3554,11 +3669,10 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           justification_reason_code: justificationDecision.reason_code,
         });
         if (justificationDecision.decision === "allow") {
-          markBypassUploadChange(target);
-          target.dispatchEvent(new Event("change", { bubbles: true }));
+          allowUpload();
           return;
         }
-        target.value = "";
+        dropHeldInputFiles(target);
         scheduleBlockedArtifactCleanup(target);
         await blockWithArtifactCleanup(target, {
           domain: destinationDomain,
@@ -3568,7 +3682,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
       }
 
       if (spreadsheetDecision.decision === "block") {
-        target.value = "";
+        dropHeldInputFiles(target);
         scheduleBlockedArtifactCleanup(target);
         await emitHookTelemetry({
           event_type: "file_upload_detected",
@@ -3589,7 +3703,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
         });
         await blockWithArtifactCleanup(target, {
           domain: destinationDomain,
-          reason: spreadsheetDecision.explanation,
+          reason: fileBlockReason(spreadsheetDecision.explanation, "File upload blocked by runtime policy."),
         });
         return;
       }
@@ -3610,7 +3724,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           recommendation: policyDecision.explanation,
         });
         if (justificationResult.action === "cancel") {
-          target.value = "";
+          dropHeldInputFiles(target);
           scheduleBlockedArtifactCleanup(target);
           await emitHookTelemetry({
             event_type: "file_upload_detected",
@@ -3660,11 +3774,10 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           justification_reason_code: justificationDecision.reason_code,
         });
         if (justificationDecision.decision === "allow") {
-          markBypassUploadChange(target);
-          target.dispatchEvent(new Event("change", { bubbles: true }));
+          allowUpload();
           return;
         }
-        target.value = "";
+        dropHeldInputFiles(target);
         scheduleBlockedArtifactCleanup(target);
         await blockWithArtifactCleanup(target, {
           domain: destinationDomain,
@@ -3683,7 +3796,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           platform_mode: options.policy.platform_mode,
         });
       } catch {
-        const failSecure = options.policy.platform_mode === "enforce" || sensitiveFile || highRiskDestination;
+        const failSecure = fileUploadsEnforced(options.policy) || sensitiveFile || highRiskDestination;
         await emitHookTelemetry({
           event_type: "file_upload_detected",
           action_taken: failSecure ? "data_transfer_backend_timeout_block" : "warn_timeout_file_upload",
@@ -3693,11 +3806,11 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           paste_context: pasteContext,
         });
         if (failSecure) {
-          target.value = "";
+          dropHeldInputFiles(target);
           scheduleBlockedArtifactCleanup(target);
           await blockWithArtifactCleanup(target, {
             domain: destinationDomain,
-            reason: "Hawk AI could not check this file with the server in time. Enforce mode blocks it until the check succeeds; attach it again to retry.",
+            reason: "Hawk AI could not check this file with the server in time, so it was not uploaded. Files are held back until the check succeeds; attach it again to retry.",
           });
           return;
         }
@@ -3707,10 +3820,9 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           recommendation: "Runtime policy check timed out. Continue with caution.",
         });
         if (proceed === "continue") {
-          markBypassUploadChange(target);
-          target.dispatchEvent(new Event("change", { bubbles: true }));
+          allowUpload();
         } else {
-          target.value = "";
+          dropHeldInputFiles(target);
           scheduleBlockedArtifactCleanup(target);
         }
         return;
@@ -3719,7 +3831,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
       decision = resolveUnverifiedContentDecision(decision, options.policy);
 
       if (
-        options.policy.platform_mode === "enforce"
+        fileUploadsEnforced(options.policy)
         && sensitiveFile
         && decision.decision !== "block"
       ) {
@@ -3743,8 +3855,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           paste_context: pasteContext,
           policy_decision: decision,
         });
-        markBypassUploadChange(target);
-        target.dispatchEvent(new Event("change", { bubbles: true }));
+        allowUpload();
         return;
       }
 
@@ -3771,10 +3882,9 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           policy_decision: decision,
         });
         if (choice === "continue") {
-          markBypassUploadChange(target);
-          target.dispatchEvent(new Event("change", { bubbles: true }));
+          allowUpload();
         } else {
-          target.value = "";
+          dropHeldInputFiles(target);
         }
         return;
       }
@@ -3786,7 +3896,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           recommendation: decision.explanation,
         });
         if (justificationResult.action === "cancel") {
-          target.value = "";
+          dropHeldInputFiles(target);
           scheduleBlockedArtifactCleanup(target);
           await emitHookTelemetry({
             event_type: "file_upload_detected",
@@ -3840,11 +3950,10 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
           justification_reason_code: justificationDecision.reason_code,
         });
         if (justificationDecision.decision === "allow") {
-          markBypassUploadChange(target);
-          target.dispatchEvent(new Event("change", { bubbles: true }));
+          allowUpload();
           return;
         }
-        target.value = "";
+        dropHeldInputFiles(target);
         scheduleBlockedArtifactCleanup(target);
         await blockWithArtifactCleanup(target, {
           domain: destinationDomain,
@@ -3853,7 +3962,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
         return;
       }
 
-      target.value = "";
+      dropHeldInputFiles(target);
       scheduleBlockedArtifactCleanup(target);
       await emitHookTelemetry({
         event_type: "file_upload_detected",
@@ -3866,7 +3975,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
       });
       await blockWithArtifactCleanup(target, {
         domain: destinationDomain,
-        reason: decision.explanation || "File upload blocked by runtime policy.",
+        reason: fileBlockReason(decision.explanation, "File upload blocked by runtime policy."),
       });
     })();
   };
@@ -3910,7 +4019,9 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
   const attachFileInputListener = (input: HTMLInputElement): void => {
     if (trackedFileInputs.has(input)) return;
     trackedFileInputs.add(input);
+    // On the input itself as well: "change" does not leave a shadow root, so a window listener never sees it there.
     input.addEventListener("change", fileChangeListener, true);
+    input.addEventListener("input", fileInputEventListener, true);
   };
 
   const scanForFileInputs = (root: ParentNode): void => {
@@ -3923,33 +4034,54 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
     }
   };
 
+  // Open shadow roots, and closed ones where the extension API can reach them.
+  const shadowRootOf = (element: Element): ShadowRoot | null => {
+    if (element.shadowRoot) return element.shadowRoot;
+    try {
+      const domApi = (globalThis as unknown as { chrome?: { dom?: { openOrClosedShadowRoot?: (el: HTMLElement) => ShadowRoot | null } } })
+        .chrome?.dom;
+      if (!(element instanceof HTMLElement) || !domApi?.openOrClosedShadowRoot) return null;
+      return domApi.openOrClosedShadowRoot(element) || null;
+    } catch {
+      return null;
+    }
+  };
+
+  const observedShadowRoots = new WeakSet<ShadowRoot>();
+  let uploadObserver: MutationObserver;
+
+  // Every file input in a subtree, through nested shadow roots; each shadow root is also watched for inputs added
+  // later (a "+" menu that renders its hidden input on demand).
+  const scanTree = (root: ParentNode): void => {
+    scanForFileInputs(root);
+    const elements = root.querySelectorAll ? Array.from(root.querySelectorAll("*")) : [];
+    if (root instanceof Element) elements.unshift(root);
+    for (const element of elements) {
+      const shadow = shadowRootOf(element);
+      if (!shadow || observedShadowRoots.has(shadow)) continue;
+      observedShadowRoots.add(shadow);
+      uploadObserver.observe(shadow, { childList: true, subtree: true });
+      scanTree(shadow);
+    }
+  };
+
   const scanNode = (node: Node): void => {
     if (node instanceof HTMLInputElement && node.type === "file") {
       attachFileInputListener(node);
       return;
     }
     if (!(node instanceof Element)) return;
-
-    if (node.matches("input[type='file']") && node instanceof HTMLInputElement) {
-      attachFileInputListener(node);
-    }
-    scanForFileInputs(node);
-    if (node.shadowRoot) {
-      scanForFileInputs(node.shadowRoot);
-    }
+    scanTree(node);
   };
 
-  scanForFileInputs(document);
-  for (const element of Array.from(document.querySelectorAll("*"))) {
-    if (element.shadowRoot) {
-      scanForFileInputs(element.shadowRoot);
-    }
-  }
-
-  const uploadObserver = new MutationObserver((mutations) => {
+  uploadObserver = new MutationObserver((mutations) => {
     for (const mutation of mutations) {
       for (const addedNode of Array.from(mutation.addedNodes)) {
         scanNode(addedNode);
+      }
+      // An input switched to type=file after it was added.
+      if (mutation.type === "attributes" && mutation.target instanceof HTMLInputElement && mutation.target.type === "file") {
+        attachFileInputListener(mutation.target);
       }
     }
   });
@@ -3957,21 +4089,35 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
     uploadObserver.observe(document.documentElement, {
       childList: true,
       subtree: true,
+      attributes: true,
+      attributeFilter: ["type"],
     });
   }
+  scanTree(document);
+
+  // A file input the page creates and clicks without ever adding it to the page sends its events nowhere a document
+  // listener can see; the page-world hook (file-picker-hook.ts) announces it first so it is gated like the rest.
+  const armedInputListener = (event: Event): void => {
+    const related = (event as MouseEvent).relatedTarget;
+    if (related instanceof HTMLInputElement && related.type === "file") attachFileInputListener(related);
+  };
 
   document.addEventListener("copy", copyListener, true);
   document.addEventListener("cut", cutListener, true);
   document.addEventListener("beforeinput", beforeInputListener, true);
   document.addEventListener("input", composerInputListener as EventListener, true);
   document.addEventListener("input", composerInputListener as EventListener, false);
-  document.addEventListener("paste", pasteListener, true);
-  document.addEventListener("dragenter", fileDragHoldListener, true);
-  document.addEventListener("dragover", fileDragHoldListener, true);
-  document.addEventListener("dragleave", fileDragReleaseListener, true);
-  document.addEventListener("dragend", fileDragReleaseListener, true);
-  document.addEventListener("drop", dropListener, true);
-  document.addEventListener("change", fileChangeListener, true);
+  // File paths listen at the window, in the capture phase: the earliest point on the page, before any listener the
+  // page puts on the document or its React root.
+  window.addEventListener("paste", pasteListener, true);
+  window.addEventListener("dragenter", fileDragHoldListener, true);
+  window.addEventListener("dragover", fileDragHoldListener, true);
+  window.addEventListener("dragleave", fileDragReleaseListener, true);
+  window.addEventListener("dragend", fileDragReleaseListener, true);
+  window.addEventListener("drop", dropListener, true);
+  window.addEventListener("input", fileInputEventListener, true);
+  window.addEventListener("change", fileChangeListener, true);
+  document.addEventListener(FILE_INPUT_ARMED_EVENT, armedInputListener, true);
   document.addEventListener("click", visibleOutputActionListener, true);
   document.addEventListener("submit", visibleOutputActionListener, true);
 
@@ -3979,6 +4125,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
     uploadObserver.disconnect();
     for (const input of trackedFileInputs) {
       input.removeEventListener("change", fileChangeListener, true);
+      input.removeEventListener("input", fileInputEventListener, true);
     }
     trackedFileInputs.clear();
     document.removeEventListener("copy", copyListener, true);
@@ -3986,13 +4133,15 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
     document.removeEventListener("beforeinput", beforeInputListener, true);
     document.removeEventListener("input", composerInputListener as EventListener, true);
     document.removeEventListener("input", composerInputListener as EventListener, false);
-    document.removeEventListener("paste", pasteListener, true);
-    document.removeEventListener("dragenter", fileDragHoldListener, true);
-    document.removeEventListener("dragover", fileDragHoldListener, true);
-    document.removeEventListener("dragleave", fileDragReleaseListener, true);
-    document.removeEventListener("dragend", fileDragReleaseListener, true);
-    document.removeEventListener("drop", dropListener, true);
-    document.removeEventListener("change", fileChangeListener, true);
+    window.removeEventListener("paste", pasteListener, true);
+    window.removeEventListener("dragenter", fileDragHoldListener, true);
+    window.removeEventListener("dragover", fileDragHoldListener, true);
+    window.removeEventListener("dragleave", fileDragReleaseListener, true);
+    window.removeEventListener("dragend", fileDragReleaseListener, true);
+    window.removeEventListener("drop", dropListener, true);
+    window.removeEventListener("input", fileInputEventListener, true);
+    window.removeEventListener("change", fileChangeListener, true);
+    document.removeEventListener(FILE_INPUT_ARMED_EVENT, armedInputListener, true);
     document.removeEventListener("click", visibleOutputActionListener, true);
     document.removeEventListener("submit", visibleOutputActionListener, true);
   };

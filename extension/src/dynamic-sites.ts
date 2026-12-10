@@ -18,6 +18,9 @@ import { catalogueHostPatterns, type SiteCatalogue } from "./catalogue/site-cata
 
 export const DYNAMIC_SCRIPT_ID = "hawk-ai-catalogue-sites";
 export const CONTENT_SCRIPT_FILE = "dist/content-script.js";
+/** The page-world file picker hook (manifest "world": "MAIN"), registered with the content script on the same hosts. */
+export const DYNAMIC_PAGE_HOOK_ID = "hawk-ai-catalogue-sites-file-picker";
+export const PAGE_HOOK_FILE = "dist/file-picker-hook.js";
 
 export type DynamicSiteState = {
   /** Catalogue host patterns the manifest does not cover. */
@@ -92,16 +95,33 @@ export async function syncDynamicContentScripts(
     else missing.push(pattern);
   }
   try {
-    const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [DYNAMIC_SCRIPT_ID] });
-    const current = existing[0];
+    const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [DYNAMIC_SCRIPT_ID, DYNAMIC_PAGE_HOOK_ID] });
+    const current = existing.find((item) => item.id === DYNAMIC_SCRIPT_ID);
+    const currentHook = existing.find((item) => item.id === DYNAMIC_PAGE_HOOK_ID);
     if (!registered.length) {
-      if (current) await chrome.scripting.unregisterContentScripts({ ids: [DYNAMIC_SCRIPT_ID] });
+      const ids = existing.map((item) => item.id);
+      if (ids.length) await chrome.scripting.unregisterContentScripts({ ids });
       return { wanted, registered, missing };
     }
-    const sameHosts = current
-      && (current.matches || []).length === registered.length
-      && registered.every((pattern) => (current.matches || []).includes(pattern));
-    if (sameHosts) return { wanted, registered, missing };
+    const sameHosts = (item: chrome.scripting.RegisteredContentScript | undefined): boolean => Boolean(item)
+      && (item!.matches || []).length === registered.length
+      && registered.every((pattern) => (item!.matches || []).includes(pattern));
+    const hook: chrome.scripting.RegisteredContentScript = {
+      id: DYNAMIC_PAGE_HOOK_ID,
+      matches: registered,
+      js: [PAGE_HOOK_FILE],
+      allFrames: true,
+      runAt: "document_start",
+      world: "MAIN",
+      persistAcrossSessions: true,
+    };
+    if (sameHosts(current)) {
+      if (!sameHosts(currentHook)) {
+        if (currentHook) await chrome.scripting.updateContentScripts([hook]);
+        else await chrome.scripting.registerContentScripts([hook]);
+      }
+      return { wanted, registered, missing };
+    }
     const script: chrome.scripting.RegisteredContentScript = {
       id: DYNAMIC_SCRIPT_ID,
       matches: registered,
@@ -110,8 +130,10 @@ export async function syncDynamicContentScripts(
       runAt: "document_idle",
       persistAcrossSessions: true,
     };
-    if (current) await chrome.scripting.updateContentScripts([script]);
-    else await chrome.scripting.registerContentScripts([script]);
+    const toUpdate = [current ? script : null, currentHook ? hook : null].filter(Boolean) as chrome.scripting.RegisteredContentScript[];
+    const toRegister = [current ? null : script, currentHook ? null : hook].filter(Boolean) as chrome.scripting.RegisteredContentScript[];
+    if (toUpdate.length) await chrome.scripting.updateContentScripts(toUpdate);
+    if (toRegister.length) await chrome.scripting.registerContentScripts(toRegister);
     return { wanted, registered, missing };
   } catch (error) {
     return { wanted, registered: [], missing: wanted, error: String(error).slice(0, 200) };

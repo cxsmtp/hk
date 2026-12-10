@@ -10,6 +10,7 @@ const requiredFiles = [
   "blocked.html",
   "dist/service-worker.js",
   "dist/content-script.js",
+  "dist/file-picker-hook.js",
   "dist/options.js",
   "dist/blocked-page.js",
   "build-info.json",
