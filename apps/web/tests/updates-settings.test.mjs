@@ -138,3 +138,13 @@ test("the one-container install: each version shows the two commands for it, wit
   // The installer's installation keeps its buttons.
   assert.equal(versionRow(version("0.3.0"), { running: status.running, failed: [], updater }).action, "update");
 });
+
+test("an installation made by the installer image is told to run that image again", async () => {
+  const { updaterCallout, installerCommand } = await loadUpdates();
+  const updater = { connected: false, manages: false, busy: false, heartbeat: null };
+  const installer = { commandTemplate: "podman run --rm -it --pull=always --security-opt label=disable -v /run/podman/podman.sock:/var/run/docker.sock -v hawk-ai:/hawk ghcr.io/cxsmtp/hk-installer:{tag}" };
+  assert.match(updaterCallout(updater, installer), /installer image/);
+  assert.doesNotMatch(updaterCallout(updater, installer), /deploy\/install\.sh/);
+  assert.equal(installerCommand(installer, "0.3.24"), "podman run --rm -it --pull=always --security-opt label=disable -v /run/podman/podman.sock:/var/run/docker.sock -v hawk-ai:/hawk ghcr.io/cxsmtp/hk-installer:0.3.24");
+  assert.match(updaterCallout(updater, null), /set HAWK_RELEASE in deploy\/.env/);
+});

@@ -81,6 +81,9 @@ x-hawk-environment: &hawk-environment
   LOG_FORMAT: ${LOG_FORMAT:-json}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   TZ: ${TZ:-UTC}
+  # Set by the installer image (infra/installer/hawk-install.sh): Settings → Updates shows its command to update.
+  HAWK_INSTALLED_WITH: ${HAWK_INSTALLED_WITH:-}
+  HAWK_INSTALLER_VOLUME: ${HAWK_INSTALLER_VOLUME:-}
   DEMO_MODE: "false"
   PILOT_MODE: "false"
   SELF_REGISTRATION_ENABLED: "false"
@@ -255,7 +258,8 @@ services:
     mem_limit: ${HAWK_WEB_MEMORY:-1g}
     tmpfs:
       - /tmp
-      - /workspace/apps/web/.next/cache:uid=1000,gid=1000
+      # mode, not uid/gid: Podman refuses a tmpfs owner ("unknown mount option"); the sticky bit keeps it safe.
+      - /workspace/apps/web/.next/cache:mode=1777
     healthcheck:
       <<: *hawk-healthcheck
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -528,7 +532,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-      - /var/run/postgresql:uid=999,gid=999,mode=3775
+      # mode, not uid/gid: Podman refuses a tmpfs owner ("unknown mount option"); PostgreSQL (uid 999) writes its socket here.
+      - /var/run/postgresql:mode=1777
     cap_drop:
       - ALL
     security_opt:

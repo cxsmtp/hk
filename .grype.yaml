@@ -217,3 +217,72 @@ ignore:
     package:
       name: locales
       type: deb
+  # util-linux in the Redis image (Debian 12), checked 2026-12-10: CVE-2026-53613 (a restricted non-root `mount` that
+  # re-resolves an /etc/fstab target) and CVE-2026-53615 (libblkid reading a crafted DOS extended partition). Both need
+  # a local user who mounts filesystems or probes block devices: Redis runs as uid 999 with a read-only root, no
+  # capabilities (so no mount) and no block devices, and runs neither. The newest redis:7.4 image still ships
+  # 2.38.1-5+deb12u3; remove these when it ships 2.38.1-5+deb12u4 (the daily check bumps the pinned digest).
+  - vulnerability: CVE-2026-53613
+    package:
+      name: bsdutils
+      type: deb
+  - vulnerability: CVE-2026-53613
+    package:
+      name: libblkid1
+      type: deb
+  - vulnerability: CVE-2026-53613
+    package:
+      name: libmount1
+      type: deb
+  - vulnerability: CVE-2026-53613
+    package:
+      name: libsmartcols1
+      type: deb
+  - vulnerability: CVE-2026-53613
+    package:
+      name: libuuid1
+      type: deb
+  - vulnerability: CVE-2026-53613
+    package:
+      name: mount
+      type: deb
+  - vulnerability: CVE-2026-53613
+    package:
+      name: util-linux
+      type: deb
+  - vulnerability: CVE-2026-53613
+    package:
+      name: util-linux-extra
+      type: deb
+  - vulnerability: CVE-2026-53615
+    package:
+      name: bsdutils
+      type: deb
+  - vulnerability: CVE-2026-53615
+    package:
+      name: libblkid1
+      type: deb
+  - vulnerability: CVE-2026-53615
+    package:
+      name: libmount1
+      type: deb
+  - vulnerability: CVE-2026-53615
+    package:
+      name: libsmartcols1
+      type: deb
+  - vulnerability: CVE-2026-53615
+    package:
+      name: libuuid1
+      type: deb
+  - vulnerability: CVE-2026-53615
+    package:
+      name: mount
+      type: deb
+  - vulnerability: CVE-2026-53615
+    package:
+      name: util-linux
+      type: deb
+  - vulnerability: CVE-2026-53615
+    package:
+      name: util-linux-extra
+      type: deb
