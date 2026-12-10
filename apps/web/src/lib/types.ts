@@ -2325,6 +2325,57 @@ export type Connector = {
   polling_interval_minutes: number;
   has_secrets: boolean;
   last_run_at?: string | null;
+  config?: Record<string, unknown>;
+  /** The last pull in plain words (app/services/monitoring_service.py record_pull_outcome). */
+  last_success_at?: string | null;
+  last_item_count?: number;
+  last_pull_message?: string;
+  last_pull_warnings?: string[];
+  item_counts?: Record<string, number>;
+  items_href?: string;
+  setup_guide_href?: string;
+};
+
+/** One record a connector fetched (GET /monitoring/connectors/{id}/items). */
+export type ConnectorItem = {
+  id: string;
+  item_type: string;
+  external_id: string;
+  title: string;
+  severity: string;
+  status: string;
+  category: string;
+  url: string;
+  observed_at: string;
+  details: Record<string, unknown>;
+  first_seen_at: string;
+  last_seen_at: string;
+};
+
+export type ConnectorItemPage = {
+  items: ConnectorItem[];
+  total: number;
+  type_counts: Record<string, number>;
+  limit: number;
+  offset: number;
+};
+
+/** Test connection (POST /monitoring/connectors/{id}/test): each step in plain words. */
+export type ConnectorTestResult = {
+  ok: boolean;
+  message: string;
+  steps: Array<{ step: string; ok: boolean; message: string }>;
+};
+
+/** A field the setup form asks for a provider (catalog setup_fields): saved in config, or encrypted in secrets. */
+export type ConnectorSetupField = {
+  key: string;
+  label: string;
+  kind: "text" | "secret" | "select";
+  target: "config" | "secrets";
+  required: boolean;
+  help?: string;
+  options?: Array<{ value: string; label: string }>;
 };
 
 export type ConnectorCoverageState = "covered" | "not_covered" | "unknown";
@@ -4387,6 +4438,8 @@ export type ConnectorProviderCatalogItem = {
     control_id: string;
     evidence_signal_type: string;
   }>;
+  setup_fields?: ConnectorSetupField[];
+  setup_guide_href?: string;
 };
 
 export type MaturityRow = {

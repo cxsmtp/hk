@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 import semver
-from sqlalchemy import desc, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models.ai_system import AISystem
@@ -1093,6 +1093,48 @@ def _policy_version_sort_key(row: PolicyVersion) -> tuple[Any, ...]:
     return (created_at, *semver_key, row.id)
 
 
+def is_system_tightened_policy_version(row: PolicyVersion) -> bool:
+    """A version tighten_enforcement_for_failed_controls wrote, not one a person published."""
+    contract = row.contract_json if isinstance(row.contract_json, dict) else {}
+    return bool(contract.get("tightened_reason"))
+
+
+def order_policy_versions_by_precedence(rows: list[PolicyVersion]) -> list[PolicyVersion]:
+    """Order policy versions newest-effective first, across packs.
+
+    The newest version wins, as before, with one exception: a version the system wrote by tightening a pack
+    (simulation failures, remediation) keeps that pack's place. It ranks just above the version of its own pack
+    that a person last published, never above a pack published later. Tightening touches every active pack at
+    once, in one transaction, so its versions share one created_at and the same patch bump; ranked by their own
+    time, which pack then applied to every AI system came down to the random version id, and a background
+    tightening silently replaced the tenant's newest pack (and its guardians) with an older one.
+    """
+    ascending = sorted(rows, key=_policy_version_sort_key)
+    published_at: dict[str, Any] = {}
+    keyed: list[tuple[tuple[Any, ...], PolicyVersion]] = []
+    for row in ascending:
+        own_key = _policy_version_sort_key(row)
+        pack_id = str(row.pack_id)
+        if not is_system_tightened_policy_version(row) or pack_id not in published_at:
+            published_at[pack_id] = own_key[0]
+        keyed.append(((published_at[pack_id], *own_key), row))
+    keyed.sort(key=lambda item: item[0], reverse=True)
+    return [row for _, row in keyed]
+
+
+def current_policy_version_per_pack(rows: list[PolicyVersion]) -> list[PolicyVersion]:
+    """The newest version of each pack (the one in force), in precedence order."""
+    seen: set[str] = set()
+    current: list[PolicyVersion] = []
+    for row in sorted(rows, key=_policy_version_sort_key, reverse=True):
+        pack_id = str(row.pack_id)
+        if pack_id in seen:
+            continue
+        seen.add(pack_id)
+        current.append(row)
+    return order_policy_versions_by_precedence(current)
+
+
 def get_latest_policy_for_ai_system(db: Session, tenant_id: str, ai_system: AISystem, actor_type: str) -> PolicyVersion | None:
     rows = db.scalars(
         select(PolicyVersion)
@@ -1103,7 +1145,7 @@ def get_latest_policy_for_ai_system(db: Session, tenant_id: str, ai_system: AISy
             PolicyPack.status == "active",
         )
     ).all()
-    rows = sorted(rows, key=_policy_version_sort_key, reverse=True)
+    rows = order_policy_versions_by_precedence(rows)
 
     for row in rows:
         scope = row.scope or {}
@@ -1145,15 +1187,20 @@ def tighten_enforcement_for_failed_controls(
     updated_versions: list[str] = []
     escalation = max(1, min(3, int(escalation_level or 1)))
 
-    latest_versions = db.scalars(
-        select(PolicyVersion)
-        .join(PolicyPack, PolicyVersion.pack_id == PolicyPack.id)
-        .where(
-            PolicyVersion.tenant_id == tenant_id,
-            PolicyPack.status == "active",
+    # Tighten the version each active pack has in force, not every version it ever had: tightening a superseded
+    # version wrote a "newer" copy of it that could replace the pack's current guardians.
+    latest_versions = current_policy_version_per_pack(
+        list(
+            db.scalars(
+                select(PolicyVersion)
+                .join(PolicyPack, PolicyVersion.pack_id == PolicyPack.id)
+                .where(
+                    PolicyVersion.tenant_id == tenant_id,
+                    PolicyPack.status == "active",
+                )
+            ).all()
         )
-        .order_by(desc(PolicyVersion.created_at))
-    ).all()
+    )
 
     for version in latest_versions:
         changed = False

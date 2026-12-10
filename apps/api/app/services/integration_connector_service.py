@@ -4,7 +4,7 @@ import base64
 import hashlib
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -50,6 +50,10 @@ class SignalMapping:
     drift_title: str
     endpoint: str
     list_key: str | None = None
+    #: What to grant when the far side answers 403 to this read (named in the connector's error, in plain words).
+    permission: str = ""
+    #: Records kept from this read, following the vendor's next-page links (Microsoft Graph @odata.nextLink).
+    max_records: int = 200
 
 
 @dataclass(frozen=True)
@@ -84,12 +88,16 @@ class NormalizedSignal:
 
 @dataclass
 class ConnectorPullResult:
-    status: str
+    status: str  # success, partial (some reads failed), error, stub
     is_stub: bool
     stub_reason: str
     error: str | None
     pulled_count: int
     normalized_signals: list[NormalizedSignal]
+    #: What was fetched, one row per vendor record (app/services/connector_item_service.py stores them).
+    items: list[dict[str, Any]] = field(default_factory=list)
+    #: Reads that failed while others worked, in plain words.
+    warnings: list[str] = field(default_factory=list)
 
 
 def _spec(
@@ -608,12 +616,15 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         display_name="Microsoft Defender",
         category="security",
         supports_live_pull=True,
-        base_url="https://graph.microsoft.com/v1.0/security",
+        # Microsoft Graph security API: alerts_v2 and incidents (Defender XDR: Endpoint, Office 365, Identity, Cloud
+        # Apps…). Before HK-00.03.30 this read the legacy /security/alerts (retired by Microsoft in 2026) under a
+        # base address the console then overwrote with plain /v1.0, so every read answered 400 or 404.
+        base_url="https://graph.microsoft.com/v1.0",
         auth_mode="bearer",
         connector_spec=_spec(
-            auth_method="OAuth2 bearer token (Microsoft Graph security API)",
-            scopes=("SecurityEvents.Read.All", "AuditLog.Read.All"),
-            data_pulled=("Security alerts", "Incidents", "Defender risk telemetry"),
+            auth_method="OAuth2 client credentials (Microsoft Graph security API)",
+            scopes=("SecurityAlert.Read.All", "SecurityIncident.Read.All"),
+            data_pulled=("Defender XDR alerts (alerts_v2)", "Defender XDR incidents", "Defender risk telemetry"),
             polling_cadence_minutes=15,
             evidence_nodes_produced=(
                 "connector.microsoft_defender.alerts",
@@ -629,8 +640,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.microsoft_defender.alerts",
                 drift_title="Microsoft Defender alert drift",
-                endpoint="/alerts?$top=5",
+                endpoint="/security/alerts_v2?$top=100",
                 list_key="value",
+                permission="the Microsoft Graph application permission SecurityAlert.Read.All",
+                max_records=500,
             ),
             SignalMapping(
                 signal_key="incidents",
@@ -639,8 +652,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.microsoft_defender.incidents",
                 drift_title="Microsoft Defender incident drift",
-                endpoint="/incidents?$top=5",
+                endpoint="/security/incidents?$top=50",
                 list_key="value",
+                permission="the Microsoft Graph application permission SecurityIncident.Read.All",
+                max_records=200,
             ),
             SignalMapping(
                 signal_key="ai_risk_signal",
@@ -649,8 +664,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.microsoft_defender.ai_risk_signal",
                 drift_title="Microsoft Defender AI risk signal",
-                endpoint="/alerts?$top=5",
+                endpoint="/security/alerts_v2?$top=100",
                 list_key="value",
+                permission="the Microsoft Graph application permission SecurityAlert.Read.All",
+                max_records=500,
             ),
         ),
     ),
@@ -1633,8 +1650,72 @@ def list_provider_catalog() -> list[dict[str, Any]]:
         }
         if microsoft_meta is not None:
             row["microsoft_graph"] = microsoft_meta
+        fields = provider_setup_fields(provider.key)
+        if fields:
+            row["setup_fields"] = fields
+        row["setup_guide_href"] = PROVIDER_SETUP_GUIDES.get(provider.key, "/settings/guide/integrations")
         catalog.append(row)
     return catalog
+
+
+#: The guide's section for a provider (apps/web/src/lib/guide/topics/integrations.ts).
+PROVIDER_SETUP_GUIDES: dict[str, str] = {
+    "checkmarx": "/settings/guide/integrations#checkmarx-one",
+    "microsoft_defender": "/settings/guide/integrations#microsoft-defender",
+}
+
+
+def provider_setup_fields(provider_key: str) -> list[dict[str, Any]]:
+    """What the console's form asks for a provider whose sign-in is not a plain token (Integrations → Add a source).
+    ``target`` says where a value is saved: config (shown back) or secrets (encrypted, never shown)."""
+
+    if provider_key == "checkmarx":
+        from app.services.checkmarx_one_service import CHECKMARX_REGIONS
+
+        return [
+            {
+                "key": "region",
+                "label": "Region",
+                "kind": "select",
+                "target": "config",
+                "required": True,
+                "options": [{"value": key, "label": f"{row['label']} ({row['api_url'].removeprefix('https://')})"} for key, row in CHECKMARX_REGIONS.items()],
+                "help": "The address you open Checkmarx One at: eu.ast.checkmarx.net is EU, ast.checkmarx.net is US.",
+            },
+            {
+                "key": "tenant_name",
+                "label": "Tenant name",
+                "kind": "text",
+                "target": "config",
+                "required": True,
+                "help": "The word after /auth/realms/ in your Checkmarx One sign-in address (your account name).",
+            },
+            {
+                "key": "api_key",
+                "label": "API key",
+                "kind": "secret",
+                "target": "secrets",
+                "required": False,
+                "help": "Checkmarx One → Settings → Identity and Access Management → API Keys. Or use an OAuth client below.",
+            },
+            {
+                "key": "client_id",
+                "label": "OAuth client ID (instead of an API key)",
+                "kind": "text",
+                "target": "secrets",
+                "required": False,
+                "help": "Settings → Identity and Access Management → OAuth Clients.",
+            },
+            {
+                "key": "client_secret",
+                "label": "OAuth client secret",
+                "kind": "secret",
+                "target": "secrets",
+                "required": False,
+                "help": "",
+            },
+        ]
+    return []
 
 
 def _first_non_empty(data: dict[str, Any], keys: list[str]) -> str | None:
@@ -2212,6 +2293,15 @@ def validate_monitoring_connector_destination(
     if provider is None or not provider.supports_live_pull or provider.auth_mode == "aws_sdk":
         return policy
     source = _monitoring_destination_source(provider_key)
+    if provider_key == "checkmarx":
+        # Checked before any secret is decrypted, so only the configuration says where (region, base_url, iam_url);
+        # before HK-00.03.30 a connector set up by region alone stopped here with "Missing base_url configuration".
+        from app.services.checkmarx_one_service import resolve_checkmarx_endpoints
+
+        endpoints = resolve_checkmarx_endpoints(connector_config, {})
+        policy.validate(endpoints["api_url"], source=source)
+        policy.validate(endpoints["iam_url"], source=source)
+        return policy
     base_url = _resolve_endpoint(
         str(connector_config.get("base_url") or provider.base_url or ""),
         connector_config,
@@ -2234,15 +2324,6 @@ def validate_monitoring_connector_destination(
         if "{{" in token_url or "}}" in token_url:
             raise ValueError("Unresolved token_url template.")
         policy.validate(token_url, source=source)
-    if provider_key == "checkmarx":
-        from app.services.checkmarx_one_service import CHECKMARX_REGIONS
-
-        region = str(connector_config.get("region") or "us").strip().lower()
-        defaults = CHECKMARX_REGIONS.get(region, CHECKMARX_REGIONS["us"])
-        policy.validate(
-            str(connector_config.get("iam_url") or defaults["iam_url"]),
-            source=source,
-        )
     return policy
 
 
@@ -2283,12 +2364,50 @@ def _oauth_client_credentials_token(
         client_factory=httpx.Client,
         data=form_data,
     )
-    response.raise_for_status()
+    if response.status_code >= 400:
+        raise ConnectorSignInError(_explain_token_refusal(response, token_url=token_url, client_id=client_id))
     payload = response.json()
     token = str(payload.get("access_token") or "").strip()
     if not token:
         raise ValueError("OAuth token response missing access_token")
     return token
+
+
+class ConnectorSignInError(ValueError):
+    """The provider refused the connector's sign-in; the message says why in plain words."""
+
+
+#: Microsoft Entra sign-in error codes (AADSTS…) a person can act on.
+_AADSTS_HINTS: dict[str, str] = {
+    "AADSTS7000215": "the client secret is wrong. Copy the secret's Value (not its ID) from the app registration → Certificates & secrets",
+    "AADSTS7000222": "the client secret has expired. Create a new one under the app registration → Certificates & secrets",
+    "AADSTS700016": "no application with this client ID exists in this directory. Check the Application (client) ID and the Directory (tenant) ID",
+    "AADSTS90002": "no directory with this tenant ID exists. Check the Directory (tenant) ID on the app registration's Overview",
+    "AADSTS900023": "the tenant ID is not valid. Use the Directory (tenant) ID (a GUID) or the tenant's domain",
+    "AADSTS700027": "the client certificate assertion was not accepted",
+    "AADSTS53003": "a Conditional Access policy blocked the sign-in of this application",
+    "AADSTS7000112": "the application is disabled in this directory",
+}
+
+
+def _explain_token_refusal(response: Any, *, token_url: str, client_id: str) -> str:
+    try:
+        body = response.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    description = str(body.get("error_description") or "").strip()
+    error = str(body.get("error") or "").strip()
+    host = canonical_origin(token_url) if token_url.lower().startswith("https://") else token_url
+    if "login.microsoftonline.com" in token_url:
+        codes = re.findall(r"AADSTS\d+", description)
+        for code in codes:
+            if code in _AADSTS_HINTS:
+                return f"Microsoft sign-in refused ({code}): {_AADSTS_HINTS[code]}."
+        first_line = description.splitlines()[0] if description else error
+        return f"Microsoft sign-in refused ({response.status_code}{', ' + error if error else ''}): {first_line or 'no reason given'}."
+    reason = description or error or f"HTTP {response.status_code}"
+    return f"Sign-in at {host} refused ({response.status_code}): {reason}. Check the client ID and secret."
 
 
 def _cyberark_logon_token(
@@ -2337,6 +2456,9 @@ def _authenticate_http(
         return "", {}, "Missing base_url configuration."
     if not base_url.lower().startswith("https://"):
         return "", {}, "Transport security violation: base_url must use HTTPS/TLS."
+    if provider.key == "microsoft_defender" and base_url.lower().endswith("/security"):
+        # Saved by HK-00.03.29 and earlier as the Graph security root; the reads now name /security themselves.
+        base_url = base_url[: -len("/security")]
     destination_source = _monitoring_destination_source(provider.key)
     destination_policy.validate(base_url, source=destination_source)
 
@@ -2515,6 +2637,158 @@ def _authenticate_http(
     return base_url, {"Authorization": f"Bearer {token}"}, ""
 
 
+def explain_connector_error(provider: ProviderDefinition | None, exc: BaseException, *, what: str = "", permission: str = "") -> str:
+    """One failed read or sign-in, in words a person can act on: what was refused, by whom, and what to change."""
+
+    from app.services.outbound_destination_policy import OutboundDestinationPolicyError
+
+    name = provider.display_name if provider else "The provider"
+    target = f" to {what}" if what else ""
+    if isinstance(exc, OutboundDestinationPolicyError):
+        code = str(exc)
+        if code.startswith("destination_not_allowed:"):
+            _, source, origin = code.split(":", 2)
+            return (
+                f"Hawk AI may not send {name} credentials to {origin}: that address is not one it knows for {name}. "
+                f"If the address is right, an administrator adds it to OUTBOUND_DESTINATION_ALLOWLIST in deploy/.env "
+                f'(for example {{"{source}": ["{origin}"]}}) and restarts Hawk AI.'
+            )
+        if code.startswith("dns_resolution_failed"):
+            return f"Could not find the address of {name}'s server (DNS lookup failed). Check the address, and Settings → Network & proxy if this server reaches the internet through a proxy."
+        if code.startswith("non_public_address"):
+            return f"{name}'s address is a private or internal network address; Hawk AI sends connector credentials only to public addresses."
+        if code == "https_required":
+            return f"{name}'s address must start with https://."
+        return f"Hawk AI refused to contact {name}: {code}."
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code if exc.response is not None else 0
+        vendor_message = ""
+        try:
+            body = exc.response.json()
+            if isinstance(body, dict):
+                err = body.get("error")
+                if isinstance(err, dict):
+                    vendor_message = str(err.get("message") or err.get("code") or "")
+                elif isinstance(err, str):
+                    vendor_message = str(body.get("error_description") or body.get("message") or err)
+                else:
+                    vendor_message = str(body.get("message") or "")
+        except Exception:  # noqa: BLE001
+            vendor_message = ""
+        said = f' ({name} said: "{vendor_message[:240]}")' if vendor_message else ""
+        if code == 401:
+            return f"{name} answered 401{target}: the credentials were not accepted.{said}"
+        if code == 403:
+            if permission:
+                grant = permission
+                if provider is not None and is_microsoft_graph_provider(provider.key):
+                    grant += " (Entra admin center → App registrations → your app → API permissions → Add → Microsoft Graph → Application permissions, then Grant admin consent)"
+                return f"{name} answered 403{target}: the connection lacks {permission}. Grant {grant}.{said}"
+            return f"{name} answered 403{target}: the credentials lack a permission for this read.{said}"
+        if code == 404:
+            return f"{name} answered 404{target}: the address was not found. Check the base URL or region.{said}"
+        if code == 429:
+            return f"{name} is limiting requests (429){target}; the next pull tries again."
+        if code >= 500:
+            return f"{name} had an error ({code}){target}; the next pull tries again.{said}"
+        return f"{name} answered {code}{target}.{said}"
+    if isinstance(exc, httpx.TransportError):
+        host = ""
+        try:
+            host = exc.request.url.host
+        except Exception:  # noqa: BLE001
+            host = ""
+        where = host or f"{name}'s server"
+        text = str(exc)
+        if "CERTIFICATE_VERIFY_FAILED" in text or "certificate verify failed" in text.lower():
+            return (
+                f"The certificate of {where} is not trusted. If a company proxy inspects HTTPS, add its CA certificate "
+                "under Settings → Network & proxy → Trusted certificates."
+            )
+        if isinstance(exc, httpx.TimeoutException):
+            return f"Timed out connecting to {where}. Check this server's internet access and Settings → Network & proxy."
+        if isinstance(exc, httpx.ProxyError):
+            return f"The proxy refused the connection to {where}: {text[:200]}. Check Settings → Network & proxy."
+        return f"Could not connect to {where} ({text[:200] or type(exc).__name__}). Check this server's internet access and Settings → Network & proxy."
+    return str(exc) or type(exc).__name__
+
+
+_ITEM_ID_KEYS = ("id", "uuid", "_id", "key", "name", "Id", "ID")
+_ITEM_TITLE_KEYS = ("title", "displayName", "name", "summary", "activityDisplayName", "appDisplayName", "key", "eventType", "type")
+_ITEM_URL_KEYS = ("alertWebUrl", "incidentWebUrl", "webUrl", "html_url", "self", "url", "link")
+_ITEM_TIME_KEYS = ("lastUpdateDateTime", "createdDateTime", "activityDateTime", "lastModifiedDateTime", "updatedAt", "createdAt", "created", "timestamp", "time")
+_ITEM_SECRET_WORDS = ("token", "secret", "password", "apikey", "api_key", "credential", "private_key")
+
+
+def _scalar_details(record: dict[str, Any], *, limit: int = 30) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in record.items():
+        if len(out) >= limit:
+            break
+        lowered = str(key).lower()
+        if any(word in lowered for word in _ITEM_SECRET_WORDS) or lowered in {"body", "content", "message", "prompt", "raw"}:
+            continue
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            out[str(key)] = value[:300] if isinstance(value, str) else value
+    return out
+
+
+def _record_item(provider: ProviderDefinition, mapping: SignalMapping, record: dict[str, Any], *, details: dict[str, Any]) -> dict[str, Any]:
+    external_id = next((str(record[k]) for k in _ITEM_ID_KEYS if isinstance(record.get(k), (str, int)) and str(record.get(k)).strip()), "")
+    if not external_id:
+        import json as _json
+
+        external_id = hashlib.sha256(_json.dumps(record, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:32]
+    title = next((str(record[k]) for k in _ITEM_TITLE_KEYS if isinstance(record.get(k), str) and record.get(k).strip()), "") or external_id
+    status_value = record.get("status")
+    if isinstance(status_value, dict):
+        status_value = status_value.get("errorCode") if status_value.get("errorCode") not in (None, 0) else "ok"
+    severity_value = record.get("severity")
+    return {
+        "item_type": mapping.signal_key,
+        "external_id": external_id[:255],
+        "title": title[:500],
+        "severity": str(severity_value).lower() if isinstance(severity_value, str) else "",
+        "status": str(status_value)[:64] if isinstance(status_value, (str, int)) else "",
+        "category": str(record.get("category") or record.get("serviceSource") or "")[:128],
+        "url": next((str(record[k]) for k in _ITEM_URL_KEYS if isinstance(record.get(k), str) and str(record.get(k)).startswith("https://")), ""),
+        "observed_at": next((str(record[k]) for k in _ITEM_TIME_KEYS if isinstance(record.get(k), str) and record.get(k)), ""),
+        "details": details,
+    }
+
+
+def _fetch_records(
+    provider: ProviderDefinition,
+    mapping: SignalMapping,
+    *,
+    url: str,
+    headers: dict[str, str],
+    destination_policy: OutboundDestinationPolicy,
+) -> list[dict[str, Any]]:
+    """The records of one read, following Microsoft Graph's @odata.nextLink (same origin only) up to max_records."""
+
+    records: list[dict[str, Any]] = []
+    next_url: str | None = url
+    pages = 0
+    while next_url and len(records) < mapping.max_records and pages < 20:
+        pages += 1
+        response = request_with_redirect_validation(
+            "GET",
+            next_url,
+            source=_monitoring_destination_source(provider.key),
+            policy=destination_policy,
+            timeout=30.0,
+            client_factory=httpx.Client,
+            headers=headers,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        records.extend(_extract_records(payload, mapping.list_key))
+        link = payload.get("@odata.nextLink") if isinstance(payload, dict) else None
+        next_url = str(link) if isinstance(link, str) and canonical_origin(link) == canonical_origin(url) else None
+    return records[: mapping.max_records]
+
+
 def _pull_http_signals(
     provider: ProviderDefinition,
     *,
@@ -2524,11 +2798,17 @@ def _pull_http_signals(
     base_url: str,
     mappings: tuple[SignalMapping, ...] | None = None,
     destination_policy: OutboundDestinationPolicy,
+    items: list[dict[str, Any]] | None = None,
+    errors: list[str] | None = None,
 ) -> list[PullSignal]:
+    """Each read on its own: one refused read (a permission not granted) no longer loses the others. Failures go to
+    ``errors`` in plain words; when ``errors`` is None the first failure is raised, as before."""
+
     output: list[PullSignal] = []
     context_fields = {**connector_config, **secrets}
     forbidden_query_markers = ("access_token=", "token=", "api_key=", "client_secret=", "password=")
     selected_mappings = mappings or provider.signal_mappings
+    fetched: dict[str, list[dict[str, Any]] | None] = {}
     for mapping in selected_mappings:
         endpoint = _resolve_endpoint(mapping.endpoint, context_fields)
         endpoint_lower = endpoint.lower()
@@ -2536,27 +2816,75 @@ def _pull_http_signals(
             raise ValueError(
                 f"Transport security violation for provider {provider.key}: sensitive token material in query string."
             )
-        response = request_with_redirect_validation(
-            "GET",
-            f"{base_url}{endpoint}",
-            source=_monitoring_destination_source(provider.key),
-            policy=destination_policy,
-            timeout=20.0,
-            client_factory=httpx.Client,
-            headers=headers,
-        )
-        response.raise_for_status()
-        records = _extract_records(response.json(), mapping.list_key)
+        first_read = endpoint not in fetched
+        if first_read:
+            try:
+                fetched[endpoint] = _fetch_records(
+                    provider, mapping, url=f"{base_url}{endpoint}", headers=headers, destination_policy=destination_policy
+                )
+            except Exception as exc:  # noqa: BLE001 - said on the connector, per read
+                fetched[endpoint] = None
+                if errors is None:
+                    raise
+                errors.append(explain_connector_error(provider, exc, what=f"{endpoint.split('?')[0]}", permission=mapping.permission))
+                continue
+        records = fetched[endpoint]
         if not records:
             continue
+        if first_read and items is not None:
+            for record in records:
+                if is_microsoft_graph_provider(provider.key):
+                    details = metadata_only_graph_record(record=record, provider_key=provider.key, signal_type=mapping.signal_type)
+                else:
+                    details = _scalar_details(record)
+                items.append(_record_item(provider, mapping, record, details=details))
         output.append(
             PullSignal(
                 signal_key=mapping.signal_key,
-                payload=records[0],
+                payload={**records[0], "_record_count": len(records)} if len(records) > 1 else records[0],
                 observed_at=datetime.now(timezone.utc),
             )
         )
     return output
+
+
+def _pull_checkmarx(
+    connector_config: dict[str, Any],
+    secrets: dict[str, Any],
+    *,
+    destination_policy: OutboundDestinationPolicy,
+) -> tuple[list[PullSignal], list[dict[str, Any]], list[str]]:
+    """Checkmarx One: projects → latest completed scan → its results (paged), through the same client the Checkmarx
+    pages use. Before HK-00.03.30 the pull asked /api/results and /api/scan-summary without a scan id, which Checkmarx
+    One refuses, so no pull ever succeeded."""
+
+    from app.services.checkmarx_one_service import collect_connector_items, create_client_from_connector_config
+
+    client = create_client_from_connector_config(connector_config, secrets, destination_policy=destination_policy)
+    collected = collect_connector_items(
+        client,
+        max_projects=int(connector_config.get("max_projects") or 500),
+        max_results_per_scan=int(connector_config.get("max_results_per_scan") or 1000),
+    )
+    items: list[dict[str, Any]] = list(collected["items"])
+    now = datetime.now(timezone.utc)
+    by_type: dict[str, list[dict[str, Any]]] = {}
+    for item in items:
+        by_type.setdefault(item["item_type"], []).append(item)
+    rank = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+    findings = sorted(by_type.get("finding", []), key=lambda row: rank.get(row["severity"], 9))
+    counts: dict[str, int] = {}
+    for row in findings:
+        counts[row["severity"] or "unknown"] = counts.get(row["severity"] or "unknown", 0) + 1
+    signals: list[PullSignal] = []
+    if by_type.get("scan"):
+        signals.append(PullSignal("scans", {**by_type["scan"][0], "_record_count": len(by_type["scan"])}, now))
+    if by_type.get("project"):
+        signals.append(PullSignal("projects", {**by_type["project"][0], "_record_count": len(by_type["project"])}, now))
+    if findings:
+        signals.append(PullSignal("findings", {**findings[0], "_record_count": len(findings)}, now))
+        signals.append(PullSignal("results_summary", {"severity_counts": counts, "findings": len(findings), "projects": collected["projects"], "scans": collected["scans"]}, now))
+    return signals, items, list(collected["warnings"])
 
 
 def _pull_aws_signals(secrets: dict[str, Any], connector_config: dict[str, Any]) -> tuple[list[PullSignal], str | None]:
@@ -2639,6 +2967,8 @@ def run_provider_pull(
 
     pulled: list[PullSignal]
     active_mappings: tuple[SignalMapping, ...] = provider.signal_mappings
+    items: list[dict[str, Any]] = []
+    read_errors: list[str] = []
     try:
         if provider.auth_mode == "aws_sdk":
             pulled, aws_error = _pull_aws_signals(secrets, connector_config)
@@ -2652,6 +2982,13 @@ def run_provider_pull(
                     pulled_count=0,
                     normalized_signals=[],
                 )
+        elif provider.auth_mode == "checkmarx_one_oauth":
+            policy = validate_monitoring_connector_destination(
+                provider_key=provider_key,
+                connector_config=connector_config,
+                destination_policy=destination_policy,
+            )
+            pulled, items, read_errors = _pull_checkmarx(connector_config, secrets, destination_policy=policy)
         else:
             policy = validate_monitoring_connector_destination(
                 provider_key=provider_key,
@@ -2684,12 +3021,27 @@ def run_provider_pull(
                 base_url=base_url,
                 destination_policy=policy,
                 mappings=active_mappings,
+                items=items,
+                errors=read_errors,
             )
+            distinct_reads = {_resolve_endpoint(m.endpoint, {**connector_config, **secrets}) for m in active_mappings}
+            if read_errors and len(read_errors) >= len(distinct_reads):
+                error_text = " ".join(dict.fromkeys(read_errors))
+                logger.warning("Connector pull failed: %s: %s", provider_key, error_text, extra={"provider_key": provider_key, "reason_code": "pull_error"})
+                return ConnectorPullResult(
+                    status="error",
+                    is_stub=False,
+                    stub_reason="",
+                    error=error_text,
+                    pulled_count=0,
+                    normalized_signals=[],
+                )
     except Exception as exc:  # noqa: BLE001
+        message = explain_connector_error(provider, exc)
         logger.warning(
             "Connector pull failed: %s: %s",
             provider_key,
-            exc,
+            message,
             exc_info=True,
             extra={"provider_key": provider_key, "reason_code": "pull_error", "error_type": type(exc).__name__},
         )
@@ -2697,7 +3049,7 @@ def run_provider_pull(
             status="error",
             is_stub=False,
             stub_reason="",
-            error=str(exc),
+            error=message,
             pulled_count=0,
             normalized_signals=[],
         )
@@ -2847,13 +3199,16 @@ def run_provider_pull(
             )
         )
 
+    warnings = list(dict.fromkeys(read_errors))
     return ConnectorPullResult(
-        status="success",
+        status="partial" if warnings else "success",
         is_stub=False,
         stub_reason="",
-        error=None,
-        pulled_count=len(pulled),
+        error=" ".join(warnings) if warnings else None,
+        pulled_count=len(items) if items else len(pulled),
         normalized_signals=normalized,
+        items=items,
+        warnings=warnings,
     )
 
 

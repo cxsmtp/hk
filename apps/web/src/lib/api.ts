@@ -90,7 +90,9 @@ import type {
   Connector,
   ConnectorBootstrapResponse,
   ConnectorEvaluation,
+  ConnectorItemPage,
   ConnectorProviderCatalogItem,
+  ConnectorTestResult,
   Control,
   ControlExplorerState,
   RuntimeControlViewState,
@@ -1802,7 +1804,7 @@ export const api = {
     request<ConnectorEvaluation>(
       `/monitoring/connectors/${encodeURIComponent(connectorId)}/evaluation`,
     ),
-  createConnector: (payload: Record<string, unknown>) => request("/monitoring/connectors", { method: "POST", body: JSON.stringify(payload) }),
+  createConnector: (payload: Record<string, unknown>) => request<Connector>("/monitoring/connectors", { method: "POST", body: JSON.stringify(payload) }),
   ingestShadowEvent: (payload: Record<string, unknown>) => request("/monitoring/shadow-events", { method: "POST", body: JSON.stringify(payload) }),
   ingestSignal: (payload: Record<string, unknown>) => request("/monitoring/signals", { method: "POST", body: JSON.stringify(payload) }),
   listDriftAlerts: () => request<ListEnvelope<DriftAlert>>("/monitoring/drift-alerts"),
@@ -2719,7 +2721,18 @@ export const api = {
     method: "POST",
     body: JSON.stringify(payload),
   }),
-  pullConnectorNow: (connectorId: string) => request(`/monitoring/connectors/${connectorId}/pull`, { method: "POST" }),
+  pullConnectorNow: (connectorId: string) => request<Connector>(`/monitoring/connectors/${connectorId}/pull`, { method: "POST" }),
+  testConnector: (connectorId: string) =>
+    request<ConnectorTestResult>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/test`, { method: "POST" }),
+  listConnectorItems: (connectorId: string, query: { item_type?: string; limit?: number; offset?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (query.item_type) params.set("item_type", query.item_type);
+    params.set("limit", String(query.limit ?? 50));
+    params.set("offset", String(query.offset ?? 0));
+    return request<ConnectorItemPage>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/items?${params.toString()}`);
+  },
+  updateConnector: (connectorId: string, payload: { name?: string; enabled?: boolean; config?: Record<string, unknown>; secrets?: Record<string, string> }) =>
+    request<Connector>(`/monitoring/connectors/${encodeURIComponent(connectorId)}`, { method: "PATCH", body: JSON.stringify(payload) }),
   // Integrations → Microsoft 365 agent access (apps/api/app/api/routers/integrations_m365.py).
   getM365Setup: () => request<SetupGuide>("/integrations/m365/setup"),
   listM365Connections: () => request<{ items: M365Connection[] }>("/integrations/m365/connections"),

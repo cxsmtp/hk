@@ -180,16 +180,24 @@ def _resolve_policy_versions(
         )
         return [row] if row is not None else []
 
-    rows = db.execute(
-        select(PolicyPack.id, PolicyVersion)
-        .join(PolicyVersion, PolicyVersion.pack_id == PolicyPack.id)
-        .where(
-            PolicyVersion.tenant_id == tenant_id,
-            PolicyPack.tenant_id == tenant_id,
-            PolicyPack.status == "active",
+    from app.services.policy_service import order_policy_versions_by_precedence
+
+    # The same precedence the gateway uses (policy_service.get_latest_policy_for_ai_system), so a version the
+    # system wrote by tightening a pack does not let that pack displace one published later.
+    ordered_versions = order_policy_versions_by_precedence(
+        list(
+            db.scalars(
+                select(PolicyVersion)
+                .join(PolicyPack, PolicyVersion.pack_id == PolicyPack.id)
+                .where(
+                    PolicyVersion.tenant_id == tenant_id,
+                    PolicyPack.tenant_id == tenant_id,
+                    PolicyPack.status == "active",
+                )
+            ).all()
         )
-        .order_by(PolicyVersion.created_at.desc(), PolicyVersion.id.desc())
-    ).all()
+    )
+    rows = [(version.pack_id, version) for version in ordered_versions]
     platform_pack_ids = {
         str(pack_id)
         for pack_id, version in rows

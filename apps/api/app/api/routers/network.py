@@ -84,8 +84,13 @@ def _connector_hosts(db: Session) -> list[dict[str, Any]]:
         label = provider.display_name if provider else key
         urls = [str(config.get("base_url") or (provider.base_url if provider else "") or "")]
         if key == "checkmarx":
-            region = CHECKMARX_REGIONS.get(str(config.get("region") or "us").lower(), CHECKMARX_REGIONS["us"])
-            urls = [str(config.get("base_url") or region["api_url"]), str(config.get("iam_url") or region["iam_url"])]
+            from app.services.checkmarx_one_service import resolve_checkmarx_endpoints
+
+            try:
+                endpoints = resolve_checkmarx_endpoints(config, {})
+                urls = [endpoints["api_url"], endpoints["iam_url"]]
+            except ValueError:
+                urls = [CHECKMARX_REGIONS["us"]["api_url"], CHECKMARX_REGIONS["us"]["iam_url"]]
         if key in {"entra_id", "microsoft_365", "outlook", "teams", "onedrive_sharepoint", "office_apps", "microsoft_defender", "power_platform"}:
             urls.append("https://login.microsoftonline.com")
         for url in urls:

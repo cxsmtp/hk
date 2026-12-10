@@ -85,8 +85,35 @@ _PROVIDER_REQUIRED_SCOPE_HINTS: dict[str, tuple[str, ...]] = {
     "teams": ("AuditLog.Read.All", "ChatMessage.Read.All", "ChannelMessage.Read.All"),
     "onedrive_sharepoint": ("AuditLog.Read.All", "Files.Read.All", "Sites.Read.All"),
     "office_apps": ("AuditLog.Read.All", "Files.Read.All"),
-    "microsoft_defender": ("SecurityEvents.Read.All", "AuditLog.Read.All"),
+    # Microsoft Graph security API (alerts_v2, incidents); SecurityEvents.Read.All was for the legacy alerts API,
+    # which Microsoft retired in 2026.
+    "microsoft_defender": ("SecurityAlert.Read.All", "SecurityIncident.Read.All"),
     "power_platform": ("AuditLog.Read.All", "User.Read.All", "Files.Read.All"),
+}
+
+_PROVIDERS_WITH_OWN_SCOPES_ONLY = {"microsoft_defender"}
+
+#: Defender alert and incident fields kept as metadata (no evidence contents, no comments).
+_DEFENDER_METADATA_KEYS = {
+    "title",
+    "displayName",
+    "severity",
+    "category",
+    "serviceSource",
+    "detectionSource",
+    "productName",
+    "classification",
+    "determination",
+    "incidentId",
+    "alertWebUrl",
+    "incidentWebUrl",
+    "lastUpdateDateTime",
+    "firstActivityDateTime",
+    "lastActivityDateTime",
+    "resolvedDateTime",
+    "mitreTechniques",
+    "threatDisplayName",
+    "tenantId",
 }
 
 _METADATA_ALLOWED_KEYS = {
@@ -182,6 +209,10 @@ def resolve_microsoft_graph_scopes(
     mode_payload = MICROSOFT_PERMISSION_MODES[resolved_mode]
     mode_scopes = [str(scope).strip() for scope in (mode_payload.get("application_scopes") or []) if str(scope).strip()]
     optional_scopes = [str(scope).strip() for scope in (mode_payload.get("optional_scopes") or []) if str(scope).strip()]
+    if provider in _PROVIDERS_WITH_OWN_SCOPES_ONLY:
+        # Defender reads only security alerts and incidents: asking for mail, files and chats too would make an
+        # administrator grant far more than it uses.
+        mode_scopes, optional_scopes = [], []
 
     required_scope_hints = [str(scope).strip() for scope in _PROVIDER_REQUIRED_SCOPE_HINTS.get(provider, ()) if str(scope).strip()]
     required_scopes: list[str] = []
@@ -267,7 +298,8 @@ def metadata_only_graph_record(
     payload = dict(record or {})
     output: dict[str, Any] = {}
 
-    for key in _METADATA_ALLOWED_KEYS:
+    allowed = _METADATA_ALLOWED_KEYS | (_DEFENDER_METADATA_KEYS if str(provider_key or "").strip().lower() == "microsoft_defender" else set())
+    for key in allowed:
         if key in payload:
             output[key] = payload[key]
 

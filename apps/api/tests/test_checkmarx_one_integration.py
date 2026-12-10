@@ -253,7 +253,7 @@ class TestAuthentication:
 class TestRegionConfig:
 
     def test_all_regions_defined(self) -> None:
-        expected_regions = {"us", "us2", "eu", "eu2", "india", "anz", "singapore", "uae"}
+        expected_regions = {"us", "us2", "eu", "eu2", "deu", "india", "anz", "singapore", "uae", "israel"}
         assert expected_regions == set(CHECKMARX_REGIONS.keys())
 
     def test_all_regions_have_https_urls(self) -> None:
@@ -264,6 +264,13 @@ class TestRegionConfig:
     def test_us_region_urls(self) -> None:
         assert CHECKMARX_REGIONS["us"]["iam_url"] == "https://iam.checkmarx.net"
         assert CHECKMARX_REGIONS["us"]["api_url"] == "https://ast.checkmarx.net"
+
+    def test_regions_match_checkmarx_published_hosts(self) -> None:
+        # docs.checkmarx.com region list: EU2 is eu-2., Singapore is sng., DEU exists (HK-00.03.30).
+        assert CHECKMARX_REGIONS["eu2"]["api_url"] == "https://eu-2.ast.checkmarx.net"
+        assert CHECKMARX_REGIONS["eu2"]["iam_url"] == "https://eu-2.iam.checkmarx.net"
+        assert CHECKMARX_REGIONS["singapore"]["api_url"] == "https://sng.ast.checkmarx.net"
+        assert CHECKMARX_REGIONS["deu"]["iam_url"] == "https://deu.iam.checkmarx.net"
 
     def test_eu_region_urls(self) -> None:
         assert CHECKMARX_REGIONS["eu"]["iam_url"] == "https://eu.iam.checkmarx.net"

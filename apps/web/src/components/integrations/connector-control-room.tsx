@@ -37,6 +37,7 @@ import {
   normalizeConnectorCategory,
 } from "@/lib/connector-catalog";
 import { cn } from "@/lib/utils";
+import { ConnectorFetchedItems } from "@/components/integrations/connector-fetched-items";
 
 type ConnectorControlRoomProps = {
   connectors: Connector[];
@@ -119,7 +120,13 @@ function connectorStatus(connector: Connector): {
     return { label: "Revoked", tone: "border-rose-400/25 bg-rose-400/10 text-rose-200" };
   }
   if (connector.last_pull_status.toLowerCase() === "error") {
-    return { label: "Degraded", tone: "border-amber-400/25 bg-amber-400/10 text-amber-200" };
+    return { label: "Not fetching", tone: "border-rose-400/25 bg-rose-400/10 text-rose-200" };
+  }
+  if (connector.last_pull_status.toLowerCase() === "partial") {
+    return { label: "Partly fetching", tone: "border-amber-400/25 bg-amber-400/10 text-amber-200" };
+  }
+  if (connector.last_pull_status.toLowerCase() === "never") {
+    return { label: "Not pulled yet", tone: "border-slate-500/30 bg-slate-500/10 text-slate-300" };
   }
   return { label: sentenceCase(connector.status || "active"), tone: "border-emerald-400/25 bg-emerald-400/10 text-emerald-200" };
 }
@@ -239,21 +246,36 @@ function ConnectorFleet({
                 <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-[#273045] pt-3 text-[11px]">
                   <div>
                     <div className="text-slate-600">Last pull</div>
-                    <div className="mt-1 truncate text-slate-300">{formatDate(connector.last_run_at)}</div>
+                    <div className="mt-1 truncate text-slate-300">{connector.last_run_at ? formatDate(connector.last_run_at) : "Never"}</div>
                   </div>
                   <div>
-                    <div className="text-slate-600">Signals</div>
-                    <div className="mt-1 font-mono text-slate-200">{connector.last_signal_count ?? 0}</div>
+                    <div className="text-slate-600">Last worked</div>
+                    <div className="mt-1 truncate text-slate-300">{connector.last_success_at ? formatDate(connector.last_success_at) : "Never"}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-600">Items fetched</div>
+                    <div className="mt-1 font-mono text-slate-200">{connector.last_item_count ?? 0}</div>
                   </div>
                   <div>
                     <div className="text-slate-600">Credential</div>
                     <div className="mt-1 text-slate-300">{connector.has_secrets ? "Present" : "Missing"}</div>
                   </div>
-                  <div>
+                  <div className="col-span-2">
                     <div className="text-slate-600">Coverage</div>
                     <div className="mt-1 text-amber-200">{connectorCoverageLabel(connector)}</div>
                   </div>
                 </div>
+                {connector.last_pull_message ? (
+                  <p
+                    data-ui="connector-last-pull-message"
+                    className={cn(
+                      "mt-3 line-clamp-3 border-t border-[#273045] pt-3 text-[11px] leading-5",
+                      connector.last_pull_status === "error" ? "text-rose-200" : connector.last_pull_status === "partial" ? "text-amber-200" : "text-slate-400",
+                    )}
+                  >
+                    {connector.last_pull_message}
+                  </p>
+                ) : null}
                 <div className="mt-3 flex flex-wrap gap-1.5 border-t border-[#273045] pt-3">
                   <span className={cn("border px-2 py-1 font-mono text-[9px] uppercase", capabilities?.discover ? "border-cyan-400/20 bg-cyan-400/[0.06] text-cyan-200" : "border-slate-600/30 text-slate-600")}>Discover</span>
                   <span className="border border-slate-600/30 px-2 py-1 font-mono text-[9px] uppercase text-slate-600" title="Provider collectors do not authorize pre-action requests">Authorize</span>
@@ -542,6 +564,8 @@ function ConnectorProofWorkspace({
             );
           })}
         </div>
+
+        <ConnectorFetchedItems connector={connector} />
 
         <div className="flex flex-wrap items-center gap-2 border border-[#293348] bg-[#0e141e] px-3 py-2.5">
           <span className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-600">Source categories</span>
