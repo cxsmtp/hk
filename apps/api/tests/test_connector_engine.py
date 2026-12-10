@@ -10,6 +10,7 @@ empty answer.
 from __future__ import annotations
 
 import json
+import re
 import threading
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -174,10 +175,15 @@ def _graph_token(fake: Fake) -> None:
 
 
 def _graph_log(fake: Fake, path: str, field: str, rows: list[dict[str, Any]], page: int = 1000) -> None:
-    """A Graph audit log: newest first, $filter on the time field (ge/le), $top capped at 1000, @odata.nextLink."""
+    """A Graph audit log: newest first, $filter on the time field (ge/le), $top capped at 1000, @odata.nextLink.
+    As Graph documents for signIn: startswith() is taken on appDisplayName, and refused on resourceDisplayName (eq only)."""
 
     def route(r: Request) -> tuple[int, dict[str, str], Any]:
         flt = r.q("$filter")
+        if "startswith(resourceDisplayName" in flt:
+            return 400, {}, {"error": {"code": "BadRequest", "message": "Invalid filter clause: unsupported operator startswith on resourceDisplayName"}}
+        prefixes = re.findall(r"startswith\(appDisplayName,'((?:[^']|'')*)'\)", flt)
+        flt = re.sub(r" and \(.*\)$", "", flt)
         low = high = None
         for part in flt.split(" and "):
             bits = part.strip().split(" ")
@@ -185,9 +191,15 @@ def _graph_log(fake: Fake, path: str, field: str, rows: list[dict[str, Any]], pa
                 low = bits[2]
             if len(bits) == 3 and bits[0] == field and bits[1] in {"le", "lt"}:
                 high = bits[2]
-        if "startswith(" in flt:
-            return 400, {}, {"error": {"code": "BadRequest", "message": "Invalid filter clause"}}
-        chosen = sorted((x for x in rows if (low is None or x[field] >= low) and (high is None or x[field] <= high)), key=lambda x: x[field], reverse=True)
+        chosen = sorted(
+            (
+                x for x in rows
+                if (low is None or x[field] >= low) and (high is None or x[field] <= high)
+                and (not prefixes or any(str(x.get("appDisplayName") or "").lower().startswith(p.replace("''", "'").lower()) for p in prefixes))
+            ),
+            key=lambda x: x[field],
+            reverse=True,
+        )
         top = min(int(r.q("$top", "100")), page)
         skip = int(r.q("$skiptoken", "0"))
         out: dict[str, Any] = {"value": chosen[skip : skip + top]}
@@ -643,6 +655,29 @@ def test_akamai_reads_configs_policies_and_siem_events_signed_with_edgegrid(fake
 
 
 # ── Purview audit and inventories ──────────────────────────────────────────────────────────────────────────────────
+
+
+def test_an_ai_app_named_only_in_resource_display_name_is_still_read(fake: Fake) -> None:
+    """Graph takes startswith() on appDisplayName only (resourceDisplayName: eq), so the AI sign-in reads are not
+    narrowed at the server: every sign-in of the window is read, every page, and the AI apps are kept here on both."""
+
+    _graph_token(fake)
+    now = datetime.now(timezone.utc)
+    rows = _signins(1500, start=now - timedelta(days=2), step=timedelta(seconds=60))  # Microsoft Teams: not AI
+    rows.append({"id": "edge-aoai", "createdDateTime": (now - timedelta(days=1, minutes=7)).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "appDisplayName": "Microsoft Edge", "resourceDisplayName": "Azure OpenAI", "userPrincipalName": "a@example.com"})
+    rows.append({"id": "chatgpt", "createdDateTime": (now - timedelta(days=1, minutes=9)).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "appDisplayName": "ChatGPT", "resourceDisplayName": "Microsoft Graph", "userPrincipalName": "b@example.com"})
+    _graph_log(fake, "/v1.0/auditLogs/signIns", "createdDateTime", rows)
+    _graph_log(fake, "/v1.0/auditLogs/directoryAudits", "activityDateTime", [])
+    fake.on("graph.microsoft.com", "/v1.0/sites", lambda r: (200, {}, {"value": []}))
+    fake.on("graph.microsoft.com", "/v1.0/security/auditLog/queries", lambda r: (201, {}, {"id": "q1", "status": "notStarted"}) if r.method == "POST" else (200, {}, {"value": []}))
+    result = _pull("microsoft_365", {})
+    ai = {i["external_id"] for i in result.items if i["item_type"] == "ai_usage"}
+    assert "edge-aoai" in ai  # matched on resourceDisplayName only
+    assert "chatgpt" in ai
+    assert len(ai) == 2  # the Teams sign-ins are read but not kept
+    signins = [r for r in fake.requests if r.path.endswith("/signIns")]
+    assert signins and all("startswith(" not in r.q("$filter") for r in signins)
+    assert len(signins) == 2  # 1,502 sign-ins: both pages of the window, read once for every sign-in read
 
 
 def test_purview_reads_every_page_of_a_query_and_asks_the_next_from_where_it_ended(fake: Fake) -> None:

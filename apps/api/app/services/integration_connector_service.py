@@ -59,18 +59,10 @@ GRAPH_LOG_OVERLAP_SECONDS = 3600
 GRAPH_LOG_MAX_RECORDS = 10000
 #: Netskope's data-export iterator: up to 5 pages of 10,000 a read per pull; the iterator keeps the rest for the next.
 NETSKOPE_MAX_RECORDS = 50000
-#: Microsoft Graph sign-ins do not take contains() on appDisplayName; startswith() narrows the read at the server to
-#: these apps (and the words of the read still filter here). If Graph refuses the filter, the read runs without it.
-AI_APP_PREFIXES = (
-    "Microsoft 365 Copilot", "Microsoft Copilot", "Copilot", "GitHub Copilot", "ChatGPT", "OpenAI", "Azure OpenAI", "Claude",
-    "Anthropic", "Gemini", "Google Gemini", "Perplexity", "Mistral", "Midjourney", "Hugging Face", "Cohere", "DeepSeek", "Grok",
-    "Otter", "Jasper", "Writer", "Notion", "Cursor", "Poe",
-)
-EXCHANGE_APP_PREFIXES = ("Office 365 Exchange Online", "Microsoft Exchange", "Exchange", "Outlook", "Microsoft Outlook", "Microsoft Office Outlook")
-POWER_PLATFORM_APP_PREFIXES = (
-    "Power Apps", "PowerApps", "Microsoft Power", "Power Automate", "Microsoft Flow", "Copilot Studio", "Power Virtual Agents",
-    "Dataverse", "Common Data Service", "Dynamics", "Microsoft Dynamics",
-)
+#: Microsoft Graph sign-ins are not narrowed by app at the server: appDisplayName takes startswith() in $filter but
+#: resourceDisplayName takes only eq, and an AI app can show in either field. The AI, Exchange and Power Platform
+#: sign-in reads read every sign-in of the cursor's window, every page (one shared read and cursor per connector),
+#: and keep their apps here with match_any over both fields.
 
 
 @dataclass(frozen=True)
@@ -129,8 +121,6 @@ class SignalMapping:
     detail_max: int = 200
     #: The fields that make a record without an id unique (usage and cost buckets): it is updated, not added again.
     id_fields: tuple[str, ...] = ()
-    #: Microsoft Graph: keep only apps whose name starts with one of these, at the server ({{app_filter}}).
-    server_prefixes: tuple[str, ...] = ()
     #: The field of a parent record that names it in {{parent_id}}.
     parent_id_key: str = "id"
     #: The vendor refuses a start older than this (Akamai SIEM: 12 hours); 0 is the default (30 days).
@@ -368,7 +358,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.entra.signin_risk",
                 drift_title="Entra risky sign-in activity",
-                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}{{app_filter}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
                 cursor_field="createdDateTime",
                 cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
                 max_records=GRAPH_LOG_MAX_RECORDS,
@@ -575,12 +565,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.m365.ai_usage",
                 drift_title="Microsoft 365 AI/Copilot usage drift",
-                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}{{app_filter}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
                 cursor_field="createdDateTime",
                 cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
                 max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
-                server_prefixes=AI_APP_PREFIXES,
                 match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
                 match_fields=("appDisplayName", "resourceDisplayName"),
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
@@ -619,12 +608,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.outlook.mail_activity",
                 drift_title="Outlook mailbox activity drift",
-                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}{{app_filter}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
                 cursor_field="createdDateTime",
                 cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
                 max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
-                server_prefixes=EXCHANGE_APP_PREFIXES,
                 match_any=("exchange", "outlook"),
                 match_fields=("appDisplayName", "resourceDisplayName"),
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
@@ -650,12 +638,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.outlook.ai_usage",
                 drift_title="Outlook AI usage drift",
-                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}{{app_filter}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
                 cursor_field="createdDateTime",
                 cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
                 max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
-                server_prefixes=AI_APP_PREFIXES,
                 match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
                 match_fields=("appDisplayName", "resourceDisplayName"),
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
@@ -708,12 +695,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.teams.ai_usage",
                 drift_title="Teams AI usage drift",
-                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}{{app_filter}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
                 cursor_field="createdDateTime",
                 cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
                 max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
-                server_prefixes=AI_APP_PREFIXES,
                 match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
                 match_fields=("appDisplayName", "resourceDisplayName"),
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
@@ -782,12 +768,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.office_apps.copilot_usage",
                 drift_title="Office Copilot usage drift",
-                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}{{app_filter}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
                 cursor_field="createdDateTime",
                 cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
                 max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
-                server_prefixes=AI_APP_PREFIXES,
                 match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
                 match_fields=("appDisplayName", "resourceDisplayName"),
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
@@ -1084,12 +1069,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.power_platform.usage",
                 drift_title="Power Platform usage drift",
-                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}{{app_filter}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
                 cursor_field="createdDateTime",
                 cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
                 max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
-                server_prefixes=POWER_PLATFORM_APP_PREFIXES,
                 match_any=("power apps", "powerapps", "power automate", "microsoft flow", "copilot studio", "power virtual agents", "dataverse", "dynamics crm"),
                 match_fields=("appDisplayName", "resourceDisplayName"),
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
@@ -1115,12 +1099,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.power_platform.ai_workflow_risk",
                 drift_title="Power Platform AI workflow risk signal",
-                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}{{app_filter}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
                 cursor_field="createdDateTime",
                 cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
                 max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
-                server_prefixes=AI_APP_PREFIXES,
                 match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
                 match_fields=("appDisplayName", "resourceDisplayName"),
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
@@ -3931,21 +3914,12 @@ def _fetch_raw(
     page_cap = max(1, int(max_pages or MAX_PAGES_PER_READ))
     source = _monitoring_destination_source(provider.key)
     complete = True
-    filter_clause = _app_filter_clause(mapping)
-    server_filtered = bool(filter_clause and filter_clause in url)
     while next_url:
         if len(records) >= mapping.max_records or pages >= page_cap:
             complete = False
             break
         pages += 1
         response = _send("GET", next_url, source=source, policy=destination_policy, headers=headers)
-        if response.status_code == 400 and pages == 1 and server_filtered:
-            # Microsoft Graph did not take the filter on the app's name: the same read without it, filtered here.
-            logger.info("Connector read %s refused the server-side app filter; reading without it", next_url.split("?")[0])
-            server_filtered = False
-            next_url = next_url.replace(filter_clause, "")
-            pages = 0
-            continue
         response.raise_for_status()
         payload = _response_payload(response, mapping)
         refused = _vendor_refusal(payload)
@@ -3994,7 +3968,7 @@ def _fetch_raw(
                     continue
                 newest = moment if newest is None or moment > newest else newest
                 oldest = moment if oldest is None or moment < oldest else oldest
-        outcome.update(complete=complete, next_url=next_url if not complete else None, newest=newest, oldest=oldest, pages=pages, server_filtered=server_filtered)
+        outcome.update(complete=complete, next_url=next_url if not complete else None, newest=newest, oldest=oldest, pages=pages)
     if mapping.flatten_key:
         records = _flatten(records, mapping.flatten_key)
     return [_normalize_record(row) for row in records]
@@ -4096,15 +4070,6 @@ def _dig(record: dict[str, Any], path: str) -> Any:
 def _origin(url: str) -> str:
     parts = urlsplit(url)
     return f"{parts.scheme}://{parts.netloc}"
-
-
-def _app_filter_clause(mapping: SignalMapping) -> str:
-    """Microsoft Graph's filter on the app's name, for reads that keep only some apps (server_prefixes)."""
-
-    if not mapping.server_prefixes:
-        return ""
-    terms = " or ".join(f"startswith(appDisplayName,'{prefix.replace(chr(39), chr(39) * 2)}')" for prefix in mapping.server_prefixes)
-    return f" and ({terms})"
 
 
 # ── Incremental cursors ─────────────────────────────────────────────────────────────────────────────────────────
@@ -4356,7 +4321,6 @@ def _mapping_fields(mapping: SignalMapping, fields: dict[str, Any], window: Read
     out = dict(fields)
     if window is not None:
         out.update(window_fields(window))
-    out.setdefault("app_filter", "" if probe else _app_filter_clause(mapping))
     if mapping.paging == "netskope":
         kind = mapping.endpoint.split("/dataexport/events/")[-1].split("?")[0]
         if probe:
@@ -4385,7 +4349,7 @@ def _endpoint_urls(
     context_fields: dict[str, Any],
     parents: dict[str, list[dict[str, Any]] | None],
 ) -> list[str]:
-    if "app_filter" not in context_fields or (mapping.paging == "netskope" and "netskope_index" not in context_fields):
+    if mapping.paging == "netskope" and "netskope_index" not in context_fields:
         context_fields = _mapping_fields(mapping, context_fields)
     endpoint = _resolve_endpoint(mapping.endpoint, context_fields)
     if not mapping.per_parent:
@@ -4441,7 +4405,7 @@ def _pull_http_signals(
         window: ReadWindow | None = None
         key = ""
         if _is_timed(mapping) and not mapping.per_parent:
-            key = read_state_key(provider.key, mapping.endpoint + _app_filter_clause(mapping))
+            key = read_state_key(provider.key, mapping.endpoint)
             window = read_window(old_reads.get(key), now=now, lookback_days=lookback, max_age_seconds=mapping.cursor_max_age_seconds)
         if mapping.needs_config and not str(connector_config.get(mapping.needs_config) or "").strip():
             continue  # an optional read the connector has not been set up for
