@@ -42,6 +42,15 @@ logger = logging.getLogger(__name__)
 #: with model, workspace_id, api_key_id, service_tier, context_window, description, cost_type, token_type.
 OPENAI_BUCKET_ID_FIELDS = ("start_time", "model", "project_id", "api_key_id", "user_id", "batch", "line_item", "service_tier")
 ANTHROPIC_BUCKET_ID_FIELDS = ("starting_at", "model", "workspace_id", "api_key_id", "service_tier", "context_window", "inference_geo", "description", "cost_type", "token_type")
+#: Safety caps of one read in one pull (the rest is read at the next pull, from where this one stopped).
+EVENT_MAX_RECORDS = 10000
+INVENTORY_MAX_RECORDS = 20000
+#: Usage and cost buckets: today's (and, near midnight, yesterday's) bucket still grows, so two days are read again.
+USAGE_OVERLAP_SECONDS = 2 * 86400
+#: Gmail: messages.list answers ids only; each message's headers cost one more request, so a pull reads at most these.
+GMAIL_MAX_MESSAGES = 200
+#: CrowdStrike query reads refuse offset + limit past 10,000; an oldest-first read continues from its cursor instead.
+CROWDSTRIKE_MAX_OFFSET = 10000
 #: Microsoft Graph audit logs: records can appear up to about an hour late, so each pull reads the last hour again.
 GRAPH_LOG_OVERLAP_SECONDS = 3600
 #: The most records of one timed read in one pull; the rest are read at the next pull, from where this one stopped.
@@ -222,10 +231,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IDN: tuple[SignalMapping, ...] = (
         severity="high",
         evidence_signal_type="connector.sailpoint.identities",
         drift_title="SailPoint identity drift",
-        endpoint="/v3/public-identities?limit=250",
+        endpoint="/v3/public-identities?limit=250&offset=0",
         list_key="items",
-        paging="none",
-        max_records=250,
+        paging="limit_offset",
+        max_records=INVENTORY_MAX_RECORDS,
         permission="the scope idn:public-identity:read (or sp:scopes:all) on the personal access token's user",
     ),
     SignalMapping(
@@ -235,10 +244,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IDN: tuple[SignalMapping, ...] = (
         severity="med",
         evidence_signal_type="connector.sailpoint.access_requests",
         drift_title="SailPoint access request anomalies",
-        endpoint="/v3/access-request-status?limit=250",
+        endpoint="/v3/access-request-status?limit=250&offset=0",
         list_key="items",
-        paging="none",
-        max_records=250,
+        paging="limit_offset",
+        max_records=INVENTORY_MAX_RECORDS,
         permission="the scope idn:access-request-status:read (or sp:scopes:all)",
     ),
     SignalMapping(
@@ -248,10 +257,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IDN: tuple[SignalMapping, ...] = (
         severity="high",
         evidence_signal_type="connector.sailpoint.role_assignments",
         drift_title="SailPoint role drift",
-        endpoint="/v3/roles?limit=250",
+        endpoint="/v3/roles?limit=50&offset=0",
         list_key="items",
-        paging="none",
-        max_records=250,
+        paging="limit_offset",
+        max_records=INVENTORY_MAX_RECORDS,
         permission="the scope idn:role-unchecked:read (or sp:scopes:all)",
     ),
 )
@@ -265,8 +274,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IIQ_SCIM: tuple[SignalMapping, ...] = (
         severity="high",
         evidence_signal_type="connector.sailpoint.identities",
         drift_title="SailPoint IIQ identities drift",
-        endpoint="/Users?startIndex=1&count=5",
+        endpoint="/Users?startIndex=1&count=100",
         list_key="Resources",
+        paging="scim",
+        max_records=INVENTORY_MAX_RECORDS,
     ),
     SignalMapping(
         signal_key="roles",
@@ -275,8 +286,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IIQ_SCIM: tuple[SignalMapping, ...] = (
         severity="high",
         evidence_signal_type="connector.sailpoint.roles",
         drift_title="SailPoint IIQ role drift",
-        endpoint="/Roles?startIndex=1&count=5",
+        endpoint="/Roles?startIndex=1&count=100",
         list_key="Resources",
+        paging="scim",
+        max_records=INVENTORY_MAX_RECORDS,
     ),
     SignalMapping(
         signal_key="entitlements",
@@ -285,8 +298,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IIQ_SCIM: tuple[SignalMapping, ...] = (
         severity="high",
         evidence_signal_type="connector.sailpoint.entitlements",
         drift_title="SailPoint IIQ entitlement drift",
-        endpoint="/Entitlements?startIndex=1&count=5",
+        endpoint="/Entitlements?startIndex=1&count=100",
         list_key="Resources",
+        paging="scim",
+        max_records=INVENTORY_MAX_RECORDS,
     ),
     SignalMapping(
         signal_key="accounts",
@@ -295,8 +310,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IIQ_SCIM: tuple[SignalMapping, ...] = (
         severity="med",
         evidence_signal_type="connector.sailpoint.accounts",
         drift_title="SailPoint IIQ account posture drift",
-        endpoint="/Accounts?startIndex=1&count=5",
+        endpoint="/Accounts?startIndex=1&count=100",
         list_key="Resources",
+        paging="scim",
+        max_records=INVENTORY_MAX_RECORDS,
     ),
     SignalMapping(
         signal_key="events",
@@ -305,8 +322,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IIQ_SCIM: tuple[SignalMapping, ...] = (
         severity="med",
         evidence_signal_type="connector.sailpoint.events",
         drift_title="SailPoint IIQ task/event anomalies",
-        endpoint="/TaskResults?startIndex=1&count=5",
+        endpoint="/TaskResults?startIndex=1&count=100",
         list_key="Resources",
+        paging="scim",
+        max_records=INVENTORY_MAX_RECORDS,
     ),
 )
 
@@ -655,22 +674,22 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         ),
         signal_mappings=(
             SignalMapping(
-                signal_key="chat_messages",
-                signal_type="saas.teams.chat_messages",
+                signal_key="teams_apps",
+                signal_type="saas.teams.apps",
                 control_id="CTRL-INPUT-001",
                 severity="high",
-                evidence_signal_type="connector.teams.chat_messages",
+                evidence_signal_type="connector.teams.apps",
                 drift_title="Teams app catalog drift (custom apps and bots)",
                 endpoint="/appCatalogs/teamsApps?$filter=distributionMethod eq 'organization'&$expand=appDefinitions($select=id,displayName,publishingState,createdBy,lastModifiedDateTime)",
                 list_key="value",
                 permission="the Microsoft Graph application permission AppCatalog.Read.All",
             ),
             SignalMapping(
-                signal_key="channel_messages",
-                signal_type="saas.teams.channel_messages",
+                signal_key="teams_inventory",
+                signal_type="saas.teams.inventory",
                 control_id="CTRL-DLP-001",
                 severity="high",
-                evidence_signal_type="connector.teams.channel_messages",
+                evidence_signal_type="connector.teams.inventory",
                 drift_title="Teams inventory drift",
                 endpoint="/teams?$top=100",
                 list_key="value",
@@ -782,12 +801,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 permission="the Microsoft Graph application permission AuditLog.Read.All",
             ),
             SignalMapping(
-                signal_key="sensitive_content_signal",
-                signal_type="saas.office_apps.sensitive_content_signal",
+                signal_key="provisioning",
+                signal_type="saas.office_apps.provisioning",
                 control_id="CTRL-DLP-001",
                 severity="high",
-                evidence_signal_type="connector.office_apps.sensitive_content_signal",
-                drift_title="Office sensitive content signal drift",
+                evidence_signal_type="connector.office_apps.provisioning",
+                drift_title="Office app provisioning drift (Entra provisioning logs)",
                 endpoint="/auditLogs/provisioning?$top=100&$filter=activityDateTime gt {{since_iso}} and activityDateTime lt {{until_iso}}",
                 cursor_field="activityDateTime",
                 cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
@@ -946,7 +965,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 list_key="value",
                 match_any=("openai", "aiservices"),
                 match_fields=("kind",),
-                max_records=500,
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
             SignalMapping(
@@ -959,7 +978,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="{{parent_id}}/deployments?api-version=2024-10-01",
                 list_key="value",
                 per_parent="api_usage",
-                max_records=500,
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
             SignalMapping(
@@ -972,7 +991,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="{{parent_id}}/raiPolicies?api-version=2024-10-01",
                 list_key="value",
                 per_parent="api_usage",
-                max_records=500,
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
         ),
@@ -1006,7 +1025,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 list_key="value",
                 match_any=("aiservices",),
                 match_fields=("kind",),
-                max_records=500,
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
             SignalMapping(
@@ -1019,7 +1038,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="{{parent_id}}/projects?api-version=2025-06-01",
                 list_key="value",
                 per_parent="accounts",
-                max_records=500,
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
             SignalMapping(
@@ -1032,7 +1051,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="{{parent_id}}/deployments?api-version=2024-10-01",
                 list_key="value",
                 per_parent="accounts",
-                max_records=500,
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
         ),
@@ -1070,12 +1089,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
             SignalMapping(
-                signal_key="flow_activity",
-                signal_type="saas.power_platform.flow_activity",
+                signal_key="directory_audit",
+                signal_type="saas.power_platform.directory_audit",
                 control_id="CTRL-TOOL-001",
                 severity="high",
-                evidence_signal_type="connector.power_platform.flow_activity",
-                drift_title="Power Platform flow activity drift",
+                evidence_signal_type="connector.power_platform.directory_audit",
+                drift_title="Power Platform directory audit drift (Entra directory audits)",
                 endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}} and activityDateTime le {{until_iso}}",
                 cursor_field="activityDateTime",
                 cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
@@ -1127,10 +1146,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gworkspace.admin_activity",
                 drift_title="Google Workspace admin activity drift",
-                endpoint="/admin/reports/v1/activity/users/all/applications/admin?maxResults=1000&startTime={{since_iso}}",
+                endpoint="/admin/reports/v1/activity/users/all/applications/admin?maxResults=1000&startTime={{since_iso}}&endTime={{until_iso}}",
+                cursor_field="id.time",
                 list_key="items",
                 paging="google",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
                 permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
             ),
             SignalMapping(
@@ -1140,10 +1160,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gworkspace.drive_activity",
                 drift_title="Google Drive sharing drift",
-                endpoint="/admin/reports/v1/activity/users/all/applications/drive?maxResults=1000&startTime={{since_iso}}",
+                endpoint="/admin/reports/v1/activity/users/all/applications/drive?maxResults=1000&startTime={{since_iso}}&endTime={{until_iso}}",
+                cursor_field="id.time",
                 list_key="items",
                 paging="google",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
                 permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
             ),
             SignalMapping(
@@ -1153,10 +1174,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.gworkspace.login_activity",
                 drift_title="Google login anomaly drift",
-                endpoint="/admin/reports/v1/activity/users/all/applications/login?maxResults=1000&startTime={{since_iso}}",
+                endpoint="/admin/reports/v1/activity/users/all/applications/login?maxResults=1000&startTime={{since_iso}}&endTime={{until_iso}}",
+                cursor_field="id.time",
                 list_key="items",
                 paging="google",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
                 permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
             ),
             SignalMapping(
@@ -1166,10 +1188,25 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gworkspace.ai_usage",
                 drift_title="Google Workspace AI usage drift",
-                endpoint="/admin/reports/v1/activity/users/all/applications/gemini_in_workspace_apps?maxResults=1000&startTime={{since_iso}}",
+                endpoint="/admin/reports/v1/activity/users/all/applications/gemini_in_workspace_apps?maxResults=1000&startTime={{since_iso}}&endTime={{until_iso}}",
+                cursor_field="id.time",
                 list_key="items",
                 paging="google",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
+                permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
+            ),
+            SignalMapping(
+                signal_key="notebooklm_usage",
+                signal_type="saas.google_workspace.notebooklm_usage",
+                control_id="CTRL-INPUT-001",
+                severity="high",
+                evidence_signal_type="connector.gworkspace.notebooklm_usage",
+                drift_title="NotebookLM usage drift",
+                endpoint="/admin/reports/v1/activity/users/all/applications/gemini_notebook?maxResults=1000&startTime={{since_iso}}&endTime={{until_iso}}",
+                cursor_field="id.time",
+                list_key="items",
+                paging="google",
+                max_records=EVENT_MAX_RECORDS,
                 permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
             ),
             SignalMapping(
@@ -1179,10 +1216,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gworkspace.oauth_tokens",
                 drift_title="Google Workspace third-party app grant drift",
-                endpoint="/admin/reports/v1/activity/users/all/applications/token?maxResults=1000&startTime={{since_iso}}",
+                endpoint="/admin/reports/v1/activity/users/all/applications/token?maxResults=1000&startTime={{since_iso}}&endTime={{until_iso}}",
+                cursor_field="id.time",
                 list_key="items",
                 paging="google",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
                 permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
             ),
         ),
@@ -1211,10 +1249,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.slack.audit.events",
                 drift_title="Slack audit activity drift",
-                endpoint="/logs?limit=200&oldest={{since_unix}}",
+                endpoint="/logs?limit=1000&oldest={{since_unix}}&latest={{until_unix}}",
+                cursor_field="date_create",
                 list_key="entries",
                 paging="slack",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
                 permission="a Slack user token (xoxp-…) of the Enterprise organization's Owner, from an app installed on the organization (not a workspace) with the scope auditlogs:read",
                 needs="Slack Enterprise (Enterprise Grid); Pro and Business+ plans have no Audit Logs API",
             ),
@@ -1225,10 +1264,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.slack.messages.search",
                 drift_title="Slack app and integration changes",
-                endpoint="/logs?limit=200&oldest={{since_unix}}",
+                endpoint="/logs?limit=1000&oldest={{since_unix}}&latest={{until_unix}}",
+                cursor_field="date_create",
                 list_key="entries",
                 paging="slack",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
                 match_any=("app_", "bot_", "integration", "oauth", "workflow"),
                 match_fields=("action",),
                 permission="a Slack user token (xoxp-…) of the Enterprise organization's Owner, from an app installed on the organization (not a workspace) with the scope auditlogs:read",
@@ -1240,10 +1280,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.slack.ai_usage",
                 drift_title="Slack AI usage drift",
-                endpoint="/logs?limit=200&oldest={{since_unix}}",
+                endpoint="/logs?limit=1000&oldest={{since_unix}}&latest={{until_unix}}",
+                cursor_field="date_create",
                 list_key="entries",
                 paging="slack",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
                 match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
                 permission="a Slack user token (xoxp-…) of the Enterprise organization's Owner, from an app installed on the organization (not a workspace) with the scope auditlogs:read",
             ),
@@ -1273,10 +1314,13 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.gmail.messages.list",
                 drift_title="Gmail message metadata drift",
-                endpoint="/messages?maxResults=100&q=newer_than:7d",
+                endpoint="/messages?maxResults=100&q=after:{{since_unix}} before:{{until_unix}}",
+                detail_get="/messages/{{id}}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date",
+                detail_max=GMAIL_MAX_MESSAGES,
+                cursor_field="internalDate",
                 list_key="messages",
                 paging="google",
-                max_records=500,
+                max_records=GMAIL_MAX_MESSAGES,
                 permission="the scope https://www.googleapis.com/auth/gmail.readonly in Domain-wide delegation for the service account's client ID",
             ),
             SignalMapping(
@@ -1298,10 +1342,13 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gmail.ai_usage",
                 drift_title="Gmail AI usage drift",
-                endpoint="/messages?q=(chatgpt OR openai OR claude OR anthropic OR gemini OR copilot OR mistral) newer_than:7d&maxResults=100",
+                endpoint="/messages?q=(chatgpt OR openai OR claude OR anthropic OR gemini OR copilot OR mistral) after:{{since_unix}} before:{{until_unix}}&maxResults=100",
+                detail_get="/messages/{{id}}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date",
+                detail_max=GMAIL_MAX_MESSAGES,
+                cursor_field="internalDate",
                 list_key="messages",
                 paging="google",
-                max_records=500,
+                max_records=GMAIL_MAX_MESSAGES,
                 permission="the scope https://www.googleapis.com/auth/gmail.readonly in Domain-wide delegation for the service account's client ID",
             ),
         ),
@@ -1329,10 +1376,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.jira.audit.records",
                 drift_title="Jira audit records drift",
-                endpoint="/rest/api/3/auditing/record?limit=1000&from={{since_iso}}",
+                endpoint="/rest/api/3/auditing/record?limit=1000&from={{since_iso}}&to={{until_iso}}",
+                cursor_field="created",
                 list_key="records",
                 paging="offset",
-                max_records=5000,
+                max_records=EVENT_MAX_RECORDS,
                 permission="the Jira global permission Administer Jira for the account that owns the API token",
             ),
             SignalMapping(
@@ -1390,6 +1438,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 paging="openai_page",
                 flatten_key="results",
                 id_fields=OPENAI_BUCKET_ID_FIELDS,
+                cursor_field="start_time",
+                cursor_order="asc",
+                cursor_overlap=USAGE_OVERLAP_SECONDS,
                 max_records=2000,
                 permission="an OpenAI Admin API key (sk-admin-…) made by an Organization Owner at platform.openai.com → Settings → Organization → Admin keys; a project key (sk-proj-…) cannot read these",
             ),
@@ -1405,6 +1456,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 paging="openai_page",
                 flatten_key="results",
                 id_fields=OPENAI_BUCKET_ID_FIELDS,
+                cursor_field="start_time",
+                cursor_order="asc",
+                cursor_overlap=USAGE_OVERLAP_SECONDS,
                 max_records=2000,
                 permission="an OpenAI Admin API key (sk-admin-…) made by an Organization Owner at platform.openai.com → Settings → Organization → Admin keys; a project key (sk-proj-…) cannot read these",
             ),
@@ -1420,6 +1474,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 paging="openai_page",
                 flatten_key="results",
                 id_fields=OPENAI_BUCKET_ID_FIELDS,
+                cursor_field="start_time",
+                cursor_order="asc",
+                cursor_overlap=USAGE_OVERLAP_SECONDS,
                 max_records=2000,
                 permission="an OpenAI Admin API key (sk-admin-…) made by an Organization Owner at platform.openai.com → Settings → Organization → Admin keys; a project key (sk-proj-…) cannot read these",
             ),
@@ -1430,10 +1487,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.openai.audit_logs",
                 drift_title="OpenAI audit log drift",
-                endpoint="/organization/audit_logs?limit=100&effective_at[gte]={{since_unix}}",
+                endpoint="/organization/audit_logs?limit=100&effective_at[gte]={{since_unix}}&effective_at[lte]={{until_unix}}",
                 list_key="data",
                 paging="after_id",
-                max_records=2000,
+                cursor_field="effective_at",
+                max_records=EVENT_MAX_RECORDS,
                 permission="an OpenAI Admin API key (sk-admin-…) made by an Organization Owner at platform.openai.com → Settings → Organization → Admin keys; a project key (sk-proj-…) cannot read these, with audit logging turned on (Settings → Organization → Data controls → Audit logging)",
             ),
             SignalMapping(
@@ -1493,7 +1551,23 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 paging="openai_page",
                 flatten_key="results",
                 id_fields=ANTHROPIC_BUCKET_ID_FIELDS,
+                cursor_field="starting_at",
+                cursor_order="asc",
+                cursor_overlap=USAGE_OVERLAP_SECONDS,
                 max_records=2000,
+                permission="an Anthropic Admin API key (sk-ant-admin01-…) made by an organization admin in Claude Console → Settings → Admin keys; a regular API key or a workspace key cannot read these",
+            ),
+            SignalMapping(
+                signal_key="workspaces",
+                signal_type="ai.anthropic.workspaces",
+                control_id="CTRL-AI-IAM-001",
+                severity="high",
+                evidence_signal_type="connector.anthropic.workspaces",
+                drift_title="Anthropic workspace drift",
+                endpoint="/organizations/workspaces?limit=100",
+                list_key="data",
+                paging="after_id",
+                max_records=1000,
                 permission="an Anthropic Admin API key (sk-ant-admin01-…) made by an organization admin in Claude Console → Settings → Admin keys; a regular API key or a workspace key cannot read these",
             ),
             SignalMapping(
@@ -1503,10 +1577,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.anthropic.workspace.membership",
                 drift_title="Anthropic workspace membership drift",
-                endpoint="/organizations/workspaces?limit=100",
+                endpoint="/organizations/workspaces/{{parent_id}}/members?limit=1000",
                 list_key="data",
                 paging="after_id",
-                max_records=1000,
+                per_parent="workspaces",
+                max_records=10000,
+                id_fields=("workspace_id", "user_id"),
                 permission="an Anthropic Admin API key (sk-ant-admin01-…) made by an organization admin in Claude Console → Settings → Admin keys; a regular API key or a workspace key cannot read these",
             ),
             SignalMapping(
@@ -1547,6 +1623,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 paging="openai_page",
                 flatten_key="results",
                 id_fields=ANTHROPIC_BUCKET_ID_FIELDS,
+                cursor_field="starting_at",
+                cursor_order="asc",
+                cursor_overlap=USAGE_OVERLAP_SECONDS,
                 max_records=2000,
                 permission="an Anthropic Admin API key (sk-ant-admin01-…) made by an organization admin in Claude Console → Settings → Admin keys; a regular API key or a workspace key cannot read these",
             ),
@@ -1636,12 +1715,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 permission="a REST API administrator (System → Administrators → Create New → REST API Admin) with an admin profile that can read Firewall",
             ),
             SignalMapping(
-                signal_key="interfaces",
-                signal_type="network.fortinet.interfaces",
+                signal_key="app_control_logs",
+                signal_type="network.fortinet.app_control_logs",
                 control_id="CTRL-AI-IAM-001",
                 severity="med",
-                evidence_signal_type="connector.fortinet.interfaces",
-                drift_title="Fortinet application control drift",
+                evidence_signal_type="connector.fortinet.app_control_logs",
+                drift_title="Fortinet application control log drift",
                 endpoint="/api/v2/log/{{log_device}}/app-ctrl?rows=500",
                 list_key="results",
                 paging="none",
@@ -1728,11 +1807,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         ),
         signal_mappings=(
             SignalMapping(
-                signal_key="audit_logs",
-                signal_type="network.zscaler.audit_logs",
+                signal_key="url_filtering_rules",
+                signal_type="network.zscaler.url_filtering_rules",
                 control_id="CTRL-TOOL-001",
                 severity="high",
-                evidence_signal_type="connector.zscaler.audit_logs",
+                evidence_signal_type="connector.zscaler.url_filtering_rules",
                 drift_title="Zscaler URL filtering rule drift",
                 endpoint="/zia/api/v1/urlFilteringRules",
                 paging="none",
@@ -1919,12 +1998,15 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.crowdstrike.detects",
                 drift_title="CrowdStrike alert drift",
-                endpoint="/alerts/queries/alerts/v2?limit=500&sort=created_timestamp.desc&filter=created_timestamp:>'{{since_iso}}'",
+                endpoint="/alerts/queries/alerts/v2?limit=500&sort=created_timestamp.asc&filter=created_timestamp:>='{{since_iso}}'",
+                cursor_field="created_timestamp",
+                cursor_order="asc",
                 list_key="resources",
                 paging="offset",
+                offset_limit=CROWDSTRIKE_MAX_OFFSET,
                 detail_endpoint="/alerts/entities/alerts/v2",
                 detail_body_key="composite_ids",
-                max_records=2000,
+                max_records=CROWDSTRIKE_MAX_OFFSET,
                 permission="the API client scope Alerts: Read (Falcon console → Support and resources → API clients and keys)",
             ),
             SignalMapping(
@@ -1937,6 +2019,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="/incidents/queries/incidents/v1?limit=500&sort=start.desc",
                 list_key="resources",
                 paging="offset",
+                offset_limit=CROWDSTRIKE_MAX_OFFSET,
                 detail_endpoint="/incidents/entities/incidents/GET/v1",
                 max_records=2000,
                 permission="the API client scope Incidents: Read (Falcon console → Support and resources → API clients and keys)",
@@ -1951,6 +2034,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="/devices/queries/devices/v1?limit=500",
                 list_key="resources",
                 paging="offset",
+                offset_limit=CROWDSTRIKE_MAX_OFFSET,
                 detail_endpoint="/devices/entities/devices/v2",
                 max_records=5000,
                 permission="the API client scope Hosts: Read (Falcon console → Support and resources → API clients and keys)",
@@ -1984,7 +2068,8 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="/PasswordVault/API/Accounts?limit=1000",
                 list_key="value",
                 paging="odata",
-                max_records=5000,
+                next_link_base="/PasswordVault/",
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="the Safe permission List accounts on the Safes to monitor for the Hawk AI user",
             ),
             SignalMapping(
@@ -1997,7 +2082,8 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="/PasswordVault/API/Safes?limit=1000",
                 list_key="value",
                 paging="odata",
-                max_records=5000,
+                next_link_base="/PasswordVault/",
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="membership of the Safes to monitor for the Hawk AI user",
             ),
         ),
@@ -2162,20 +2248,39 @@ _SETUP_FIELDS: dict[str, list[dict[str, Any]]] = {
         _field("api_key", "Gemini API key", "secret", "secrets", help="aistudio.google.com → Get API key (the key of the Google Cloud project to watch)."),
     ],
     "fortinet": [
-        _field("base_url", "FortiGate address", help="https://<FortiGate>:<admin port>. Hawk AI sends credentials only to public addresses."),
+        _field("base_url", "FortiGate address", help="https://<FortiGate>:<admin port>. Hawk AI sends credentials only to public addresses allowed by the outbound allowlist."),
         _field("access_token", "REST API administrator key", "secret", "secrets"),
         _field("vdom", "VDOM", required=False, help="Default root."),
+        _field("log_device", "Where the FortiGate keeps its logs", "select", required=False, options=[
+            {"value": "memory", "label": "Memory (default)"},
+            {"value": "disk", "label": "Disk"},
+            {"value": "fortianalyzer", "label": "FortiAnalyzer"},
+        ], help="Log & Report reads the logs from here: the FortiGate's memory, its disk, or a FortiAnalyzer it sends logs to."),
+        _field("ca_certificate", "Certificate or private CA (PEM)", "multiline", required=False, help="Only for a FortiGate with its own certificate: paste that certificate, or the CA that signed it. It is then the only certificate trusted for this address; the address must still be allowed."),
     ],
     "cyberark": [
+        _field("cyberark_variant", "CyberArk", "select", required=False, options=[
+            {"value": "privilege_cloud", "label": "Privilege Cloud (Identity service user)"},
+            {"value": "self_hosted", "label": "Self-hosted PVWA (CyberArk user)"},
+        ], help="Privilege Cloud signs in at your Identity tenant with a service user; a self-hosted PVWA with a CyberArk user."),
         _field("base_url", "PVWA or Privilege Cloud address", help="https://pvwa.example.com or https://<subdomain>.privilegecloud.cyberark.cloud."),
-        _field("username", "CyberArk user", "text", "secrets", required=False),
-        _field("password", "Password", "secret", "secrets", required=False),
+        _field("identity_tenant_url", "Identity tenant (Privilege Cloud)", required=False, help="https://<tenant ID>.id.cyberark.cloud: Identity Administration → Settings → Customization → Tenant URLs."),
+        _field("client_id", "Service user (Privilege Cloud)", "text", "secrets", required=False, help="An Identity service user (OAuth2 confidential client) that is a member of the Safes to monitor."),
+        _field("client_secret", "Service user password (Privilege Cloud)", "secret", "secrets", required=False),
+        _field("username", "CyberArk user (self-hosted)", "text", "secrets", required=False),
+        _field("password", "Password (self-hosted)", "secret", "secrets", required=False),
         _field("access_token", "Or a session token", "secret", "secrets", required=False),
     ],
     "sailpoint": [
-        _field("base_url", "API address", help="https://<tenant>.api.identitynow.com (Identity Security Cloud)."),
-        _field("client_id", "Personal access token client ID", "text", "secrets"),
-        _field("client_secret", "Personal access token secret", "secret", "secrets"),
+        _field("api_variant", "SailPoint", "select", required=False, options=[
+            {"value": "identitynow_v3", "label": "Identity Security Cloud (IdentityNow)"},
+            {"value": "iiq_scim", "label": "IdentityIQ (SCIM 2.0)"},
+        ], help="Identity Security Cloud reads the v3 API with a personal access token; IdentityIQ its SCIM 2.0 API with a user and password."),
+        _field("base_url", "API address", help="Identity Security Cloud: https://<tenant>.api.identitynow.com. IdentityIQ: https://<server>/identityiq/scim/v2."),
+        _field("client_id", "Personal access token client ID (Identity Security Cloud)", "text", "secrets", required=False),
+        _field("client_secret", "Personal access token secret (Identity Security Cloud)", "secret", "secrets", required=False),
+        _field("username", "User (IdentityIQ)", "text", "secrets", required=False),
+        _field("password", "Password (IdentityIQ)", "secret", "secrets", required=False),
     ],
 }
 
@@ -2757,9 +2862,17 @@ def _load_signal_module_map() -> dict[tuple[str, str], list[str]]:
     return mapping
 
 
+#: Reads renamed in HK-00.03.36 for what they really read; they feed the same modules as before.
+_RENAMED_SIGNAL_TYPES: dict[tuple[str, str], str] = {
+    ("zscaler", "network.zscaler.url_filtering_rules"): "network.zscaler.audit_logs",
+    ("fortinet", "network.fortinet.app_control_logs"): "network.fortinet.interfaces",
+    ("anthropic", "ai.anthropic.workspaces"): "ai.anthropic.workspace.membership",
+}
+
+
 def modules_for_signal(provider_key: str, signal_type: str) -> list[str]:
     module_map = _load_signal_module_map()
-    modules = module_map.get((provider_key, signal_type), [])
+    modules = module_map.get((provider_key, signal_type)) or module_map.get((provider_key, _RENAMED_SIGNAL_TYPES.get((provider_key, signal_type), "")), [])
     return list(modules)
 
 
@@ -2877,6 +2990,8 @@ def validate_monitoring_connector_destination(
 
     if provider.auth_mode == "zscaler_oneapi":
         policy.validate(_zscaler_token_url(connector_config), source=source)
+    if provider_key == "cyberark" and cyberark_variant(connector_config) == "privilege_cloud" and cyberark_identity_url(connector_config):
+        policy.validate(cyberark_identity_url(connector_config), source=source)
     if is_microsoft_graph_provider(provider_key):
         tenant_id = str(connector_config.get("tenant_id") or "common").strip()
         token_url = _resolve_endpoint(
@@ -3004,6 +3119,28 @@ def _cyberark_logon_token(
     if not token:
         raise ValueError("CyberArk logon response missing token")
     return token
+
+
+def cyberark_variant(connector_config: dict[str, Any]) -> str:
+    """privilege_cloud (Identity platform token) or self_hosted (PVWA Logon). A connector saved before the choice
+    existed is self-hosted unless it names an Identity tenant."""
+
+    variant = str(connector_config.get("cyberark_variant") or "").strip().lower()
+    if variant in {"privilege_cloud", "self_hosted"}:
+        return variant
+    return "privilege_cloud" if str(connector_config.get("identity_tenant_url") or "").strip() else "self_hosted"
+
+
+def cyberark_identity_url(connector_config: dict[str, Any]) -> str:
+    """https://<tenant>.id.cyberark.cloud from what was entered (the address, the host, or the tenant ID alone)."""
+
+    raw = str(connector_config.get("identity_tenant_url") or "").strip().lower().removeprefix("https://").split("/")[0]
+    if not raw:
+        return ""
+    host = raw if "." in raw else f"{raw}.id.cyberark.cloud"
+    if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.cyberark\.cloud", host):
+        raise ValueError("CyberArk: the Identity tenant must be an address under cyberark.cloud, such as https://abc1234.id.cyberark.cloud.")
+    return f"https://{host}"
 
 
 def _zscaler_token_url(connector_config: dict[str, Any]) -> str:
@@ -3318,6 +3455,26 @@ def _authenticate_http(
 
     if provider.auth_mode == "cyberark_logon":
         token = _first_non_empty(secrets, ["access_token", "token"])
+        if cyberark_variant(connector_config) == "privilege_cloud":
+            # Privilege Cloud (Shared Services): a platform token from the Identity tenant, sent as a Bearer token.
+            if token:
+                return base_url, {"Authorization": f"Bearer {token.removeprefix('Bearer ').strip()}"}, ""
+            identity = cyberark_identity_url(connector_config)
+            client_id = _first_non_empty(secrets, ["client_id"]) or _first_non_empty(connector_config, ["client_id"])
+            client_secret = _first_non_empty(secrets, ["client_secret"])
+            if not identity or not client_id or not client_secret:
+                return "", {}, (
+                    "CyberArk Privilege Cloud: enter the Identity tenant (https://<tenant>.id.cyberark.cloud) and the client ID "
+                    "and secret of a service user (OAuth2 confidential client) that can read the Safes to monitor."
+                )
+            token = _oauth_client_credentials_token(
+                token_url=f"{identity}/oauth2/platformtoken",
+                client_id=client_id,
+                client_secret=client_secret,
+                destination_policy=destination_policy,
+                destination_source=destination_source,
+            )
+            return base_url, {"Authorization": f"Bearer {token}"}, ""
         if token:
             return base_url, {"Authorization": token}, ""
         username = _first_non_empty(secrets, ["username"])
@@ -3529,9 +3686,15 @@ def _without_query(url: str, *names: str) -> str:
 def _next_page_url(mapping: SignalMapping, url: str, payload: Any, records_on_page: int) -> str | None:
     """The next page of one read, as the vendor says it (same origin only)."""
 
+    paging = mapping.paging
+    if paging == "limit_offset":
+        # SailPoint Identity Security Cloud: a bare array; a full page (limit rows) means there may be more.
+        limit = _query_int(url, "limit")
+        if not records_on_page or (limit and records_on_page < limit):
+            return None
+        return _with_query(url, offset=str(_query_int(url, "offset") + records_on_page))
     if not isinstance(payload, dict):
         return None
-    paging = mapping.paging
     if paging == "odata":
         link = payload.get("@odata.nextLink") or payload.get("nextLink")
         if not isinstance(link, str) or not link.strip():
@@ -3584,12 +3747,6 @@ def _next_page_url(mapping: SignalMapping, url: str, payload: Any, records_on_pa
         if mapping.offset_limit and nxt + _query_int(url, "limit", 1) > mapping.offset_limit:
             return None
         return _with_query(url, offset=str(nxt))
-    if paging == "limit_offset":
-        # SailPoint Identity Security Cloud: a bare array; a full page (limit rows) means there may be more.
-        limit = _query_int(url, "limit")
-        if not records_on_page or (limit and records_on_page < limit):
-            return None
-        return _with_query(url, offset=str(_query_int(url, "offset") + records_on_page))
     if paging == "scim":
         # SCIM 2.0 (RFC 7644 §3.4.2.4): startIndex is 1-based; totalResults is the number of matching resources.
         if not records_on_page:
@@ -3984,10 +4141,9 @@ def read_window(entry: Any, *, now: datetime, lookback_days: int) -> ReadWindow:
 
 
 def window_fields(window: ReadWindow) -> dict[str, str]:
-    """The {{since_*}} and {{until_*}} templates of one read. "until" is one second late so that a vendor's "lt" (Graph
-    provisioning) still includes the last second."""
+    """The {{since_*}} and {{until_*}} templates of one read."""
 
-    since, until = window.since, window.until + timedelta(seconds=1)
+    since, until = window.since, window.until
     return {
         "since_iso": _iso(since),
         "since_unix": str(int(since.timestamp())),

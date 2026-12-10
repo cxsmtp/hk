@@ -301,3 +301,208 @@ def test_the_netskope_health_probe_never_moves_the_pull_iterator(fake: Fake) -> 
     (probe,) = fake.requests
     assert probe.q("operation") != "next" and probe.q("operation").isdigit()
     assert not probe.q("index").startswith("hawkai_")
+
+
+# ── Netskope: the data-export iterator ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_netskope_pull_follows_the_iterator_until_a_short_page_waiting_as_told(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ics, "NETSKOPE_PAGE", 100)  # the vendor's 10,000, small for the test
+    pages = {"application": [100, "429", 100, 30], "alert": [0], "audit": [0]}
+    served: dict[str, int] = {}
+
+    def route(r: Request) -> tuple[int, dict[str, str], Any]:
+        kind = r.path.rsplit("/", 1)[-1]
+        if r.q("index").startswith("hawkai_") and kind in pages and pages[kind]:
+            step = pages[kind].pop(0)
+            if step == "429":
+                return 429, {"Retry-After": "2", "RateLimit-Remaining": "0", "RateLimit-Reset": "2"}, {"ok": 0, "error": "Too many requests"}
+            start = served.get(kind, 0)
+            served[kind] = start + step
+            return 200, {}, {"ok": 1, "result": [{"_id": f"{kind}-{start + i}", "app": "ChatGPT", "timestamp": 1765300000 + i} for i in range(step)], "wait_time": 3, "timestamp_hwm": 1765300000}
+        return 200, {}, {"ok": 1, "result": [], "wait_time": 0}
+
+    fake.on("acme.goskope.com", "/api/v2/events/dataexport", route)
+    result = _pull("netskope", {}, config={"tenant": "acme.goskope.com"}, secrets={"api_token": "t"})
+    assert result.status == "success", result.error
+    # Before: one call per read per pull, 10,000 records at most. Now: until a page is not full.
+    assert len([i for i in result.items if i["item_type"] == "events"]) == 230
+    calls = [r for r in fake.requests if r.path.endswith("/application")]
+    assert [r.q("operation") for r in calls][0].isdigit()  # the first pull starts the index at the lookback time
+    assert all(r.q("operation") == "next" for r in calls[1:])
+    assert 3.0 in fake.sleeps and 2.0 in fake.sleeps  # wait_time between pages, Retry-After on 429
+    fake.requests.clear()
+    _pull("netskope", result.state, config={"tenant": "acme.goskope.com"}, secrets={"api_token": "t"})
+    assert all(r.q("operation") == "next" for r in fake.requests if r.q("index").startswith("hawkai_"))
+
+
+# ── SailPoint ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def _isc(fake: Fake) -> None:
+    fake.on("acme.api.identitynow.com", "/oauth/token", lambda r: (200, {}, {"access_token": "isc", "token_type": "bearer", "expires_in": 749}))
+    data = {"/v3/roles": 120, "/v3/public-identities": 300, "/v3/access-request-status": 10}
+
+    def route(r: Request) -> tuple[int, dict[str, str], Any]:
+        limit, offset = int(r.q("limit", "250")), int(r.q("offset", "0"))
+        cap = 50 if r.path == "/v3/roles" else 250
+        if limit > cap:
+            return 400, {}, {"detailCode": "400.1 Bad request content", "messages": [{"text": f"limit must be less than or equal to {cap}"}]}
+        total = data[r.path]
+        return 200, {"X-Total-Count": str(total)}, [{"id": f"{r.path}-{i}", "name": f"n{i}"} for i in range(offset, min(total, offset + limit))]
+
+    for path in data:
+        fake.on("acme.api.identitynow.com", path, route)
+
+
+def test_sailpoint_identity_security_cloud_pages_with_offset_and_roles_at_fifty(fake: Fake) -> None:
+    _isc(fake)
+    result = _pull("sailpoint", {}, config={"base_url": "https://acme.api.identitynow.com", "api_variant": "identitynow_v3"}, secrets={"client_id": "c", "client_secret": "s"})
+    assert result.status == "success", result.error
+    counts: dict[str, int] = {}
+    for item in result.items:
+        counts[item["item_type"]] = counts.get(item["item_type"], 0) + 1
+    # Before: /v3/roles?limit=250 was refused (max 50) and only the first 250 identities were read.
+    assert counts == {"identities": 300, "access_requests": 10, "role_assignments": 120}
+
+
+def test_sailpoint_identityiq_scim_pages_with_start_index(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    def route(r: Request) -> tuple[int, dict[str, str], Any]:
+        start, count = int(r.q("startIndex", "1")), int(r.q("count", "100"))
+        total = 250 if r.path.endswith("/Users") else 0
+        rows = [{"id": f"u{i}", "userName": f"user{i}"} for i in range(start, min(total + 1, start + count))]
+        return 200, {}, {"schemas": ["urn:ietf:params:scim:api:messages:2.0:ListResponse"], "totalResults": total, "startIndex": start, "itemsPerPage": len(rows), "Resources": rows}
+
+    fake.on("iiq.acme.example", "/identityiq/scim/v2/", route)
+    monkeypatch.setattr(settings, "outbound_destination_allowlist", json.dumps({"monitoring:sailpoint": ["https://iiq.acme.example"]}))
+    result = _pull("sailpoint", {}, config={"base_url": "https://iiq.acme.example/identityiq/scim/v2", "api_variant": "iiq_scim"}, secrets={"username": "u", "password": "p"})
+    assert result.status == "success", result.error
+    assert len([i for i in result.items if i["item_type"] == "identities"]) == 250
+    starts = [r.q("startIndex") for r in fake.requests if r.path.endswith("/Users")]
+    assert starts == ["1", "101", "201"]
+
+
+# ── CyberArk Privilege Cloud ───────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_cyberark_privilege_cloud_signs_in_at_identity_and_follows_relative_next_links(fake: Fake) -> None:
+    def token(r: Request) -> tuple[int, dict[str, str], Any]:
+        form = {k: v[0] for k, v in parse_qs(r.body.decode()).items()}
+        if form != {"grant_type": "client_credentials", "client_id": "hawk@acme", "client_secret": "pw"}:
+            return 400, {}, {"error": "invalid_client"}
+        return 200, {}, {"access_token": "platform-token", "token_type": "Bearer", "expires_in": 900}
+
+    def accounts(r: Request) -> tuple[int, dict[str, str], Any]:
+        if r.headers.get("Authorization") != "Bearer platform-token":
+            return 401, {}, {"ErrorCode": "PASWS013E", "ErrorMessage": "The session token is missing"}
+        offset = int(r.q("offset", "0"))
+        rows = [{"id": f"a{i}", "name": f"acct{i}", "safeName": "AI-Keys"} for i in range(offset, min(5, offset + 2))]
+        body: dict[str, Any] = {"value": rows, "count": 5}
+        if offset + 2 < 5:
+            body["nextLink"] = f"api/Accounts?offset={offset + 2}&limit=2"  # relative, as Privilege Cloud answers
+        return 200, {}, body
+
+    fake.on("abc1234.id.cyberark.cloud", "/oauth2/platformtoken", token)
+    fake.on("acme.privilegecloud.cyberark.cloud", "/PasswordVault/api/Accounts", accounts)
+    fake.on("acme.privilegecloud.cyberark.cloud", "/PasswordVault/API/Accounts", accounts)
+    fake.on("acme.privilegecloud.cyberark.cloud", "/PasswordVault/API/Safes", lambda r: (200, {}, {"value": [{"safeName": "AI-Keys", "safeUrlId": "AI-Keys"}], "count": 1}))
+    config = {"cyberark_variant": "privilege_cloud", "base_url": "https://acme.privilegecloud.cyberark.cloud", "identity_tenant_url": "https://abc1234.id.cyberark.cloud"}
+    result = _pull("cyberark", {}, config=config, secrets={"client_id": "hawk@acme", "client_secret": "pw"})
+    assert result.status == "success", result.error
+    assert len([i for i in result.items if i["item_type"] == "accounts"]) == 5
+    assert [r.path for r in fake.requests if "ccounts" in r.path][1] == "/PasswordVault/api/Accounts"
+    with pytest.raises(ValueError):
+        ics.cyberark_identity_url({"identity_tenant_url": "https://evil.example.com"})
+
+
+# ── CrowdStrike ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_crowdstrike_counts_the_next_offset_itself_and_stays_within_ten_thousand(fake: Fake) -> None:
+    fake.on("api.crowdstrike.com", "/oauth2/token", lambda r: (201, {}, {"access_token": "cs", "expires_in": 1799}))
+    total = 1200
+
+    def query(r: Request) -> tuple[int, dict[str, str], Any]:
+        offset, limit = int(r.q("offset", "0")), int(r.q("limit", "100"))
+        if offset + limit > 10000:
+            return 400, {}, {"errors": [{"code": 400, "message": "offset + limit must be <= 10000"}]}
+        ids = [f"cid:alert-{i}" for i in range(offset, min(total, offset + limit))]
+        # meta.pagination.offset here is where the next page starts: read as "this page's offset", pages are skipped.
+        return 200, {}, {"meta": {"pagination": {"offset": offset + len(ids), "limit": limit, "total": total}}, "resources": ids, "errors": []}
+
+    def entities(r: Request) -> tuple[int, dict[str, str], Any]:
+        ids = json.loads(r.body)["composite_ids"]
+        return 200, {}, {"resources": [{"composite_id": i, "id": i, "created_timestamp": "2026-12-09T10:00:00.123456789Z", "severity_name": "High"} for i in ids]}
+
+    fake.on("api.crowdstrike.com", "/alerts/queries/alerts/v2", query)
+    fake.on("api.crowdstrike.com", "/alerts/entities/alerts/v2", entities)
+    fake.on("api.crowdstrike.com", "/incidents/", lambda r: (200, {}, {"meta": {"pagination": {"offset": 0, "limit": 500, "total": 0}}, "resources": []}))
+    fake.on("api.crowdstrike.com", "/devices/", lambda r: (200, {}, {"meta": {"pagination": {"offset": 0, "limit": 500, "total": 0}}, "resources": []}))
+    result = _pull("crowdstrike", {}, config={"cloud": "us-1"}, secrets={"client_id": "c", "client_secret": "s"})
+    assert result.status == "success", result.error
+    assert len({i["external_id"] for i in result.items if i["item_type"] == "detects"}) == total
+    offsets = [r.q("offset", "0") for r in fake.requests if r.path == "/alerts/queries/alerts/v2"]
+    assert offsets == ["0", "500", "1000"]
+    first = next(r for r in fake.requests if r.path == "/alerts/queries/alerts/v2")
+    assert first.q("sort") == "created_timestamp.asc" and ">=" in first.q("filter")
+    url = "https://api.crowdstrike.com/alerts/queries/alerts/v2?limit=500&offset=9500"
+    mapping = ics.PROVIDERS["crowdstrike"].signal_mappings[0]
+    assert ics._next_page_url(mapping, url, {"meta": {"pagination": {"total": 50000}}}, 500) is None
+
+
+# ── Fortinet ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def _self_signed_pem() -> str:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "fw.acme.example")])
+    now = datetime.now(timezone.utc)
+    cert = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(1)
+        .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=30))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    return cert.public_bytes(serialization.Encoding.PEM).decode()
+
+
+def test_fortinet_reads_the_chosen_log_device_and_trusts_only_its_own_certificate(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    import ssl
+
+    monkeypatch.setattr(settings, "outbound_destination_allowlist", json.dumps({"monitoring:fortinet": ["https://fw.acme.example:10443"]}))
+    fake.on("fw.acme.example", "/api/v2/", lambda r: (200, {}, {"http_status": 200, "results": [{"id": 1, "app": "ChatGPT", "eventtime": 1765300000}], "status": "success"}))
+    verifies: list[Any] = []
+    real_session = ics.connector_http_session
+
+    def spy(policy: Any, *, source: str, verify: Any = True) -> Any:
+        verifies.append(verify)
+        return real_session(policy, source=source, verify=verify)
+
+    monkeypatch.setattr(ics, "connector_http_session", spy)
+    pem = _self_signed_pem()
+    config = {"base_url": "https://fw.acme.example:10443", "log_device": "disk", "ca_certificate": pem}
+    result = _pull("fortinet", {}, config=config, secrets={"access_token": "k"})
+    assert result.status == "success", result.error
+    assert {r.path for r in fake.requests} >= {"/api/v2/log/disk/event/system", "/api/v2/log/disk/app-ctrl"}
+    assert {i["item_type"] for i in result.items} >= {"app_control_logs", "events"}
+    (context,) = verifies
+    assert isinstance(context, ssl.SSLContext) and context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    assert len(context.get_ca_certs()) == 1  # only the pasted certificate, not the public roots
+    with pytest.raises(ValueError):
+        ics._connector_verify(ics.PROVIDERS["fortinet"], {"ca_certificate": "not a certificate"})
+    # Still the destination policy: an address not allowed is refused, certificate or not.
+    with pytest.raises(Exception):
+        ics.validate_monitoring_connector_destination(provider_key="fortinet", connector_config={"base_url": "https://other.acme.example", "ca_certificate": pem})
+
+
+def test_renamed_reads_keep_their_modules_and_name_what_they_read() -> None:
+    assert ics.modules_for_signal("zscaler", "network.zscaler.url_filtering_rules") == ics.modules_for_signal("zscaler", "network.zscaler.audit_logs") != []
+    assert ics.modules_for_signal("fortinet", "network.fortinet.app_control_logs")
+    keys = {p: [m.signal_key for m in ics.PROVIDERS[p].signal_mappings] for p in ("teams", "office_apps", "power_platform", "zscaler", "fortinet")}
+    assert "chat_messages" not in keys["teams"] and "sensitive_content_signal" not in keys["office_apps"]
+    assert "flow_activity" not in keys["power_platform"] and "audit_logs" not in keys["zscaler"] and "interfaces" not in keys["fortinet"]
