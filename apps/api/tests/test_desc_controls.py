@@ -414,11 +414,7 @@ def test_migration_0104_follows_0103_and_0105_follows_it():
     config = Config()
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "app/db/migrations"))
     script = ScriptDirectory.from_config(config)
-<<<<<<< HEAD
-    assert script.get_heads() == ["0127_connector_items"]
-=======
     assert script.get_heads() == ["0128_value_reports"]
->>>>>>> a20185b (POV licences and the POV / value report (HK-00.03.32))
     assert script.get_revision("0104_desc_controls").down_revision == "0103_terms_acceptance"
     assert script.get_revision("0105_compliance_packs").down_revision == "0104_desc_controls"
     assert script.get_revision("0106_installation_licence").down_revision == "0105_compliance_packs"
@@ -441,11 +437,8 @@ def test_migration_0104_follows_0103_and_0105_follows_it():
     assert script.get_revision("0123_extension_devices").down_revision == "0122_compliance_region"
     assert script.get_revision("0125_protection_modes").down_revision == "0123_extension_devices"
     assert script.get_revision("0126_licence_usage").down_revision == "0125_protection_modes"
-<<<<<<< HEAD
     assert script.get_revision("0127_connector_items").down_revision == "0126_licence_usage"
-=======
-    assert script.get_revision("0128_value_reports").down_revision == "0126_licence_usage"
->>>>>>> a20185b (POV licences and the POV / value report (HK-00.03.32))
+    assert script.get_revision("0128_value_reports").down_revision == "0127_connector_items"
 
 
 def test_policy_row_created_concurrently_is_read_not_failed(tmp_path):

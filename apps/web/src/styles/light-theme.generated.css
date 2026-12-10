@@ -1,9 +1,5 @@
 /* Made by scripts/gen-light-theme.mjs from the colour classes in src/: do not edit by hand. The light look of the
-<<<<<<< HEAD
-   pages written for the dark one (787 classes). */
-=======
-   pages written for the dark one (789 classes). */
->>>>>>> a20185b (POV licences and the POV / value report (HK-00.03.32))
+   pages written for the dark one (790 classes). */
 :root[data-theme="light"] .accent-cyan-300 { accent-color: #0e7490; }
 :root[data-theme="light"] .accent-cyan-400 { accent-color: #0e7490; }
 :root[data-theme="light"] .bg-\[\#030612\]\/60 { background-color: rgba(15, 23, 42, 0.4); }

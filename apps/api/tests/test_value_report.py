@@ -607,7 +607,7 @@ def test_migration_0128_follows_the_head_and_makes_the_tables(tmp_path):
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "app/db/migrations"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == ["0128_value_reports"]
-    assert script.get_revision("0128_value_reports").down_revision == "0126_licence_usage"
+    assert script.get_revision("0128_value_reports").down_revision == "0127_connector_items"
     path = Path(__file__).resolve().parents[1] / "app/db/migrations/versions/0128_value_reports.py"
     spec = importlib.util.spec_from_file_location("migration_0128", path)
     migration = importlib.util.module_from_spec(spec)
