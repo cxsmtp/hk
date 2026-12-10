@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { autosave, SAVES_AS_YOU_TYPE } from "@/lib/ftr-autosave";
 import { domainList, refusalFrom } from "@/lib/sign-in";
 import type { SignInSettings } from "@/lib/sign-in";
+import { errorBody } from "@/lib/api-error";
 
 /**
  * Settings → Single sign-on, for owners and admins (/settings/guide/people-and-access). The page is FTR Command Center's System →
@@ -31,7 +32,7 @@ export default function SingleSignOnPage() {
       setView(await api.getSignInSettings());
       setLoadError("");
     } catch (error) {
-      setLoadError(refusalFrom(error instanceof Error ? error.message : "", "Single sign-on settings are for owners and admins.").message);
+      setLoadError(refusalFrom(errorBody(error), "Single sign-on settings are for owners and admins.").message);
     }
   }, []);
 
@@ -61,7 +62,7 @@ export default function SingleSignOnPage() {
         try {
           setView(await api.saveSignInSettings(body));
         } catch (error) {
-          throw new Error(refusalFrom(error instanceof Error ? error.message : "").message);
+          throw new Error(refusalFrom(errorBody(error)).message);
         }
       },
       { status: statusRef.current },
@@ -102,6 +103,12 @@ export default function SingleSignOnPage() {
         {readOnly ? <ServerSettingNote readOnly /> : <div className="saved-banner">{SAVES_AS_YOU_TYPE}</div>}
         {loadError ? <div className="callout warn">{loadError}</div> : null}
         {!view && !loadError ? <p className="muted small">Loading…</p> : null}
+        {view && sso && !sso.providers.length ? (
+          <div className="callout">
+            No identity provider is set up yet. Set OIDC_PROVIDERS_JSON and OIDC_PROVIDER_SECRETS_JSON in deploy/.env (see the
+            guide), then restart Hawk AI: the provider then shows here.
+          </div>
+        ) : null}
         {view && sso ? (
           <div className="grid g2">
             <div className="panel">

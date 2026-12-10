@@ -351,6 +351,7 @@ export default function DiscoveryFindingsPage() {
           description={loading ? "Loading findings..." : `${findings.length} findings returned`}
         >
           <SimpleTable
+            emptyLabel={loading ? "Loading findings…" : loadError ? "Findings are unavailable." : "No findings match these filters."}
             columns={[
               "Finding",
               "Tool",
