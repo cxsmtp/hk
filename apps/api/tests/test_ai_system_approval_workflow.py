@@ -289,6 +289,62 @@ def test_two_approvers_required_means_two_different_people_neither_the_requester
     assert _governance(env, system_id) == "APPROVED"
 
 
+def _make_first_administrator(env, person: str) -> None:
+    """Make ``person``'s membership the organisation's earliest admin one (the fixture's are made in one go)."""
+
+    with env["factory"]() as db:
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        for index, row in enumerate(db.scalars(select(UserTenantRole).where(UserTenantRole.tenant_id == env["tenant_id"]))):
+            row.created_at = start + timedelta(days=1 + index)
+            if row.user_id == env["users"][person]:
+                row.created_at = start
+        db.commit()
+
+
+@pytest.mark.parametrize("tier", ["HIGH", "CRITICAL", "RESTRICTED", "LOW"])
+def test_the_first_administrator_approves_the_guided_demo_alone(env, tier):
+    _make_first_administrator(env, "owner")
+    system_id = _system(env, risk_tier=tier, name=f"Guided Demo {tier}")
+    request = _ask(env, system_id, who="owner", guided_demo=True, target_status="active")
+    assert request["approvals_needed"] == 1
+
+    decided = _decide(env, request["id"], who="owner")
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["request"]["status"] == "approved" and decided.json()["grant"] is not None
+    assert _governance(env, system_id) == "APPROVED"
+    assert _load(env, system_id).status == "active"
+    with env["factory"]() as db:
+        logged = db.scalars(
+            select(AuditLog).where(AuditLog.tenant_id == env["tenant_id"], AuditLog.action == "ai_system.approval.approved")
+        ).all()
+    assert any((row.payload or {}).get("guided_demo") and (row.payload or {}).get("self_approval") for row in logged)
+
+
+@pytest.mark.parametrize("who", ["admin", "admin2"])
+def test_another_administrator_running_the_guided_demo_still_needs_the_policy(env, who):
+    _make_first_administrator(env, "owner")
+    system_id = _system(env, risk_tier="HIGH", name="Guided Demo HIGH")
+    request = _ask(env, system_id, who=who, guided_demo=True, target_status="active")
+    assert request["approvals_needed"] == 2
+
+    own = _decide(env, request["id"], who=who)
+    assert own.status_code == 403 and own.json()["detail"]["code"] == "self_approval_refused"
+
+
+def test_the_guided_demo_flag_does_not_renew_an_approved_system_alone(env):
+    _make_first_administrator(env, "owner")
+    system_id = _system(env, risk_tier="HIGH", name="Production HIGH")
+    request = _ask(env, system_id, who="admin")
+    assert _decide(env, request["id"], who="owner").status_code == 200
+    assert _decide(env, request["id"], who="admin2").status_code == 200
+    assert _governance(env, system_id) == "APPROVED"
+
+    renewal = _ask(env, system_id, who="owner", guided_demo=True)
+    assert renewal["approvals_needed"] == 2
+    own = _decide(env, renewal["id"], who="owner")
+    assert own.status_code == 403 and own.json()["detail"]["code"] == "self_approval_refused"
+
+
 def test_a_denial_closes_the_request_and_leaves_the_system_unapproved(env):
     system_id = _system(env, risk_tier="MEDIUM")
     request = _ask(env, system_id)
