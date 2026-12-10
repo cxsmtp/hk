@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.22 — pending · [#31](https://github.com/cxsmtp/hk/pull/31)
+## HK-00.03.22 — 2026-12-10 03:46 UTC · [#31](https://github.com/cxsmtp/hk/pull/31)
 
 - **Licensed per person, with five modules.** Hawk AI is now licensed per person: your licence sets how many people can use AI through Hawk AI over a rolling 30 days and which of the five modules you have (Discover, Browser protection, Govern, AI gateway, Red team & assurance), each on or off. A module you don't have is greyed out in the console and its pages and API answer "not licensed"; without Browser protection the extension stays quiet. A person counts when they use AI through the extension, the desktop guard or the gateway; admins who only use the console, and service keys, don't. If you go over, up to 10% more people can keep working for 7 days while administrators are warned in the console, by email and in the audit log; after that, new people beyond the licence see "Your organisation's Hawk AI licence is full" and people already counted carry on. Settings → Licence shows the expiry, your modules, people used against licensed with a 90-day trend, grace status, people inactive for 30 days, top teams and a CSV export. Existing (HK2) licences keep working with every module and no person cap.
 
