@@ -90,6 +90,10 @@ export const troubleshooting: GuideTopic = {
           kind: "p",
           text: "When the worker or the scheduler is down, the API runs self-recovery itself. **Try again** next to an issue that needed help gives it its attempts back, once the OEM has advised.",
         },
+        {
+          kind: "p",
+          text: "Underneath, each container restarts itself when it stays unhealthy. Docker and Podman never restart a container for failing its health check, so the API's, the worker's and the scheduler's health checks (and the appliance's) count their failures: at the 5th in a row, 2.5 minutes, they stop the service and `restart: unless-stopped` starts it again. The first 5 minutes after a start are not counted. The proxy starts only once the API and the web app are healthy. `docker compose ps` (or `podman ps`) shows each container's health and how long it has been up.",
+        },
       ],
     },
     {

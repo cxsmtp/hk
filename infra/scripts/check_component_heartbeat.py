@@ -21,6 +21,12 @@ COMPONENTS = {
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check one Hawk runtime component.")
     parser.add_argument("component_type", choices=sorted(COMPONENTS))
+    parser.add_argument(
+        "--heal-after",
+        type=int,
+        default=0,
+        help="restart the container (SIGTERM to PID 1) at this many failures in a row (app/cli/self_heal.py)",
+    )
     arguments = parser.parse_args()
     if settings.component_type != arguments.component_type:
         return 1
@@ -30,6 +36,9 @@ def main() -> int:
         component_key=component_key,
         component_type=arguments.component_type,
     )
+    from app.cli.self_heal import record
+
+    record(bool(result.ok), name=f"heartbeat-{arguments.component_type}", heal_after=arguments.heal_after)
     return 0 if result.ok else 1
 
 

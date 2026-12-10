@@ -57,6 +57,9 @@ x-hawk-hardening: &hawk-hardening
   mem_limit: 1g
   cpu_shares: 1024
 
+# Docker and Podman never restart a container for failing its health check, so the API's, the worker's and the
+# scheduler's checks take --heal-after 5 (app/cli/self_heal.py): at the 5th failure in a row (2.5 minutes, after the
+# first 5 minutes) the check stops the service and restart: unless-stopped starts it again. No autoheal container.
 x-hawk-healthcheck: &hawk-healthcheck
   interval: 30s
   timeout: 5s
@@ -242,9 +245,9 @@ services:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "4", "http://127.0.0.1:8081/"]
     depends_on:
       api:
-        condition: service_started
+        condition: service_healthy
       web:
-        condition: service_started
+        condition: service_healthy
 
   web:
     <<: *hawk-hardening
@@ -348,7 +351,7 @@ services:
       - ${HAWK_DATA_DIR}/updater:/updater
     healthcheck:
       <<: *hawk-healthcheck
-      test: ["CMD", "python", "-m", "app.cli.healthcheck"]
+      test: ["CMD", "python", "-m", "app.cli.healthcheck", "--heal-after", "5", "/health/ready"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -376,7 +379,7 @@ services:
       - ${HAWK_DATA_DIR}/updater:/updater
     healthcheck:
       <<: *hawk-healthcheck
-      test: ["CMD", "python", "/workspace/infra/scripts/check_component_heartbeat.py", "worker"]
+      test: ["CMD", "python", "/workspace/infra/scripts/check_component_heartbeat.py", "worker", "--heal-after", "5"]
     depends_on:
       redis:
         condition: service_healthy
@@ -400,7 +403,7 @@ services:
       - hawk-data:/data
     healthcheck:
       <<: *hawk-healthcheck
-      test: ["CMD", "python", "/workspace/infra/scripts/check_component_heartbeat.py", "celery_beat"]
+      test: ["CMD", "python", "/workspace/infra/scripts/check_component_heartbeat.py", "celery_beat", "--heal-after", "5"]
     depends_on:
       redis:
         condition: service_healthy

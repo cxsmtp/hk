@@ -199,6 +199,8 @@ EXPOSE 8443 8080
 # PID 1 is s6-overlay's init, as root; each service drops to its own user (table above), none keeps root.
 USER root
 ENTRYPOINT ["/init"]
-# Healthy when the API answers /health/ready and Caddy answers (its health port, 8081).
+# Healthy when the API answers /health/ready and Caddy answers (its health port, 8081). At the 5th failure in a row
+# (after the first 5 minutes) the check stops /init so the engine's restart policy starts the appliance again
+# (app/cli/self_heal.py): Docker and Podman do not restart an unhealthy container by themselves.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=180s --retries=3 \
-  CMD ["sh", "-c", "python -m app.cli.healthcheck /health/ready && HAWK_API_PORT=8081 python -m app.cli.healthcheck /"]
+  CMD ["sh", "-c", "python -m app.cli.healthcheck --heal-after 5 /health/ready && HAWK_API_PORT=8081 python -m app.cli.healthcheck --heal-after 5 /"]
