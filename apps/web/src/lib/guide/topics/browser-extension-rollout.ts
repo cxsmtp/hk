@@ -3,12 +3,14 @@ import type { GuideTopic } from "../types";
 /**
  * app/services/extension_device_service.py, app/services/extension_rollout_scripts.py, app/api/routers/extension_devices.py,
  * extension/managed_schema.json, extension/src/device-enrollment.ts; Deployments → Silent rollout and Browser devices.
+ * AI sites: extension/manifest.json, extension/src/catalogue/site-profiles.default.json, extension/src/dynamic-sites.ts,
+ * apps/api/app/services/extension_ai_sites_service.py (Deployments → AI sites).
  */
 export const browserExtensionRollout: GuideTopic = {
   slug: "browser-extension-rollout",
   title: "Silent rollout of the browser extension",
   summary:
-    "Pushing the Hawk AI extension to Chrome, Edge and Brave with your device management tool, with no sign-in by the people who use it, and checking each machine on Browser devices.",
+    "Pushing the Hawk AI extension to Chrome, Edge and Brave with your device management tool, with no sign-in by the people who use it, checking each machine on Browser devices, and the AI sites it inspects.",
   sections: [
     {
       id: "how-it-works",
@@ -122,6 +124,98 @@ export const browserExtensionRollout: GuideTopic = {
             "Set it to **Force install**.",
             "Paste the policy JSON from Silent rollout into its policy box. Google Admin does not know each machine's serial number, so the person is taken from the browser's profile email.",
           ],
+        },
+      ],
+    },
+    {
+      id: "ai-sites",
+      title: "AI sites the extension inspects",
+      blocks: [
+        {
+          kind: "p",
+          text: "On these sites the extension has a profile of its own: it knows the prompt field, the send button, the file inputs and the attach or drop zones. A prompt sent with Enter or the send button, text or a file pasted into the prompt, a file dropped on the page and a file picked in the site's file input are all held and checked before the site gets them, and Monitor, Mask or Block applies.",
+        },
+        {
+          kind: "table",
+          head: ["AI site", "Where"],
+          rows: [
+            ["ChatGPT", "chatgpt.com, chat.openai.com, platform.openai.com"],
+            ["Claude", "claude.ai, console.anthropic.com"],
+            ["Gemini and NotebookLM", "gemini.google.com, notebooklm.google.com"],
+            ["Google AI Studio", "aistudio.google.com"],
+            ["Perplexity", "perplexity.ai, www.perplexity.ai"],
+            ["Microsoft Copilot", "copilot.microsoft.com, www.bing.com/chat"],
+            ["DeepSeek", "chat.deepseek.com"],
+            ["Mistral Le Chat", "chat.mistral.ai, console.mistral.ai"],
+            ["Meta AI", "meta.ai, www.meta.ai"],
+            ["Character.AI", "character.ai and its subdomains"],
+            ["HuggingChat", "huggingface.co/chat"],
+            ["Qwen Chat", "chat.qwen.ai"],
+            ["Kimi", "kimi.com, www.kimi.com, kimi.moonshot.cn"],
+            ["Cursor (web)", "cursor.com/agents"],
+            ["Phind", "phind.com, www.phind.com"],
+            ["Pi", "pi.ai"],
+            ["Groq", "chat.groq.com, console.groq.com/playground"],
+            ["OpenRouter Chat", "openrouter.ai/chat"],
+            ["Poe", "poe.com"],
+            ["Grok", "grok.com"],
+          ],
+        },
+        {
+          kind: "list",
+          items: [
+            "**Generic profile**: Microsoft 365 Copilot (m365.cloud.microsoft, copilot.cloud.microsoft, m365copilot.com), You.com and x.ai are inspected the same way, with the generic profile, which finds a text box or editable prompt field, a send button, Enter, paste, drop and file inputs on most chat pages.",
+            "**Email and chat**: on Gmail, Outlook and Slack the extension checks files and data pasted or dropped into a message, not AI prompts.",
+            "Every other site: the extension does not run there. The gateway and the blocked-sites list still apply.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "custom-ai-sites",
+      title: "Add an AI site, or turn one off",
+      who: "Owners and admins",
+      blocks: [
+        {
+          kind: "steps",
+          items: [
+            "Open **Deployments → AI sites**. It lists every built-in site and the custom ones, with their status.",
+            "Under **Add an AI site**, give a name and its host patterns, one per line: `chat.example.com`, `*.example.ai` or `example.com/assistant` for an app under one path. Add the selectors of its prompt field, send button and file inputs if you know them; left empty, the generic profile's are used.",
+            "Browsers pick the site up at their next policy sync. **Turn off** on a built-in site sends the extension back to its generic profile there; on a custom site it stops inspecting it. Every change is in the audit log.",
+          ],
+        },
+        {
+          kind: "p",
+          text: "A site added for **every workspace on this server** (owners and admins who also manage Settings) also goes into the public catalogue the extension reads before anyone signs in. Each workspace can still turn it off for itself.",
+        },
+        {
+          kind: "note",
+          tone: "info",
+          text: "The built-in list ships with the server as a signed file: a copy changed on the server without a new signature is not used, and **Deployments → AI sites** says so. The extension checks every site it receives (host patterns, selectors) and keeps its own built-in copy if anything is wrong.",
+        },
+      ],
+    },
+    {
+      id: "managed-hosts",
+      title: "Custom AI sites on managed browsers",
+      who: "Those who manage deployments",
+      blocks: [
+        {
+          kind: "p",
+          text: "The built-in sites are in the extension itself, so a force-installed extension runs on them with nothing more to do. A custom site is not: Chrome and Edge run the extension there only once the extension's optional permission for that host is granted.",
+        },
+        {
+          kind: "list",
+          items: [
+            "**The person grants it**, once: the extension's options page shows **Allow Hawk AI on new AI sites** while a custom site is waiting. Chrome asks after a click; no policy can answer that prompt for them.",
+            "**The browser policy must not withhold it**: if your organisation keeps extensions off some sites with `ExtensionSettings` `runtime_blocked_hosts`, add the AI hosts to Hawk AI's own entry as `runtime_allowed_hosts`. The silent rollout scripts write the built-in hosts; **Deployments → AI sites** shows the entry with your custom hosts too, ready to paste. A host the policy blocks never counts as granted.",
+            "For a site everyone must be covered on with no click, ask for it to be built in: it then comes with the next extension release, and a force-installed extension gets it silently.",
+          ],
+        },
+        {
+          kind: "note",
+          tone: "warn",
+          text: "An extension release that adds built-in sites asks people who installed Hawk AI themselves (from the Chrome Web Store or the Downloads page) to accept the new sites before it runs again; a force-installed extension updates without asking. The extension's other sites stay optional, so the store listing never asks for every website.",
         },
       ],
     },
