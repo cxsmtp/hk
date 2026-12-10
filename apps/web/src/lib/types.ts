@@ -833,6 +833,8 @@ export type RunningPolicyStatus = {
 
 export type EnforcementEvent = {
   id: string;
+  /** Guardian follow-ups (notify / create_ticket): queued, or not delivered and why. */
+  guardian_actions?: import("@/lib/guardian-actions").GuardianActionRow[];
   tenant_id?: string;
   request_id: string;
   ai_system_id: string;

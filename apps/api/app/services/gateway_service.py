@@ -21,6 +21,7 @@ from app.db.models.enforcement import EnforcementEvent
 from app.db.models.monitoring import MonitoringSignal
 from app.db.models.policy import ApprovalRequest
 from app.db.models.user import User
+from app.services import guardian_action_delivery
 from app.services.ai_iam_service import (
     action_category_for,
     action_risk_for,
@@ -1534,6 +1535,8 @@ def evaluate_guardians(
                 actions_taken["create_ticket"] = ticket_cfg
             if escalation_cfg:
                 actions_taken["escalation_path"] = escalation_cfg
+            # Say what really happens to notify / create_ticket: queued for the worker, or not delivered and why.
+            guardian_action_delivery.annotate(actions_taken)
 
         if outcome == "fail":
             impact = guardian.get("legacy_control_impact") or {}
@@ -2847,6 +2850,17 @@ def llm_intercept(
     db.flush()
     if output_guardrails is not None:
         output_guardrails.record(db, event_id=event.id)
+    # Guardian notify / create_ticket: handed to the worker, never sent in the request.
+    undelivered = guardian_action_delivery.dispatch(
+        tenant_id=tenant_id,
+        event_id=event.id,
+        ai_system_id=ai_system_id,
+        final_decision=final_decision,
+        guardian_results=guardian_results,
+    )
+    if undelivered is not None:
+        guardian_results = undelivered
+        event.guardian_results = undelivered
 
     _emit_gateway_monitoring_signal(
         db,

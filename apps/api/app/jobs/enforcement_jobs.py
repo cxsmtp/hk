@@ -204,3 +204,31 @@ def ocr_extract_text(
         content_bytes=content,
     )
     return encrypt_transient_payload(text) if encrypted and text else text
+
+
+@celery_app.task(name="app.jobs.enforcement_jobs.deliver_guardian_actions")
+def deliver_guardian_actions(
+    tenant_id: str,
+    event_id: str,
+    ai_system_id: str | None = None,
+    final_decision: str = "",
+    items: list | None = None,
+) -> dict:
+    """Send a guardian's queued notify (email) and create_ticket (Jira / ServiceNow) actions for one enforcement event,
+    away from the request (app/services/guardian_action_delivery.py). Each outcome is in the audit log."""
+
+    from app.services.guardian_action_delivery import deliver
+
+    db = SessionLocal()
+    try:
+        outcomes = deliver(
+            db,
+            tenant_id=tenant_id,
+            event_id=event_id,
+            ai_system_id=ai_system_id,
+            final_decision=final_decision,
+            items=list(items or []),
+        )
+        return {"event_id": event_id, "outcomes": outcomes}
+    finally:
+        db.close()

@@ -89,6 +89,8 @@ class EnforcementEventResponse(BaseModel):
     document_format: Literal["pdf", "docx"] | None = None
     document_block_count: int | None = None
     reversible_masking: ReversibleMaskingFactsResponse | None = None
+    #: Guardian follow-ups (notify / create_ticket): queued for delivery, or not delivered and why.
+    guardian_actions: list[dict] = Field(default_factory=list)
 
 
 class ApprovalRequestResponse(BaseModel):
@@ -163,7 +165,10 @@ def _event_response(row: EnforcementEvent) -> EnforcementEventResponse:
     elif isinstance(chain_depth, str) and chain_depth.strip().isdigit():
         parsed_chain_depth = int(chain_depth.strip())
 
+    from app.services.guardian_action_delivery import summarize as summarize_guardian_actions
+
     return EnforcementEventResponse(
+        guardian_actions=summarize_guardian_actions(row.guardian_results),
         id=row.id,
         tenant_id=row.tenant_id,
         ai_system_id=row.ai_system_id,
