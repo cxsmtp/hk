@@ -64,8 +64,65 @@ def _label(report: dict[str, Any]) -> str:
     return "Proof of Value" if report.get("kind") == "pov" else "Value report"
 
 
-def _chunks(rows: list[Any], size: int = ROWS_PER_PAGE) -> list[list[Any]]:
-    return [rows[i : i + size] for i in range(0, len(rows), size)] or [[]]
+def _chunks(rows: list[Any], size: int = ROWS_PER_PAGE, *, first: int | None = None, minimum: int = 3) -> list[list[Any]]:
+    """Rows split into pages of at most ``size`` (``first`` on the first page, which may share it with tiles), balanced
+    so that a continued page never holds only one or two rows: rows move back from the page before it."""
+    first = size if first is None else first
+    if len(rows) <= first:
+        return [list(rows)]
+    pages = [list(rows[:first])]
+    for i in range(first, len(rows), size):
+        pages.append(list(rows[i : i + size]))
+    # Even out the continued pages, then make sure the last one is not a stub.
+    rest = [row for page in pages[1:] for row in page]
+    count = len(pages) - 1
+    base, extra = divmod(len(rest), count)
+    out, at = [pages[0]], 0
+    for i in range(count):
+        take = base + (1 if i < extra else 0)
+        out.append(rest[at : at + take])
+        at += take
+    while len(out[-1]) < minimum and len(out[-2]) > minimum:
+        out[-1].insert(0, out[-2].pop())
+    return out
+
+
+#: A slide title's size by its length: the largest that keeps it on one line across the 12.1" title box (allowing for
+#: a fallback font about 0.6 em wide), else 18 pt on two lines, which still clears the accent rule.
+TITLE_SIZES = ((28, 52), (24, 60), (20, 72))
+
+
+def title_size(title: str) -> int:
+    length = len(title or "")
+    for size, most in TITLE_SIZES:
+        if length <= most:
+            return size
+    return 18
+
+
+def _short_source(source: Any, most: int = 120) -> str:
+    """An assumption's source as a slide shows it: its first sentence, at most ``most`` characters."""
+    text = str(source or "").strip()
+    first = text.split(". ")[0].rstrip(".")
+    first = first if len(first) <= most else first[: most - 1].rstrip() + "…"
+    return first + "."
+
+
+def _assumption_rows(assumptions: list[dict[str, Any]]) -> list[list[str]]:
+    """The deck's assumption rows: "x_low" and "x_expected" together as one row ("5 – 10 minutes"), the others alone."""
+    by_key = {a.get("key"): a for a in assumptions}
+    rows = []
+    for item in assumptions:
+        key = str(item.get("key") or "")
+        if key.endswith("_expected") and key[: -len("_expected")] + "_low" in by_key:
+            continue
+        if key.endswith("_low") and key[: -len("_low")] + "_expected" in by_key:
+            high = by_key[key[: -len("_low")] + "_expected"]
+            label = str(item.get("label") or "").replace(" (low)", "")
+            rows.append([label, f"{_n(item.get('value'))} – {_n(high.get('value'))} {item.get('unit', '')}".strip(), _short_source(item.get("source"))])
+        else:
+            rows.append([str(item.get("label") or ""), f"{_n(item.get('value'))} {item.get('unit', '')}".strip(), _short_source(item.get("source"))])
+    return rows
 
 
 def _money(report: dict[str, Any], value: float) -> str:
@@ -216,7 +273,7 @@ def _table_html(header: list[str], rows: Iterable[list[Any]], *, numeric_from: i
         body.append("<tr>" + "".join(cells) + "</tr>")
     if not body:
         body.append(f'<tr><td colspan="{len(header)}" class="muted">Nothing recorded in this period.</td></tr>')
-    return f"<table><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>"
+    return f'<div class="tw"><table><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>'
 
 
 def _tiles_html(tiles: list[tuple[str, str, str]]) -> str:
@@ -250,7 +307,7 @@ def html_report(report: dict[str, Any]) -> str:
         (_n(o.get("unsanctioned_count")), "Not sanctioned", f"{_n(o.get('highRisk'))} rated high risk"),
         (_n((o.get("ai_systems") or {}).get("total")), "AI systems registered", f"{_n((o.get('ai_systems') or {}).get('new'))} new in the period"),
     ]
-    chunks = _chunks(tool_rows)
+    chunks = _chunks(tool_rows, 12, first=10)
     for i, chunk in enumerate(chunks):
         part = f" · {i + 1} of {len(chunks)}" if len(chunks) > 1 else ""
         page(f"What we observed{part}", "The AI tools in use, and who used them", (_tiles_html(obs_tiles) if i == 0 else "") + _table_html(["Tool", "Interactions", "People", "Protected", "Status"], chunk, status_col=None))
@@ -287,7 +344,7 @@ def html_report(report: dict[str, Any]) -> str:
         numeric_from=3,
     )
     page("Value", "What this is worth, conservatively", value_body + f'<p class="note">{html.escape(v.get("label", ""))}</p>')
-    groups = _chunks(t["06b_assumptions"][1], 7)
+    groups = _chunks(t["06b_assumptions"][1], 12)
     for i, chunk in enumerate(groups):
         part = f" · {i + 1} of {len(groups)}" if len(groups) > 1 else ""
         page(f"Value · assumptions{part}", "Every assumption, with its source", _table_html(["Assumption", "Value", "Unit", "Source"], [[r[0], r[1], r[2], r[5]] for r in chunk], numeric_from=1))
@@ -299,8 +356,9 @@ def html_report(report: dict[str, Any]) -> str:
     ]
     page("Adoption", "Who used Hawk AI, and what administrators did", _tiles_html(adm_tiles) + _table_html(["Administrator", "Actions", "Areas"], t["02b_admin_activity"][1][:8]))
     crit = t["07_success_criteria"][1]
-    for i, chunk in enumerate(_chunks(crit)):
-        part = f" · {i + 1} of {len(_chunks(crit))}" if len(crit) > ROWS_PER_PAGE else ""
+    crit_pages = _chunks(crit)
+    for i, chunk in enumerate(crit_pages):
+        part = f" · {i + 1} of {len(crit_pages)}" if len(crit_pages) > 1 else ""
         page(f"Success criteria{part}", "What we set out to prove", _table_html(["Criterion", "Evidence from the data", "Status"], chunk, numeric_from=9, status_col=2))
     proven = report.get("proven") or ["The POV is still running: what is proven appears here as the data comes in."]
     page(
@@ -310,7 +368,7 @@ def html_report(report: dict[str, Any]) -> str:
         f'<div><h3 class="acc">What comes next</h3>{_list_html(report.get("comesNext") or [])}</div></div>',
     )
     recs = "".join(f'<tr><td class="pri pri-{html.escape(r.get("priority", ""))}">{html.escape(r.get("priority", "").title())}</td><td><b>{html.escape(r.get("title", ""))}</b><div class="muted">{html.escape(r.get("detail", ""))}</div></td></tr>' for r in report.get("recommendations") or [])
-    page("Next steps", "From here", _list_html(report.get("nextSteps") or []) + f"<h3>Recommendations from the findings</h3><table><tbody>{recs}</tbody></table>")
+    page("Next steps", "From here", _list_html(report.get("nextSteps") or []) + f'<h3>Recommendations from the findings</h3><div class="tw"><table><tbody>{recs}</tbody></table></div>')
 
     total_pages = len(pages) + 1
     body = [
@@ -329,30 +387,39 @@ def html_report(report: dict[str, Any]) -> str:
     css = f"""
   :root {{ --ink:#{INK}; --muted:#{MUTED}; --line:#{LINE}; --panel:#{PANEL}; --orange:#{BRAND_ORANGE}; --blue:#{BRAND_BLUE}; --dark:#{BRAND_DARK}; }}
   * {{ box-sizing: border-box; }}
-  body {{ margin: 0; background: #e9ecf2; color: var(--ink); font: 14px/1.5 {CSS_FONTS}; }}
-  section {{ position: relative; width: 297mm; min-height: 167mm; margin: 12px auto; padding: 14mm 16mm 22mm; background: #fff; overflow: hidden; break-after: page; page-break-after: always; }}
+  html, body {{ overflow-x: hidden; }}
+  body {{ margin: 0; background: #e9ecf2; color: var(--ink); font: 14px/1.5 {CSS_FONTS}; overflow-wrap: anywhere; }}
+  /* On screen the pages are fluid (up to about 1100px, never wider than the window); printed, they are A4 landscape. */
+  section {{ position: relative; width: calc(100% - 24px); max-width: 1100px; min-height: 560px; margin: 12px auto; padding: clamp(18px, 4vw, 48px) clamp(16px, 4vw, 56px) 72px; background: #fff; overflow: hidden; break-after: page; page-break-after: always; }}
+  .tw {{ max-width: 100%; overflow-x: auto; }}
   .cover {{ background: var(--dark); color: #fff; display: flex; flex-direction: column; justify-content: center; }}
   .cover .brand {{ position: absolute; top: 14mm; left: 16mm; font-weight: 700; letter-spacing: .04em; color: var(--orange); }}
-  .cover h1 {{ font-size: 40px; line-height: 1.15; margin: 6px 0 0; }}
+  .cover h1 {{ font-size: clamp(28px, 5vw, 40px); line-height: 1.15; margin: 6px 0 0; }}
   .cover .cs {{ font-size: 18px; color: #cbd5e1; margin: 18px 0 4px; }} .cover .cm {{ color: #94a3b8; font-size: 12px; }}
   .ck {{ font-size: 11px; letter-spacing: .14em; color: var(--orange); font-weight: 600; text-transform: uppercase; }}
-  h2 {{ font-size: 28px; line-height: 1.2; margin: 6px 0 0; }} h3 {{ font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 16px 0 6px; }}
+  h2 {{ font-size: clamp(20px, 3.2vw, 28px); line-height: 1.2; margin: 6px 0 0; }} h3 {{ font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 16px 0 6px; }}
   h3.acc {{ color: var(--orange); }}
-  .rule {{ display: flex; gap: 0; margin: 10px 0 16px; }} .rule i {{ display: block; width: 26mm; height: 3px; background: var(--orange); }} .rule i + i {{ background: var(--blue); }}
-  .tiles {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 4px 0 14px; }}
+  .rule {{ display: flex; gap: 0; margin: 10px 0 16px; }} .rule i {{ display: block; width: 72px; height: 3px; background: var(--orange); }} .rule i + i {{ background: var(--blue); }}
+  .tiles {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 10px; margin: 4px 0 14px; }}
   .tile {{ border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 12px 10px; text-align: center; }}
-  .tile b {{ display: block; font-size: 28px; line-height: 1.15; }} .tile .tl {{ display: block; font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }}
+  .tile b {{ display: block; font-size: clamp(22px, 3vw, 28px); line-height: 1.15; }} .tile .tl {{ display: block; font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }}
   .tile .ts {{ display: block; font-size: 11.5px; color: var(--muted); }}
   table {{ width: 100%; border-collapse: collapse; font-size: 12.5px; }} th, td {{ text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }}
   th {{ font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); background: var(--panel); font-weight: 600; }}
   td.num, th.num {{ text-align: right; }} td.st {{ font-weight: 700; text-align: center; white-space: nowrap; }}
   .pri {{ width: 80px; font-weight: 700; }} .pri-high {{ color: #{BAD}; }} .pri-medium {{ color: #{WARN}; }} .pri-low {{ color: #{GOOD}; }}
-  .cols {{ display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }} ul {{ margin: 6px 0; padding-left: 18px; }} li {{ margin: 4px 0; }}
+  .cols {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 18px; }} ul {{ margin: 6px 0; padding-left: 18px; }} li {{ margin: 4px 0; }}
   .muted {{ color: var(--muted); }} .note {{ color: var(--muted); font-size: 11.5px; font-style: italic; }}
-  .band {{ position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; padding: 8px 16mm; font-size: 11px; background: var(--dark); color: #cbd5e1; }}
+  .band {{ position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; padding: 8px clamp(16px, 4vw, 56px); font-size: 11px; background: var(--dark); color: #cbd5e1; }}
   .band span:first-child {{ color: var(--orange); font-weight: 700; }}
   @page {{ size: A4 landscape; margin: 0; }}
-  @media print {{ body {{ background: #fff; }} section {{ margin: 0; height: 210mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }} tr {{ break-inside: avoid; }} }}
+  @media print {{
+    html, body {{ overflow: visible; background: #fff; }}
+    section {{ width: 297mm; max-width: none; height: 210mm; min-height: 0; margin: 0; padding: 14mm 16mm 22mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+    .tiles {{ grid-template-columns: repeat(4, 1fr); }} .cols {{ grid-template-columns: 1fr 1fr; }} .tw {{ overflow: visible; }}
+    h2 {{ font-size: 28px; }} .tile b {{ font-size: 28px; }} .cover h1 {{ font-size: 40px; }} .band {{ padding: 8px 16mm; }}
+    tr {{ break-inside: avoid; }}
+  }}
 """
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -433,9 +500,10 @@ def pptx_deck(report: dict[str, Any]) -> bytes:
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = rgb(PAPER)
         text(slide, 0.6, 0.35, 12.1, 0.3, kicker.upper(), size=10, colour=BRAND_ORANGE, bold=True, spacing=1.5)
-        text(slide, 0.6, 0.62, 12.1, 0.75, title, size=28, colour=INK, font=FONT_HEAD)
-        rect(slide, 0.6, 1.42, 1.0, 0.04, BRAND_ORANGE)
-        rect(slide, 1.6, 1.42, 1.0, 0.04, BRAND_BLUE)
+        box = text(slide, 0.6, 0.6, 12.1, 0.78, title, size=title_size(title), colour=INK, font=FONT_HEAD, anchor=MSO_ANCHOR.TOP)
+        box.text_frame.margin_top = box.text_frame.margin_bottom = 0
+        rect(slide, 0.6, 1.47, 1.0, 0.04, BRAND_ORANGE)
+        rect(slide, 1.6, 1.47, 1.0, 0.04, BRAND_BLUE)
         footer(slide)
         return slide
 
@@ -445,11 +513,13 @@ def pptx_deck(report: dict[str, Any]) -> bytes:
             x = 0.6 + (i % per_row) * (width + 0.2)
             top = y + (i // per_row) * (h + 0.2)
             rect(slide, x, top, width, h, PANEL, LINE)
-            text(slide, x + 0.1, top + 0.12, width - 0.2, 0.75, value, size=30 if len(value) < 12 else 22, colour=INK, font=FONT_HEAD, align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE)
-            text(slide, x + 0.1, top + 0.88, width - 0.2, 0.3, name.upper(), size=9, colour=MUTED, align=PP_ALIGN.CENTER, spacing=1)
-            text(slide, x + 0.1, top + 1.17, width - 0.2, 0.35, sub, size=10, colour=MUTED, align=PP_ALIGN.CENTER)
+            # The number, its label and the line under it, spread over the tile's height (a short tile keeps all three inside).
+            pad = 0.08 if h < 1.3 else 0.12
+            text(slide, x + 0.1, top + pad, width - 0.2, h * 0.5 - pad, value, size=(30 if h >= 1.3 else 26) if len(value) < 12 else 22, colour=INK, font=FONT_HEAD, align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE)
+            text(slide, x + 0.1, top + h * 0.52, width - 0.2, 0.25, name.upper(), size=9, colour=MUTED, align=PP_ALIGN.CENTER, spacing=1)
+            text(slide, x + 0.1, top + h * 0.52 + 0.27, width - 0.2, 0.28, sub, size=10, colour=MUTED, align=PP_ALIGN.CENTER)
 
-    def table(slide, header, rows, *, y=1.75, widths=None, status_col=None, row_h=0.4):
+    def table(slide, header, rows, *, y=1.75, widths=None, status_col=None, row_h=0.4, size=10):
         rows = rows or [["Nothing recorded in this period."] + [""] * (len(header) - 1)]
         shape = slide.shapes.add_table(len(rows) + 1, len(header), Inches(0.6), Inches(y), Inches(12.1), Inches(row_h * (len(rows) + 1)))
         grid = shape.table
@@ -472,7 +542,7 @@ def pptx_deck(report: dict[str, Any]) -> bytes:
                 run = cell.text_frame.paragraphs[0].runs[0] if cell.text_frame.paragraphs[0].runs else None
                 if run is None:
                     continue
-                run.font.size, run.font.name = Pt(11 if c == 0 else 10), FONT_BODY
+                run.font.size, run.font.name = Pt(size + 1 if c == 0 else size), FONT_BODY
                 run.font.color.rgb = rgb(INK if c == 0 else MUTED)
                 if isinstance(value, (int, float)):
                     cell.text_frame.paragraphs[0].alignment = PP_ALIGN.RIGHT
@@ -522,19 +592,19 @@ def pptx_deck(report: dict[str, Any]) -> bytes:
         (_n((o.get("ai_systems") or {}).get("total")), "AI systems registered", f"{_n(ad.get('agents'))} agents · {_n(o.get('mcpEvents'))} MCP calls"),
     ]
     tool_rows = [[r[0], r[1], r[2], r[3] + r[4], r[7]] for r in t["03_tools_usage"][1]]
-    rest = _chunks(tool_rows[5:], 8) if len(tool_rows) > 5 else []
-    count = 1 + len(rest)
-    slide = page(f"What we observed{f' · 1 of {count}' if count > 1 else ''}", "The AI tools in use, and who used them")
-    tiles(slide, obs, h=1.35)
-    table(slide, ["Tool", "Interactions", "People", "Protected", "Status"], tool_rows[:5], y=3.35, widths=[4.5, 2.0, 1.6, 1.8, 2.2])
-    for i, chunk in enumerate(rest, start=2):
-        slide = page(f"What we observed · {i} of {count}", "The AI tools in use, and who used them")
-        table(slide, ["Tool", "Interactions", "People", "Protected", "Status"], chunk, widths=[4.5, 2.0, 1.6, 1.8, 2.2])
+    tool_pages = _chunks(tool_rows, 12, first=10)
+    count = len(tool_pages)
+    for i, chunk in enumerate(tool_pages, start=1):
+        slide = page(f"What we observed{f' · {i} of {count}' if count > 1 else ''}", "The AI tools in use, and who used them")
+        if i == 1:
+            tiles(slide, obs, h=1.1)
+            table(slide, ["Tool", "Interactions", "People", "Protected", "Status"], chunk, y=3.05, widths=[4.5, 2.0, 1.6, 1.8, 2.2], row_h=0.34)
+        else:
+            table(slide, ["Tool", "Interactions", "People", "Protected", "Status"], chunk, widths=[4.5, 2.0, 1.6, 1.8, 2.2])
     unsanctioned = [[r[0], r[1], r[2], r[4]] for r in t["03b_discovered_tools"][1] if not r[3]]
-    for i, chunk in enumerate(_chunks(unsanctioned)):
-        if not unsanctioned:
-            break
-        part = f" · {i + 1} of {len(_chunks(unsanctioned))}" if len(unsanctioned) > ROWS_PER_PAGE else ""
+    shadow_pages = _chunks(unsanctioned, 12) if unsanctioned else []
+    for i, chunk in enumerate(shadow_pages):
+        part = f" · {i + 1} of {len(shadow_pages)}" if len(shadow_pages) > 1 else ""
         slide = page(f"What we observed · shadow AI{part}", "AI tools in use without being sanctioned")
         table(slide, ["Tool", "Vendor", "Status", "Risk"], chunk, widths=[4.6, 3.2, 2.2, 2.1])
 
@@ -587,12 +657,14 @@ def pptx_deck(report: dict[str, Any]) -> bytes:
         widths=[4.0, 4.5, 1.8, 1.8],
     )
     text(value, 0.6, 6.55, 12.1, 0.4, "Formulas and every assumption, with its source, on the next slide. Change them under Reports → POV report → Assumptions.", size=10, colour=MUTED, italic=True)
-    assumption_rows = [[r[0], f"{_n(r[1])} {r[2]}", r[5]] for r in t["06b_assumptions"][1]]
-    groups = _chunks(assumption_rows, 7)
+    # The assumptions on one slide: a low/expected pair as one row, each source's first sentence (the full text is in
+    # the printable report and the CSV).
+    assumption_rows = _assumption_rows(v.get("assumptions") or [])
+    groups = _chunks(assumption_rows, 10)
     for i, chunk in enumerate(groups):
         part = f" · {i + 1} of {len(groups)}" if len(groups) > 1 else ""
         slide = page(f"Value · assumptions{part}", "Every assumption, with its source")
-        table(slide, ["Assumption", "Value", "Source"], chunk, widths=[3.6, 1.9, 6.6], row_h=0.62)
+        table(slide, ["Assumption", "Value", "Source"], chunk, widths=[4.3, 1.9, 5.9], row_h=0.5, size=9)
 
     # 7 — Adoption and administrator activity
     adoption = page("Adoption", "Who used Hawk AI, and what administrators did")
@@ -610,8 +682,9 @@ def pptx_deck(report: dict[str, Any]) -> bytes:
 
     # Success criteria
     crit = t["07_success_criteria"][1]
-    for i, chunk in enumerate(_chunks(crit)):
-        part = f" · {i + 1} of {len(_chunks(crit))}" if len(crit) > ROWS_PER_PAGE else ""
+    crit_pages = _chunks(crit, 8)
+    for i, chunk in enumerate(crit_pages):
+        part = f" · {i + 1} of {len(crit_pages)}" if len(crit_pages) > 1 else ""
         slide = page(f"Success criteria{part}", "What we set out to prove")
         table(slide, ["Criterion", "Evidence from the data", "Status"], chunk, widths=[5.0, 5.4, 1.7], status_col=2)
 

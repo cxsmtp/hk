@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { AppShell } from "@/components/app-shell";
-import { KpiStrip } from "@/components/kpi-strip";
 import { saveBlob } from "@/components/licence-tools";
 import { PageHeader } from "@/components/page-header";
 import { SimpleTable } from "@/components/simple-table";
@@ -248,7 +247,16 @@ function ReportBody({ report }: { report: ValueReport }) {
         </div>
       </section>
 
-      <KpiStrip items={report.kpis.map((kpi) => ({ label: kpi.label, value: kpi.display, hint: kpi.sub, tone: kpi.key === "value" ? "warning" : kpi.key === "protected" ? "success" : "default" }))} />
+      {/* The deck's tiles: a big centred number, an uppercase label and a line under it, four across. */}
+      <section data-ui="value-report-kpis" aria-label="Headline numbers" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {report.kpis.map((kpi) => (
+          <div key={kpi.key} className="min-w-0 rounded-xl border border-white/[0.08] bg-[#0a0f16] px-4 py-5 text-center">
+            <p className={`break-words text-3xl font-semibold tabular-nums tracking-[-0.02em] ${kpi.key === "value" ? "text-orange-300" : "text-slate-100"}`}>{kpi.display}</p>
+            <p className="mt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">{kpi.label}</p>
+            <p className="mt-1 break-words text-xs text-slate-500">{kpi.sub}</p>
+          </div>
+        ))}
+      </section>
 
       <StoryPage id="observed" kicker="What we observed" title={`${n(s.observed.tools_seen)} AI tools, ${n(s.observed.interactions)} interactions`}>
         <DailyChart report={report} />

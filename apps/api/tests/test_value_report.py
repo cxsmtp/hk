@@ -244,8 +244,9 @@ def _event(tenant_id, at, *, app="ChatGPT", decision="allow", user="a@acme.test"
 
 def seed(db) -> str:
     tenant = Tenant(name="Acme Bank", slug="acme")
-    admin = User(email="admin@acme.test", full_name="Admin", hashed_password="x")
-    db.add_all([tenant, admin])
+    admin = User(email="admin@acme.test", full_name="Ada Lovelace", hashed_password="x")
+    unnamed = User(email="ops@acme.test", full_name="", hashed_password="x")
+    db.add_all([tenant, admin, unnamed])
     db.flush()
     t = tenant.id
     day = T0 + timedelta(days=2)
@@ -279,6 +280,7 @@ def seed(db) -> str:
     for action, n in (("policy.version.published", 2), ("policy_pack.created", 1), ("ai_system_approval.approved", 1), ("auth.login", 5), ("finding.ticket.created", 1)):
         for _ in range(n):
             db.add(AuditLog(tenant_id=t, actor_user_id=admin.id, actor_type="human", action=action, resource_type="x", resource_id="y", payload={}, created_at=day))
+    db.add(AuditLog(tenant_id=t, actor_user_id=unnamed.id, actor_type="human", action="settings.general.updated", resource_type="x", resource_id="y", payload={}, created_at=day))
     db.add(AuditLog(tenant_id=t, actor_user_id=None, actor_type="system", action="policy.version.published", resource_type="x", resource_id="y", payload={}, created_at=day))
     db.commit()
     return t
@@ -306,12 +308,14 @@ def test_the_report_counts_what_happened_in_the_period(db):
     assert {d["name"] for d in s["observed"]["departments"]} == {"Finance", "Legal", "Engineering"}
     assert s["detected"]["policyViolations"] == 1
     # The audit log: people's sign-ins and the system's own entries are not administrator activity.
-    assert s["adoption"]["adminActions"] == 5 and s["adoption"]["policies_changed"] == 3
-    assert s["adoption"]["admins"][0]["admin"] == "admin@acme.test"
+    assert s["adoption"]["adminActions"] == 6 and s["adoption"]["policies_changed"] == 3
+    # Administrators by their full name, the email only when no name is set.
+    assert [a["admin"] for a in s["adoption"]["admins"]] == ["Ada Lovelace", "ops@acme.test"]
     assert s["actions"]["tickets"] == 1
     # The story.
     assert report["headline"]["sentence"] == "Hawk AI stopped 2 sensitive-data leaks across 4 AI tools in 14 days"
-    assert report["headline"]["kicker"].startswith("Acme Bank · POV 1 Jan 2027 – 14 Jan 2027")
+    assert report["headline"]["kicker"] == "Acme Bank · POV 1 Jan 2027 – 14 Jan 2027 · Ada Lovelace"
+    assert any("Hawk AI blocked or masked 2 of them" in p for p in report["narrative"])
     assert [k["key"] for k in report["kpis"]] == ["protected", "tools", "people", "value"]
     assert any("shadow AI" in p for p in report["narrative"])
     assert any(r["title"] == "Decide on the unsanctioned AI tools" for r in report["recommendations"])
@@ -542,6 +546,50 @@ def test_long_lists_continue_on_the_next_page(db):
     text = exports.html_report(report)
     assert "SUCCESS CRITERIA · 1 OF 3" in text and "SUCCESS CRITERIA · 3 OF 3" in text
     assert "Criterion 22" in text
+
+
+def test_pages_are_balanced_so_a_continued_page_is_never_a_stub():
+    sizes = lambda rows, *a, **k: [len(p) for p in exports._chunks(list(range(rows)), *a, **k)]  # noqa: E731
+    assert sizes(6, 12, first=10) == [6]
+    assert sizes(11, 12, first=10) == [8, 3]
+    assert sizes(23) == [10, 7, 6]
+    assert sizes(25, 12, first=10) == [10, 8, 7]
+    assert sizes(0) == [0]
+    assert exports.title_size("What we observed") == 28
+    assert exports.title_size("Hawk AI stopped 107 sensitive-data leaks across 6 AI tools in 14 days") == 20
+    assert exports.title_size("x" * 90) == 18
+
+
+def test_the_deck_keeps_titles_clear_of_the_rule_and_fits_tables_on_their_slides(db):
+    from pptx import Presentation
+
+    tenant_id = seed(db)
+    report = reports.build_report(db, tenant_id=tenant_id, start=T0, end=T0 + timedelta(days=14), licence={"id": "x", "type": "pov", "org": "Acme"})
+    report["headline"]["sentence"] = "Hawk AI stopped 107 sensitive-data leaks across 6 AI tools in 14 days"
+    report["sections"]["observed"]["tools"] = [
+        {"name": f"Tool {i}", "interactions": 10 - i, "people": 1, "blocked": 0, "masked": 0, "status": "seen", "sanctioned": False} for i in range(6)
+    ]
+    prs = Presentation(io.BytesIO(exports.pptx_deck(report)))
+    texts = [" ".join(shape.text_frame.text for shape in slide.shapes if shape.has_text_frame) for slide in prs.slides]
+    # Six tools fit on the first observed slide; the nine assumptions on one slide.
+    assert not any("WHAT WE OBSERVED · 2 OF" in t for t in texts)
+    assert sum("VALUE · ASSUMPTIONS" in t for t in texts) == 1 and not any("ASSUMPTIONS · 1 OF" in t for t in texts)
+    answer = prs.slides[1]
+    title = next(sh for sh in answer.shapes if sh.has_text_frame and sh.text_frame.text.startswith("Hawk AI stopped 107"))
+    assert title.text_frame.paragraphs[0].runs[0].font.size.pt == 20
+    rule_top = min(sh.top for sh in answer.shapes if not sh.has_text_frame or not sh.text_frame.text) / 914400
+    assert (title.top + title.height) / 914400 <= rule_top
+
+
+def test_the_printable_report_is_fluid_on_screen_and_fixed_in_print(db):
+    tenant_id = seed(db)
+    report = reports.build_report(db, tenant_id=tenant_id, start=T0, end=T0 + timedelta(days=14), licence={"id": "x", "type": "pov", "org": "Acme"})
+    text = exports.html_report(report)
+    screen, printed = text.split("@media print")
+    assert "max-width: 1100px" in screen and "width: calc(100% - 24px)" in screen and "width: 297mm" not in screen
+    assert "repeat(auto-fit, minmax(min(200px, 100%), 1fr))" in screen and "overflow-x: hidden" in screen
+    assert "width: 297mm" in printed and "repeat(4, 1fr)" in printed
+    assert '<div class="tw"><table>' in text
 
 
 # ---- Migration 0128 ---------------------------------------------------------------------------------------------------

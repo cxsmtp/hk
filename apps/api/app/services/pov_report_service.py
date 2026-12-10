@@ -874,7 +874,8 @@ def build_report(
             .group_by(AuditLog.actor_user_id, AuditLog.action)
         ).all()
         ids = {str(a) for a, _, _ in rows if a}
-        names = {str(u.id): u.email for u in db.scalars(select(User).where(User.id.in_(ids))).all()} if ids else {}
+        # Administrators by their full name; the email only when no name is set.
+        names = {str(u.id): (u.full_name or "").strip() or u.email for u in db.scalars(select(User).where(User.id.in_(ids))).all()} if ids else {}
         per_admin: dict[str, Counter] = defaultdict(Counter)
         areas = Counter()
         policies_changed = approvals_handled = tickets = 0
