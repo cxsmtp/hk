@@ -42,12 +42,11 @@ def _has_nul(value: Any) -> bool:
 def body_has_nul(body: bytes, content_type: str) -> bool:
     """True when a JSON body holds the NUL character in a key or a value (a raw 0x00 byte, or the \\u0000 escape)."""
 
-    if not body:
+    if not body or "json" not in (content_type or "").lower():
+        # Files (multipart, octet-stream) hold binary on purpose; only JSON is checked.
         return False
     if b"\x00" in body:
         return True
-    if "json" not in (content_type or "").lower():
-        return False
     lowered = body.lower()
     if not any(escape in lowered for escape in _JSON_NUL_ESCAPES):
         return False
