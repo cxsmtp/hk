@@ -24,6 +24,12 @@ ITEM_LABELS: dict[str, str] = {
     "scan": "scans",
     "alerts": "alerts",
     "incidents": "incidents",
+    # Microsoft Defender for Endpoint (app/services/defender_endpoint_service.py).
+    "device": "devices",
+    "ai_app": "AI apps on endpoints",
+    "vulnerability": "vulnerabilities in AI apps",
+    "endpoint_alert": "endpoint alerts",
+    "ai_traffic": "AI domains reached from endpoints",
 }
 
 _MAX_DETAILS_BYTES = 8000

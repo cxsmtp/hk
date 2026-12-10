@@ -72,6 +72,9 @@ class SignalMapping:
     per_parent: str = ""
     #: Plain words for the setup guide and Test connection: which vendor feature or licence this read needs.
     needs: str = ""
+    #: Where the read is made: "" is the provider's own HTTP API at ``endpoint``; "mde" is Microsoft Defender for
+    #: Endpoint (app/services/defender_endpoint_service.py), read by its own client, not by ``endpoint``.
+    source: str = ""
 
 
 @dataclass(frozen=True)
@@ -121,6 +124,12 @@ class ConnectorPullResult:
     items: list[dict[str, Any]] = field(default_factory=list)
     #: Reads that failed while others worked, in plain words.
     warnings: list[str] = field(default_factory=list)
+    #: What the provider's next pull needs (Defender for Endpoint: the alerts cursor, when the snapshots were read).
+    state: dict[str, Any] | None = None
+    #: AI applications and AI traffic seen on endpoints, for shadow-AI discovery (each with ``_item``: its item key).
+    discovery: list[dict[str, Any]] = field(default_factory=list)
+    #: Item counts of reads not made this time (not due yet), carried from the pull that last made them.
+    carried_counts: dict[str, int] = field(default_factory=dict)
 
 
 def _spec(
@@ -710,17 +719,33 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         # Microsoft Graph security API: alerts_v2 and incidents (Defender XDR: Endpoint, Office 365, Identity, Cloud
         # Apps…). Before HK-00.03.30 this read the legacy /security/alerts (retired by Microsoft in 2026) under a
         # base address the console then overwrote with plain /v1.0, so every read answered 400 or 404.
+        # Beside Graph, the same app registration reads Microsoft Defender for Endpoint (WindowsDefenderATP): devices,
+        # AI applications installed on them, those applications' vulnerabilities, endpoint alerts and, when granted,
+        # one advanced hunting query for AI domains (app/services/defender_endpoint_service.py).
         base_url="https://graph.microsoft.com/v1.0",
         auth_mode="bearer",
         connector_spec=_spec(
-            auth_method="OAuth2 client credentials (Microsoft Graph security API)",
+            auth_method="OAuth2 client credentials (Microsoft Graph security API and Microsoft Defender for Endpoint API)",
             scopes=("SecurityAlert.Read.All", "SecurityIncident.Read.All"),
-            data_pulled=("Defender XDR alerts (alerts_v2)", "Defender XDR incidents", "Defender risk telemetry"),
+            data_pulled=(
+                "Defender XDR alerts (alerts_v2)",
+                "Defender XDR incidents",
+                "Defender risk telemetry",
+                "Defender for Endpoint devices",
+                "AI applications installed on endpoints (software inventory, browser extensions)",
+                "Vulnerabilities in those AI applications",
+                "Defender for Endpoint alerts (incremental)",
+                "AI domains reached from endpoints (advanced hunting, optional)",
+            ),
             polling_cadence_minutes=15,
             evidence_nodes_produced=(
                 "connector.microsoft_defender.alerts",
                 "connector.microsoft_defender.incidents",
                 "connector.microsoft_defender.ai_risk_signal",
+                "connector.microsoft_defender.endpoint_ai_apps",
+                "connector.microsoft_defender.endpoint_vulnerabilities",
+                "connector.microsoft_defender.endpoint_alerts",
+                "connector.microsoft_defender.endpoint_ai_traffic",
             ),
         ),
         signal_mappings=(
@@ -759,6 +784,50 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 list_key="value",
                 permission="the Microsoft Graph application permission SecurityAlert.Read.All",
                 max_records=500,
+            ),
+            SignalMapping(
+                signal_key="endpoint_ai_apps",
+                signal_type="security.microsoft_defender.endpoint_ai_apps",
+                control_id="CTRL-INPUT-001",
+                severity="high",
+                evidence_signal_type="connector.microsoft_defender.endpoint_ai_apps",
+                drift_title="AI applications installed on endpoints (Defender for Endpoint)",
+                endpoint="",
+                permission="Software.Read.All (WindowsDefenderATP application permission, admin consent)",
+                source="mde",
+            ),
+            SignalMapping(
+                signal_key="endpoint_vulnerabilities",
+                signal_type="security.microsoft_defender.endpoint_vulnerabilities",
+                control_id="CTRL-TOOL-001",
+                severity="high",
+                evidence_signal_type="connector.microsoft_defender.endpoint_vulnerabilities",
+                drift_title="Vulnerable AI applications on endpoints (Defender for Endpoint)",
+                endpoint="",
+                permission="Vulnerability.Read.All (WindowsDefenderATP application permission, admin consent)",
+                source="mde",
+            ),
+            SignalMapping(
+                signal_key="endpoint_alerts",
+                signal_type="security.microsoft_defender.endpoint_alerts",
+                control_id="CTRL-TOOL-001",
+                severity="high",
+                evidence_signal_type="connector.microsoft_defender.endpoint_alerts",
+                drift_title="Defender for Endpoint alerts",
+                endpoint="",
+                permission="Alert.Read.All (WindowsDefenderATP application permission, admin consent)",
+                source="mde",
+            ),
+            SignalMapping(
+                signal_key="endpoint_ai_traffic",
+                signal_type="security.microsoft_defender.endpoint_ai_traffic",
+                control_id="CTRL-INPUT-001",
+                severity="med",
+                evidence_signal_type="connector.microsoft_defender.endpoint_ai_traffic",
+                drift_title="AI domains reached from endpoints (Defender advanced hunting)",
+                endpoint="",
+                permission="AdvancedQuery.Read.All (WindowsDefenderATP application permission, admin consent)",
+                source="mde",
             ),
         ),
     ),
@@ -2061,7 +2130,25 @@ def provider_setup_fields(provider_key: str) -> list[dict[str, Any]]:
                 "help": "",
             },
         ]
-    return [dict(row) for row in _SETUP_FIELDS.get(provider_key, [])]
+    fields = [dict(row) for row in _SETUP_FIELDS.get(provider_key, [])]
+    if provider_key == "microsoft_defender":
+        from app.services.defender_endpoint_service import MDE_REGIONS, REGION_OFF
+
+        fields.append(
+            {
+                "key": "defender_endpoint_region",
+                "label": "Defender for Endpoint API region",
+                "kind": "select",
+                "target": "config",
+                "required": False,
+                "options": [
+                    *({"value": key, "label": row["label"]} for key, row in MDE_REGIONS.items()),
+                    {"value": REGION_OFF, "label": "Off: Microsoft Graph alerts and incidents only"},
+                ],
+                "help": "Global works for every tenant; a regional server near your tenant's data is faster. Off skips devices, AI apps on endpoints, vulnerabilities and endpoint alerts.",
+            }
+        )
+    return fields
 
 
 def _first_non_empty(data: dict[str, Any], keys: list[str]) -> str | None:
@@ -2647,6 +2734,10 @@ def build_monitoring_destination_policy() -> OutboundDestinationPolicy:
         if provider.host_suffixes:
             suffixes[source] = list(provider.host_suffixes)
     allowed.setdefault(_monitoring_destination_source("crowdstrike"), []).extend(row[1] for row in CROWDSTRIKE_CLOUDS.values())
+    from app.services.defender_endpoint_service import allowed_origins as defender_endpoint_origins
+
+    # Microsoft Defender for Endpoint: vendor-owned API hosts (global, regional, and the legacy securitycenter host).
+    allowed.setdefault(_monitoring_destination_source("microsoft_defender"), []).extend(defender_endpoint_origins())
     from app.services.checkmarx_one_service import CHECKMARX_REGIONS
 
     allowed["checkmarx"] = [
@@ -3576,7 +3667,7 @@ def _pull_http_signals(
     output: list[PullSignal] = []
     context_fields = read_context(connector_config, secrets)
     forbidden_query_markers = ("access_token=", "token=", "api_key=", "client_secret=", "password=")
-    selected_mappings = mappings or provider.signal_mappings
+    selected_mappings = tuple(m for m in (mappings or provider.signal_mappings) if not m.source)
     fetched: dict[tuple[str, ...], list[dict[str, Any]] | None] = {}
     by_signal: dict[str, list[dict[str, Any]] | None] = {}
     for mapping in selected_mappings:
@@ -3745,6 +3836,68 @@ def _pull_checkmarx(
     return signals, items, list(collected["warnings"])
 
 
+def _pull_defender_endpoint(
+    connector_config: dict[str, Any],
+    secrets: dict[str, Any],
+    *,
+    destination_policy: OutboundDestinationPolicy,
+    state: dict[str, Any] | None,
+    graph_headers: dict[str, str] | None,
+) -> Any:
+    """Microsoft Defender for Endpoint, with the same app registration as Graph. None when the API region is Off."""
+
+    from app.services.defender_endpoint_service import (
+        DefenderEndpointError,
+        EndpointCollection,
+        client_from_connector,
+        collect,
+        endpoint_api_enabled,
+    )
+
+    if not endpoint_api_enabled(connector_config):
+        return None
+    try:
+        client = client_from_connector(connector_config, secrets, destination_policy=destination_policy)
+    except DefenderEndpointError as exc:
+        return EndpointCollection(warnings=[exc.message], parts={"devices": "failed"}, state=dict(state or {}))
+    except ValueError as exc:
+        return EndpointCollection(warnings=[str(exc)], parts={"devices": "failed"}, state=dict(state or {}))
+    except Exception as exc:  # noqa: BLE001 - e.g. the address refused by the destination policy
+        return EndpointCollection(
+            warnings=["Defender for Endpoint: " + explain_connector_error(PROVIDERS["microsoft_defender"], exc)],
+            parts={"devices": "failed"},
+            state=dict(state or {}),
+        )
+    return collect(client, connector_config=connector_config, state=state, graph_headers=graph_headers)
+
+
+def _defender_endpoint_signals(collection: Any) -> list[PullSignal]:
+    """One signal per Defender for Endpoint read that found something this time (devices alone raise none)."""
+
+    now = datetime.now(timezone.utc)
+    by_type: dict[str, list[dict[str, Any]]] = {}
+    for item in collection.items:
+        by_type.setdefault(item["item_type"], []).append(item)
+    out: list[PullSignal] = []
+    for signal_key, item_type, part in (
+        ("endpoint_ai_apps", "ai_app", "software"),
+        ("endpoint_vulnerabilities", "vulnerability", "vulnerabilities"),
+        ("endpoint_alerts", "endpoint_alert", "alerts"),
+        ("endpoint_ai_traffic", "ai_traffic", "hunting"),
+    ):
+        rows = by_type.get(item_type) or []
+        if not rows:
+            continue
+        payload = {
+            "source": "microsoft_defender_for_endpoint",
+            "summary": dict(collection.summaries.get(part) or {}),
+            "_record_count": len(rows),
+            "examples": [{"title": row["title"], "severity": row["severity"], "category": row["category"]} for row in rows[:5]],
+        }
+        out.append(PullSignal(signal_key=signal_key, payload=payload, observed_at=now))
+    return out
+
+
 def _pull_aws_signals(
     secrets: dict[str, Any],
     connector_config: dict[str, Any],
@@ -3814,6 +3967,7 @@ def run_provider_pull(
     connector_config: dict[str, Any],
     secrets: dict[str, Any],
     destination_policy: OutboundDestinationPolicy | None = None,
+    state: dict[str, Any] | None = None,
 ) -> ConnectorPullResult:
     provider = PROVIDERS.get(provider_key)
     if provider is None:
@@ -3841,6 +3995,7 @@ def run_provider_pull(
     active_mappings: tuple[SignalMapping, ...] = provider.signal_mappings
     items: list[dict[str, Any]] = []
     read_errors: list[str] = []
+    endpoint_collection: Any = None
     try:
         if provider.auth_mode == "aws_sdk":
             aws_policy = destination_policy or build_monitoring_destination_policy()
@@ -3899,8 +4054,20 @@ def run_provider_pull(
             )
             if provider.key == "microsoft_365":
                 pulled.extend(_pull_purview_audit(provider, base_url=base_url, headers=headers, connector_config=connector_config, destination_policy=policy, items=items, errors=read_errors))
-            distinct_reads = {(_resolve_endpoint(m.endpoint, read_context(connector_config, secrets)), m.match_any) for m in active_mappings}
-            if read_errors and len(read_errors) >= len(distinct_reads):
+            distinct_reads = {(_resolve_endpoint(m.endpoint, read_context(connector_config, secrets)), m.match_any) for m in active_mappings if not m.source}
+            graph_failed = bool(read_errors) and len(read_errors) >= len(distinct_reads)
+            if provider.key == "microsoft_defender":
+                endpoint_collection = _pull_defender_endpoint(
+                    connector_config, secrets, destination_policy=policy, state=state, graph_headers=headers
+                )
+                if endpoint_collection is not None:
+                    items.extend(endpoint_collection.items)
+                    pulled.extend(_defender_endpoint_signals(endpoint_collection))
+                    endpoint_worked = any(value == "ok" for value in endpoint_collection.parts.values())
+                    read_errors.extend(endpoint_collection.warnings)
+                    if graph_failed and endpoint_worked:
+                        graph_failed = False
+            if read_errors and graph_failed:
                 error_text = " ".join(dict.fromkeys(read_errors))
                 logger.warning("Connector pull failed: %s: %s", provider_key, error_text, extra={"provider_key": provider_key, "reason_code": "pull_error"})
                 return ConnectorPullResult(
@@ -3910,6 +4077,7 @@ def run_provider_pull(
                     error=error_text,
                     pulled_count=0,
                     normalized_signals=[],
+                    state=endpoint_collection.state if endpoint_collection is not None else None,
                 )
     except Exception as exc:  # noqa: BLE001
         message = explain_connector_error(provider, exc)
@@ -3953,7 +4121,7 @@ def run_provider_pull(
             continue
         raw_record_payload = signal.payload if isinstance(signal.payload, dict) else {"value": signal.payload}
         record_payload = raw_record_payload
-        if is_microsoft_graph_provider(provider.key):
+        if is_microsoft_graph_provider(provider.key) and not mapping.source:
             record_payload = metadata_only_graph_record(
                 record=record_payload,
                 provider_key=provider.key,
@@ -4084,6 +4252,9 @@ def run_provider_pull(
         normalized_signals=normalized,
         items=items,
         warnings=warnings,
+        state=endpoint_collection.state if endpoint_collection is not None else None,
+        discovery=list(endpoint_collection.discovery) if endpoint_collection is not None else [],
+        carried_counts=dict(endpoint_collection.carried_counts) if endpoint_collection is not None else {},
     )
 
 

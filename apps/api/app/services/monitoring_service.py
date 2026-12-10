@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -31,6 +32,8 @@ from app.services.integration_connector_service import (
 )
 from app.services.outbound_destination_policy import OutboundDestinationPolicy
 from app.services.runtime_intelligence import RUNTIME_FINDING_TYPES
+
+logger = logging.getLogger(__name__)
 
 
 SAAS_APP_BY_PROVIDER: dict[str, str] = {
@@ -978,6 +981,40 @@ def record_pull_outcome(
     connector.metadata_json = metadata
 
 
+#: Discovery hand-overs per pull at most; the rest follow on the next pulls (they stay new until fetched).
+MAX_ENDPOINT_DISCOVERY_PER_PULL = 500
+
+
+def _ingest_endpoint_discovery(db: Session, *, tenant_id: str, connector: Connector, payloads: list[dict[str, Any]]) -> int:
+    from app.db.models.monitoring import ConnectorItem
+    from app.services.shadow_ai.endpoint_ingest_service import ingest_endpoint_signal
+
+    keys = [tuple(payload.get("_item") or ("", "")) for payload in payloads]
+    external_ids = list({external_id for _, external_id in keys if external_id})
+    known: set[tuple[str, str]] = set()
+    for start in range(0, len(external_ids), 500):
+        chunk = external_ids[start : start + 500]
+        known.update(
+            (row.item_type, row.external_id)
+            for row in db.scalars(
+                select(ConnectorItem).where(ConnectorItem.connector_id == connector.id, ConnectorItem.external_id.in_(chunk))
+            ).all()
+        )
+    handed = 0
+    for key, payload in zip(keys, payloads):
+        if key in known or handed >= MAX_ENDPOINT_DISCOVERY_PER_PULL:
+            continue
+        body = {k: v for k, v in payload.items() if not k.startswith("_") and v is not None}
+        body["connector_id"] = connector.id
+        try:
+            with db.begin_nested():
+                ingest_endpoint_signal(db, tenant_id=tenant_id, payload=body, actor_user_id=None)
+            handed += 1
+        except Exception:  # noqa: BLE001 - discovery is best effort; the item itself is still stored
+            logger.warning("Endpoint discovery hand-over failed", exc_info=True, extra={"connector_id": connector.id})
+    return handed
+
+
 def run_connector_once(
     db: Session,
     *,
@@ -1002,12 +1039,14 @@ def run_connector_once(
 
     from app.services.connector_activity import connector_scope
 
+    pull_state = dict((connector.metadata_json or {}).get("pull_state") or {})
     with connector_scope(tenant_id=tenant_id, connector=connector.name or provider_key, connector_id=connector.id):
         pull_result = run_provider_pull(
             provider_key=provider_key,
             connector_config=connector_config,
             secrets=secrets,
             destination_policy=policy,
+            state=pull_state,
         )
 
     pull_root = create_evidence_node(
@@ -1035,7 +1074,13 @@ def run_connector_once(
     # pull line says it in plain words: when it last worked, how many items, and what failed.
     from app.services.connector_item_service import store_items, summary_text
 
+    # AI applications and AI traffic seen on endpoints (Microsoft Defender for Endpoint) reach shadow-AI discovery, once
+    # per application and device: only those not fetched before are handed over.
+    if pull_result.discovery:
+        _ingest_endpoint_discovery(db, tenant_id=tenant_id, connector=connector, payloads=pull_result.discovery)
     item_counts = store_items(db, connector=connector, items=pull_result.items, seen_at=now) if pull_result.items else {}
+    for kind, count in (pull_result.carried_counts or {}).items():
+        item_counts.setdefault(kind, int(count))
     record_pull_outcome(
         connector,
         status=pull_result.status,
@@ -1045,6 +1090,11 @@ def run_connector_once(
         error=pull_result.error,
         message=summary_text(status=pull_result.status, counts=item_counts, warnings=list(pull_result.warnings), error=pull_result.error),
     )
+
+    if pull_result.state is not None:
+        metadata = dict(connector.metadata_json or {})
+        metadata["pull_state"] = pull_result.state
+        connector.metadata_json = metadata
 
     if pull_result.status in {"success", "partial"}:
         connector.status = "active"
