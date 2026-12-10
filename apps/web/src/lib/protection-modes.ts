@@ -2,6 +2,7 @@
 //
 // Monitor: record only, never interferes (the default when the plugin is installed).
 // Mask:    confidential data is replaced with placeholders and the prompt goes; what a rule would block is a warning.
+//          A file cannot be masked: an upload a rule blocks stays blocked (and a justification rule still asks).
 // Block:   full enforcement.
 // Explicit admin blocks (blocked sites, an app set to "Block entirely", the kill switch) apply in every mode.
 
@@ -15,12 +16,12 @@ export const PROTECTION_MODES: Array<{ id: ProtectionMode; label: string; summar
   {
     id: "monitor",
     label: "Monitor",
-    summary: "Record only. Nothing is blocked, masked or warned; each event shows what the rules would have done. The default when the extension is installed.",
+    summary: "Record only. Nothing is blocked, masked or warned, and file uploads are not blocked; each event shows what the rules would have done. The default when the extension is installed.",
   },
   {
     id: "mask",
     label: "Mask",
-    summary: "Confidential data is replaced with placeholders and the prompt goes. Anything else a rule would block becomes a warning the person can continue past.",
+    summary: "Confidential data is replaced with placeholders and the prompt goes. Anything else a rule would block in a prompt becomes a warning the person can continue past. A file can't be masked, so a file upload a rule blocks is still blocked.",
   },
   {
     id: "block",

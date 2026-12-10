@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveSiteCatalogue } from "./catalogue/site-catalogue";
 import {
   CONTENT_SCRIPT_FILE,
+  DYNAMIC_PAGE_HOOK_ID,
   DYNAMIC_SCRIPT_ID,
+  PAGE_HOOK_FILE,
   patternCovers,
   requestMissingHostPermissions,
   syncDynamicContentScripts,
@@ -104,6 +106,15 @@ describe("registering the content script for new AI sites", () => {
       allFrames: true,
       runAt: "document_idle",
       persistAcrossSessions: true,
+    }, {
+      // The page-world file picker hook goes with it on the same hosts.
+      id: DYNAMIC_PAGE_HOOK_ID,
+      matches: ["https://chat.deepseek.com/*"],
+      js: [PAGE_HOOK_FILE],
+      allFrames: true,
+      runAt: "document_start",
+      world: "MAIN",
+      persistAcrossSessions: true,
     }]);
   });
 
@@ -115,9 +126,12 @@ describe("registering the content script for new AI sites", () => {
     await syncDynamicContentScripts(catalogue, manifest);
     expect(api.scripting.updateContentScripts).toHaveBeenCalledTimes(1);
     expect(registered[0].matches).toEqual(["https://chat.deepseek.com/*", "https://chat.mistral.ai/*"]);
+    // A registration from before the page-world hook existed gets the hook added.
+    expect(api.scripting.registerContentScripts).toHaveBeenCalledTimes(1);
+    expect(registered.map((script) => script.id)).toEqual([DYNAMIC_SCRIPT_ID, DYNAMIC_PAGE_HOOK_ID]);
     await syncDynamicContentScripts(catalogue, manifest);
     expect(api.scripting.updateContentScripts).toHaveBeenCalledTimes(1);
-    expect(api.scripting.registerContentScripts).not.toHaveBeenCalled();
+    expect(api.scripting.registerContentScripts).toHaveBeenCalledTimes(1);
   });
 
   it("removes the registration when no granted host is left", async () => {

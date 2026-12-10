@@ -24,8 +24,8 @@ export const protectionModes: GuideTopic = {
           kind: "table",
           head: ["Mode", "Browser extension", "Gateway", "Rules that say block"],
           rows: [
-            ["Monitor", "Nothing is stopped, masked or warned. Each prompt, upload and account is recorded with what the rules would have done.", "Every request goes through; the decision it would have had is recorded.", "Recorded only"],
-            ["Mask", "Confidential data is replaced with placeholders and the prompt goes. Personal accounts and other blocks are shown as a warning the person can continue past.", "Sensitive data is redacted; other blocks become warnings.", "Masked when the data can be masked, otherwise a warning"],
+            ["Monitor", "Nothing is stopped, masked or warned, and file uploads are not blocked. Each prompt, upload and account is recorded with what the rules would have done.", "Every request goes through; the decision it would have had is recorded.", "Recorded only"],
+            ["Mask", "Confidential data is replaced with placeholders and the prompt goes. Personal accounts and other blocks in prompts are shown as a warning the person can continue past. A file can't be masked, so a file upload a rule blocks is still blocked, and one that needs a justification still asks for it.", "Sensitive data is redacted; other blocks become warnings.", "Masked when the data can be masked, otherwise a warning; file uploads blocked"],
             ["Block", "Prompts, uploads and sites are stopped where a rule says block; redact rules mask; warn rules warn.", "Full enforcement.", "Blocked"],
           ],
         },

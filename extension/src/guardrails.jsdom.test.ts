@@ -408,21 +408,42 @@ describe("drag-drop and images go to the server and the original drop proceeds",
     dispose();
   });
 
-  it("sends a dropped image to the server and applies the unknown-content action (warn) when it cannot be read", async () => {
+  it("sends a dropped image to the server and asks for a justification (Block mode) when it cannot be read", async () => {
     const { zone, received } = setupDropZone();
     const image = new File([new Uint8Array([137, 80, 78, 71, 0, 0, 0, 0])], "screenshot.png", { type: "image/png" });
     const { calls, dispose } = installHooks(makePolicy(), async () => serverDecision("allow", { content_unverified: true }));
-    zone.dispatchEvent(fileDropEvent([image]));
-    await flush();
-    const checkedMeta = (calls.checks[0].file_meta as Array<Record<string, unknown>>)[0];
-    expect(checkedMeta.content_b64).toBeTruthy();
-    expect(calls.warns).toHaveLength(1);
-    expect(String(calls.warns[0].recommendation)).toContain("could not read the text in this image or PDF");
-    expect(calls.blocks).toHaveLength(0);
-    // The person chose to continue: the original drop goes through.
-    expect(received).toHaveLength(1);
-    expect(JSON.stringify(calls.telemetry)).not.toContain(String(checkedMeta.content_b64));
-    dispose();
+    try {
+      zone.dispatchEvent(fileDropEvent([image]));
+      await flush();
+      const checkedMeta = (calls.checks[0].file_meta as Array<Record<string, unknown>>)[0];
+      expect(checkedMeta.content_b64).toBeTruthy();
+      // Not a click-through warning: the person must give a reason (the harness cancels), so nothing reaches the page.
+      expect(calls.warns).toHaveLength(0);
+      expect(received).toHaveLength(0);
+      expect(JSON.stringify(calls.telemetry)).toContain("require_justification_cancel");
+      expect(JSON.stringify(calls.telemetry)).not.toContain(String(checkedMeta.content_b64));
+    } finally {
+      dispose();
+    }
+  });
+
+  it("warns on an unreadable image in Monitor (legacy discovery), where the upload goes anyway", async () => {
+    const { zone, received } = setupDropZone();
+    const image = new File([new Uint8Array([137, 80, 78, 71, 0, 0, 0, 0])], "screenshot.png", { type: "image/png" });
+    expect(resolveUnverifiedContentDecision(
+      { decision: "allow", reason_code: "ok", explanation: "ok", content_unverified: true },
+      makePolicy({}, "discovery"),
+    ).decision).toBe("warn");
+    const { calls, dispose } = installHooks(makePolicy({}, "discovery"), async () => serverDecision("allow"));
+    try {
+      zone.dispatchEvent(fileDropEvent([image]));
+      await flush();
+      // Monitor does not hold the drop at all.
+      expect(calls.checks).toHaveLength(0);
+      expect(received).toHaveLength(1);
+    } finally {
+      dispose();
+    }
   });
 
   it("blocks an unreadable image when the policy's unknown-content action is block", async () => {
@@ -471,7 +492,9 @@ describe("drag-drop and images go to the server and the original drop proceeds",
 
   it("resolves an unreadable file to the configured action", () => {
     const base = { decision: "allow", reason_code: "ok", explanation: "ok", content_unverified: true };
-    expect(resolveUnverifiedContentDecision(base, makePolicy()).decision).toBe("warn");
+    expect(resolveUnverifiedContentDecision(base, makePolicy()).decision).toBe("require_justification");
+    expect(resolveUnverifiedContentDecision(base, makePolicy({}, "discovery")).decision).toBe("warn");
+    expect(resolveUnverifiedContentDecision(base, makePolicy({ unknown_content_action: "block" })).decision).toBe("block");
     expect(resolveUnverifiedContentDecision(base, makePolicy({ unknown_content_action: "allow" })).decision).toBe("allow");
     expect(resolveUnverifiedContentDecision({ ...base, content_unverified: false }, makePolicy()).reason_code).toBe("ok");
   });

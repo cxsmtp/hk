@@ -29,6 +29,7 @@ from app.services.ai_iam_service import (
 from app.services.audit_service import write_audit_log
 from app.services.browser_extension_service import build_extension_policy_sync, protection_mode_for_domain
 from app.services.platform_mode_service import (
+    PLATFORM_MODE_ENFORCE,
     PROTECTION_MODE_MASK,
     PROTECTION_MODE_MONITOR,
     legacy_platform_mode,
@@ -727,6 +728,10 @@ def evaluate_data_transfer_and_record(
     # The destination's protection mode (company-wide or the app's own), decided here rather than by the client.
     protection_mode = protection_mode_for_domain(policy_sync, destination_domain)
     platform_mode = legacy_platform_mode(protection_mode)
+    # A file cannot be masked: in Mask mode a file upload is decided by the Block-mode rules (rules_platform_mode),
+    # and its block or justification is not turned into a warning below. Pastes keep Mask's own handling.
+    file_rules_as_block = bool(content_file_meta) and protection_mode == PROTECTION_MODE_MASK
+    rules_platform_mode = PLATFORM_MODE_ENFORCE if file_rules_as_block else platform_mode
     destination_ai_system_id, resolved_destination_name, destination_discovery_status = _resolve_destination_ai_system(
         db,
         tenant_id=tenant_id,
@@ -795,13 +800,13 @@ def evaluate_data_transfer_and_record(
             destination_domain=destination_domain,
             destination_ai_system_id=destination_ai_system_id,
             destination_discovery_status=destination_discovery_status,
-            platform_mode=platform_mode,
+            platform_mode=rules_platform_mode,
             destination_app_name=destination_app_name,
             action_type=policy_action_type,
         )
     except Exception as exc:
         fallback = fallback_decision_for_gateway_failure(
-            platform_mode=platform_mode,
+            platform_mode=rules_platform_mode,
             normalized_event=dict(routing.get("normalized_event") or {}),
         )
         routing_fallback_audit_id, routing_fallback_evidence_id = record_routing_failure(
@@ -845,7 +850,7 @@ def evaluate_data_transfer_and_record(
         decision = TransferDecision(
             **{
                 **decision.__dict__,
-                "decision": "block" if platform_mode != "discovery" else "warn",
+                "decision": "block" if rules_platform_mode != "discovery" else "warn",
                 "reason_code": "unknown_ai_destination_not_registered",
                 "explanation": "Destination AI system is not registered in Trust Center.",
                 "recommended_action": "route_to_governance",
@@ -886,7 +891,7 @@ def evaluate_data_transfer_and_record(
     hard_block_active = decision.decision in {"block", "require_justification"} and decision.reason_code in hard_block_reasons
     if scoped_policy.matched:
         scoped_decision = _map_scoped_transfer_decision(scoped_policy.decision, fallback=decision.decision)
-        if platform_mode == "discovery" and scoped_decision == "block":
+        if rules_platform_mode == "discovery" and scoped_decision == "block":
             scoped_decision = "warn"
         scoped_reason_code = str(scoped_policy.reason_code or "scoped_policy_matched")
         apply_scoped_overlay = (
@@ -952,12 +957,12 @@ def evaluate_data_transfer_and_record(
     intent_policy = dict(payload.get("intent_policy") or {}) if isinstance(payload.get("intent_policy"), dict) else {}
     if not intent_policy:
         intent_policy = dict(policy_sync.intent_aware_action_control or {})
-        if platform_mode == "discovery" and str(intent_policy.get("mode") or "").strip().lower() == "block":
+        if rules_platform_mode == "discovery" and str(intent_policy.get("mode") or "").strip().lower() == "block":
             intent_policy["mode"] = "warn"
     if not intent_policy:
         intent_policy = {
             "policy_id": "INTENT_AWARE_AI_ACTION_CONTROL",
-            "mode": "warn" if platform_mode == "discovery" else "block",
+            "mode": "warn" if rules_platform_mode == "discovery" else "block",
         }
     intent_aware_decision = evaluate_intent_aware_action_control(
         intent_context=intent_context,
@@ -1074,7 +1079,7 @@ def evaluate_data_transfer_and_record(
         hinted_control_ids=hinted_controls,
     )
     mapped_control_decision = _map_control_engine_transfer_decision(control_decision.decision, fallback=decision.decision)
-    if platform_mode == "discovery" and mapped_control_decision == "block":
+    if rules_platform_mode == "discovery" and mapped_control_decision == "block":
         mapped_control_decision = "warn"
     intent_shadow_observation = (
         str(intent_aware_decision.get("mode") or "").strip().lower() == "shadow"
@@ -1560,8 +1565,13 @@ def evaluate_data_transfer_and_record(
         # Monitor records only: the person is never stopped, warned or asked for a justification.
         final_transfer_decision = "allow"
         redact_paste = False
-    elif protection_mode == PROTECTION_MODE_MASK and final_transfer_decision in {"block", "require_justification"}:
-        # Mask never blocks: what could not be masked is a warning.
+    elif (
+        protection_mode == PROTECTION_MODE_MASK
+        and final_transfer_decision in {"block", "require_justification"}
+        and not file_rules_as_block
+    ):
+        # Mask never blocks a paste: what could not be masked is a warning. A file cannot be masked, so its block or
+        # justification stands.
         final_transfer_decision = "warn"
     return {
         "decision": final_transfer_decision,

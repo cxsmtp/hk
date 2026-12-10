@@ -281,8 +281,9 @@ export function policyForHost(policy: ExtensionPolicy, host: string): ExtensionP
 }
 
 /**
- * What the person gets for a decision under the mode: Monitor allows (the caller records what would have happened),
- * Mask turns a block into a warning (a block for sensitive values is masked before this), Block leaves it.
+ * What the person gets for a prompt or text decision under the mode: Monitor allows (the caller records what would
+ * have happened), Mask turns a block into a warning (a block for sensitive values is masked before this), Block leaves
+ * it. Files use fileDecisionUnderMode: a file cannot be masked, so Mask keeps a file block.
  */
 export function decisionUnderMode<T extends string>(
   policy: Pick<ExtensionPolicy, "protection_mode" | "platform_mode">,
@@ -293,6 +294,29 @@ export function decisionUnderMode<T extends string>(
   if (normalized === "mask" && (decision === "block" || decision === "require_justification")) return "warn";
   return decision;
 }
+
+/**
+ * Whether files (file picker, drop, paste) are held and checked before the page gets them: in Mask and Block mode.
+ * A file cannot be masked, so Mask holds files exactly as Block does; Monitor lets them go and records them.
+ */
+export function fileUploadsEnforced(policy: Pick<ExtensionPolicy, "protection_mode" | "platform_mode">): boolean {
+  if (String(policy.platform_mode || "").trim().toLowerCase() === "enforce") return true;
+  return policyProtectionMode(policy) !== "monitor";
+}
+
+/**
+ * What the person gets for a file decision under the mode: Monitor allows (and records); Mask and Block keep the
+ * decision, because a file cannot be masked: a block stays a block and a justification stays a justification.
+ */
+export function fileDecisionUnderMode<T extends string>(
+  policy: Pick<ExtensionPolicy, "protection_mode" | "platform_mode">,
+  decision: T,
+): T | "allow" {
+  return policyProtectionMode(policy) === "monitor" ? "allow" : decision;
+}
+
+/** The banner text for a file that Mask mode stopped: it says why masking did not help. */
+export const MASK_MODE_FILE_BLOCK_MESSAGE = "This file contains sensitive data and can't be masked, so it was not uploaded.";
 
 export const DEFAULT_CONFIRMATION_BUDGET_MS = 1500;
 export const DEFAULT_FILE_CONFIRMATION_BUDGET_MS = 2500;
