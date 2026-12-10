@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
@@ -262,7 +262,7 @@ def _action_to_response(db: Session, *, tenant_id: str, payload: dict[str, Any])
         requires_evidence_display=bool(payload.get("requires_evidence_display")),
         requires_diff_preview=bool(payload.get("requires_diff_preview")),
         side_effect_level=_clean(payload.get("side_effect_level")),
-        created_at=payload.get("created_at") or datetime.utcnow(),
+        created_at=payload.get("created_at") or datetime.now(timezone.utc),
         source_summary=summary,
         proof_timeline_url=_proof_timeline_url(source_object_type, source_object_id),
     )
@@ -417,7 +417,7 @@ def decide_action(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except ValueError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     decision_row = db.scalar(
         select(AGUIDecision).where(

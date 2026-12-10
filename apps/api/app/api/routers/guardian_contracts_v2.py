@@ -149,7 +149,7 @@ def create_contract(
     try:
         row = create_v2_contract(db, tenant_id=ctx.tenant.id, payload=payload.model_dump())
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,
@@ -299,7 +299,7 @@ def update_contract(
             payload=update_payload,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,

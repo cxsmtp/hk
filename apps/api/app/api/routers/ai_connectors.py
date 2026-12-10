@@ -57,7 +57,7 @@ def write_ai_connector_policy(
         db.commit()
     except AIConnectorPolicyError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
     return policy_view(db, tenant_id=ctx.tenant.id)
 
 

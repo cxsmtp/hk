@@ -87,7 +87,7 @@ def update_platform_mode(
     requested = str(payload.platform_mode or "").strip().lower()
     if not is_protection_mode_value(requested):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="platform_mode must be one of: monitor, mask, block (or the old discovery, enforce)",
         )
     mode = normalize_protection_mode(requested)

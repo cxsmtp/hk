@@ -133,7 +133,7 @@ def assertions(
     if state:
         normalized = state.strip().upper()
         if normalized not in {"UNKNOWN", "CURRENT", "STALE", "REGRESSED"}:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid assurance state")
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid assurance state")
         query = query.where(ControlAssertion.assurance_state == normalized)
     rows = tuple(db.scalars(query.order_by(ControlAssertion.updated_at.desc())).all())
     return {

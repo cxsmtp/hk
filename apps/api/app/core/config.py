@@ -1037,6 +1037,7 @@ class Settings(BaseSettings):
                 "password123",
                 "secret",
                 "test-secret-key",
+                "test-secret-key-unit-tests-only-not-for-use",
                 "dev-secret",
                 "hawk-secret",
             }

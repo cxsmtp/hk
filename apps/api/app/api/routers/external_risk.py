@@ -125,7 +125,7 @@ def post_source(
     try:
         row = upsert_source(db, tenant_id=ctx.tenant.id, payload=payload.model_dump(exclude_none=True))
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     write_audit_log(
         db,

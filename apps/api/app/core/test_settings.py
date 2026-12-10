@@ -32,7 +32,7 @@ def apply_test_settings() -> None:
     os.environ.setdefault("REDIS_URL", os.getenv("TEST_REDIS_URL", "redis://redis:6379/0"))
     os.environ.setdefault("CELERY_BROKER_URL", os.getenv("TEST_CELERY_BROKER_URL", "redis://redis:6379/1"))
     os.environ.setdefault("CELERY_RESULT_BACKEND", os.getenv("TEST_CELERY_RESULT_BACKEND", "redis://redis:6379/2"))
-    os.environ.setdefault("SECRET_KEY", os.getenv("TEST_SECRET_KEY", "test-secret-key"))
+    os.environ.setdefault("SECRET_KEY", os.getenv("TEST_SECRET_KEY", "test-secret-key-unit-tests-only-not-for-use"))
     os.environ.setdefault("SECRET_KEY_LOCK_ENABLED", os.getenv("TEST_SECRET_KEY_LOCK_ENABLED", "false"))
     os.environ.setdefault(
         "SELF_REGISTRATION_ENABLED",

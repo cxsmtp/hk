@@ -223,7 +223,7 @@ def update_github_repository_governance_route(
     except ValueError as exc:
         db.rollback()
         detail = str(exc)
-        status_code = status.HTTP_409_CONFLICT if detail == "governance version conflict" else status.HTTP_422_UNPROCESSABLE_ENTITY
+        status_code = status.HTTP_409_CONFLICT if detail == "governance version conflict" else status.HTTP_422_UNPROCESSABLE_CONTENT
         raise HTTPException(status_code=status_code, detail=detail) from exc
 
 
@@ -251,7 +251,7 @@ def bind_github_repository_runtime_route(
     except ValueError as exc:
         db.rollback()
         detail = str(exc)
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT if detail == "governance version conflict" else status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail) from exc
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT if detail == "governance version conflict" else status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail) from exc
 
 
 @router.delete("/control-coverage/source-control/github-repositories/runtime-bindings/{binding_id}")
@@ -268,7 +268,7 @@ def revoke_github_repository_runtime_route(
     except ValueError as exc:
         db.rollback()
         detail = str(exc)
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND if detail == "runtime binding not found" else status.HTTP_409_CONFLICT if detail == "governance version conflict" else status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail) from exc
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND if detail == "runtime binding not found" else status.HTTP_409_CONFLICT if detail == "governance version conflict" else status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail) from exc
 
 
 @router.put("/control-coverage/source-control/github-repositories/repositories/{repository_id}/operation-controls")
@@ -285,7 +285,7 @@ def save_github_repository_operation_controls_route(
     except ValueError as exc:
         db.rollback()
         detail = str(exc)
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT if detail == "governance version conflict" else status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail) from exc
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT if detail == "governance version conflict" else status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail) from exc
 
 
 @router.put("/control-coverage/source-control/github-repositories/repositories/{repository_id}/agent-policy")
@@ -302,7 +302,7 @@ def save_github_repository_agent_policy_route(
     except ValueError as exc:
         db.rollback()
         detail = str(exc)
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT if detail == "governance version conflict" else status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail) from exc
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT if detail == "governance version conflict" else status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail) from exc
 
 
 @router.post("/control-coverage/source-control/github-repositories/mutation-approvals")
@@ -405,7 +405,7 @@ def framework_coverage(
             min_simulations=min_simulations,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
 
 @router.get("/controls/explorer", response_model=ControlExplorerResponse)

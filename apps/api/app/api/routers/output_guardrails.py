@@ -145,7 +145,7 @@ def _save(ai_system_id: str, body: ProfileBody, ctx: TenantContext, db: Session,
         raise _not_found() from None
     except ProfileError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
 
 
 @router.put("/profiles/{ai_system_id}")
@@ -281,7 +281,7 @@ def _drift_call(db: Session, action):
         raise _not_found() from None
     except drift_service.DriftError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
 
 
 @router.get("/drift")

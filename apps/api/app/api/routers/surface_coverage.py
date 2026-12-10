@@ -619,12 +619,12 @@ def _validate_microsoft_connector_endpoint(endpoint: str, *, allow_insecure_loca
     parsed = urlparse(endpoint)
     if not parsed.scheme or not parsed.netloc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Invalid Microsoft connector endpoint: {endpoint}",
         )
     if parsed.username or parsed.password:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Microsoft live connector endpoints cannot contain embedded credentials",
         )
     host = _safe_str(parsed.hostname).lower().rstrip(".")
@@ -636,7 +636,7 @@ def _validate_microsoft_connector_endpoint(endpoint: str, *, allow_insecure_loca
     if parsed.scheme == "http" and allow_insecure_local_http and _is_loopback_host(parsed.hostname):
         return
     raise HTTPException(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         detail=(
             "Microsoft live connector endpoints must use HTTPS on an approved Microsoft or Azure origin; "
             "localhost HTTP is allowed only when allow_insecure_local_http is set for testing"
@@ -778,7 +778,7 @@ def _pull_foundry_inventory(payload: MicrosoftFoundrySyncRequest) -> dict[str, A
         return inventory
     if not _safe_str(payload.access_token):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="access_token or inventory is required for Foundry sync",
         )
     inventory: dict[str, Any] = {}
@@ -1177,7 +1177,7 @@ def _pull_copilot_inventory(payload: MicrosoftCopilotSyncRequest) -> dict[str, A
         return inventory
     if not _safe_str(payload.access_token):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="access_token or inventory is required for Copilot sync",
         )
     inventory: dict[str, Any] = {}
@@ -2142,7 +2142,7 @@ def _ingest(
     if force_app:
         body["app"] = force_app
     if not str(body.get("app") or "").strip():
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="app is required")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="app is required")
     for attempt in range(1, SQLITE_LOCK_RETRY_ATTEMPTS + 1):
         try:
             return ingest_surface_event(
@@ -2207,7 +2207,7 @@ def _resolve_endpoint_heartbeat_user_id(
         }
 
     raise HTTPException(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         detail={
             "code": "endpoint_heartbeat_user_not_in_tenant",
             "message": "Endpoint heartbeat user reference must resolve to a user in the selected tenant.",

@@ -1160,7 +1160,7 @@ def update_finding_status(
     normalized = str(payload.status or "").strip().lower()
     if normalized not in ALLOWED_FINDING_STATUSES:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Invalid status. Allowed: {', '.join(sorted(ALLOWED_FINDING_STATUSES))}",
         )
 
@@ -1194,7 +1194,7 @@ def assign_finding_owner(
     owner_department = str(payload.owner_department or "").strip() or None
     if not owner_user_id and not owner_department:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Provide owner_user_id or owner_department",
         )
 

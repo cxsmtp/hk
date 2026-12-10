@@ -1022,7 +1022,7 @@ def ingest_browser_telemetry(
         )
     except ValueError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except Exception as exc:
         diagnostic = {
             "level": "error",
@@ -1064,7 +1064,7 @@ def extension_removal_authorization(
         )
     except ValueError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     return ExtensionRemovalAuthorizationResponse.model_validate(result)
 
 
@@ -1111,7 +1111,7 @@ def extension_status_report(
         )
     except ValueError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     return ExtensionStatusReportResponse.model_validate(result)
 
 
@@ -1185,7 +1185,7 @@ def browser_interaction_eval(
                 )
         except ValueError as exc:
             db.rollback()
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     _schedule_interaction_enrichment(background_tasks, db, result)
     return BrowserInteractionEvalResponse.model_validate(result)
 
@@ -1261,6 +1261,6 @@ def desktop_interaction_eval(
                 )
         except ValueError as exc:
             db.rollback()
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     _schedule_interaction_enrichment(background_tasks, db, result)
     return BrowserInteractionEvalResponse.model_validate(result)

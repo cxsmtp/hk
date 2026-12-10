@@ -71,7 +71,7 @@ def register_h2_surface_source(
     except ValueError:
         db.rollback()
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Invalid HMAIR surface source registration",
         ) from None
 

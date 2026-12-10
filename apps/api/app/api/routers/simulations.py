@@ -396,7 +396,7 @@ def run_agentic_chain_integrity_validation(
                 raise ValueError("scenario_id is required unless run_all=true")
             reports = [run_scenario(payload.scenario_id, payload.defense_mode)]  # type: ignore[arg-type]
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     persistence = persist_chain_integrity_reports(db, tenant_id=ctx.tenant.id, reports=reports)
     db.commit()
     return AgenticChainRunResponse(
@@ -477,7 +477,7 @@ def generate_simulation_definitions(
         )
     except ValueError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     write_audit_log(
         db,
@@ -514,7 +514,7 @@ def bootstrap_rfp_catalog(
         )
     except ValueError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     write_audit_log(
         db,
@@ -647,7 +647,7 @@ def run_simulation_pack(
         )
     except ValueError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except GovernanceViolationError as exc:
         db.rollback()
         raise HTTPException(
@@ -704,7 +704,7 @@ def _ensure_controls_exist(db: Session, *, tenant_id: str, control_ids: list[str
     ensure_canonical_controls(db, tenant_id=tenant_id)
     normalized_control_ids = normalize_control_ids(control_ids)
     if not normalized_control_ids:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="maps_to_controls cannot be empty")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="maps_to_controls cannot be empty")
 
     rows = db.scalars(
         select(Control).where(
@@ -716,7 +716,7 @@ def _ensure_controls_exist(db: Session, *, tenant_id: str, control_ids: list[str
     missing = [control_id for control_id in normalized_control_ids if control_id not in found]
     if missing:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Unknown control ids in maps_to_controls: {', '.join(missing)}",
         )
 
@@ -752,7 +752,7 @@ def create_control(
 ):
     if payload.is_global:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Tenant administrators cannot create global controls",
         )
     row = Control(
@@ -854,7 +854,7 @@ def create_definition(
             version=payload.version,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     _ensure_controls_exist(db, tenant_id=ctx.tenant.id, control_ids=normalized_dsl["maps_to_controls"])
 
@@ -923,7 +923,7 @@ def update_definition(
             version=version,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     _ensure_controls_exist(db, tenant_id=ctx.tenant.id, control_ids=normalized_dsl["maps_to_controls"])
 

@@ -85,7 +85,7 @@ def _audit(db: Session, ctx: TenantContext, *, action: str, resource_type: str, 
 
 
 def _bad_request(exc: Exception) -> HTTPException:
-    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
 
 
 def _require_ai_system(db: Session, ctx: TenantContext, ai_system_id: str) -> AISystem:

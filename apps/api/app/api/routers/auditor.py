@@ -463,7 +463,7 @@ def data_flow_trace(
 ):
     normalized_correlation = str(correlation_id or "").strip()
     if not normalized_correlation:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="correlation_id is required")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="correlation_id is required")
 
     audits = db.scalars(
         select(AuditLog)
@@ -1596,7 +1596,7 @@ def create_challenge(
     missing_ids = [node_id for node_id in payload.evidence_node_ids if node_id not in found_ids]
     if missing_ids:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Unknown evidence_node_ids for tenant: {', '.join(missing_ids)}",
         )
 

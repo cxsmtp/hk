@@ -85,7 +85,7 @@ def write_account_policy(
         db.commit()
     except AccountPolicyError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
     return _policy_response(policy)
 
 
@@ -98,7 +98,7 @@ def read_account_observations(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     if app and app not in ACCOUNT_APPS:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="unknown app")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="unknown app")
     return list_account_observations(db, tenant_id=ctx.tenant.id, classification=classification, app=app, limit=limit)
 
 

@@ -71,7 +71,7 @@ def trigger_scan_route(
         )
     except ValueError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     db.commit()
     if created_new and str(row.status or "").strip().lower() == "running":
         launch_scan_worker(row.scan_id, db=db)

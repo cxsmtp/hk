@@ -119,7 +119,7 @@ class SimulationExecutorResponse(BaseModel):
 
 def _raise_policy_validation(error_text: str) -> None:
     details = [item for item in str(error_text or "").split(";") if item]
-    raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail={"errors": details})
+    raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail={"errors": details})
 
 
 @router.get("", response_model=ListEnvelope[SimulationPolicyResponse])

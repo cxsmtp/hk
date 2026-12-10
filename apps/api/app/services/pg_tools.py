@@ -150,8 +150,15 @@ def restore_database(database_url: str, dump: bytes, *, timeout: float = 1800) -
             producer.kill()
             consumer.kill()
             raise DatabaseToolError(f"The database restore did not finish within {int(timeout)} s; the database is as it was.") from None
-        for reader in readers:
-            reader.join(5)
+        finally:
+            for reader in readers:
+                reader.join(5)
+            for stream in (consumer.stdin, producer.stdout, producer.stderr, consumer.stderr):
+                try:
+                    if stream is not None:
+                        stream.close()
+                except OSError:
+                    pass
         if consumed != 0:
             raise DatabaseToolError(f"The database restore failed, and the database is as it was: {_tail(errors.get('psql', b''))}")
         if produced != 0:

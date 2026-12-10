@@ -434,7 +434,7 @@ def ai_discovery_agent_attack_surface(
             max_edges=max_edges,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     return AIAgentAttackSurfaceResponse.model_validate(payload)
 
 
@@ -485,7 +485,7 @@ def ai_discovery_agent_owasp_coverage(
             lookback_hours=lookback_hours,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     return AIAgentOWASPCoverageResponse.model_validate(payload)
 
 
@@ -535,7 +535,7 @@ def ai_discovery_enforce_agent(
             control_ids=payload.control_ids,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     db.commit()
     return AIAgentEnforcementResponse.model_validate(result)
@@ -564,7 +564,7 @@ def ai_discovery_simulate_agent(
         )
     except ValueError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     db.commit()
     return AIAgentSimulationResponse.model_validate(result)

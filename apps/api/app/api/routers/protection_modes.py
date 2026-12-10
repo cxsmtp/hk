@@ -88,7 +88,7 @@ def write_protection_mode(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     if not is_protection_mode_value(body.mode):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="mode must be monitor, mask or block")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="mode must be monitor, mask or block")
     mode = normalize_protection_mode(body.mode)
     set_tenant_protection_mode(db, tenant_id=ctx.tenant.id, protection_mode=mode)
     write_audit_log(
@@ -137,7 +137,7 @@ def write_app_policy(
         db.commit()
     except AppPolicyError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
     return policy
 
 
@@ -150,7 +150,7 @@ def read_app_policy_suggestion(
     try:
         return suggest_app_policy(db, tenant_id=ctx.tenant.id, app=app)
     except AppPolicyError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
 
 
 @router.post("/apps/{app}/from-traffic")
@@ -178,5 +178,5 @@ def create_app_policy_from_traffic(
         db.commit()
     except AppPolicyError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
     return {"policy": policy, "suggestion": suggestion}

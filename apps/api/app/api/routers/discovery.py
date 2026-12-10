@@ -243,7 +243,7 @@ def promote_discovery_application_endpoint(
             actor_user_id=current_user.id,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     db.commit()
     db.refresh(row)
     return _response_for(db, ctx.tenant.id, row)
@@ -282,7 +282,7 @@ def assign_discovery_application_owner_endpoint(
 ):
     if not payload.owner_user_id and not payload.owner_department:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Provide owner_user_id or owner_department",
         )
 
@@ -300,7 +300,7 @@ def assign_discovery_application_owner_endpoint(
             actor_user_id=current_user.id,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     db.commit()
     db.refresh(row)

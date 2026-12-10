@@ -272,7 +272,7 @@ def decide_approval(
     is_v2_request = req.authority_schema_version == "2.0"
     is_v2_payload = isinstance(payload, ApprovalDecisionRequestV2)
     if is_v2_request != is_v2_payload:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="approval decision body does not match stored request schema")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="approval decision body does not match stored request schema")
     if is_v2_request:
         provider = db.info.get("phase5_signing_provider") if isinstance(db.info, dict) else None
         provider = provider or KmsHsmSigningKeyProvider()

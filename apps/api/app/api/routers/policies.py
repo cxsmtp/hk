@@ -511,7 +511,7 @@ def write_ai_use_notice(
         db.commit()
     except AIUseNoticeError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
     return result
 
 
@@ -559,7 +559,7 @@ def write_topic_policies(
         db.commit()
     except topic_policy_service.TopicPolicyError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
     return result
 
 
@@ -575,7 +575,7 @@ def try_topic_policy_prompt(
             db, tenant_id=ctx.tenant.id, text=body.text, category_id=body.category_id, ai_system_id=body.ai_system_id
         )
     except topic_policy_service.TopicPolicyError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
 
 
 @router.get("/business-purpose/sector-packs")
@@ -623,7 +623,7 @@ def upsert_business_purpose_profile(
     db: Session = Depends(get_db),
 ):
     if payload.sector not in SUPPORTED_SECTORS:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unsupported sector")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Unsupported sector")
     row = db.scalar(
         select(TenantSectorProfile)
         .where(TenantSectorProfile.tenant_id == ctx.tenant.id)
@@ -683,7 +683,7 @@ def upsert_business_purpose_function(
 ):
     name = payload.name.strip().lower()
     if not name:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Function name is required")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Function name is required")
     row = db.scalar(
         select(BusinessFunctionProfile).where(
             BusinessFunctionProfile.tenant_id == ctx.tenant.id,
@@ -736,7 +736,7 @@ def create_business_purpose_mapping(
     db: Session = Depends(get_db),
 ):
     if not any([payload.user_id, payload.email, payload.group_name, payload.idp_group_id, payload.claim_name]):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="At least one match condition is required")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="At least one match condition is required")
     row = UserBusinessFunctionMapping(tenant_id=ctx.tenant.id, **payload.model_dump())
     db.add(row)
     db.flush()  # the new row's id, for the audit record
@@ -1123,7 +1123,7 @@ def create_version(
         scoped_errors = validate_scoped_rule_list(incoming_scope.get("scoped_rules"))
         if scoped_errors:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail={"message": "Invalid scoped_rules payload", "errors": scoped_errors},
             )
         incoming_scope["scoped_rules"] = normalize_scoped_rule_list(incoming_scope.get("scoped_rules"))
@@ -1215,7 +1215,7 @@ def update_scoped_rules(
     validation_errors = validate_scoped_rule_list(payload.scoped_rules)
     if validation_errors:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"message": "Invalid scoped_rules payload", "errors": validation_errors},
         )
     normalized_rules = normalize_scoped_rule_list(payload.scoped_rules)

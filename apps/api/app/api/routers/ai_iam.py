@@ -710,7 +710,7 @@ def create_purpose_session(
         if agent.status != "active":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Agent must be active")
     elif identity_type:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unsupported purpose identity_type")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Unsupported purpose identity_type")
 
     # An application key never grants a purpose: only a person does (with identities.manage), for themselves or for a
     # key's service principal.
@@ -827,7 +827,7 @@ def get_identity(
         detail = str(exc)
         if "not found" in detail.lower():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail) from exc
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail) from exc
     return AgentIdentityProfileResponse.model_validate(profile)
 
 
@@ -1123,7 +1123,7 @@ def delegate_token(
 
     requested_scopes = sorted({str(scope).strip() for scope in payload.action_scope if str(scope).strip()})
     if not requested_scopes:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="action_scope must contain at least one scope")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="action_scope must contain at least one scope")
 
     parent_token_row: CapabilityToken | None = None
     for scope in requested_scopes:
