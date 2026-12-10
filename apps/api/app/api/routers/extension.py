@@ -151,7 +151,7 @@ class ExtensionInteractionRulesResponse(BaseModel):
     hold_for_backend_on_ambiguous: bool
     backend_allow_confirmation_enabled: bool
     backend_confirmation_timeout_ms: int = 1500
-    file_confirmation_timeout_ms: int = 2500
+    file_confirmation_timeout_ms: int = 10000
     unknown_content_action: Literal["allow", "warn", "block"] = "warn"
     # Redact-and-send: scoped rules with decision "redact" for the browser (empty domains: every AI destination).
     redaction: dict[str, Any] = Field(default_factory=lambda: {"enabled": False, "domains": []})
