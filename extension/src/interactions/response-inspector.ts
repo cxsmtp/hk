@@ -1,6 +1,6 @@
 // AI replies on the page: once an assistant message has finished rendering (its text unchanged for a moment, so a
-// streamed answer is read when the stream ends), the local detectors look for cards, SSNs, national IDs, IBANs and
-// secrets in it. Found values are masked in the displayed reply ([CARD-1]) with a small Hawk AI notice, and the caller
+// streamed answer is read when the stream ends), the local detectors look for cards, SSNs, national, health and bank
+// identifiers, IBANs and secrets in it. Found values are masked in the displayed reply ([CARD-1]) with a small Hawk AI notice, and the caller
 // is told the kinds and counts only: the reply text, and the values, never leave the page.
 //
 // Masking only rewrites the text of the site's own text nodes (nodeValue): no node of the site is removed or moved,
@@ -15,6 +15,9 @@ export const RESPONSE_CATEGORIES: ReadonlySet<RedactionCategory> = new Set<Redac
   "CARD",
   "SSN",
   "EMIRATES_ID",
+  "NATIONAL_ID",
+  "HEALTH_ID",
+  "BANK_ROUTING",
   "IBAN",
   "SECRET",
   "PRIVATE_KEY",
