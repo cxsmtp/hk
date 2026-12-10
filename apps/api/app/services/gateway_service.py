@@ -84,6 +84,7 @@ from app.services.platform_mode_service import (
     get_tenant_protection_mode,
     is_kill_switch,
     legacy_platform_mode,
+    mask_mode_block_target,
     normalize_protection_mode,
 )
 from app.services.policy_scope_service import resolve_scoped_policy_decision
@@ -1321,8 +1322,9 @@ def _apply_discovery_mode_decision_override(
     """The tenant's protection mode is the final word on a gateway decision (app/services/platform_mode_service.py).
 
     Block: the decision stands. Monitor: nothing is blocked; a block is recorded and the call proceeds as a warning.
-    Mask: a block for sensitive data becomes redact, anything else a warning. In Monitor and Mask only the emergency
-    kill switch still blocks (an administrator's decision, not a detection).
+    Mask: a guardian's block for sensitive data only becomes redact; every other block stands (prompt injection,
+    jailbreak, topic policies, output checks, MCP tool and scope denials, and a block no guardian explains). In
+    Monitor only the emergency kill switch still blocks (an administrator's decision, not a detection).
     """
 
     actions_out = dict(final_actions or {})
@@ -1340,9 +1342,44 @@ def _apply_discovery_mode_decision_override(
 
     threat_types = _collect_threat_types(guardians_out)
     kill_switch = is_kill_switch(reason_hint)
-    target = "redact" if mode == PROTECTION_MODE_MASK and "sensitive_data_leakage" in threat_types else "warn"
 
-    if final_decision == "block" and not kill_switch:
+    if mode == PROTECTION_MODE_MASK and final_decision == "block" and not kill_switch:
+        # Only a finding about the data itself is cured by masking it; anything else keeps its block.
+        converted = False
+        blocking_rows = [row for row in guardians_out if str(row.get("decision")).strip().lower() == "block"]
+        for row in blocking_rows:
+            if mask_mode_block_target(row.get("threat_types")) != "redact":
+                continue
+            row["original_decision"] = "block"
+            row["decision"] = "redact"
+            actions_taken = dict(row.get("actions_taken") or {})
+            actions_taken["protection_mode"] = {"mode": mode, "from_decision": "block", "to_decision": "redact"}
+            row["actions_taken"] = actions_taken
+            converted = True
+        still_blocking = sorted(
+            {
+                str(tag).strip().lower()
+                for row in guardians_out
+                if str(row.get("decision")).strip().lower() == "block"
+                for tag in (row.get("threat_types") or [str(row.get("guardian_id") or "unknown")])
+                if str(tag).strip()
+            }
+        )
+        target = "redact" if converted and blocking_rows and not still_blocking else "block"
+        actions_out["platform_mode_override"] = {
+            "platform_mode": PLATFORM_MODE_DISCOVERY,
+            "protection_mode": mode,
+            "override_applied": target != "block",
+            "from_decision": "block",
+            "to_decision": target,
+            "reason": "mask_mode_redacts_sensitive_data" if target == "redact" else "mask_mode_keeps_non_data_block",
+            "threat_types": threat_types,
+            "blocking_threat_types": still_blocking,
+        }
+        return target, guardians_out, actions_out
+
+    if mode == PROTECTION_MODE_MONITOR and final_decision == "block" and not kill_switch:
+        target = "warn"
         for row in guardians_out:
             if str(row.get("decision")).strip().lower() != "block":
                 continue
@@ -1359,7 +1396,7 @@ def _apply_discovery_mode_decision_override(
             "override_applied": True,
             "from_decision": "block",
             "to_decision": target,
-            "reason": "monitor_mode_record_only" if mode == PROTECTION_MODE_MONITOR else "mask_mode_never_blocks",
+            "reason": "monitor_mode_record_only",
             "threat_types": threat_types,
         }
         return target, guardians_out, actions_out
@@ -2231,7 +2268,8 @@ def llm_intercept(
         )
         final_actions["provider_overlay"] = provider_overlay
     sensitive_overlay_decision, sensitive_overlay = _apply_sensitive_policy_overlay(
-        platform_mode=platform_mode,
+        # Mask: the sensitive-data block is kept here so the mode override below turns it into redact (masking).
+        platform_mode=("enforce" if protection_mode == PROTECTION_MODE_MASK else platform_mode),
         decision=final_decision,
         trace_payload=trace_payload,
     )

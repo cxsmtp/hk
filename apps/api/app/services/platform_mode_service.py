@@ -4,8 +4,10 @@ Three modes, stored in ``tenants.platform_mode`` (migration 0125_protection_mode
 
 - ``monitor``: record only. Nothing is blocked, masked or warned about; each event records what the rules would have
   done. A new installation starts here.
-- ``mask``: confidential data in a prompt is replaced with placeholders and the prompt goes; anything else a rule
-  would block is shown as a warning the person can continue past. Sites are not blocked for risk alone.
+- ``mask``: confidential data in a prompt is replaced with placeholders and the prompt goes. Only a finding about the
+  data itself (sensitive data, data leakage) is turned into masking: prompt injection, jailbreaks, topic policies,
+  output checks and agent / MCP tool denials still block (:func:`mask_mode_block_target`). Sites are not blocked for
+  risk alone.
 - ``block``: full enforcement: every rule's own decision applies (block, mask ("redact" rules), warn).
 
 Whatever the mode, an app an administrator blocked explicitly (Block on the AI tools page, "Block entirely" in the
@@ -53,13 +55,46 @@ PROTECTION_MODE_DESCRIPTIONS: dict[str, dict[str, str]] = {
     },
     PROTECTION_MODE_MASK: {
         "label": "Mask",
-        "summary": "Confidential data is replaced with placeholders and the prompt goes. Anything else a rule would block is a warning the person can continue past.",
+        "summary": "Confidential data is replaced with placeholders and the prompt goes. Prompt injection, jailbreaks, blocked topics and denied agent tools are still blocked.",
     },
     PROTECTION_MODE_BLOCK: {
         "label": "Block",
         "summary": "Full enforcement: prompts, uploads and sites are stopped when a rule says block; redact rules mask; warn rules warn.",
     },
 }
+
+#: Threat types (and control-engine risk tags) that describe the data itself: the only findings Mask may cure by
+#: replacing values with placeholders. Anything else (prompt injection, jailbreak, topics, output checks, tool or
+#: scope denials, an unexplained block) keeps its block in Mask.
+DATA_FINDING_THREAT_TYPES = frozenset(
+    {
+        "sensitive_data_leakage",
+        "sensitive_data",
+        "sensitive_data_detected",
+        "sensitive_data_pattern",
+        "pii",
+        "pii_exposure",
+        "pii_detected",
+        "data_exfiltration",
+        "ocr_sensitive_data",
+        "secret_detected",
+        "credential_or_secret_handling",
+    }
+)
+
+
+def is_data_finding(threat_types: Iterable[Any] | None) -> bool:
+    """Whether a finding is about sensitive data only: at least one threat type, and every one a data type."""
+
+    types = {str(item).strip().lower() for item in (threat_types or []) if str(item).strip()}
+    return bool(types) and types <= DATA_FINDING_THREAT_TYPES
+
+
+def mask_mode_block_target(threat_types: Iterable[Any] | None) -> str:
+    """What a block becomes in Mask: ``redact`` for a sensitive-data finding, otherwise it stays ``block``."""
+
+    return "redact" if is_data_finding(threat_types) else "block"
+
 
 CRITICAL_RISK_TIERS = {"CRITICAL", "RESTRICTED", "PROHIBITED"}
 CRITICAL_THREAT_TYPES = {"sensitive_data_leakage", "ai_identity_misuse", "action_auth_abuse"}
@@ -117,18 +152,23 @@ def mode_records_only(protection_mode: Any) -> bool:
     return normalize_protection_mode(protection_mode) == PROTECTION_MODE_MONITOR
 
 
-def apply_protection_mode(protection_mode: Any, decision: str | None) -> str:
+def apply_protection_mode(
+    protection_mode: Any, decision: str | None, threat_types: Iterable[Any] | None = None
+) -> str:
     """What the person gets for a rule's decision under the mode (allow / warn / redact / block / hold...).
 
-    Monitor: allow (the original decision is recorded by the caller). Mask: a block becomes a warning (the caller
-    turns a block for sensitive values into redact first, where it can). Block: unchanged.
+    Monitor: allow (the original decision is recorded by the caller). Mask: a block for sensitive data only becomes
+    redact; any other block stays a block (prompt injection, jailbreak, topics, tool denials); a justification or
+    step-up becomes a warning. Block: unchanged.
     """
 
     normalized = str(decision or "allow").strip().lower() or "allow"
     mode = normalize_protection_mode(protection_mode)
     if mode == PROTECTION_MODE_MONITOR:
         return "allow"
-    if mode == PROTECTION_MODE_MASK and normalized in {"block", "require_justification", "step_up"}:
+    if mode == PROTECTION_MODE_MASK and normalized == "block":
+        return mask_mode_block_target(threat_types)
+    if mode == PROTECTION_MODE_MASK and normalized in {"require_justification", "step_up"}:
         return "warn"
     return normalized
 

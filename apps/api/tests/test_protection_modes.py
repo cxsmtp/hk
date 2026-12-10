@@ -84,7 +84,12 @@ def test_modes_and_the_legacy_vocabulary_map_both_ways() -> None:
     assert legacy_platform_mode("monitor") == "discovery"
     assert normalize_platform_mode("mask") == "discovery"
     assert apply_protection_mode("monitor", "block") == "allow"
-    assert apply_protection_mode("mask", "block") == "warn"
+    # Mask: only a block for sensitive data becomes redact; any other block stays a block.
+    assert apply_protection_mode("mask", "block") == "block"
+    assert apply_protection_mode("mask", "block", ["prompt_injection"]) == "block"
+    assert apply_protection_mode("mask", "block", ["sensitive_data_leakage"]) == "redact"
+    assert apply_protection_mode("mask", "block", ["sensitive_data_leakage", "jailbreak"]) == "block"
+    assert apply_protection_mode("mask", "require_justification") == "warn"
     assert apply_protection_mode("mask", "redact") == "redact"
     assert apply_protection_mode("block", "block") == "block"
 
@@ -449,9 +454,9 @@ def test_office_files_are_read_from_their_bytes() -> None:
 
 def _rows():
     return [
-        {"guardian_id": "data_guardian", "decision": "block"},
-        {"guardian_id": "prompt_guardian", "decision": "block"},
-        {"guardian_id": "output_guardian", "decision": "warn"},
+        {"guardian_id": "data_guardian", "decision": "block", "threat_types": ["sensitive_data_leakage"]},
+        {"guardian_id": "prompt_guardian", "decision": "block", "threat_types": ["prompt_injection"]},
+        {"guardian_id": "output_guardian", "decision": "warn", "threat_types": ["sensitive_data_leakage"]},
     ]
 
 
@@ -462,12 +467,19 @@ def test_llm_gateway_applies_the_mode_to_each_guardian() -> None:
     assert monitor[0]["original_decision"] == "block"
     assert llm._protection_mode_final("monitor", "block") == "allow"
 
+    # Mask: the data block becomes redact, the injection block stands, and so does the final decision.
     mask = _rows()
     llm._apply_protection_mode_to_results("mask", mask)
-    assert [row["decision"] for row in mask] == ["redact", "warn", "warn"]
-    assert llm._mask_mode_rollout_decision("mask", "block", mask) == "redact"
-    assert llm._mask_mode_rollout_decision("mask", "block", [{"guardian_id": "prompt_guardian", "decision": "warn", "original_decision": "block"}]) == "warn"
-    assert llm._protection_mode_final("mask", "block") == "warn"
+    assert [row["decision"] for row in mask] == ["redact", "block", "warn"]
+    assert llm._mask_mode_rollout_decision("mask", "block", mask) == "block"
+    assert llm._protection_mode_final("mask", "block", mask) == "block"
+    data_only = _rows()[:1]
+    llm._apply_protection_mode_to_results("mask", data_only)
+    assert llm._mask_mode_rollout_decision("mask", "block", data_only) == "redact"
+    # A block nothing explains stays a block; a control-engine block is judged by its risk tags.
+    assert llm._protection_mode_final("mask", "block") == "block"
+    assert llm._protection_mode_final("mask", "block", threat_types=["sensitive_data", "pii_exposure"]) == "redact"
+    assert llm._protection_mode_final("mask", "block", threat_types=["prompt_injection", "jailbreak"]) == "block"
 
     block = _rows()
     llm._apply_protection_mode_to_results("block", block)

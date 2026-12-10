@@ -281,16 +281,44 @@ export function policyForHost(policy: ExtensionPolicy, host: string): ExtensionP
 }
 
 /**
+ * Reasons and signals of a block that Mask keeps: an attack on the model (prompt injection, jailbreak, a decomposed
+ * prompt, injected tool output), a topic policy, a blocked keyword or site. Mask only cures findings about the data
+ * itself (app/services/platform_mode_service.py on the server); a "_suspected" signal alone is not one of these.
+ */
+const MASK_KEEPS_BLOCK_MARKERS = [
+  "prompt_injection",
+  "jailbreak",
+  "prompt_decomposition",
+  "tool_output_injection",
+  "prompt_risk_forced_block",
+  "topic:",
+  "blocked_keyword",
+  "domain_blocked",
+] as const;
+
+export function maskKeepsBlock(signals: Iterable<string | null | undefined>): boolean {
+  for (const raw of signals) {
+    const value = String(raw || "").trim().toLowerCase();
+    if (!value || value.endsWith("_suspected")) continue;
+    if (MASK_KEEPS_BLOCK_MARKERS.some((marker) => value.includes(marker))) return true;
+  }
+  return false;
+}
+
+/**
  * What the person gets for a prompt or text decision under the mode: Monitor allows (the caller records what would
- * have happened), Mask turns a block into a warning (a block for sensitive values is masked before this), Block leaves
- * it. Files use fileDecisionUnderMode: a file cannot be masked, so Mask keeps a file block.
+ * have happened), Mask turns a block for data into a warning (a block for sensitive values is masked before this) but
+ * keeps a block whose reasons or signals show an attack, a topic, a blocked keyword or site (maskKeepsBlock), Block
+ * leaves it. Files use fileDecisionUnderMode: a file cannot be masked, so Mask keeps a file block.
  */
 export function decisionUnderMode<T extends string>(
   policy: Pick<ExtensionPolicy, "protection_mode" | "platform_mode">,
   decision: T,
+  signals: Iterable<string | null | undefined> = [],
 ): T | "allow" | "warn" {
   const normalized = policyProtectionMode(policy);
   if (normalized === "monitor") return "allow";
+  if (normalized === "mask" && decision === "block" && maskKeepsBlock(signals)) return decision;
   if (normalized === "mask" && (decision === "block" || decision === "require_justification")) return "warn";
   return decision;
 }
