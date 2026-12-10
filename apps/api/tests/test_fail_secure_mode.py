@@ -256,12 +256,13 @@ def test_governance_context_failure_blocks_request(test_env) -> None:
             "attachments_meta": [],
         },
     )
-    # The explicit PROHIBITED risk tier is rejected by the fail-secure
-    # preflight before the later lifecycle guard is reached.
-    assert response.status_code == 503, response.text
+    # The explicit PROHIBITED risk tier is rejected by the fail-secure preflight before the later lifecycle guard is
+    # reached. It is a governance decision, not an outage: 403 naming the state, never a 503 or an allow.
+    assert response.status_code == 403, response.text
     detail = response.json()["detail"]
-    assert detail["code"] == "fail_secure_block"
-    assert detail["reason"] == "governance_context_failed:risk_tier_prohibited"
+    assert detail["code"] == "ai_system_not_active"
+    assert detail["reason_code"] == "risk_tier_prohibited"
+    assert "Prohibited" in detail["message"]
 
 
 def test_new_system_risk_escalation_enters_review_and_denies_simulation(test_env):
@@ -438,7 +439,7 @@ def test_gateway_unknown_ai_system_is_a_governance_block(monkeypatch, test_env) 
     headers = _headers(owner["access_token"], owner["tenant_id"])
 
     response = client.post("/gateway/llm/intercept", headers=headers, json=_intercept_body("no-such-ai-system"))
-    assert response.status_code == 403, response.text
+    assert response.status_code == 404, response.text
     detail = response.json()["detail"]
     assert detail["code"] == "governance_context_blocked"
     assert detail["reason_code"] == "ai_system_not_registered"
@@ -454,11 +455,11 @@ def test_gateway_unknown_ai_system_denied_even_if_guard_does_not_block(monkeypat
     headers = _headers(owner["access_token"], owner["tenant_id"])
 
     response = client.post("/gateway/llm/intercept", headers=headers, json=_intercept_body("no-such-ai-system"))
-    assert response.status_code == 403, response.text
+    assert response.status_code == 404, response.text
     assert response.json()["detail"]["reason_code"] == "ai_system_not_registered"
 
 
-def test_gateway_missing_ai_system_context_stays_fail_secure(monkeypatch, test_env) -> None:
+def test_gateway_missing_ai_system_context_is_a_plain_400(monkeypatch, test_env) -> None:
     monkeypatch.setattr(settings, "fail_secure_mode", True)
     monkeypatch.setattr(
         fail_secure_service,
@@ -477,9 +478,10 @@ def test_gateway_missing_ai_system_context_stays_fail_secure(monkeypatch, test_e
                 governance_route="/gateway/llm/intercept",
                 governance_action="gateway.llm.intercept",
             )
-        assert raised.value.status_code == 503
-        assert raised.value.detail["code"] == "fail_secure_block"
-        assert raised.value.detail["reason"] == "governance_context_failed:no_ai_system_context"
+        # Not an outage: the caller did not name an AI system. Still a denial, with a plain 400.
+        assert raised.value.status_code == 400
+        assert raised.value.detail["code"] == "ai_system_required"
+        assert "ai_system_id is required" in raised.value.detail["message"]
 
 
 def test_gateway_another_tenants_ai_system_is_blocked(monkeypatch, test_env) -> None:
@@ -491,7 +493,7 @@ def test_gateway_another_tenants_ai_system_is_blocked(monkeypatch, test_env) -> 
     headers = _headers(owner["access_token"], owner["tenant_id"])
 
     response = client.post("/gateway/llm/intercept", headers=headers, json=_intercept_body(other_system))
-    assert response.status_code == 403, response.text
+    assert response.status_code == 404, response.text
     detail = response.json()["detail"]
     assert detail["code"] == "governance_context_blocked"
     assert detail["reason_code"] == "ai_system_not_registered"
@@ -510,3 +512,71 @@ def test_ai_iam_registry_and_containment_routes_state_their_missing_context(monk
     assert fetched.status_code == 200, fetched.text
     kill = client.post(f"/ai-iam/agents/{agent_id}/kill-switch", headers=headers)
     assert kill.status_code == 200, kill.text
+
+
+def test_gateway_empty_ai_system_id_is_400_with_plain_message(monkeypatch, test_env) -> None:
+    monkeypatch.setattr(settings, "fail_secure_mode", True)
+    client: TestClient = test_env["client"]
+    owner = _register_owner(client, email="fail-secure-empty-id@example.com")
+    headers = _headers(owner["access_token"], owner["tenant_id"])
+
+    for value in ("", "   "):
+        response = client.post("/gateway/llm/intercept", headers=headers, json=_intercept_body(value))
+        assert response.status_code == 400, response.text
+        detail = response.json()["detail"]
+        assert detail["code"] == "ai_system_required"
+        assert detail["message"].startswith("ai_system_id is required: pass the id of an active AI system")
+        assert "final_decision" not in response.json()
+
+
+@pytest.mark.parametrize("state", ["retired", "suspended", "paused", "blocked", "prohibited"])
+def test_gateway_inactive_ai_system_is_403_naming_the_state(monkeypatch, test_env, state: str) -> None:
+    from app.db.models.ai_system import AISystem
+
+    monkeypatch.setattr(settings, "fail_secure_mode", True)
+    client: TestClient = test_env["client"]
+    owner = _register_owner(client, email=f"fail-secure-{state}@example.com")
+    headers = _headers(owner["access_token"], owner["tenant_id"])
+    ai_system_id = _create_ai_system(client, headers)
+    with test_env["SessionLocal"]() as db:
+        row = db.get(AISystem, ai_system_id)
+        row.status = state
+        db.commit()
+
+    response = client.post("/gateway/llm/intercept", headers=headers, json=_intercept_body(ai_system_id))
+    assert response.status_code == 403, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "ai_system_not_active"
+    assert detail["state"] == state
+    assert state in detail["message"]
+
+
+def test_gateway_governance_outage_stays_503(monkeypatch, test_env) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    monkeypatch.setattr(settings, "fail_secure_mode", True)
+    monkeypatch.setattr(
+        fail_secure_service,
+        "queue_auditor_fail_secure_job",
+        lambda **_kwargs: {"queued": False, "error": None},
+    )
+
+    def _db_down(_db):
+        raise OperationalError("SELECT 1", {}, Exception("down"))
+
+    monkeypatch.setattr(fail_secure_service, "check_db_connectivity", _db_down)
+    with test_env["SessionLocal"]() as db:
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as raised:
+            fail_secure_service.enforce_gateway_fail_secure_or_raise(
+                db,
+                tenant_id="t-1",
+                ai_system_id="any-system",
+                request_id="r-1",
+                governance_route="/gateway/llm/intercept",
+                governance_action="gateway.llm.intercept",
+            )
+        assert raised.value.status_code == 503
+        assert raised.value.detail["code"] == "fail_secure_block"
+        assert raised.value.detail["reason"] == "db_unavailable"
