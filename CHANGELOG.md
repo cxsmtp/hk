@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.31 — pending · [#40](https://github.com/cxsmtp/hk/pull/40)
+## HK-00.03.31 — 2026-12-10 21:44 UTC · [#40](https://github.com/cxsmtp/hk/pull/40)
 
 - **Every connector checked against its vendor's current API.** Most connectors other than Checkmarx One and Defender fetched nothing or failed. Each now signs in the way its vendor requires today, reads addresses that exist, follows every page, and says in plain words what is missing, naming the exact permission. Each has a test against a fake copy of the vendor.
 - **Microsoft Entra ID, Microsoft 365, Teams, Outlook, SharePoint, Office and Power Platform.** AI sign-ins were asked for with a filter Microsoft Graph refuses, and only 5 at a time; Teams asked for chats, which an app cannot read across the tenant. They now read sign-ins of the last 7 days page by page and pick out AI apps, AI apps added to the tenant and the consents given to them, directory audit records, Teams apps and SharePoint sites. Microsoft 365 also reads the Purview audit records of Copilot and AI app interactions (permission AuditLogsQuery.Read.All).
