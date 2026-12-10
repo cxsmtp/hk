@@ -2,6 +2,14 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.39 — pending · [#48](https://github.com/cxsmtp/hk/pull/48)
+
+- **The browser extension inspects many more AI sites.** DeepSeek, Mistral Le Chat, Meta AI, Character.AI, HuggingChat, Copilot (including bing.com/chat), Google AI Studio, Qwen, Kimi, Cursor web, Phind, Pi, Groq, OpenRouter chat, Poe and Grok: prompts, paste, drag and drop and file uploads are checked before the site receives them.
+- **New page: Deployments → AI sites.** See every site the extension inspects, add your own AI site (with optional page selectors) for one workspace or the whole server, or turn one off. Changes reach browsers at their next policy sync and are written to the audit log.
+- **Files pasted or dropped on AI sites whose names don't look like AI** (such as DeepSeek, Kimi, Poe and Phind) are now held and checked like everywhere else.
+- **The built-in list of AI sites ships with the server as a signed file**; a copy changed on the server is not used.
+- **The guide lists exactly which sites are inspected**, and explains what managed Chrome and Edge need for your own AI sites. People who installed the extension themselves approve the new sites once when it updates; force-installed extensions update silently.
+
 ## HK-00.03.38 — 2026-12-11 03:44 UTC · [#47](https://github.com/cxsmtp/hk/pull/47)
 
 - **No more server errors on bad input.** Text with hidden NUL characters, values too long for their field, a gateway system id that isn't text, or a malformed approval action now get a clear message saying what to fix instead of a server error. On PostgreSQL, 32 kinds of request used to fail this way.
