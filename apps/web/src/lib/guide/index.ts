@@ -11,6 +11,7 @@ import { email } from "./topics/email";
 import { firstSignIn } from "./topics/first-sign-in";
 import { https } from "./topics/https";
 import { install } from "./topics/install";
+import { integrations } from "./topics/integrations";
 import { licence } from "./topics/licence";
 import { network } from "./topics/network";
 import { people } from "./topics/people";
@@ -47,6 +48,7 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
   protectionModes,
   compliance,
   network,
+  integrations,
   browserExtensionRollout,
   selfCheck,
   troubleshooting,

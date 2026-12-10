@@ -221,6 +221,9 @@ export default function IntegrationsPage() {
   const [connectorName, setConnectorName] = useState("Enterprise Connector");
   const [baseUrl, setBaseUrl] = useState("");
   const [tokenValue, setTokenValue] = useState("");
+  // Provider-specific fields (catalog setup_fields): Checkmarx One's region, tenant and API key or OAuth client.
+  const [setupValues, setSetupValues] = useState<Record<string, string>>({});
+  const [setupWorking, setSetupWorking] = useState(false);
   const [microsoftTenantId, setMicrosoftTenantId] = useState("");
   const [microsoftClientId, setMicrosoftClientId] = useState("");
   const [microsoftClientSecret, setMicrosoftClientSecret] = useState("");
@@ -280,10 +283,12 @@ export default function IntegrationsPage() {
         ? current
         : nextProviders[0]?.provider_key || "entra_id"
     ));
+    // A link to one connector's fetched items (?connector=<id>#fetched-items, the card's items_href) opens it.
+    const linked = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("connector") : null;
     setSelectedConnectorId((current) => {
       const nextSelection = current && nextConnectors.some((connector) => connector.id === current)
         ? current
-        : nextConnectors[0]?.id || null;
+        : (linked && nextConnectors.some((connector) => connector.id === linked) ? linked : nextConnectors[0]?.id || null);
       selectedConnectorRef.current = nextSelection;
       return nextSelection;
     });
@@ -364,13 +369,58 @@ export default function IntegrationsPage() {
     toast.info(flow.family === "github" ? "Open GitHub controls to connect an account and choose a repository." : `${flow.title} setup selected`);
   }, [providers]);
 
-  async function createConnector() {
-    try {
-      const config: Record<string, unknown> = { polling_interval_sec: 900 };
-      if (baseUrl.trim()) {
-        config.base_url = baseUrl.trim();
+  const setupFields = useMemo(() => provider?.setup_fields ?? [], [provider]);
+  const setupRepairTarget = useMemo(() => {
+    if (!setupFields.length) return null;
+    const selected = connectors.find((connector) => connector.id === selectedConnectorId);
+    return selected?.provider_key === selectedProvider ? selected : null;
+  }, [connectors, selectedConnectorId, selectedProvider, setupFields.length]);
+
+  function setupPayload(): { config: Record<string, unknown>; secrets: Record<string, string>; missing: string[] } {
+    const config: Record<string, unknown> = {};
+    const secrets: Record<string, string> = {};
+    const missing: string[] = [];
+    if (!setupFields.length) {
+      if (baseUrl.trim()) config.base_url = baseUrl.trim();
+      if (tokenValue.trim()) secrets.access_token = tokenValue.trim();
+      return { config, secrets, missing };
+    }
+    for (const field of setupFields) {
+      const value = (setupValues[field.key] ?? (field.kind === "select" ? field.options?.[0]?.value ?? "" : "")).trim();
+      if (!value) {
+        if (field.required && !setupRepairTarget) missing.push(field.label);
+        continue;
       }
-      await api.createConnector({
+      if (field.target === "secrets") secrets[field.key] = value;
+      else config[field.key] = value;
+    }
+    if (selectedProvider === "checkmarx" && !setupRepairTarget && !secrets.api_key && !(secrets.client_id && secrets.client_secret)) {
+      missing.push("API key (or OAuth client ID and secret)");
+    }
+    return { config, secrets, missing };
+  }
+
+  /** Pull now, then say in plain words what came back: the card shows the same. */
+  async function pullAndReport(connectorId: string) {
+    const pulled = await api.pullConnectorNow(connectorId);
+    await load();
+    setSelectedConnectorId(connectorId);
+    selectedConnectorRef.current = connectorId;
+    const message = pulled.last_pull_message || pulled.last_pull_error || "";
+    if (pulled.last_pull_status === "error") toast.error(message || "The first pull failed");
+    else if (pulled.last_pull_status === "partial") toast.warning(message);
+    else toast.success(message || "Connector created and pulled");
+  }
+
+  async function createConnector() {
+    const { config, secrets, missing } = setupPayload();
+    if (missing.length) {
+      toast.error(`Fill in: ${missing.join(", ")}`);
+      return;
+    }
+    setSetupWorking(true);
+    try {
+      const created = await api.createConnector({
         name: connectorName,
         provider_key: selectedProvider,
         connector_type: selectedProvider,
@@ -378,13 +428,32 @@ export default function IntegrationsPage() {
         enabled: true,
         polling_interval_minutes: 15,
         config,
-        secrets: tokenValue.trim() ? { access_token: tokenValue.trim() } : {},
+        secrets,
       });
-      toast.success("Connector created");
       setTokenValue("");
-      await load();
+      setSetupValues({});
+      toast.info("Connector saved; running its first pull…");
+      await pullAndReport(created.id);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Connector creation failed");
+    } finally {
+      setSetupWorking(false);
+    }
+  }
+
+  async function updateSelectedConnector() {
+    if (!setupRepairTarget) return;
+    const { config, secrets } = setupPayload();
+    setSetupWorking(true);
+    try {
+      await api.updateConnector(setupRepairTarget.id, { config, ...(Object.keys(secrets).length ? { secrets } : {}) });
+      setSetupValues({});
+      toast.info("Connector updated; pulling again…");
+      await pullAndReport(setupRepairTarget.id);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Connector update failed");
+    } finally {
+      setSetupWorking(false);
     }
   }
 
@@ -436,9 +505,7 @@ export default function IntegrationsPage() {
       if (!saved.connector_id) throw new Error("Microsoft connector was not saved");
       setSelectedConnectorId(saved.connector_id);
       selectedConnectorRef.current = saved.connector_id;
-      await api.pullConnectorNow(saved.connector_id);
-      await load();
-      toast.success(saved.updated ? "Microsoft connector repaired and verified" : "Microsoft connector created and verified");
+      await pullAndReport(saved.connector_id);
     } catch (error) {
       setMicrosoftClientSecret("");
       toast.error(error instanceof Error ? error.message : "Microsoft connector verification failed");
@@ -757,14 +824,56 @@ export default function IntegrationsPage() {
             </div>
           </div>
           {microsoftConsentUrl ? <div className="border-t border-cyan-400/15 bg-cyan-400/[0.035] p-4"><a href={microsoftConsentUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Open Microsoft admin consent <ExternalLink className="h-3.5 w-3.5" /></a><p className="mt-2 text-[11px] leading-5 text-slate-400">Microsoft must confirm consent. Returning to Hawk does not itself prove that the permissions were granted; only a successful live pull changes connector evidence.</p>{microsoftScopes.length ? <p className="mt-2 font-mono text-[9px] leading-4 text-slate-500">Requested: {microsoftScopes.join(" · ")}</p> : null}</div> : null}
+          {selectedProvider === "microsoft_defender" ? (
+            <div className="border-t border-cyan-400/15 p-4 text-[11px] leading-5 text-slate-400" data-ui="defender-permissions">
+              <p><span className="font-semibold text-slate-200">Microsoft Defender reads alerts and incidents through Microsoft Graph.</span> On the app registration add the Microsoft Graph <span className="font-semibold text-slate-200">application</span> permissions <span className="font-mono text-cyan-100">SecurityAlert.Read.All</span> and <span className="font-mono text-cyan-100">SecurityIncident.Read.All</span>, then <span className="font-semibold text-slate-200">Grant admin consent</span>. The permission profile above does not change what Defender asks for.</p>
+              {provider?.setup_guide_href ? <a href={provider.setup_guide_href} className="mt-2 inline-flex text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Step-by-step setup for Microsoft Defender</a> : null}
+            </div>
+          ) : null}
         </section>
       ) : (
         <>
-          <div className="mt-3 grid gap-3 md:grid-cols-2">
-            <div><label htmlFor="connector-base-url" className="text-xs font-medium text-slate-400">Base URL (optional)</label><Input id="connector-base-url" className="mt-1" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://…" /></div>
-            <div><label htmlFor="connector-token" className="text-xs font-medium text-slate-400">Access token / API key</label><Input id="connector-token" className="mt-1" value={tokenValue} onChange={(event) => setTokenValue(event.target.value)} type="password" autoComplete="off" /></div>
+          {setupFields.length ? (
+            <div className="mt-3 grid gap-3 md:grid-cols-2" data-ui="provider-setup-fields">
+              {setupFields.map((field) => (
+                <div key={field.key}>
+                  <label htmlFor={`setup-${field.key}`} className="text-xs font-medium text-slate-400">{field.label}{field.required ? "" : " (optional)"}</label>
+                  {field.kind === "select" ? (
+                    <select
+                      id={`setup-${field.key}`}
+                      className="mt-1 h-10 w-full rounded-md border border-[#303a50] bg-[#0b1018] px-3 text-sm text-slate-200"
+                      value={setupValues[field.key] ?? field.options?.[0]?.value ?? ""}
+                      onChange={(event) => setSetupValues((current) => ({ ...current, [field.key]: event.target.value }))}
+                    >
+                      {(field.options ?? []).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    </select>
+                  ) : (
+                    <Input
+                      id={`setup-${field.key}`}
+                      className="mt-1"
+                      value={setupValues[field.key] ?? ""}
+                      onChange={(event) => setSetupValues((current) => ({ ...current, [field.key]: event.target.value }))}
+                      type={field.kind === "secret" ? "password" : "text"}
+                      autoComplete={field.kind === "secret" ? "new-password" : "off"}
+                      placeholder={setupRepairTarget && field.target === "secrets" ? "Saved; leave empty to keep" : undefined}
+                    />
+                  )}
+                  {field.help ? <p className="mt-1 text-[10px] leading-4 text-slate-500">{field.help}</p> : null}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-3 grid gap-3 md:grid-cols-2">
+              <div><label htmlFor="connector-base-url" className="text-xs font-medium text-slate-400">Base URL (optional)</label><Input id="connector-base-url" className="mt-1" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://…" /></div>
+              <div><label htmlFor="connector-token" className="text-xs font-medium text-slate-400">Access token / API key</label><Input id="connector-token" className="mt-1" value={tokenValue} onChange={(event) => setTokenValue(event.target.value)} type="password" autoComplete="off" /></div>
+            </div>
+          )}
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <Button onClick={createConnector} disabled={setupWorking || loadState !== "loaded" || !connectorName.trim() || !selectedProvider || !provider || provider.is_stub || !provider.supports_live_pull}>Create connector and pull</Button>
+            {setupRepairTarget ? <Button variant="outline" onClick={updateSelectedConnector} disabled={setupWorking}>Update “{setupRepairTarget.name}” and pull</Button> : null}
+            {provider ? <p className="text-xs text-slate-500">{provider.supports_live_pull && !provider.is_stub ? "Live pull supported" : `Unavailable for setup: ${provider.stub_reason || "provider catalog does not support writes"}`}</p> : <p className="text-xs text-amber-200">Integration provider catalog unavailable.</p>}
+            {provider?.setup_guide_href ? <a href={provider.setup_guide_href} className="text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Setup steps for {provider.display_name}</a> : null}
           </div>
-          <div className="mt-4 flex flex-wrap items-center gap-3"><Button onClick={createConnector} disabled={loadState !== "loaded" || !connectorName.trim() || !selectedProvider || !provider || provider.is_stub || !provider.supports_live_pull}>Create connector</Button>{provider ? <p className="text-xs text-slate-500">{provider.supports_live_pull && !provider.is_stub ? "Live pull supported" : `Unavailable for setup: ${provider.stub_reason || "provider catalog does not support writes"}`}</p> : <p className="text-xs text-amber-200">Integration provider catalog unavailable.</p>}</div>
         </>
       )}
     </div>
