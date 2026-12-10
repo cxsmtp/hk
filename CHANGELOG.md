@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.26 — pending · [#35](https://github.com/cxsmtp/hk/pull/35)
+## HK-00.03.26 — 2026-12-10 16:45 UTC · [#35](https://github.com/cxsmtp/hk/pull/35)
 
 - **The guided demo runs without a second approver for the first administrator.** The guided demo makes an AI system and approves it as you. For High, Critical and Restricted systems the approval policy asks for two other people, so a new installation with one administrator could not finish the demo. Now, when the organisation's first administrator runs it, they approve the demo's own new system alone, whatever its risk tier. The audit log marks it as a guided-demo self-approval. Anyone else running the demo, and every other approval, still follows Settings → AI system approvals.
 
