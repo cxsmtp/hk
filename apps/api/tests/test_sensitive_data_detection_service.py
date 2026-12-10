@@ -71,9 +71,11 @@ def test_extract_text_from_binary_for_ocr_task_uses_pdf_extractors(monkeypatch) 
 
 
 def test_extract_text_from_binary_for_ocr_task_uses_image_ocr(monkeypatch) -> None:
+    from app.services.file_text_extraction import Extraction
+
     monkeypatch.setattr(
-        "app.services.sensitive_data_detection_service._extract_text_with_tesseract",
-        lambda _: "Image OCR with 4242 4242 4242 4242",
+        "app.services.ocr_engine.image_text",
+        lambda _: Extraction(text="Image OCR with 4242 4242 4242 4242", kind="image"),
     )
     output = extract_text_from_binary_for_ocr_task(
         file_name="sample.png",
@@ -84,9 +86,11 @@ def test_extract_text_from_binary_for_ocr_task_uses_image_ocr(monkeypatch) -> No
 
 
 def test_detection_reads_base64_file_content_with_ocr(monkeypatch) -> None:
+    from app.services.file_text_extraction import Extraction
+
     monkeypatch.setattr(
-        "app.services.sensitive_data_detection_service.extract_text_from_binary_for_ocr_task",
-        lambda **_: "OCR extracted api_key: sk-test-123456789",
+        "app.services.sensitive_data_detection_service._extract_binary",
+        lambda *_: Extraction(text="OCR extracted api_key: sk-test-123456789", kind="image"),
     )
     encoded = base64.b64encode(b"fake image bytes").decode("utf-8")
     result = detect_sensitive_data(
@@ -131,9 +135,11 @@ def test_detection_ignores_low_confidence_single_word_location_false_positive() 
 
 
 def test_detection_handles_ocr_failure_gracefully(monkeypatch) -> None:
+    from app.services.file_text_extraction import Extraction
+
     monkeypatch.setattr(
-        "app.services.sensitive_data_detection_service.extract_text_from_binary_for_ocr_task",
-        lambda **_: "",
+        "app.services.sensitive_data_detection_service._extract_binary",
+        lambda *_: Extraction(kind="image").incomplete("no_text"),
     )
     encoded = base64.b64encode(b"broken image").decode("utf-8")
     result = detect_sensitive_data(
