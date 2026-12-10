@@ -775,3 +775,18 @@ def test_every_provider_has_a_setup_guide_and_the_form_fields_it_needs(env, vend
     assert by_key["entra_id"]["setup_guide_href"].endswith("#microsoft-365")
     # Entra ID asks for what its reads need, not mail, files or chats.
     assert set(by_key["entra_id"]["connector_spec"]["scopes"]) == {"AuditLog.Read.All", "Directory.Read.All", "Application.Read.All"}
+
+
+def test_aws_xml_with_a_document_type_or_entity_is_refused() -> None:
+    import xml.etree.ElementTree as ET
+
+    import pytest
+
+    from app.services import aws_connector_service as aws
+
+    bomb = '<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "x"><!ENTITY b "&a;&a;">]><r>&b;</r>'
+    with pytest.raises(ET.ParseError):
+        aws._parse_xml(bomb)
+    with pytest.raises(ET.ParseError):
+        aws._parse_xml("<r>" + "x" * (aws.MAX_XML_BYTES + 1) + "</r>")
+    assert aws._parse_xml("<ListRolesResponse><Code>ok</Code></ListRolesResponse>").tag == "ListRolesResponse"

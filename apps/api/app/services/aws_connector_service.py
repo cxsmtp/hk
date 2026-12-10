@@ -98,6 +98,21 @@ def signed_headers(
     return out
 
 
+MAX_XML_BYTES = 5_000_000
+
+
+def _parse_xml(text: str) -> ET.Element:
+    """Parse an AWS XML response safely: a document type or entity declaration (the way into entity-expansion and
+    external-entity attacks) is refused outright, and so is an oversized body; AWS responses never carry either."""
+
+    if len(text) > MAX_XML_BYTES:
+        raise ET.ParseError("AWS response too large to parse")
+    head = text.lower()
+    if "<!doctype" in head or "<!entity" in head:
+        raise ET.ParseError("AWS response carries a document type declaration")
+    return ET.fromstring(text)  # nosec B314 - DTDs and entity declarations are refused above
+
+
 def _explain(response: httpx.Response, *, permission: str) -> AwsError:
     code, message = "", ""
     try:
@@ -106,7 +121,7 @@ def _explain(response: httpx.Response, *, permission: str) -> AwsError:
         message = str(body.get("message") or body.get("Message") or "")
     except ValueError:
         try:
-            root = ET.fromstring(response.text)
+            root = _parse_xml(response.text)
             code = next((el.text or "" for el in root.iter() if el.tag.endswith("Code")), "")
             message = next((el.text or "" for el in root.iter() if el.tag.endswith("Message")), "")
         except ET.ParseError:
@@ -186,7 +201,7 @@ class AwsClient:
         for _ in range(20):
             query = "Action=ListRoles&Version=2010-05-08&MaxItems=1000" + (f"&Marker={quote(marker, safe='')}" if marker else "")
             response = self.call("GET", f"https://iam.amazonaws.com/?{query}", service="iam", region="us-east-1", permission="iam:ListRoles")
-            root = ET.fromstring(response.text)
+            root = _parse_xml(response.text)
             for member in root.iter():
                 if member.tag.endswith("member") and any(child.tag.endswith("RoleName") for child in member):
                     row = {child.tag.split("}")[-1]: (child.text or "") for child in member if len(child) == 0}
