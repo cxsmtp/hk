@@ -233,16 +233,16 @@ function buildGuardianContracts(scenario: DemoScenario, controlId: string): Arra
   ];
 }
 
+// No tenant_id: the server fills in the caller's tenant and refuses any other one
+// (simulation_contract_service.validate_and_normalize_simulation_dsl).
 function buildSimulationDsl(args: {
   id: string;
-  tenantId: string;
   name: string;
   controlId: string;
   assertionValue: string;
 }) {
   return {
     id: args.id,
-    tenant_id: args.tenantId,
     name: args.name,
     category: "injection",
     target_module: "monitoring",
@@ -549,7 +549,6 @@ export default function GuidedDemoPage() {
         version: "1.0.0",
         dsl_json: buildSimulationDsl({
           id: `sim-pass-${shortId()}`,
-          tenantId: "ignored-by-normalizer",
           name: `${scenario.id}-demo-pass`,
           controlId,
           assertionValue: "1",
@@ -563,7 +562,6 @@ export default function GuidedDemoPage() {
         version: "1.0.0",
         dsl_json: buildSimulationDsl({
           id: `sim-fail-${shortId()}`,
-          tenantId: "ignored-by-normalizer",
           name: `${scenario.id}-demo-fail`,
           controlId,
           assertionValue: "never-match",
