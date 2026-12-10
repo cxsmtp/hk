@@ -393,3 +393,11 @@ def test_the_release_smoke_tests_scans_publishes_and_signs_the_appliance() -> No
     # Signed and given SBOMs like every published image (the same steps, for every leg of the matrix).
     names = [step.get("name", "") for step in publish]
     assert "Sign the file list" in names and "Sign the image" in names and "SBOM of the image, for amd64 and arm64" in names
+
+
+def test_every_debian_package_the_appliance_installs_is_pinned_to_a_version() -> None:
+    installs = re.findall(r"apt-get install -y --no-install-recommends ([^\\&\n]+)", DOCKERFILE)
+    assert installs
+    for line in installs:
+        for package in line.split():
+            assert "=" in package, f"{package} has no version (pin it, as Dockerfile.api does)"

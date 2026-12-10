@@ -70,7 +70,7 @@ RUN --mount=type=secret,id=ca,required=false \
     if [ -s /run/secrets/ca ]; then cp /run/secrets/ca /usr/local/share/ca-certificates/build-ca.crt && update-ca-certificates >/dev/null; fi \
   && apt-get update \
   && apt-get upgrade -y --no-install-recommends \
-  && apt-get install -y --no-install-recommends libicu76 libxml2 libldap2 libgssapi-krb5-2 \
+  && apt-get install -y --no-install-recommends libicu76=76.1-4 libxml2=2.12.7+dfsg+really2.9.14-2.1+deb13u3 libldap2=2.6.10+dfsg-1 libgssapi-krb5-2=1.21.3-5+deb13u2 \
   && rm -rf /var/lib/apt/lists/* \
   && if [ -f /usr/local/share/ca-certificates/build-ca.crt ]; then rm -f /usr/local/share/ca-certificates/build-ca.crt && update-ca-certificates --fresh >/dev/null; fi
 
