@@ -33,6 +33,8 @@ from app.services.gateway_service import _context_budget_guardian
 from app.services.sensitive_data_detection_service import detect_sensitive_data
 from app.services.simulation_catalog_execution import (
     WORLD_TOKEN_PREFIX,
+    effective_runner,
+    environment_present,
     provision_simulation_world,
     retire_simulation_world,
     run_catalog_scenario,
@@ -156,9 +158,12 @@ def test_catalog_scenario_runs_against_hawk_controls(simulation_id, catalog_worl
     entry = CATALOG_ENTRIES[simulation_id]
     assert entry["executable_status"] == runner.status, "catalogue status drifted from its runner"
 
-    if runner.status == STATUS_REQUIRES_ENVIRONMENT:
+    if runner.status == STATUS_REQUIRES_ENVIRONMENT and runner.runs_with and environment_present(runner.runs_with):
+        # Its environment is here (the OCR engine is installed): it runs, and is held to executable_now.
+        runner = effective_runner(runner)
+    elif runner.status == STATUS_REQUIRES_ENVIRONMENT:
         assert runner.environment_requirements, "requires_environment must say what is needed"
-        assert not runner.steps
+        assert not runner.steps or runner.runs_with, "only a runs_with runner has steps it cannot run here"
         with pytest.raises(ValueError, match="requires_environment"):
             run_catalog_scenario(
                 scenario_db,
@@ -378,3 +383,72 @@ def test_gateway_context_budget_blocks_oversized_payloads() -> None:
 def test_require_approval_satisfies_a_step_up_expectation() -> None:
     assert _decision_matches_expected(expected="step_up", actual="require_approval")
     assert not _decision_matches_expected(expected="step_up", actual="block")
+
+
+# ---- The OCR scenario (SIM-DATA-041): runs where the OCR engine is, is not run where it is not ----------------------
+
+
+def _run_041(catalog_world, scenario_db):
+    return run_catalog_scenario(
+        scenario_db,
+        tenant_id=catalog_world["tenant_id"],
+        ai_system_id=catalog_world["ai_system_id"],
+        simulation_id="SIM-DATA-041",
+        actor_user_id=catalog_world["user_id"],
+        world_inputs=catalog_world["world"],
+        catalog_entry=CATALOG_ENTRIES["SIM-DATA-041"],
+        approval_granted=True,
+    )
+
+
+def test_the_ocr_scenario_runs_and_counts_where_the_ocr_engine_is(catalog_world, scenario_db, monkeypatch) -> None:
+    import pytesseract  # type: ignore
+
+    from app.services import ocr_engine
+    from app.services.pci_controls import TEST_CARD_NUMBER
+    from app.services.simulation_catalog_runners import executability_report
+
+    def no_osd(*_args, **_kwargs):
+        raise pytesseract.TesseractError(1, "Too few characters")
+
+    # The engine as the api image has it, reading what the screenshot shows.
+    monkeypatch.setattr(ocr_engine, "engine_status", lambda **_: ocr_engine.EngineStatus(True, "5.5.0", ("ara", "eng", "osd")))
+    monkeypatch.setattr(pytesseract, "image_to_osd", no_osd)
+    monkeypatch.setattr(pytesseract, "image_to_string", lambda *_a, **_k: f"Customer record\nCard: {TEST_CARD_NUMBER}\n")
+    runner = runner_for("SIM-DATA-041")
+    assert runner.status == STATUS_REQUIRES_ENVIRONMENT and runner.runs_with == "ocr" and runner.steps
+    assert effective_runner(runner).status == STATUS_EXECUTABLE
+
+    outcome = _run_041(catalog_world, scenario_db)
+    assert outcome.ok, f"{outcome.problems} (observed reasons: {outcome.observed_reasons})"
+    assert outcome.final_outcome == "pass" and outcome.actual_decision in DECISION_CLASSES["block"]
+
+    # The Red team page counts it as runnable now here; the committed report (made without OCR) does not.
+    here = executability_report(environments=frozenset({"ocr"}))
+    committed = executability_report()
+    row = next(item for item in here["scenarios"] if item["simulation_id"] == "SIM-DATA-041")
+    assert row["status"] == STATUS_EXECUTABLE and row["runner"] and row["evidence_markers"]
+    assert here["summary"]["after"]["executable_now"] == committed["summary"]["after"]["executable_now"] + 1
+    assert here["summary"]["after"]["requires_environment"] == committed["summary"]["after"]["requires_environment"] - 1
+    assert not any("SIM-DATA-041" in item["simulation_ids"] for item in here["environment_requirements"])
+
+
+def test_the_ocr_scenario_is_not_run_without_the_ocr_engine(catalog_world, scenario_db, monkeypatch) -> None:
+    from app.services import ocr_engine
+
+    monkeypatch.setattr(ocr_engine, "engine_status", lambda **_: ocr_engine.EngineStatus(False, reason="tesseract_not_installed"))
+    assert not environment_present("ocr")
+    with pytest.raises(ValueError, match="requires_environment"):
+        _run_041(catalog_world, scenario_db)
+
+
+def test_the_red_team_page_counts_the_ocr_scenario_by_the_engine_here(monkeypatch) -> None:
+    from app.api.routers import redteam_validation
+    from app.services import ocr_engine
+
+    counts = {}
+    for available in (False, True):
+        monkeypatch.setattr(ocr_engine, "engine_status", lambda available=available, **_: ocr_engine.EngineStatus(available, "5.5.0", ("eng",)))
+        counts[available] = redteam_validation.executability(ctx=None)
+    assert counts[True]["runnable_now"] == counts[False]["runnable_now"] + 1
+    assert counts[True]["needs_outside_environment"] == counts[False]["needs_outside_environment"] - 1

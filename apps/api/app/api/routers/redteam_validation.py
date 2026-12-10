@@ -210,9 +210,11 @@ def executability(ctx: TenantContext = Depends(viewers)):
     outside Hawk AI (simulation_catalog_runners.executability_report), for the Red team page."""
 
     del ctx
+    from app.services.simulation_catalog_execution import present_environments
     from app.services.simulation_catalog_runners import executability_report
 
-    report = executability_report()
+    # A scenario that needs the OCR engine counts as runnable now where it is installed (Settings → About).
+    report = executability_report(environments=present_environments())
     after = dict(report["summary"].get("after") or {})
     return {
         "total": int(report["summary"].get("total") or 0),
