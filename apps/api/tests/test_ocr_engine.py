@@ -390,3 +390,14 @@ def test_real_ocr_of_an_image_without_text_is_unverified() -> None:
     blank = _encode(Image.new("RGB", (400, 300), "white"), "PNG")
     result = _scan("blank.png", "image/png", blank)
     assert file_content_unverified(result) and file_content_unverified_reason(result) == "ocr_no_text"
+
+
+def test_health_says_whether_text_in_images_can_be_read(monkeypatch) -> None:
+    from app.main import _detection_health
+
+    monkeypatch.setattr(ocr_engine, "engine_status", lambda **_: EngineStatus(False, reason="tesseract_not_installed"))
+    health = _detection_health()
+    assert health["ocr_available"] is False and health["ocr_unavailable_reason"] == "tesseract_not_installed"
+    monkeypatch.setattr(ocr_engine, "engine_status", lambda **_: EngineStatus(True, "5.5.0", ("eng",)))
+    health = _detection_health()
+    assert health["ocr_available"] is True and "ocr_unavailable_reason" not in health

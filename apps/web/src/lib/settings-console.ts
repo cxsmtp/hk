@@ -70,7 +70,25 @@ export type AboutView = {
   canUpdate: boolean;
   /** Where the data is (Settings → Compliance). */
   dataResidency?: { location: string; region: string; statement: string };
+  /** Text in images and scanned PDFs: the OCR engine on this server (without it they are content that could not be checked). */
+  textInImages?: { available: boolean; engine: string; languages: string[]; reason: string };
 };
+
+/** "Text in images" on Settings → About: available (engine, languages) or unavailable and why. */
+export function textInImagesLabel(view: AboutView["textInImages"]): string {
+  if (!view) return "Unknown";
+  if (view.available) {
+    const count = view.languages.filter((code) => code !== "osd").length;
+    return `Available · ${view.engine}${count ? `, ${count} language${count === 1 ? "" : "s"}` : ""}`;
+  }
+  const why: Record<string, string> = {
+    tesseract_not_installed: "the OCR engine (tesseract) is not installed on this server",
+    disabled: "turned off (OCR_ENABLED=false)",
+    no_language_data: "the OCR engine has no language data",
+    pytesseract_missing: "the OCR package is missing",
+  };
+  return `Unavailable · ${why[view.reason] ?? "the OCR engine does not run"}; images and scanned PDFs count as content that could not be checked`;
+}
 
 export const DEFAULT_BRANDING: BrandingView = {
   appName: "Hawk AI",

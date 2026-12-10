@@ -303,6 +303,18 @@ def _residency(db: Session) -> dict[str, Any]:
     }
 
 
+def _text_in_images() -> dict[str, Any]:
+    from app.services.ocr_engine import status_view
+
+    status = status_view()
+    return {
+        "available": bool(status["available"]),
+        "engine": f"tesseract {status['version']}".strip() if status["version"] else "tesseract",
+        "languages": list(status["languages"]),
+        "reason": status["reason"],
+    }
+
+
 @router.get("/settings/about")
 def about(ctx: TenantContext = Depends(require_tenant), db: Session = Depends(get_db)):
     from app.services import activation_service, terms_service
@@ -345,6 +357,9 @@ def about(ctx: TenantContext = Depends(require_tenant), db: Session = Depends(ge
         "canUpdate": "system.update" in ctx.permissions,
         # Where the data is (Settings → Compliance): everything stays on this server.
         "dataResidency": _residency(db),
+        # "Text in images: available / unavailable" (the OCR engine, app/services/ocr_engine.py): without it, images
+        # and scanned PDFs are content that could not be checked.
+        "textInImages": _text_in_images(),
     }
     db.commit()
     return JSONResponse(view, headers=NO_STORE)

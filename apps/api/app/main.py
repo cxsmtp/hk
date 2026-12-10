@@ -782,13 +782,25 @@ def _clock_health() -> dict:
 
 def _detection_health() -> dict:
     """DLP / injection detection coverage, without loading a model: named entities run only when a spaCy model is
-    installed in the image; without one they degrade to patterns, and this says so."""
+    installed in the image; without one they degrade to patterns, and this says so. Text in images needs the tesseract
+    binary (checked every 5 minutes, app/services/ocr_engine.py)."""
     try:
         from app.services.detection.injection_rules import RULESET_VERSION
         from app.services.sensitive_data_detection_service import ner_status
 
+        from app.services.ocr_engine import status_view
+
         ner = ner_status()
-        return {"offline": True, "ner_available": ner["available"], "ner_model": ner["model"], "injection_rules": RULESET_VERSION}
+        ocr = status_view()
+        return {
+            "offline": True,
+            "ner_available": ner["available"],
+            "ner_model": ner["model"],
+            "injection_rules": RULESET_VERSION,
+            # Text in images and scanned PDFs (the tesseract binary): without it they are unverified content.
+            "ocr_available": ocr["available"],
+            **({"ocr_unavailable_reason": ocr["reason"]} if not ocr["available"] else {}),
+        }
     except Exception as exc:  # noqa: BLE001 - health must answer
         return {"offline": True, "error": type(exc).__name__}
 
