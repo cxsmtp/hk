@@ -27,7 +27,7 @@ from app.services.monitoring_service import (
     record_connector_failure,
     run_connector_once,
 )
-from app.services.integration_connector_service import PROVIDER_SETUP_GUIDES
+from app.services.integration_connector_service import PROVIDER_SETUP_GUIDES, cyberark_saved_config
 from app.services.microsoft_graph_integration_service import (
     microsoft_graph_app_registration_template,
     build_microsoft_admin_consent_url,
@@ -339,6 +339,8 @@ def _create_connector_record(
     config = dict(payload.config or {})
     metadata_json: dict = {}
     normalized_provider_key = provider_key.lower()
+    if normalized_provider_key == "cyberark":
+        config = cyberark_saved_config(config)
 
     if is_microsoft_graph_provider(normalized_provider_key):
         permission_mode = normalize_permission_mode(config.get("permission_mode"))
@@ -962,6 +964,8 @@ def update_connector(
                 config.pop(str(key), None)
             else:
                 config[str(key)] = value
+        if (row.provider_key or row.connector_type or "").lower() == "cyberark":
+            config = cyberark_saved_config(config, previous=dict(row.config or {}))
         row.config = config
         changed.append("config")
     if payload.secrets is not None:

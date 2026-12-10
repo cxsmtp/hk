@@ -3138,12 +3138,40 @@ def _cyberark_logon_token(
 
 def cyberark_variant(connector_config: dict[str, Any]) -> str:
     """privilege_cloud (Identity platform token) or self_hosted (PVWA Logon). A connector saved before the choice
-    existed is self-hosted unless it names an Identity tenant."""
+    existed is Privilege Cloud only if it names an Identity tenant under cyberark.cloud; a PVWA address (with or
+    without /PasswordVault) and no tenant is self-hosted."""
 
     variant = str(connector_config.get("cyberark_variant") or "").strip().lower()
     if variant in {"privilege_cloud", "self_hosted"}:
         return variant
-    return "privilege_cloud" if str(connector_config.get("identity_tenant_url") or "").strip() else "self_hosted"
+    return "privilege_cloud" if _cyberark_has_identity_tenant(connector_config) else "self_hosted"
+
+
+def _cyberark_has_identity_tenant(connector_config: dict[str, Any]) -> bool:
+    try:
+        return bool(cyberark_identity_url(connector_config))
+    except ValueError:
+        return False
+
+
+def cyberark_saved_config(config: dict[str, Any], previous: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The configuration a CyberArk connector is saved with (created, or repaired: ``config`` is the merged result
+    and ``previous`` what was stored), always naming its variant. A form's select left untouched sends its first
+    option, Privilege Cloud: without an Identity tenant that never switches a self-hosted connector (stored, or
+    worked out for one saved before the choice existed) nor makes a PVWA outside cyberark.cloud Privilege Cloud."""
+
+    out = dict(config)
+    requested = str(out.get("cyberark_variant") or "").strip().lower()
+    if requested not in {"privilege_cloud", "self_hosted"}:
+        out["cyberark_variant"] = cyberark_variant(out)
+        return out
+    out["cyberark_variant"] = requested
+    if requested == "privilege_cloud" and not _cyberark_has_identity_tenant(out):
+        was_self_hosted = previous is not None and cyberark_variant(previous) == "self_hosted"
+        host = (urlsplit(str(out.get("base_url") or "").strip()).hostname or "").lower()
+        if was_self_hosted or (host and not host.endswith(".cyberark.cloud")):
+            out["cyberark_variant"] = "self_hosted"
+    return out
 
 
 def cyberark_identity_url(connector_config: dict[str, Any]) -> str:
