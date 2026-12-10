@@ -1382,20 +1382,28 @@ def run_scheduled(db: Session, *, now: datetime | None = None) -> dict[str, Any]
     end = _utc(licence.get("povEnd") or licence.get("expires"))
     if start is None or end is None or start >= end:
         return {"licenceType": "pov", **made}
+    failed = 0
     for tenant_id in _active_tenants(db):
         taken = select(func.count()).select_from(ValueReportSnapshot).where(
             ValueReportSnapshot.tenant_id == tenant_id, ValueReportSnapshot.licence_id == licence["id"]
         )
-        if now >= end:
-            if not db.scalar(taken.where(ValueReportSnapshot.kind == "final")):
-                create_snapshot(db, tenant_id=tenant_id, start=start, end=end, kind="final", by=SCHEDULED_BY, licence=licence, now=now)
-                made["final"] += 1
-        elif now > start:
-            day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            if not db.scalar(taken.where(ValueReportSnapshot.kind == "interim", ValueReportSnapshot.generated_at >= day_start)):
-                create_snapshot(db, tenant_id=tenant_id, start=start, end=now, kind="interim", by=SCHEDULED_BY, licence=licence, now=now)
-                made["interim"] += 1
-    return {"licenceType": "pov", **made}
+        # Each tenant in a savepoint of its own: one tenant's failure is logged and the others' snapshots are kept
+        # (the caller commits them all), and the next hourly run tries the failed one again.
+        try:
+            with db.begin_nested():
+                if now >= end:
+                    if not db.scalar(taken.where(ValueReportSnapshot.kind == "final")):
+                        create_snapshot(db, tenant_id=tenant_id, start=start, end=end, kind="final", by=SCHEDULED_BY, licence=licence, now=now)
+                        made["final"] += 1
+                elif now > start:
+                    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+                    if not db.scalar(taken.where(ValueReportSnapshot.kind == "interim", ValueReportSnapshot.generated_at >= day_start)):
+                        create_snapshot(db, tenant_id=tenant_id, start=start, end=now, kind="interim", by=SCHEDULED_BY, licence=licence, now=now)
+                        made["interim"] += 1
+        except Exception as exc:  # noqa: BLE001 - one tenant never stops the others' reports
+            failed += 1
+            logger.warning("POV report snapshot not made: %s", exc, extra={"tenant_id": tenant_id, "reason_code": "pov_snapshot_failed"})
+    return {"licenceType": "pov", **made, **({"failed": failed} if failed else {})}
 
 
 def freeze_before_replacing(db: Session, *, new_licence_id: str, by: str) -> int:
