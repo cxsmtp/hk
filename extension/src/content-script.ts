@@ -9,10 +9,12 @@ import {
   decisionUnderMode,
   fileConfirmationBudgetMs,
   getSettings,
+  masksAiResponsesOnPage,
   policyForHost,
   policyProtectionMode,
   serverConfirmationBudgetMs,
   serverConfirmationRequired,
+  serverUnavailableFallback,
   SUPPORTED_AI_DOMAINS,
   type BrowserAutomationAction,
   type BrowserAutomationPolicy,
@@ -2471,6 +2473,41 @@ function shouldFailClosedOnBackendVerificationFailure(policy: ExtensionPolicy): 
   return String(policy.platform_mode || "").trim().toLowerCase() === "enforce";
 }
 
+const MASK_MODE_SERVER_UNAVAILABLE_HOLD =
+  "Hawk AI could not reach the server to check this prompt, and found nothing it could mask on its own. Mask mode holds it back instead of sending it unchecked: press Send to try again, or contact IT if this keeps happening.";
+
+/**
+ * Mask mode, server unreachable: mask the prompt with the built-in detectors and send it, or hold it back when there
+ * is nothing they can mask (or it carries files). Never sends the prompt unchecked.
+ */
+async function maskLocallyOrHoldWhenServerUnavailable(
+  policy: ExtensionPolicy,
+  domain: string,
+  action: InputGuardAction,
+  actionTag: string,
+  correlationId: string,
+): Promise<"masked" | "held"> {
+  const degraded: InputGuardAction = {
+    ...action,
+    inputSignalTypes: Array.from(new Set([...action.inputSignalTypes, "mask_mode_server_unavailable"])),
+  };
+  const spans = action.fileMeta.length ? [] : findSensitiveSpans(action.promptText, policy.interaction_rules.sensitive_patterns);
+  if (spans.length) {
+    const outcome = await redactAndSend(policy, domain, degraded, "local_policy");
+    return outcome === "sent" ? "masked" : "held";
+  }
+  await emitTelemetry({
+    event_type: "prompt_blocked",
+    action_taken: `${actionTag}_mask_mode_hold`,
+    input_signal_types: degraded.inputSignalTypes,
+    prompt_preview_redacted: action.redactedPreview,
+    file_meta: action.fileMeta,
+    correlation_id: correlationId,
+  });
+  showServerConfirmationFailedNotice(policy, domain, MASK_MODE_SERVER_UNAVAILABLE_HOLD);
+  return "held";
+}
+
 function isDetachedSubmissionError(error: unknown): boolean {
   const message = String(error instanceof Error ? error.message : error || "").toLowerCase();
   return message.includes("form") && message.includes("not connected");
@@ -3068,6 +3105,10 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
             showNonBlockingPromptBlockNotice(policy, domain, "Realtime verification failed closed in enforce mode.");
             return;
           }
+          if (serverUnavailableFallback(policy) === "mask_locally") {
+            await maskLocallyOrHoldWhenServerUnavailable(policy, domain, action, "backend_verification_failed", backendCorrelationId);
+            return;
+          }
           await emitTelemetry({
             event_type: "prompt_warned",
             action_taken: "backend_verification_failed_allow_monitor",
@@ -3130,6 +3171,10 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
             correlation_id: backendCorrelationId,
           });
           showServerConfirmationFailedNotice(policy, domain, serverConfirmationFailureMessage(error, budgetMs));
+          return;
+        }
+        if (serverUnavailableFallback(policy) === "mask_locally") {
+          await maskLocallyOrHoldWhenServerUnavailable(policy, domain, action, "backend_confirmation_failed", backendCorrelationId);
           return;
         }
         await emitTelemetry({
@@ -3267,6 +3312,16 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
     const decision = decisionUnderMode(policy, result.decision);
     const reasons = result.reasonCodes || action.reasonCodes;
     const mergedSignals = Array.from(new Set([...(result.inputSignalTypes || []), ...action.inputSignalTypes]));
+    // Mask mode turns a server block into a warning, but a block that only says the check itself failed is not a
+    // verdict on the prompt: mask it locally or hold it instead of offering to send it unchecked.
+    if (
+      result.decision === "block"
+      && isVerificationFailureOnlyBlock(reasons)
+      && serverUnavailableFallback(policy) === "mask_locally"
+    ) {
+      await maskLocallyOrHoldWhenServerUnavailable(policy, domain, action, "hold_verification_failed", holdCorrelationId);
+      return;
+    }
     if (decision === "allow") {
       await emitTelemetry({
         event_type: "prompt_submitted",
@@ -3393,6 +3448,10 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
       );
       return;
     }
+    if (serverUnavailableFallback(policy) === "mask_locally") {
+      await maskLocallyOrHoldWhenServerUnavailable(policy, domain, action, "hold_for_backend_timeout", holdCorrelationId);
+      return;
+    }
     await emitTelemetry({
       event_type: "prompt_warned",
       action_taken: "hold_for_backend_timeout_warn",
@@ -3451,7 +3510,8 @@ async function reportProtectionInactive(domain: string, isTopFrame: boolean): Pr
  * The reply text never leaves the page.
  */
 function installAiResponseInspection(policy: ExtensionPolicy): () => void {
-  const masking = String(policy.platform_mode || "").toLowerCase() === "enforce";
+  // Block and Mask mode mask cards, IDs and secrets in AI answers on the page; Monitor only reports them.
+  const masking = masksAiResponsesOnPage(policy);
   const streamingSelectors = Array.from(new Set([
     ...activeAppProfile.streaming_selectors,
     ...genericSiteProfile().streaming_selectors,
@@ -3760,7 +3820,24 @@ async function bootstrap(): Promise<void> {
             correlation_id: transferPayload.correlation_id || createCorrelationId(),
           },
         });
-        const response = confirm ? await withLatencyBudget(request, budgetMs) : await request;
+        const maskFallback = !confirm && serverUnavailableFallback(policy) === "mask_locally";
+        const maskModeUnavailable = {
+          decision: "warn" as const,
+          reason_code: "mask_mode_server_unavailable",
+          explanation: "Hawk AI could not reach the server to check this content. Continue only if it holds no confidential data.",
+          recommended_action: "retry_if_needed",
+          justification_required: false,
+          policy_version: policy.policy_version,
+          platform_mode: policy.platform_mode,
+        };
+        let response: Awaited<typeof request> | null;
+        try {
+          response = confirm ? await withLatencyBudget(request, budgetMs) : await request;
+        } catch (error) {
+          // Mask mode does not let content through unchecked: the person is asked first.
+          if (maskFallback) return maskModeUnavailable;
+          throw error;
+        }
         if (response && response.ok !== false && response.result && pageMode !== "block") {
           // The server applies the mode as well; Monitor allows, Mask never blocks.
           const underMode = decisionUnderMode(policy, response.result.decision);
@@ -3772,6 +3849,7 @@ async function bootstrap(): Promise<void> {
           if (confirm) {
             throw new Error("data_transfer_check_unavailable");
           }
+          if (maskFallback) return maskModeUnavailable;
           return {
             decision: "allow",
             reason_code: "extension_context_unavailable",
@@ -3906,6 +3984,8 @@ export const __contentScriptTestHooks = {
   evaluateBrowserAutomationPolicyDecision: _evaluateBrowserAutomationPolicyDecision,
   isTrustedControlPlaneSurface: _isTrustedControlPlaneSurface,
   shouldFailClosedOnBackendVerificationFailure,
+  maskLocallyOrHoldWhenServerUnavailable,
+  installAiResponseInspection,
   buildPilotTelemetryPayload,
   handleDecision,
   shouldEmitAgentRuntimeDiscovery,

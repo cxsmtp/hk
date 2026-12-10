@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __contentScriptTestHooks } from "./content-script";
 import {
   decisionUnderMode,
+  masksAiResponsesOnPage,
   normalizeProtectionMode,
   policyForHost,
   policyProtectionMode,
   protectionModeForHost,
+  serverUnavailableFallback,
   type ExtensionPolicy,
   type ProtectionMode,
 } from "./policy-sync";
@@ -194,5 +196,139 @@ describe("prompts under each mode", () => {
     const elsewhere = promptAction(prompt, field, "block", ["prompt_injection_pattern"]);
     await __contentScriptTestHooks.handleDecision(policyForHost(company, "gemini.google.com"), "gemini.google.com", elsewhere);
     expect(elsewhere.resumeSubmission).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The server cannot be reached: prompt evaluation messages fail, everything else (telemetry) succeeds.
+function installUnreachableServer() {
+  const sendMessage = vi.fn((message: Record<string, any>, callback: (response: unknown) => void) => {
+    if (message.type === "INTERACTION_EVALUATE" || message.type === "INTERACTION_EVAL") {
+      callback({ ok: false, error: "Hawk AI server unreachable" });
+      return;
+    }
+    callback({ ok: true });
+  });
+  (globalThis as any).chrome = { runtime: { id: "hawk-test", lastError: null, sendMessage } };
+  return sendMessage;
+}
+
+function heldAction(prompt: string, field: HTMLTextAreaElement) {
+  return { ...promptAction(prompt, field, "allow", ["ambiguous_intent"]), decision: "hold_for_backend" as const, tier: "ambiguous" as const };
+}
+
+describe("when the server cannot be reached", () => {
+  it("each mode has its fallback: Block holds, Mask masks locally or holds, Monitor allows", () => {
+    expect(serverUnavailableFallback(policyForHost(makePolicy("block"), "chatgpt.com"))).toBe("block");
+    expect(serverUnavailableFallback(policyForHost(makePolicy("mask"), "chatgpt.com"))).toBe("mask_locally");
+    expect(serverUnavailableFallback(policyForHost(makePolicy("monitor"), "chatgpt.com"))).toBe("allow");
+  });
+
+  it("Mask holds a prompt it has nothing to mask in instead of sending it unchecked", async () => {
+    const field = document.getElementById("prompt-textarea") as HTMLTextAreaElement;
+    const prompt = "draft the board memo about the unannounced acquisition";
+    field.value = prompt;
+    const sendMessage = installUnreachableServer();
+    const action = heldAction(prompt, field);
+    void __contentScriptTestHooks.handleDecision(policyForHost(makePolicy("mask"), "chatgpt.com"), "chatgpt.com", action);
+    await flush(60);
+    expect(action.resumeSubmission).not.toHaveBeenCalled();
+    expect(document.getElementById("ai-control-plane-warn-banner")).toBeNull();
+    const banner = document.getElementById("ai-control-plane-block-action-banner");
+    expect(banner?.textContent || "").toContain("Mask mode holds it back");
+    const held = telemetry(sendMessage).find((event) => event.action_taken === "hold_for_backend_timeout_mask_mode_hold");
+    expect(held?.input_signal_types).toContain("mask_mode_server_unavailable");
+  });
+
+  it("Mask masks with the built-in detectors and sends when the server is unreachable", async () => {
+    const field = document.getElementById("prompt-textarea") as HTMLTextAreaElement;
+    const prompt = `Refund the card ${FAKE_CARD}`;
+    field.value = prompt;
+    const sendMessage = installUnreachableServer();
+    const action = heldAction(prompt, field);
+    const outcome = await __contentScriptTestHooks.maskLocallyOrHoldWhenServerUnavailable(
+      policyForHost(makePolicy("mask"), "chatgpt.com"),
+      "chatgpt.com",
+      action,
+      "hold_for_backend_timeout",
+      "corr-1",
+    );
+    expect(outcome).toBe("masked");
+    expect(field.value).toBe("Refund the card [CARD-1]");
+    expect(action.resumeSubmission).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(telemetry(sendMessage))).not.toContain("4111");
+  });
+
+  it("Mask holds a prompt with files rather than guessing", async () => {
+    const field = document.getElementById("prompt-textarea") as HTMLTextAreaElement;
+    const prompt = `Refund the card ${FAKE_CARD}`;
+    field.value = prompt;
+    installUnreachableServer();
+    const action = { ...heldAction(prompt, field), fileMeta: [{ name: "refunds.xlsx" }] };
+    const outcome = await __contentScriptTestHooks.maskLocallyOrHoldWhenServerUnavailable(
+      policyForHost(makePolicy("mask"), "chatgpt.com"),
+      "chatgpt.com",
+      action,
+      "hold_for_backend_timeout",
+      "corr-2",
+    );
+    expect(outcome).toBe("held");
+    expect(field.value).toBe(prompt);
+    expect(action.resumeSubmission).not.toHaveBeenCalled();
+  });
+
+  it("Block still holds the prompt back", async () => {
+    const field = document.getElementById("prompt-textarea") as HTMLTextAreaElement;
+    const prompt = "draft the board memo about the unannounced acquisition";
+    field.value = prompt;
+    installUnreachableServer();
+    const action = heldAction(prompt, field);
+    void __contentScriptTestHooks.handleDecision(policyForHost(makePolicy("block"), "chatgpt.com"), "chatgpt.com", action);
+    await flush(60);
+    expect(action.resumeSubmission).not.toHaveBeenCalled();
+    expect(document.getElementById("ai-control-plane-block-action-banner")).not.toBeNull();
+  });
+
+  it("Monitor is unchanged: the prompt goes and is recorded", async () => {
+    const field = document.getElementById("prompt-textarea") as HTMLTextAreaElement;
+    const prompt = "draft the board memo about the unannounced acquisition";
+    field.value = prompt;
+    installUnreachableServer();
+    const action = heldAction(prompt, field);
+    await __contentScriptTestHooks.handleDecision(policyForHost(makePolicy("monitor"), "chatgpt.com"), "chatgpt.com", action);
+    expect(action.resumeSubmission).toHaveBeenCalledTimes(1);
+    expect(field.value).toBe(prompt);
+  });
+});
+
+describe("AI answers under each mode", () => {
+  it("Block and Mask mask AI answers on the page; Monitor only reports", () => {
+    expect(masksAiResponsesOnPage(policyForHost(makePolicy("block"), "chatgpt.com"))).toBe(true);
+    expect(masksAiResponsesOnPage(policyForHost(makePolicy("mask"), "chatgpt.com"))).toBe(true);
+    expect(masksAiResponsesOnPage(policyForHost(makePolicy("monitor"), "chatgpt.com"))).toBe(false);
+  });
+
+  it.each([
+    ["mask", true],
+    ["monitor", false],
+  ] as const)("a card in an AI answer on the page in %s mode is masked: %s", async (mode, masked) => {
+    vi.useFakeTimers();
+    installChrome();
+    const stop = __contentScriptTestHooks.installAiResponseInspection(policyForHost(makePolicy(mode), "chatgpt.com"));
+    try {
+      const turn = document.createElement("article");
+      turn.innerHTML = `<div data-message-author-role="assistant" data-message-id="m-1"><div class="markdown"><p>Card <strong>${FAKE_CARD}</strong></p></div></div>`;
+      document.body.appendChild(turn);
+      await vi.advanceTimersByTimeAsync(2000);
+      const text = turn.textContent || "";
+      if (masked) {
+        expect(text).not.toContain("4111");
+        expect(text).toContain("[CARD-1]");
+      } else {
+        expect(text).toContain(FAKE_CARD);
+      }
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
   });
 });

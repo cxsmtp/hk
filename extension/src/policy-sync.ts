@@ -317,6 +317,28 @@ export function serverConfirmationRequired(policy: ExtensionPolicy): boolean {
     && Boolean(policy.interaction_rules?.backend_allow_confirmation_enabled);
 }
 
+/**
+ * What a prompt does when the Hawk AI server cannot be reached to check it:
+ * - "block": enforce (Block) mode holds it back until the check succeeds;
+ * - "mask_locally": Mask mode masks it with the built-in detectors, or holds it back when there is nothing it can
+ *   mask, instead of sending it unchecked;
+ * - "allow": Monitor mode lets it go and records it (unchanged).
+ */
+export type ServerUnavailableFallback = "block" | "mask_locally" | "allow";
+
+export function serverUnavailableFallback(
+  policy: Pick<ExtensionPolicy, "protection_mode" | "platform_mode">,
+): ServerUnavailableFallback {
+  if (String(policy.platform_mode || "").trim().toLowerCase() === "enforce") return "block";
+  return policyProtectionMode(policy) === "mask" ? "mask_locally" : "allow";
+}
+
+/** AI answers are masked on the page in Block and Mask mode; Monitor mode only reports what it saw. */
+export function masksAiResponsesOnPage(policy: Pick<ExtensionPolicy, "protection_mode" | "platform_mode">): boolean {
+  if (String(policy.platform_mode || "").trim().toLowerCase() === "enforce") return true;
+  return policyProtectionMode(policy) !== "monitor";
+}
+
 export function serverConfirmationBudgetMs(policy: ExtensionPolicy): number {
   return clampBudgetMs(policy.interaction_rules?.backend_confirmation_timeout_ms, DEFAULT_CONFIRMATION_BUDGET_MS);
 }
