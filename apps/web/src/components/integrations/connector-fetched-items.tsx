@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, ExternalLink, PlugZap, XCircle } from "lucide-react";
+import { CheckCircle2, ExternalLink, MinusCircle, PlugZap, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,12 @@ const TYPE_LABELS: Record<string, string> = {
   scan: "Scans",
   alerts: "Alerts",
   incidents: "Incidents",
+  // Microsoft Defender for Endpoint.
+  device: "Devices",
+  ai_app: "AI apps on endpoints",
+  vulnerability: "Vulnerabilities",
+  endpoint_alert: "Endpoint alerts",
+  ai_traffic: "AI domains reached",
 };
 
 const SEVERITY_TONE: Record<string, string> = {
@@ -105,7 +111,7 @@ export function ConnectorFetchedItems({ connector }: { connector: Connector }) {
             <ul className="mt-2 space-y-1">
               {test.steps.map((step) => (
                 <li key={`${step.step}-${step.message}`} className="flex items-start gap-2 leading-5">
-                  {step.ok ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" /> : <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" aria-hidden="true" />}
+                  {step.skipped ? <MinusCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" aria-label="Skipped" /> : step.ok ? <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" /> : <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" aria-hidden="true" />}
                   <span><span className="font-semibold text-slate-200">{step.step}:</span> <span className="text-slate-400">{step.message}</span></span>
                 </li>
               ))}

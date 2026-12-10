@@ -89,6 +89,8 @@ class MicrosoftConnectorBootstrapRequest(BaseModel):
     client_assertion: str | None = None
     client_assertion_type: str | None = None
     state: str | None = None
+    #: Microsoft Defender only: the Defender for Endpoint API server (global, us, eu, uk, au, swa, ina, aea) or off.
+    defender_endpoint_region: str | None = Field(default=None, max_length=16)
 
 
 class MicrosoftScopeResolveRequest(BaseModel):
@@ -200,6 +202,8 @@ class ConnectorTestStep(BaseModel):
     step: str
     ok: bool
     message: str
+    #: Not checked, and why (an optional read whose permission is not granted); counts as passing.
+    skipped: bool = False
 
 
 class ConnectorTestResponse(BaseModel):
@@ -728,6 +732,19 @@ def bootstrap_microsoft_connector(
             "required_scopes": list(scope_resolution["required_scopes"]),
             "selected_scopes": list(scope_resolution["selected_scopes"]),
         }
+        if provider_key == "microsoft_defender":
+            from app.services.defender_endpoint_service import MDE_REGIONS, REGION_OFF
+
+            region = str(payload.defender_endpoint_region or "").strip().lower()
+            if region and region not in MDE_REGIONS and region != REGION_OFF:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"defender_endpoint_region must be one of {', '.join([*MDE_REGIONS, REGION_OFF])}",
+                )
+            if not region and payload.connector_id:
+                existing = db.scalar(select(Connector).where(Connector.tenant_id == ctx.tenant.id, Connector.id == payload.connector_id))
+                region = str(((existing.config or {}) if existing is not None else {}).get("defender_endpoint_region") or "")
+            connector_config["defender_endpoint_region"] = region or "global"
         if payload.connector_id:
             row = db.scalar(
                 select(Connector).where(

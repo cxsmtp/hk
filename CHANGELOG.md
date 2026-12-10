@@ -2,6 +2,14 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.34 — 2026-12-10 23:18 UTC · [#43](https://github.com/cxsmtp/hk/pull/43)
+
+- **The Microsoft Defender connector now also reads Defender for Endpoint:** devices, the AI applications installed on them (desktop apps and browser extensions), the vulnerabilities in those apps and endpoint alerts.
+- AI applications found on company devices appear in Shadow AI discovery automatically, and, when advanced hunting is granted, so do the AI services those devices connect to.
+- Test connection checks each Defender permission one by one and names the exact one that is missing; the connector shows "Partly fetching" when only some parts work.
+- Choose the Defender for Endpoint API region (Global, EU, US, UK, Australia, Switzerland, India, UAE or Off). The guide gives the exact setup steps, the licence each part needs and what to check when nothing arrives.
+- Graph-only setups show Partly fetching until the new permissions are granted or the region is set to Off.
+
 ## HK-00.03.33 — 2026-12-10 22:43 UTC · [#42](https://github.com/cxsmtp/hk/pull/42)
 
 - **Proof-of-value (POV) licences.** A licence can now be a POV licence for a set period, or a production licence. Settings → Licence shows the type and, for a POV, its dates, a "POV" badge with the days left and a link to the POV report. Owners and admins also see the days left at the top of every page. Licences you already have keep working as production licences.

@@ -2729,6 +2729,8 @@ export const api = {
     client_assertion?: string;
     client_assertion_type?: string;
     state?: string;
+    /** Microsoft Defender only: the Defender for Endpoint API server (global, us, eu, uk, au, swa, ina, aea) or off. */
+    defender_endpoint_region?: string;
   }) => request<ConnectorBootstrapResponse>("/monitoring/connectors/bootstrap/microsoft", {
     method: "POST",
     body: JSON.stringify(payload),

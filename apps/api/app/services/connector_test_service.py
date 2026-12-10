@@ -36,7 +36,10 @@ def _small(endpoint: str) -> str:
 def _result(steps: list[dict[str, Any]]) -> dict[str, Any]:
     ok = bool(steps) and all(step["ok"] for step in steps)
     failed = [step for step in steps if not step["ok"]]
-    if ok:
+    skipped = [step for step in steps if step.get("skipped")]
+    if ok and skipped:
+        message = "Connection works: signed in and every read answered; " + " ".join(step["message"] for step in skipped)
+    elif ok:
         message = "Connection works: signed in and every read answered."
     elif failed and failed[0]["step"] in {"Address", "Sign-in", "Configuration"}:
         message = failed[0]["message"]
@@ -144,6 +147,8 @@ def check_connector_connection(connector: Connector) -> dict[str, Any]:
     seen: set[str] = set()
     parents: dict[str, list[dict[str, Any]] | None] = {}
     for mapping in mappings:
+        if mapping.source:
+            continue
         if mapping.endpoint == "custom:purview_audit":
             label = "Purview audit"
             try:
@@ -172,4 +177,28 @@ def check_connector_connection(connector: Connector) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001
             parents[mapping.signal_key] = None
             steps.append({"step": label, "ok": False, "message": explain_connector_error(provider, exc, what=label, permission=mapping.permission)})
+    if provider.key == "microsoft_defender":
+        steps.extend(_defender_endpoint_steps(connector_config, secrets, policy=policy, graph_headers=headers))
     return _result(steps)
+
+
+def _defender_endpoint_steps(connector_config: dict[str, Any], secrets: dict[str, Any], *, policy: Any, graph_headers: dict[str, str]) -> list[dict[str, Any]]:
+    """Microsoft Defender for Endpoint: a step per permission (token, devices, software, vulnerabilities, alerts,
+    advanced hunting), each passed, failed or skipped with the reason."""
+
+    from app.services.defender_endpoint_service import (
+        DefenderEndpointError,
+        client_from_connector,
+        endpoint_api_enabled,
+        test_steps,
+    )
+
+    if not endpoint_api_enabled(connector_config):
+        return [{"step": "Defender for Endpoint", "ok": True, "skipped": True, "message": "Skipped: the Defender for Endpoint API region is Off, so only Microsoft Graph alerts and incidents are read."}]
+    try:
+        client = client_from_connector(connector_config, secrets, destination_policy=policy)
+    except DefenderEndpointError as exc:
+        return [{"step": "Defender for Endpoint sign-in", "ok": False, "message": exc.message}]
+    except Exception as exc:  # noqa: BLE001
+        return [{"step": "Defender for Endpoint sign-in", "ok": False, "message": explain_connector_error(PROVIDERS["microsoft_defender"], exc)}]
+    return test_steps(client, graph_headers=graph_headers)

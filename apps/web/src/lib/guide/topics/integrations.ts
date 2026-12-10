@@ -1,7 +1,7 @@
 import type { GuideTopic } from "../types";
 
-/** app/services/integration_connector_service.py, app/services/checkmarx_one_service.py, app/services/connector_test_service.py,
- * app/services/aws_connector_service.py, app/services/microsoft_graph_integration_service.py,
+/** app/services/integration_connector_service.py, app/services/checkmarx_one_service.py, app/services/defender_endpoint_service.py,
+ * app/services/connector_test_service.py, app/services/aws_connector_service.py, app/services/microsoft_graph_integration_service.py,
  * app/services/connector_item_service.py, Integrations (/integrations), deploy/.env.example.
  * Section ids match PROVIDER_SETUP_GUIDES in integration_connector_service.py. */
 export const integrations: GuideTopic = {
@@ -18,7 +18,7 @@ export const integrations: GuideTopic = {
           items: [
             "A connector signs in with credentials you create at the vendor, and reads. It never changes anything there.",
             "It pulls when you create it, every 15 minutes after that, and whenever you press **Run live evaluation** on its card under Integrations.",
-            "What it read is listed under **Fetched items** on its card: findings for Checkmarx One, alerts for Defender and CrowdStrike, sign-ins and audit records for Microsoft 365, usage buckets for OpenAI and Anthropic, and so on. Each row links to the record at the vendor where the vendor has a page for it.",
+            "What it read is listed under **Fetched items** on its card: findings for Checkmarx One; alerts, incidents, devices, AI apps on endpoints, their vulnerabilities and endpoint alerts for Microsoft Defender; alerts for CrowdStrike; sign-ins and audit records for Microsoft 365; usage buckets for OpenAI and Anthropic; and so on. Each row links to the record at the vendor where the vendor has a page for it.",
             "Audit and usage reads cover the last 7 days and go on page by page; records already fetched are not counted twice. The card says when it last pulled, when it last worked, how many items it fetched and, in plain words, what failed. **Test connection** checks the sign-in and each read one by one and names the permission to grant when one is missing.",
             "Credentials are stored encrypted on this server and never shown again. To change them, select the connector, fill in the form for the same provider and press **Update** under it.",
           ],
@@ -58,25 +58,52 @@ export const integrations: GuideTopic = {
       blocks: [
         {
           kind: "p",
-          text: "Hawk AI reads Microsoft Defender XDR alerts and incidents (Defender for Endpoint, Office 365, Identity and Cloud Apps) through the Microsoft Graph security API, with an app registration of your own. A Microsoft Entra administrator does these steps once.",
+          text: "Hawk AI reads Microsoft Defender with one app registration of your own, in two parts. Through **Microsoft Graph** it reads Defender XDR alerts and incidents (Defender for Endpoint, Office 365, Identity and Cloud Apps). Through the **Defender for Endpoint API** (WindowsDefenderATP) it reads your devices, the AI applications installed on them (ChatGPT and Claude desktop, Microsoft Copilot, Cursor, Ollama, LM Studio, GPT4All, AI browser extensions and others), the vulnerabilities of those applications and endpoint alerts. AI applications found on devices appear in discovery as shadow AI. A Microsoft Entra administrator (Application Administrator or higher) does these steps once.",
         },
         {
           kind: "steps",
           items: [
-            "In the Microsoft Entra admin center open App registrations → **New registration**. Name it (for example Hawk AI Defender), single tenant, and add the redirect URI Hawk AI shows on Integrations.",
-            "On the new app open API permissions → Add a permission → **Microsoft Graph** → **Application permissions**, and add `SecurityAlert.Read.All` and `SecurityIncident.Read.All`. Then press **Grant admin consent** for your organisation. Without consent every read answers 403.",
-            "Open Certificates & secrets → New client secret, and copy the secret's **Value** (not its ID) at once.",
-            "Copy the **Application (client) ID** and the **Directory (tenant) ID** from the app's Overview.",
-            "In Hawk AI open Integrations, choose **Microsoft Defender**, enter the tenant ID, client ID, redirect URI and client secret, and press **Save credentials and verify**. The card says how many alerts and incidents it fetched.",
+            "Sign in to the Microsoft Entra admin center (or the Azure portal) and open **App registrations** → **New registration**. Name it (for example Hawk AI Defender), choose **Accounts in this organizational directory only**, add the redirect URI Hawk AI shows on Integrations, and press **Register**.",
+            "On the new app open **API permissions** → **Add a permission** → **APIs my organization uses**, type `WindowsDefenderATP` and select it. Choose **Application permissions** and tick `Machine.Read.All` (Read all machine profiles), `Software.Read.All` (Read Threat and Vulnerability Management software information), `Vulnerability.Read.All` (Read Threat and Vulnerability Management vulnerability information), `Alert.Read.All` (Read all alerts) and, optionally, `AdvancedQuery.Read.All` (Run advanced queries). Press **Add permissions**.",
+            "Again **Add a permission** → **Microsoft Graph** → **Application permissions**: tick `SecurityAlert.Read.All` and `SecurityIncident.Read.All`, and optionally `ThreatHunting.Read.All` (advanced hunting through Microsoft Graph, which Microsoft is moving advanced hunting to). Press **Add permissions**.",
+            "Press **Grant admin consent for** your organisation and confirm. Every permission must show a green tick under Status; without consent each read answers 403.",
+            "Open **Certificates & secrets** → **Client secrets** → **New client secret**, give it a description and an expiry, press **Add**, and copy the secret's **Value** at once (not its Secret ID: the Value cannot be shown again).",
+            "From the app's **Overview** copy the **Application (client) ID** and the **Directory (tenant) ID**.",
+            "In Hawk AI open Integrations, choose **Microsoft Defender**, enter the tenant ID, client ID, redirect URI and client secret, pick the **Defender for Endpoint API region** (Global works for every tenant; EU, US, UK, Australia, Switzerland, India or UAE is faster when your Defender data is there; Off reads only the Graph alerts and incidents), and press **Save credentials and verify**.",
+            "Select the connector and press **Test connection**: it checks the sign-in, then devices, software inventory, vulnerabilities, endpoint alerts and advanced hunting one by one, and names any permission still missing. The card then shows how many devices, AI apps on endpoints, vulnerabilities, endpoint alerts, alerts and incidents it fetched.",
           ],
+        },
+        {
+          kind: "table",
+          head: ["What Hawk AI reads", "Permission", "How often"],
+          rows: [
+            ["Defender XDR alerts and incidents", "`SecurityAlert.Read.All`, `SecurityIncident.Read.All` (Microsoft Graph)", "Every pull (15 minutes)"],
+            ["Devices: name, OS, last seen, health, risk score, exposure", "`Machine.Read.All` (WindowsDefenderATP)", "Every 6 hours"],
+            ["AI apps installed on devices and AI browser extensions, with versions", "`Software.Read.All` (WindowsDefenderATP)", "Every 6 hours"],
+            ["Vulnerabilities in those AI apps: CVE, severity, number of devices", "`Vulnerability.Read.All` (WindowsDefenderATP)", "Every 6 hours"],
+            ["Endpoint alerts updated since the last pull", "`Alert.Read.All` (WindowsDefenderATP)", "Every pull"],
+            ["AI domains reached from devices in the last 24 hours, by device and user (optional)", "`ThreatHunting.Read.All` (Microsoft Graph) or `AdvancedQuery.Read.All` (WindowsDefenderATP)", "At most once an hour, one small query"],
+          ],
+        },
+        {
+          kind: "note",
+          tone: "info",
+          text: "Licence: the Graph alerts and incidents need Microsoft Defender XDR in the tenant. The Defender for Endpoint API needs Defender for Endpoint Plan 1 or Plan 2 (Plan 2 comes with Microsoft 365 E5), Defender for Business (in Microsoft 365 Business Premium) or Defender for Servers, with devices onboarded. Software inventory and vulnerabilities come from Defender Vulnerability Management, which Plan 2 and Defender for Business include and Plan 1 does not. Advanced hunting needs Plan 2: it is not included in Defender for Business.",
+        },
+        {
+          kind: "p",
+          text: "When nothing arrives from Defender:",
         },
         {
           kind: "list",
           items: [
+            "The card names a permission (for example `Missing Machine.Read.All (WindowsDefenderATP application permission, admin consent)`): add that permission on the app registration as in step 2 or 3 and press **Grant admin consent** again. The other parts keep arriving meanwhile and the card reads **Partly fetching**.",
+            "The card says the tenant has no Defender for Endpoint service: the licence above is missing, or nobody has opened the Microsoft Defender portal (https://security.microsoft.com) since it was bought. Open it once, wait for it to finish setting up, and pull again. To read only the Graph alerts and incidents, set the API region to **Off**.",
+            "The card says there are no recently seen devices: onboard devices in the Microsoft Defender portal (Settings → Endpoints → Onboarding), and check the API region.",
+            "No AI apps on endpoints although people use them: the software inventory is refreshed by Defender a few times a day and read by Hawk AI every 6 hours; Test connection shows whether `Software.Read.All` works.",
+            "If it says the secret is wrong or expired (AADSTS7000215, AADSTS7000222), create a new secret, copy its **Value**, and save the credentials again.",
             "`SecurityEvents.Read.All` is not enough: it was for Microsoft's legacy alerts API, which Microsoft retired in 2026.",
-            "If the card names `SecurityIncident.Read.All` or `SecurityAlert.Read.All`, that permission is missing or not consented; alerts still arrive when only incidents are refused, and the other way round.",
-            "If it says the secret is wrong or expired (AADSTS7000215, AADSTS7000222), create a new secret and update the connector.",
-            "Defender data only appears once Microsoft Defender XDR is turned on for the tenant and has alerts.",
+            "US Government (GCC, GCC High, DoD) tenants use other Defender for Endpoint addresses, which this connector does not offer yet: choose **Off** there.",
           ],
         },
       ],
