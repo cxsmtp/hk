@@ -844,7 +844,8 @@ def safe_process_runtime_event_for_shadow_discovery(
     event: RuntimeEvent,
 ) -> ShadowDiscoveryResult | None:
     try:
-        return process_runtime_event_for_shadow_discovery(db, event=event)
+        with db.begin_nested():  # a failure here leaves the request's own work intact
+            return process_runtime_event_for_shadow_discovery(db, event=event)
     except Exception as exc:  # pragma: no cover - defensive non-blocking guard
         log_structured(
             "shadow_ai_discovery_processing_failed",

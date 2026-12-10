@@ -15,6 +15,7 @@ from app.core.tenant import TenantContext
 from app.db.models.activity_audit import UserRegistry
 from app.db.models.user import User
 from app.db.session import get_db
+from app.core.observability import log_structured
 from app.services.audit_service import write_audit_log
 from app.services.activity_audit_service import (
     get_endpoint_timeline,
@@ -152,24 +153,25 @@ def block_user_registry(
         },
     )
     try:
-        ingest_from_ai_iam_event(
-            db,
-            tenant_id=ctx.tenant.id,
-            event_type="aiiam.user_blocked",
-            ai_system_id=None,
-            user_id=user_id,
-            agent_id=None,
-            severity="high",
-            evidence_node_ids=[],
-            correlation_id=str(current_user.id),
-            metadata={
-                "action": "block_user",
-                "reason": (payload.reason if payload else None),
-                "machine_id": None,
-            },
-        )
-    except Exception:
-        pass
+        with db.begin_nested():  # a failure here leaves the request's own work intact
+            ingest_from_ai_iam_event(
+                db,
+                tenant_id=ctx.tenant.id,
+                event_type="aiiam.user_blocked",
+                ai_system_id=None,
+                user_id=user_id,
+                agent_id=None,
+                severity="high",
+                evidence_node_ids=[],
+                correlation_id=str(current_user.id),
+                metadata={
+                    "action": "block_user",
+                    "reason": (payload.reason if payload else None),
+                    "machine_id": None,
+                },
+            )
+    except Exception as exc:  # noqa: BLE001 - the AI IAM signal never undoes the containment itself
+        log_structured("activity_audit_ai_iam_signal_failed", module="activity_audit", tenant_id=ctx.tenant.id, user_id=user_id, error=str(exc))
 
     db.commit()
     detail = get_user_registry_entry(db, tenant_id=ctx.tenant.id, user_id=user_id, action_limit=20) or {}
@@ -210,23 +212,24 @@ def enforce_policy_for_user(
         payload={"reason": (payload.reason if payload else None)},
     )
     try:
-        ingest_from_ai_iam_event(
-            db,
-            tenant_id=ctx.tenant.id,
-            event_type="aiiam.user_policy_enforced",
-            ai_system_id=None,
-            user_id=user_id,
-            agent_id=None,
-            severity="med",
-            evidence_node_ids=[],
-            correlation_id=str(current_user.id),
-            metadata={
-                "action": "enforce_policy",
-                "reason": (payload.reason if payload else None),
-            },
-        )
-    except Exception:
-        pass
+        with db.begin_nested():  # a failure here leaves the request's own work intact
+            ingest_from_ai_iam_event(
+                db,
+                tenant_id=ctx.tenant.id,
+                event_type="aiiam.user_policy_enforced",
+                ai_system_id=None,
+                user_id=user_id,
+                agent_id=None,
+                severity="med",
+                evidence_node_ids=[],
+                correlation_id=str(current_user.id),
+                metadata={
+                    "action": "enforce_policy",
+                    "reason": (payload.reason if payload else None),
+                },
+            )
+    except Exception as exc:  # noqa: BLE001 - the AI IAM signal never undoes the containment itself
+        log_structured("activity_audit_ai_iam_signal_failed", module="activity_audit", tenant_id=ctx.tenant.id, user_id=user_id, error=str(exc))
 
     db.commit()
     detail = get_user_registry_entry(db, tenant_id=ctx.tenant.id, user_id=user_id, action_limit=20) or {}

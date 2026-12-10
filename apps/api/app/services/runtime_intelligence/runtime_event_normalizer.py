@@ -1561,42 +1561,43 @@ def ingest_runtime_event(
         db.flush()
     else:
         try:
-            activity_record = record_activity_event(
-                db,
-                tenant_id=row.tenant_id,
-                user_id=row.user_id,
-                payload=_activity_audit_payload_from_runtime_event(
-                    row=row,
-                    metadata=metadata,
-                    runtime_node_id=runtime_node.id,
-                    runtime_receipt_audit_id=runtime_receipt_audit_id,
-                ),
-            )
-            metadata["activity_audit"] = {
-                "action_id": activity_record.action_id,
-                "session_id": activity_record.session_id,
-                "endpoint_id": activity_record.endpoint_id,
-                "alert_id": activity_record.alert_id,
-                "prompt_storage_mode": activity_record.prompt_storage_mode,
-            }
-            row.metadata_json = metadata
-            db.flush()
-            if canonical_dual_write_enabled:
-                activity_action = db.get(ActivityAIAction, activity_record.action_id)
-                activity_metadata = (
-                    dict(activity_action.metadata_json or {})
-                    if activity_action is not None and isinstance(activity_action.metadata_json, dict)
-                    else {}
+            with db.begin_nested():  # a failure here leaves the request's own work intact
+                activity_record = record_activity_event(
+                    db,
+                    tenant_id=row.tenant_id,
+                    user_id=row.user_id,
+                    payload=_activity_audit_payload_from_runtime_event(
+                        row=row,
+                        metadata=metadata,
+                        runtime_node_id=runtime_node.id,
+                        runtime_receipt_audit_id=runtime_receipt_audit_id,
+                    ),
                 )
-                if (
-                    activity_action is None
-                    or activity_action.runtime_event_id != row.event_id
-                    or activity_metadata.get("canonical_ai_action_v1")
-                    != metadata.get("canonical_ai_action_v1")
-                    or activity_metadata.get("canonical_ai_action_hash")
-                    != metadata.get("canonical_ai_action_hash")
-                ):
-                    raise CanonicalProjectionError("canonical activity projection did not match RuntimeEvent")
+                metadata["activity_audit"] = {
+                    "action_id": activity_record.action_id,
+                    "session_id": activity_record.session_id,
+                    "endpoint_id": activity_record.endpoint_id,
+                    "alert_id": activity_record.alert_id,
+                    "prompt_storage_mode": activity_record.prompt_storage_mode,
+                }
+                row.metadata_json = metadata
+                db.flush()
+                if canonical_dual_write_enabled:
+                    activity_action = db.get(ActivityAIAction, activity_record.action_id)
+                    activity_metadata = (
+                        dict(activity_action.metadata_json or {})
+                        if activity_action is not None and isinstance(activity_action.metadata_json, dict)
+                        else {}
+                    )
+                    if (
+                        activity_action is None
+                        or activity_action.runtime_event_id != row.event_id
+                        or activity_metadata.get("canonical_ai_action_v1")
+                        != metadata.get("canonical_ai_action_v1")
+                        or activity_metadata.get("canonical_ai_action_hash")
+                        != metadata.get("canonical_ai_action_hash")
+                    ):
+                        raise CanonicalProjectionError("canonical activity projection did not match RuntimeEvent")
         except Exception as exc:  # pragma: no cover - defensive non-blocking guard
             if canonical_dual_write_enabled:
                 if isinstance(exc, CanonicalProjectionError):
