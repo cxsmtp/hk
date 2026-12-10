@@ -240,7 +240,8 @@ The Software is an on-premises AI security and governance platform. Its features
 - **LLM gateway.** A gateway between the Customer's people and applications and the AI model providers the Customer connects, which checks prompts and responses (including streamed responses) before they pass, and can allow, block, redact, hold for approval or log them.
 - **Sensitive-data detection (DLP).** Detection of payment card numbers, bank account numbers, national identifiers, passports, credentials, keys and other sensitive data, source code, financial, HR, medical, legal and deal documents, with tenant-specific word lists and fingerprints kept only as salted hashes.
 - **Prompt-injection and jailbreak controls.** A versioned rule set and built-in classifier with risk scores and reason codes, with thresholds each tenant chooses.
-- **Browser extension and endpoint agents.** Discovery and control of AI use in browsers and on desktops, and a desktop guard.
+- **Browser extension.** Discovery and control of AI use in browsers.
+- **Endpoint agents and desktop guard (Preview).** Discovery and control of AI use on desktops through endpoint agents, and a desktop guard. These are in Preview: the Software shows them as "Preview — not yet available for download", they are not yet available for use, and they are not part of the features supplied under this Agreement until the Licensor makes them generally available in an Update (clause 8).
 - **MCP proxy and agent controls.** Control of tools that AI agents call through the Model Context Protocol, including approvals for sensitive tools.
 - **GitHub agent controls.** Rules for what AI agents may change in code repositories, with approvals and evidence.
 - **Discovery and inventory.** Discovery of AI applications, agents, models and providers, and the people and systems using them, through the integrations the Customer sets up.
