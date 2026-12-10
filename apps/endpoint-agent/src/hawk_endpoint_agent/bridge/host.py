@@ -82,6 +82,8 @@ def _native_response(message: dict[str, Any], decision: dict[str, Any]) -> dict[
             safe_decision.pop("endpoint_id", None)
             safe_decision.pop("user_id", None)
             safe_decision.pop("user_email", None)
+            for key in ("hostname", "serial_number", "os_user", "os_type"):
+                safe_decision.pop(key, None)
             safe_decision["ok"] = False
             if not unavailable:
                 safe_decision["error"] = "endpoint_identity_mismatch"

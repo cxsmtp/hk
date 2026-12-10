@@ -12,10 +12,11 @@ from app.services.audit_service import write_audit_log
 from app.services.control_plane_health_service import control_plane_module_status, evaluate_control_plane_health
 from app.services.evidence_service import create_evidence_node
 from app.services.platform_mode_service import (
-    PLATFORM_MODES,
-    get_tenant_platform_mode,
-    normalize_platform_mode,
-    set_tenant_platform_mode,
+    get_tenant_protection_mode,
+    is_protection_mode_value,
+    legacy_platform_mode,
+    normalize_protection_mode,
+    set_tenant_protection_mode,
 )
 
 
@@ -35,10 +36,14 @@ class ControlPlaneHealthResponse(BaseModel):
 
 class PlatformModeResponse(BaseModel):
     tenant_id: str
+    # The old two-value mode, kept for older clients: "enforce" for Block, "discovery" for Monitor and Mask.
     platform_mode: str
+    # Monitor / Mask / Block (GET/PUT /protection/mode is the full interface, with the per-app overrides).
+    protection_mode: str = "block"
 
 
 class PlatformModeUpdateRequest(BaseModel):
+    # monitor / mask / block, or the old discovery (= monitor) / enforce (= block).
     platform_mode: str
 
 
@@ -65,9 +70,11 @@ def get_platform_mode(
     ctx: TenantContext = Depends(require_permission("monitoring.view")),
     db: Session = Depends(get_db),
 ):
+    mode = get_tenant_protection_mode(db, tenant_id=ctx.tenant.id)
     return PlatformModeResponse(
         tenant_id=ctx.tenant.id,
-        platform_mode=get_tenant_platform_mode(db, tenant_id=ctx.tenant.id),
+        platform_mode=legacy_platform_mode(mode),
+        protection_mode=mode,
     )
 
 
@@ -78,17 +85,17 @@ def update_platform_mode(
     db: Session = Depends(get_db),
 ):
     requested = str(payload.platform_mode or "").strip().lower()
-    if requested not in PLATFORM_MODES:
+    if not is_protection_mode_value(requested):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="platform_mode must be one of: discovery, enforce",
+            detail="platform_mode must be one of: monitor, mask, block (or the old discovery, enforce)",
         )
-    mode = normalize_platform_mode(requested)
+    mode = normalize_protection_mode(requested)
 
-    row = set_tenant_platform_mode(
+    row = set_tenant_protection_mode(
         db,
         tenant_id=ctx.tenant.id,
-        platform_mode=mode,
+        protection_mode=mode,
     )
 
     write_audit_log(
@@ -112,7 +119,8 @@ def update_platform_mode(
     db.commit()
     return PlatformModeResponse(
         tenant_id=ctx.tenant.id,
-        platform_mode=row.platform_mode,
+        platform_mode=legacy_platform_mode(row.platform_mode),
+        protection_mode=normalize_protection_mode(row.platform_mode),
     )
 
 

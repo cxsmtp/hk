@@ -1,0 +1,70 @@
+{
+  "type": "object",
+  "properties": {
+    "api_base_url": {
+      "title": "Hawk AI server",
+      "description": "The address of the Hawk AI API, e.g. https://hawk.example.com/api.",
+      "type": "string"
+    },
+    "backendUrl": {
+      "title": "Hawk AI server (alias)",
+      "description": "Same as api_base_url.",
+      "type": "string"
+    },
+    "tenant_id": {
+      "title": "Workspace ID",
+      "description": "The workspace the extension reports to.",
+      "type": "string"
+    },
+    "enrollment_token": {
+      "title": "Enrolment token",
+      "description": "Made in the Hawk AI console (Deployments > Silent rollout). The extension trades it for a device credential of its own: nobody signs in.",
+      "type": "string"
+    },
+    "enterprise_managed": {
+      "title": "Managed by the organisation",
+      "type": "boolean"
+    },
+    "policy_locked": {
+      "title": "Settings locked",
+      "description": "People cannot change the server in the extension's options.",
+      "type": "boolean"
+    },
+    "browser": {
+      "title": "Browser",
+      "type": "string",
+      "enum": ["chrome", "edge", "brave"]
+    },
+    "browser_profile": {
+      "title": "Browser profile",
+      "type": "string"
+    },
+    "hostname": {
+      "title": "Device name",
+      "type": "string"
+    },
+    "serial_number": {
+      "title": "Serial number",
+      "description": "The machine's serial number, written by the rollout script.",
+      "type": "string"
+    },
+    "asset_tag": {
+      "title": "Asset tag",
+      "type": "string"
+    },
+    "os_user": {
+      "title": "Operating system user",
+      "description": "The person signed in to the machine, when the browser profile has no email.",
+      "type": "string"
+    },
+    "device_type": {
+      "title": "Device type",
+      "type": "string",
+      "enum": ["laptop", "desktop", "vm"]
+    },
+    "os_version": {
+      "title": "Operating system version",
+      "type": "string"
+    }
+  }
+}

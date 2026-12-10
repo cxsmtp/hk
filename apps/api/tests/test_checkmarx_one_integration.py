@@ -629,6 +629,38 @@ class TestScanTriggering:
         assert args.kwargs.get("scan_types") == ["sast", "sca", "kics"] or args[1].get("scan_types") == ["sast", "sca", "kics"]
 
 
+class TestScansWithoutAI:
+    """Owner decision: no Checkmarx One scan started by Hawk AI uses AI (Fusion, LLM features)."""
+
+    def test_classic_engines_are_always_named(self, mock_client: CheckmarxOneClient) -> None:
+        with patch.object(mock_client, "_post", return_value={"id": "s"}) as post:
+            mock_client.create_scan("p", source_type="git", repo_url="https://github.com/r")
+        body = post.call_args.kwargs["json_body"]
+        assert [c["type"] for c in body["config"]] == ["sast", "sca", "kics"]
+
+    @pytest.mark.parametrize("engine", ["fusion", "ai", "ai-triage", "llm", "Fusion"])
+    def test_ai_engines_are_refused(self, mock_client: CheckmarxOneClient, engine: str) -> None:
+        with patch.object(mock_client, "_post") as post, pytest.raises(ValueError, match="without AI"):
+            trigger_scan(mock_client, project_id="p", repo_url="https://github.com/r", scan_types=["sast", engine])
+        post.assert_not_called()
+
+    def test_ai_engine_in_a_config_override_is_refused(self, mock_client: CheckmarxOneClient) -> None:
+        with patch.object(mock_client, "_post") as post, pytest.raises(ValueError):
+            mock_client.create_scan("p", scan_types=["sast"], config=[{"type": "fusion", "value": {}}])
+        post.assert_not_called()
+
+    def test_ai_settings_are_dropped(self, mock_client: CheckmarxOneClient) -> None:
+        config = [{"type": "sast", "value": {
+            "incremental": "false", "aiEnabled": "true", "enable_ai": "true", "AiRemediation": "true",
+            "fusion": "true", "llmTriage": "true", "presetName": "ASA Premium", "nested": {"genaiAssist": "on", "maintain": "x"},
+        }}]
+        with patch.object(mock_client, "_post", return_value={"id": "s"}) as post:
+            mock_client.create_scan("p", scan_types=["sast"], config=config, tags={"ai-scan": "1", "team": "hawk"})
+        body = post.call_args.kwargs["json_body"]
+        assert body["config"] == [{"type": "sast", "value": {"incremental": "false", "presetName": "ASA Premium", "nested": {"maintain": "x"}}}]
+        assert body["tags"] == {"team": "hawk"}
+
+
 # ── 10. Connector Integration Tests ─────────────────────────────────────────
 
 class TestConnectorIntegration:

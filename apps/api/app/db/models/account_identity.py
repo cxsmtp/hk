@@ -63,3 +63,6 @@ class AIAccountObservation(Base, UUIDPrimaryKeyMixin):
     seen_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    #: The device the account was last seen on (deployment_endpoints.endpoint_id) and its host name (0123_extension_devices).
+    device_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)

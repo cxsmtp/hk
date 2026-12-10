@@ -58,6 +58,9 @@ function copyRuntimeFiles(buildHash, packageDir) {
   cpSync(manifestPath, path.join(packageDir, "manifest.json"));
   cpSync(path.join(extensionRoot, "options.html"), path.join(packageDir, "options.html"));
   cpSync(path.join(extensionRoot, "blocked.html"), path.join(packageDir, "blocked.html"));
+  if (existsSync(path.join(extensionRoot, "managed_schema.json"))) {
+    cpSync(path.join(extensionRoot, "managed_schema.json"), path.join(packageDir, "managed_schema.json"));
+  }
   if (existsSync(path.join(extensionRoot, "rules"))) {
     cpSync(path.join(extensionRoot, "rules"), path.join(packageDir, "rules"), {
       recursive: true,

@@ -27,7 +27,13 @@ from app.services.ai_iam_service import (
     evaluate_intent_aware_action_control,
 )
 from app.services.audit_service import write_audit_log
-from app.services.browser_extension_service import build_extension_policy_sync
+from app.services.browser_extension_service import build_extension_policy_sync, protection_mode_for_domain
+from app.services.platform_mode_service import (
+    PROTECTION_MODE_MASK,
+    PROTECTION_MODE_MONITOR,
+    legacy_platform_mode,
+    mode_masks,
+)
 from app.services.discovery_service import find_discovery_application
 from app.services.evidence_service import create_evidence_node
 from app.services.findings_service import (
@@ -718,7 +724,9 @@ def evaluate_data_transfer_and_record(
 
     policy_sync = build_extension_policy_sync(db, tenant_id=tenant_id)
     policy_version = str(payload.get("policy_version") or policy_sync.policy_version)
-    platform_mode = str(payload.get("platform_mode") or policy_sync.platform_mode)
+    # The destination's protection mode (company-wide or the app's own), decided here rather than by the client.
+    protection_mode = protection_mode_for_domain(policy_sync, destination_domain)
+    platform_mode = legacy_platform_mode(protection_mode)
     destination_ai_system_id, resolved_destination_name, destination_discovery_status = _resolve_destination_ai_system(
         db,
         tenant_id=tenant_id,
@@ -1522,8 +1530,16 @@ def evaluate_data_transfer_and_record(
     )
     # A later escalation for the content itself (control engine, sensitive data) is cured by redaction too, and the
     # redacted text is checked again; hard blocks (unregistered destination, sensitive file) are not.
-    redact_paste = bool(redact_types) and platform_mode != "discovery" and (
-        scoped_redact_decides
+    mask_mode_paste = (
+        protection_mode == PROTECTION_MODE_MASK
+        and bool(payload.get("redaction_supported"))
+        and not file_meta
+        and decision.decision in {"allow", "warn", "block"}
+        and decision.reason_code not in hard_block_reasons
+    )
+    redact_paste = bool(redact_types) and mode_masks(protection_mode) and (
+        mask_mode_paste
+        or scoped_redact_decides
         or (
             scoped_policy.matched
             and str(scoped_policy.decision or "").strip().lower() == "redact"
@@ -1539,8 +1555,18 @@ def evaluate_data_transfer_and_record(
     elif scoped_redact_decides and decision.decision == "block":
         # Nothing left to redact (e.g. the redacted re-check): the redact rule has nothing to act on.
         final_transfer_decision = "allow"
+    monitored_decision = final_transfer_decision
+    if protection_mode == PROTECTION_MODE_MONITOR:
+        # Monitor records only: the person is never stopped, warned or asked for a justification.
+        final_transfer_decision = "allow"
+        redact_paste = False
+    elif protection_mode == PROTECTION_MODE_MASK and final_transfer_decision in {"block", "require_justification"}:
+        # Mask never blocks: what could not be masked is a warning.
+        final_transfer_decision = "warn"
     return {
         "decision": final_transfer_decision,
+        "monitored_decision": monitored_decision,
+        "protection_mode": protection_mode,
         "redact_entity_types": redact_types if redact_paste else [],
         "reason_code": decision.reason_code,
         "explanation": decision.explanation,

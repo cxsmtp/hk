@@ -29,6 +29,7 @@ Auth methods:
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -99,6 +100,42 @@ def _checkmarx_destination_policy() -> OutboundDestinationPolicy:
 class CheckmarxAuthMode(str, Enum):
     CLIENT_CREDENTIALS = "client_credentials"
     API_KEY = "api_key"
+
+
+# Owner decision: no Checkmarx One scan started by Hawk AI may use AI (Fusion, AI query builder, AI
+# remediation or any other LLM feature). Only the classic engines can be asked for, and any setting that names
+# AI is dropped before the request leaves Hawk AI.
+NON_AI_SCAN_TYPES: frozenset[str] = frozenset({"sast", "sca", "kics", "apisec", "containers"})
+
+
+def _names_ai(key: str) -> bool:
+    k = str(key)
+    lowered = k.lower()
+    if any(word in lowered for word in ("fusion", "llm", "genai", "copilot", "assist", "gpt")):
+        return True
+    # "ai" as its own word or camelCase part: aiEnabled, enable_ai, AiRemediation, ai-triage
+    return bool(re.search(r"(^|[^a-z])ai([^a-z]|$)", lowered) or re.search(r"(^|[a-z])Ai([A-Z]|$)", k) or re.match(r"ai[A-Z]", k))
+
+
+def _without_ai(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _without_ai(v) for k, v in value.items() if not _names_ai(k)}
+    if isinstance(value, list):
+        return [_without_ai(v) for v in value]
+    return value
+
+
+def non_ai_scan_types(scan_types: list[str] | None) -> list[str]:
+    """The scanners asked for, lower-cased; ValueError naming any that is not a classic (non-AI) engine."""
+
+    chosen = [str(t).strip().lower() for t in (scan_types or ["sast", "sca", "kics"]) if str(t).strip()]
+    refused = sorted({t for t in chosen if t not in NON_AI_SCAN_TYPES})
+    if refused:
+        raise ValueError(
+            f"Scan type(s) {', '.join(refused)} not allowed: Hawk AI starts Checkmarx One scans without AI, "
+            f"using only {', '.join(sorted(NON_AI_SCAN_TYPES))}."
+        )
+    return list(dict.fromkeys(chosen)) or ["sast", "sca", "kics"]
 
 
 class ScanStatus(str, Enum):
@@ -321,8 +358,9 @@ class CheckmarxOneClient:
         """POST /api/scans — trigger a new scan.
 
         source_type: "zip" (upload), "git" (repo URL)
-        scan_types: ["sast", "sca", "kics", "apisec"]
-        config: scanner-specific config overrides
+        scan_types: classic engines only (NON_AI_SCAN_TYPES); always sent, so the tenant's defaults
+            cannot add an AI engine. Anything else raises ValueError.
+        config: scanner-specific overrides; any setting whose name mentions AI/LLM/Fusion is dropped.
         """
         handler: dict[str, Any] = {}
         if source_type == "git":
@@ -338,10 +376,16 @@ class CheckmarxOneClient:
             "project": {"id": project_id},
             "handler": handler,
         }
-        if scan_types:
-            body["config"] = config or [{"type": st, "value": {}} for st in scan_types]
+        types = non_ai_scan_types(scan_types)
+        entries = config or [{"type": st, "value": {}} for st in types]
+        cleaned: list[dict[str, Any]] = []
+        for entry in entries:
+            kind = str(entry.get("type", "")).strip().lower()
+            non_ai_scan_types([kind])  # refuses an AI engine named in a config override too
+            cleaned.append({"type": kind, "value": _without_ai(entry.get("value") or {})})
+        body["config"] = cleaned
         if tags:
-            body["tags"] = tags
+            body["tags"] = {k: v for k, v in tags.items() if not _names_ai(k)}
         return self._post("/api/scans", json_body=body)
 
     def cancel_scan(self, scan_id: str) -> None:
@@ -975,5 +1019,5 @@ def trigger_scan(
         source_type="git",
         repo_url=repo_url,
         source_branch=branch,
-        scan_types=scan_types or ["sast", "sca", "kics"],
+        scan_types=non_ai_scan_types(scan_types),
     )

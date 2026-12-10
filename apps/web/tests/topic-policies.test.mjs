@@ -30,7 +30,7 @@ test("each category is off, warn or block, with a message and a try-a-prompt box
 });
 
 test("the panel says where topics are enforced, that self-harm carries resources and that changes are audited", () => {
-  assert.match(panel, /in discovery mode a\s+block is shown as a warning/);
+  assert.match(panel, /in Mask mode a\s+block is shown as a warning, in Monitor mode it is only recorded/);
   assert.match(panel, /reason topic:&lt;category&gt;/);
   assert.match(panel, /always carries support resources/);
   assert.match(panel, /Changes are recorded in the audit log/);

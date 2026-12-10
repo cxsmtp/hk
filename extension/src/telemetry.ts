@@ -401,7 +401,8 @@ function telemetryQueueScope(settings: ExtensionSettings): string | null {
   const tenant = String(settings.tenantId || "").trim();
   const backend = String(settings.backendUrl || "").trim();
   const identity = identityFromSettings(settings);
-  const actor = identity.user_id || identity.user_email;
+  // A silently rolled-out install has no sign-in: its device credential's device is the actor (device-enrollment.ts).
+  const actor = identity.user_id || identity.user_email || (settings.deviceToken && settings.deviceId ? `device:${settings.deviceId}` : "");
   if (!tenant || !backend || !actor) return null;
   let origin: string;
   try {

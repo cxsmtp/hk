@@ -33,6 +33,15 @@ from ..dispatcher import Dispatcher
 from ..surfaces import Surface, coverage_manifest
 
 
+def _device_facts(config) -> dict[str, str]:
+    try:
+        from ..identity import device_facts
+
+        return device_facts(config)
+    except Exception:  # noqa: BLE001 - the identity answer never fails for want of a serial number
+        return {}
+
+
 _IPC_ADAPTERS = {
     Surface.BROWSER: "browser",
     Surface.MCP: "mcp",
@@ -339,6 +348,8 @@ class ControlSocketServer:
             "endpoint_id": str(getattr(self._config, "endpoint_id", "") or ""),
             "user_id": str(getattr(self._config, "user_id", "") or ""),
             "user_email": str(getattr(self._config, "user_email", "") or ""),
+            # The machine's facts (host name, serial number, OS user, OS) for the browser extension's device record.
+            **_device_facts(self._config),
         }
         server.response_authenticator = authenticator  # type: ignore[attr-defined]
         os.chmod(self._path, 0o600)

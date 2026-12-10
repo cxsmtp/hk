@@ -1,9 +1,11 @@
 import { clearSession, getSession, sessionHeaders } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/api-url";
 import type { AccountObservationList, AccountPolicyResponse } from "@/lib/account-identity";
+import type { AppAccess, AppPolicy, AppPolicySuggestion, AppProtectionList, AppProtectionMode, ProtectionModeResponse } from "@/lib/protection-modes";
 import type { AiUseNoticeBody, AiUseNoticeSettings } from "@/lib/ai-use-notice";
 import type { AiConnectorAttempt, AiConnectorPolicyBody, AiConnectorPolicyView } from "@/lib/ai-connector-policy";
 import type { TopicPolicyBody, TopicPolicySettings, TopicPolicyTestResult } from "@/lib/topic-policies";
+import type { CreatedToken, DeviceListing, EnrollmentToken, RolloutInfo } from "@/lib/extension-devices";
 import type { AppKeyCreated, AppKeyList, AppKey, ConnectionTestResult, ModelEndpoint, ModelEndpointInput, ModelEndpointResponse } from "@/lib/ai-system-connectivity";
 import type { AcmeStatus, HttpsCertificateReport, HttpsMode, HttpsStatus, UploadFile } from "@/lib/https-settings";
 import type { BackupEncryption, BackupFile, BackupInfo, BackupKeyShown, BackupNotice, BackupsStatus, Readiness } from "@/lib/backups-settings";
@@ -193,6 +195,7 @@ import type {
   PilotHealthState,
   PlatformMode,
   PlatformModeResponse,
+  ProtectionModeValue,
   RunningPolicyStatus,
   RuntimeAISystemGraph,
   RuntimeActionGraph,
@@ -1000,10 +1003,23 @@ export const api = {
   checkIntegrity: () => request<Integrity>("/integrity/check", { method: "POST", body: "{}" }),
   getIntegrityNotice: () => request<{ notice: { state: IntegrityState; summary: string } | null }>("/integrity/notice"),
   getPlatformMode: () => request<PlatformModeResponse>("/system/platform-mode"),
-  updatePlatformMode: (platformMode: PlatformMode) =>
+  updatePlatformMode: (platformMode: PlatformMode | ProtectionModeValue) =>
     request<PlatformModeResponse>("/system/platform-mode", {
       method: "POST",
       body: JSON.stringify({ platform_mode: platformMode }),
+    }),
+  getProtectionMode: () => request<ProtectionModeResponse>("/protection/mode"),
+  updateProtectionMode: (mode: ProtectionModeValue) =>
+    request<ProtectionModeResponse>("/protection/mode", { method: "PUT", body: JSON.stringify({ mode }) }),
+  listAppProtection: () => request<AppProtectionList>("/protection/apps"),
+  updateAppProtection: (app: string, body: { mode?: AppProtectionMode; access?: AppAccess }) =>
+    request<AppPolicy>(`/protection/apps/${encodeURIComponent(app)}`, { method: "PUT", body: JSON.stringify(body) }),
+  getAppPolicySuggestion: (app: string) =>
+    request<AppPolicySuggestion>(`/protection/apps/${encodeURIComponent(app)}/suggestion`),
+  createAppPolicyFromTraffic: (app: string, body: { mode?: AppProtectionMode; access?: AppAccess } = {}) =>
+    request<{ policy: AppPolicy; suggestion: AppPolicySuggestion }>(`/protection/apps/${encodeURIComponent(app)}/from-traffic`, {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
   listAISystems: () => request<ListEnvelope<AISystem>>("/ai-systems"),
   createAISystem: (payload: Record<string, unknown>) => request("/ai-systems", { method: "POST", body: JSON.stringify(payload) }),
@@ -2199,6 +2215,16 @@ export const api = {
   browserExtensionHealth: () => request<BrowserExtensionHealth>("/extension/health"),
   browserExtensionRemovalGovernance: () =>
     request<BrowserExtensionRemovalGovernance>("/extension/governance/removal"),
+  // Deployments → Browser devices and Silent rollout (lib/extension-devices.ts; app/api/routers/extension_devices.py).
+  extensionDevices: (query = "") => request<DeviceListing>(`/extension/devices${query ? `?${query}` : ""}`),
+  exportExtensionDevices: (query = "") => requestBlob(`/extension/devices/export.csv${query ? `?${query}` : ""}`),
+  revokeExtensionDevice: (id: string) => request<{ device_id: string; status: string }>(`/extension/devices/${encodeURIComponent(id)}/revoke`, { method: "POST", body: "{}" }),
+  restoreExtensionDevice: (id: string) => request<{ device_id: string; status: string }>(`/extension/devices/${encodeURIComponent(id)}/restore`, { method: "POST", body: "{}" }),
+  extensionRollout: () => request<RolloutInfo>("/extension/rollout"),
+  enrollmentTokens: () => request<{ tokens: EnrollmentToken[] }>("/extension/enrollment-tokens"),
+  createEnrollmentToken: (body: { label?: string; expires_in_days?: number | null; rotate?: boolean }) =>
+    request<CreatedToken>("/extension/enrollment-tokens", { method: "POST", body: JSON.stringify(body) }),
+  revokeEnrollmentToken: (id: string) => request<EnrollmentToken>(`/extension/enrollment-tokens/${encodeURIComponent(id)}/revoke`, { method: "POST", body: "{}" }),
   aiToolsUsage: () => request<AIToolsUsageWorkspace>("/ai-tools-usage?limit=250"),
   getEndpointFloorStatus: () =>
     request<EndpointEnforcementFloorSummary>("/endpoint-agent/floor/status"),

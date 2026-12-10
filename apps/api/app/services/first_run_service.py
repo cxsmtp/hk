@@ -43,6 +43,7 @@ from app.db.models.user import User, UserTenantRole
 from app.services import activation_service
 from app.services.audit_service import write_audit_log
 from app.services import password_policy
+from app.services.platform_mode_service import DEFAULT_NEW_TENANT_PROTECTION_MODE
 from app.services.passwords import generate_password
 
 
@@ -191,7 +192,8 @@ def create_administrator(
     slug = _slug(name)
     if db.scalar(select(Tenant.id).where(Tenant.slug == slug)):
         slug = f"{slug[:54]}-{secrets.token_hex(4)}"
-    tenant = Tenant(name=name, slug=slug, is_active=True)
+    # A new installation starts in Monitor: record only until an administrator chooses Mask or Block.
+    tenant = Tenant(name=name, slug=slug, is_active=True, platform_mode=DEFAULT_NEW_TENANT_PROTECTION_MODE)
     user = User(
         email=email,
         full_name=(full_name or "Administrator").strip()[:255] or "Administrator",

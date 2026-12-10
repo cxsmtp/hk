@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.api.routers import account_boundary, account_identity, action_integrity, activity_audit, agui, agents, ai_discovery, ai_iam, ai_orchestration, ai_systems, ai_tools_usage, audit, auditor, auth, banking_transaction_integrity, brain, checkmarx, continuous_assurance, control_coverage, coverage, dashboard, deployments, discovery, discovery_adv, discovery_assets, discovery_capabilities, discovery_collectors, discovery_ecosystems, discovery_erg, discovery_exposure, discovery_scans, discovery_source_connections, discovery_surface_sources, discovery_targets, endpoint_agent, enforcement, executive_mcp, executive_remote_mcp, extension, external_risk, findings, gateway, guardian_contracts_v2, investigations, kb, llm_gateway, maturity_curve, monitoring, native_controls, onprem, ops, policies, policy_pack_platform, runtime, runtime_control, redteam_validation, runtime_intelligence, scans, shadow_ai, simulation_policies, simulations, surface_coverage, system, trust_center, user_visibility
+from app.api.routers import account_boundary, account_identity, action_integrity, activity_audit, agui, agents, ai_discovery, ai_iam, ai_orchestration, ai_systems, ai_tools_usage, audit, auditor, auth, banking_transaction_integrity, brain, checkmarx, continuous_assurance, control_coverage, coverage, dashboard, deployments, discovery, discovery_adv, discovery_assets, discovery_capabilities, discovery_collectors, discovery_ecosystems, discovery_erg, discovery_exposure, discovery_scans, discovery_source_connections, discovery_surface_sources, discovery_targets, endpoint_agent, enforcement, executive_mcp, executive_remote_mcp, extension, external_risk, findings, gateway, guardian_contracts_v2, investigations, kb, llm_gateway, maturity_curve, monitoring, native_controls, onprem, ops, policies, policy_pack_platform, protection_modes, runtime, runtime_control, redteam_validation, runtime_intelligence, scans, shadow_ai, simulation_policies, simulations, surface_coverage, system, trust_center, user_visibility
 from app.api.routers import access, backups, claude_enterprise, compliance, diagnostics, evidence_signing, hands_off, https, iam, licence, network, records, settings_console, sign_in, support, updates
 from app.api.routers import ai_system_approvals, detection, quickscan
 from app.api.routers import drive_agent_access
@@ -23,10 +23,12 @@ from app.api.routers import ai_system_connectivity
 from app.api.routers import integrations_m365
 from app.api.routers import output_guardrails
 from app.api.routers import ai_connectors
+from app.api.routers import extension_devices
 from app.core.access_gate import AccessRequired, access_required_response
 from app.core.config import configured_secret_sources, settings
 from app.core.licence_gate import licence_gate
 from app.core.app_key_fence import app_key_route_fence
+from app.core.extension_device_fence import extension_device_route_fence
 from app.core.log_config import (
     bind_log_context,
     configure_logging,
@@ -315,6 +317,8 @@ app.middleware("http")(licence_gate)
 
 # Application keys reach only the gateway's call routes (app/core/app_key_fence.py).
 app.middleware("http")(app_key_route_fence)
+# Browser-extension device credentials reach only the extension's own routes (app/core/extension_device_fence.py).
+app.middleware("http")(extension_device_route_fence)
 
 app.add_middleware(
     CORSMiddleware,
@@ -831,6 +835,7 @@ app.include_router(discovery_source_connections.router)
 app.include_router(discovery_collectors.router)
 app.include_router(discovery_targets.router)
 app.include_router(extension.router)
+app.include_router(extension_devices.router)
 app.include_router(endpoint_agent.router)
 app.include_router(activity_audit.router)
 app.include_router(user_visibility.router)
@@ -850,6 +855,7 @@ app.include_router(runtime_intelligence.router)
 app.include_router(scans.router)
 app.include_router(shadow_ai.router)
 app.include_router(account_identity.router)
+app.include_router(protection_modes.router)
 app.include_router(ai_connectors.router)
 app.include_router(surface_coverage.router)
 app.include_router(onprem.router)

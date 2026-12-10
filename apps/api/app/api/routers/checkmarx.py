@@ -34,6 +34,7 @@ from app.services.checkmarx_one_service import (
     findings_to_hawk_signals,
     pull_all_findings,
     remediate_finding,
+    non_ai_scan_types,
     trigger_scan,
 )
 from app.services.evidence_service import create_evidence_node
@@ -193,6 +194,10 @@ def trigger_new_scan(
     connector_id: str | None = Query(default=None),
 ):
     """Trigger a new Checkmarx One scan from Hawk."""
+    try:
+        scan_types = non_ai_scan_types(payload.scan_types)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     connector = _get_connector(db, ctx.tenant.id, connector_id)
     client = _build_client(connector)
 
@@ -201,7 +206,7 @@ def trigger_new_scan(
         project_id=payload.project_id,
         repo_url=payload.repo_url,
         branch=payload.branch,
-        scan_types=payload.scan_types,
+        scan_types=scan_types,
     )
 
     # Audit the scan trigger
@@ -217,7 +222,8 @@ def trigger_new_scan(
             "project_id": payload.project_id,
             "repo_url": payload.repo_url,
             "branch": payload.branch,
-            "scan_types": payload.scan_types,
+            "scan_types": scan_types,
+            "ai": False,
         },
     )
     db.commit()

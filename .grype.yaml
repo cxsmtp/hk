@@ -177,3 +177,43 @@ ignore:
     package:
       name: openssl-provider-legacy
       type: deb
+  # glibc in the PostgreSQL (Debian 13) and Redis (Debian 12) images: CVE-2026-84243 (gettext loads a message catalog
+  # named by the LANGUAGE variable) and CVE-2026-136270 (OUTPUT_CHARSET passed to setuid programs). Both need an
+  # attacker who can set environment variables inside the container, and the second also needs setuid programs to run;
+  # the database and Redis containers start with a fixed environment from deploy/compose.yaml, as uid 999, with
+  # no-new-privileges and all capabilities dropped, on the internal network only. No postgres:16.16 or redis:7.4.12
+  # image carries Debian's fixed glibc yet (checked 2026-12-09: postgres:16.16 still ships 2.41-12+deb13u5). Bump the
+  # digests in deploy/compose.yaml and remove these entries as soon as images with libc6 2.41-12+deb13u6 (postgres) and
+  # 2.36-9+deb12u15 (redis) or later exist.
+  - vulnerability: CVE-2026-84243
+    package:
+      name: libc6
+      type: deb
+  - vulnerability: CVE-2026-84243
+    package:
+      name: libc-bin
+      type: deb
+  - vulnerability: CVE-2026-84243
+    package:
+      name: libc-l10n
+      type: deb
+  - vulnerability: CVE-2026-84243
+    package:
+      name: locales
+      type: deb
+  - vulnerability: CVE-2026-136270
+    package:
+      name: libc6
+      type: deb
+  - vulnerability: CVE-2026-136270
+    package:
+      name: libc-bin
+      type: deb
+  - vulnerability: CVE-2026-136270
+    package:
+      name: libc-l10n
+      type: deb
+  - vulnerability: CVE-2026-136270
+    package:
+      name: locales
+      type: deb

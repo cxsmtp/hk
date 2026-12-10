@@ -5,6 +5,14 @@ import { installConnectorRules, normalizeAiConnectorPolicy, type AiConnectorPoli
 import { resolveConnectorCatalogue } from "./catalogue/connector-catalogue";
 import { safeKeywordList, safePatternList } from "./catalogue/pattern-safety";
 export type PlatformMode = "discovery" | "enforce";
+/**
+ * What Hawk does when it finds something: Monitor records only (never blocks, masks or warns), Mask replaces
+ * confidential data with placeholders and lets the prompt go (anything else is a warning), Block enforces every rule.
+ * Company-wide, overridable per AI app (app_protection_modes). platform_mode is the old two-value form the rest of
+ * the extension still reads: "enforce" only in Block.
+ */
+export type ProtectionMode = "monitor" | "mask" | "block";
+export type AppProtectionOverride = { app: string; label: string; mode: ProtectionMode; domains: string[] };
 export type UnknownDomainBehavior = "discover" | "warn" | "block";
 export type BrowserType = "chrome" | "edge" | "brave";
 export type BrowserAutomationMode = "monitor" | "warn" | "block";
@@ -136,6 +144,12 @@ export type IntentAwareActionControlPolicy = {
 export type ExtensionPolicy = {
   tenant_id: string;
   platform_mode: PlatformMode;
+  /** Monitor / Mask / Block: company-wide from the server; after policyForHost, the mode of this page's app. */
+  protection_mode?: ProtectionMode;
+  /** Per-app overrides of the company-wide mode, with the sites each covers. */
+  app_protection_modes?: AppProtectionOverride[];
+  /** Sites of the apps blocked entirely (already on blocked_domains). */
+  blocked_app_domains?: string[];
   policy_version: string;
   approved_domains: string[];
   blocked_domains: string[];
@@ -184,6 +198,97 @@ export function normalizeAiUseNotice(value: unknown): AiUseNoticePolicy {
   const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const text = String(raw.text || "").replace(/\r\n/g, "\n").trim();
   return { enabled: Boolean(raw.enabled) && Boolean(text), text };
+}
+
+const PROTECTION_MODES: ProtectionMode[] = ["monitor", "mask", "block"];
+
+/**
+ * monitor / mask / block from the value, else from the old platform_mode (enforce is Block, discovery is Monitor).
+ * With neither, Monitor: a fresh installation records only.
+ */
+export function normalizeProtectionMode(value: unknown, legacyPlatformMode?: unknown): ProtectionMode {
+  const raw = String(value || "").trim().toLowerCase();
+  if ((PROTECTION_MODES as string[]).includes(raw)) return raw as ProtectionMode;
+  if (raw === "enforce") return "block";
+  if (raw === "discovery") return "monitor";
+  const legacy = String(legacyPlatformMode || "").trim().toLowerCase();
+  if (legacy === "enforce") return "block";
+  return "monitor";
+}
+
+/** The policy's protection mode (an old policy without one: enforce is Block, anything else Monitor). */
+export function policyProtectionMode(policy: Pick<ExtensionPolicy, "protection_mode" | "platform_mode"> | null | undefined): ProtectionMode {
+  return normalizeProtectionMode(policy?.protection_mode, policy?.platform_mode);
+}
+
+export function legacyPlatformModeFor(mode: ProtectionMode): PlatformMode {
+  return mode === "block" ? "enforce" : "discovery";
+}
+
+function normalizeAppOverrides(value: unknown): AppProtectionOverride[] {
+  if (!Array.isArray(value)) return [];
+  const out: AppProtectionOverride[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Record<string, unknown>;
+    const mode = String(raw.mode || "").trim().toLowerCase();
+    if (!(PROTECTION_MODES as string[]).includes(mode)) continue;
+    const domains = Array.isArray(raw.domains)
+      ? Array.from(new Set(raw.domains.map((entry) => normalizeDomain(String(entry || ""))).filter(Boolean)))
+      : [];
+    if (!domains.length) continue;
+    out.push({ app: String(raw.app || domains[0]), label: String(raw.label || raw.app || domains[0]), mode: mode as ProtectionMode, domains });
+  }
+  return out;
+}
+
+/** The protection mode on a site: its app's own mode when the policy overrides it, else the company-wide one. */
+export function protectionModeForHost(policy: ExtensionPolicy, host: string): ProtectionMode {
+  const company = normalizeProtectionMode(policy.protection_mode, policy.platform_mode);
+  const target = normalizeDomain(host);
+  let best: AppProtectionOverride | null = null;
+  let bestLength = -1;
+  for (const override of policy.app_protection_modes || []) {
+    for (const domain of override.domains) {
+      if (domainMatches(target, domain) && domain.length > bestLength) {
+        best = override;
+        bestLength = domain.length;
+      }
+    }
+  }
+  return best ? best.mode : company;
+}
+
+/**
+ * The policy as it applies on this page: protection_mode is the page's app mode and platform_mode its two-value form
+ * (so every "enforce" check in the extension follows the app's mode). Mask turns redaction on for the page.
+ */
+export function policyForHost(policy: ExtensionPolicy, host: string): ExtensionPolicy {
+  const mode = protectionModeForHost(policy, host);
+  const redaction = policy.interaction_rules?.redaction || { enabled: false, domains: [] };
+  return {
+    ...policy,
+    protection_mode: mode,
+    platform_mode: legacyPlatformModeFor(mode),
+    interaction_rules: {
+      ...policy.interaction_rules,
+      redaction: mode === "mask" ? { enabled: true, domains: [] } : redaction,
+    },
+  };
+}
+
+/**
+ * What the person gets for a decision under the mode: Monitor allows (the caller records what would have happened),
+ * Mask turns a block into a warning (a block for sensitive values is masked before this), Block leaves it.
+ */
+export function decisionUnderMode<T extends string>(
+  policy: Pick<ExtensionPolicy, "protection_mode" | "platform_mode">,
+  decision: T,
+): T | "allow" | "warn" {
+  const normalized = policyProtectionMode(policy);
+  if (normalized === "monitor") return "allow";
+  if (normalized === "mask" && (decision === "block" || decision === "require_justification")) return "warn";
+  return decision;
 }
 
 export const DEFAULT_CONFIRMATION_BUDGET_MS = 1500;
@@ -275,6 +380,9 @@ function normalizePolicyPayload(payload: ExtensionPolicy): ExtensionPolicy {
       unknown_content_action: normalizeUnknownContentAction((rules as any).unknown_content_action),
       redaction: normalizeRedactionPolicy((rules as any).redaction),
     },
+    protection_mode: normalizeProtectionMode((payload as any)?.protection_mode, payload?.platform_mode),
+    app_protection_modes: normalizeAppOverrides((payload as any)?.app_protection_modes),
+    blocked_app_domains: sanitizeBlockedDomains(Array.isArray((payload as any)?.blocked_app_domains) ? (payload as any).blocked_app_domains : []),
     account_policy: normalizeAccountPolicy((payload as any)?.account_policy),
     ai_use_notice: normalizeAiUseNotice((payload as any)?.ai_use_notice),
     ai_connector_policy: normalizeAiConnectorPolicy((payload as any)?.ai_connector_policy),
@@ -432,6 +540,9 @@ export type ExtensionSettings = {
    * browser (options page or sign-in), the downloaded package (hawk-server.json), or the built-in default.
    */
   backendUrlSource: BackendUrlSource;
+  /** Silent rollout (device-enrollment.ts): this install's device credential, when it enrolled with a managed token. */
+  deviceToken?: string;
+  deviceId?: string;
 };
 
 export type BackendUrlSource = "managed" | "saved" | "package" | "default";
@@ -477,6 +588,8 @@ export const STORAGE_KEYS = {
   dynamicRuleIds: "dynamicRuleIds",
   // The latest site catalogue and detection data from the server (policy sync, or the public catalogue).
   catalogueCache: "catalogueCache",
+  // Silent rollout (device-enrollment.ts): the device credential from POST /extension/enroll.
+  deviceCredential: "hawkDeviceCredential",
 } as const;
 
 type AuthTokenPair = {
@@ -749,6 +862,7 @@ export async function getSettings(): Promise<ExtensionSettings> {
   const managedDeviceType = firstManagedValue(managed, ["device_type", "pilot_device_type", "pilotDeviceType"]);
   const managedOsVersion = firstManagedValue(managed, ["os_version", "pilot_os_version", "pilotOsVersion"]);
   const pilotDeviceType = String(managedDeviceType || stored[STORAGE_KEYS.pilotDeviceType] || "laptop").trim().toLowerCase();
+  const device = await readStoredDeviceCredential();
   const backendUrlSource: BackendUrlSource = managedBackendUrl
     ? "managed"
     : stored[STORAGE_KEYS.backendUrl]
@@ -756,11 +870,12 @@ export async function getSettings(): Promise<ExtensionSettings> {
       : bundled?.backendUrl
         ? "package"
         : "default";
+  const backendUrl = String(managedBackendUrl || stored[STORAGE_KEYS.backendUrl] || bundled?.backendUrl || "http://localhost:8000").replace(/\/+$/, "");
   return {
-    backendUrl: String(managedBackendUrl || stored[STORAGE_KEYS.backendUrl] || bundled?.backendUrl || "http://localhost:8000").replace(/\/+$/, ""),
+    backendUrl,
     accessToken: tokens.accessToken,
     refreshToken: tokens.refreshToken,
-    tenantId: String(managedTenantId || stored[STORAGE_KEYS.tenantId] || ""),
+    tenantId: String(managedTenantId || stored[STORAGE_KEYS.tenantId] || device?.tenantId || ""),
     browser: normalizeBrowserType(managedBrowser || stored[STORAGE_KEYS.browser]),
     browserProfile: String(managedBrowserProfile || stored[STORAGE_KEYS.browserProfile] || "default"),
     authEmail: String(stored[STORAGE_KEYS.authEmail] || ""),
@@ -772,7 +887,46 @@ export async function getSettings(): Promise<ExtensionSettings> {
     enterpriseManaged,
     policyLocked,
     backendUrlSource,
+    ...(device && device.backendUrl === backendUrl ? { deviceToken: device.token, deviceId: device.deviceId } : {}),
   };
+}
+
+export type StoredDeviceCredential = {
+  token: string;
+  deviceId: string;
+  tenantId: string;
+  backendUrl: string;
+  expiresAt?: string;
+  refreshAfter?: string;
+};
+
+/** The device credential saved by device-enrollment.ts (chrome.storage.local), or null. */
+export async function readStoredDeviceCredential(): Promise<StoredDeviceCredential | null> {
+  if (!hasLocalStorageApi()) return null;
+  try {
+    const stored = await chrome.storage.local.get([STORAGE_KEYS.deviceCredential]);
+    const value = stored?.[STORAGE_KEYS.deviceCredential] as Partial<StoredDeviceCredential> | undefined;
+    if (!value || typeof value !== "object") return null;
+    const token = String(value.token || "");
+    if (!token.startsWith("hkd_")) return null;
+    return {
+      token,
+      deviceId: String(value.deviceId || ""),
+      tenantId: String(value.tenantId || ""),
+      backendUrl: String(value.backendUrl || "").replace(/\/+$/, ""),
+      expiresAt: value.expiresAt ? String(value.expiresAt) : undefined,
+      refreshAfter: value.refreshAfter ? String(value.refreshAfter) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+let deviceCredentialRecovery: (() => Promise<string | null>) | null = null;
+
+/** device-enrollment.ts: how to get a new device credential when the server refuses the saved one (enrol again). */
+export function setDeviceCredentialRecovery(recover: (() => Promise<string | null>) | null): void {
+  deviceCredentialRecovery = recover;
 }
 
 function normalizedApiPath(path: string): string {
@@ -882,6 +1036,16 @@ export async function fetchWithTenantAuth(
   if (!settings.accessToken && settings.refreshToken) {
     const refreshed = await refreshAccessToken(settings);
     if (refreshed) settings = refreshed;
+  }
+
+  if (!settings.accessToken && !settings.refreshToken && settings.deviceToken) {
+    // Silent rollout: no one signed in; the device credential from the managed enrolment token.
+    let response = await doRequest(settings.deviceToken);
+    if (response.status === 401 && deviceCredentialRecovery) {
+      const recovered = await deviceCredentialRecovery().catch(() => null);
+      if (recovered) response = await doRequest(recovered);
+    }
+    return response;
   }
 
   if (!settings.accessToken) {

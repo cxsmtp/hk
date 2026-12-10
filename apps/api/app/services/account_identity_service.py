@@ -33,8 +33,14 @@ ACCOUNT_APPS: dict[str, str] = {
     "gemini": "Gemini",
     "copilot": "Microsoft Copilot (consumer)",
     "m365_copilot": "Microsoft 365 Copilot",
+    "perplexity": "Perplexity",
+    "mistral": "Mistral Le Chat",
+    "deepseek": "DeepSeek",
+    "grok": "Grok",
+    "meta_ai": "Meta AI",
 }
 PERSONAL_ACCOUNT_ACTIONS = ("allow", "warn", "block")
+_ACTION_RANK = {"allow": 0, "warn": 1, "block": 2}
 WORKSPACE_TYPES = ("personal", "team", "enterprise", "unknown")
 DETECTION_METHODS = ("session_endpoint", "account_endpoint", "dom_account_label", "host_surface", "none")
 CLASSIFICATIONS = ("corporate", "personal", "unknown")
@@ -83,6 +89,41 @@ DETECTION_COVERAGE: list[dict[str, str]] = [
         "detects": "Microsoft 365 Copilot (Entra ID work account) is in use; which tenant is not visible to the page",
         "basis": "The site (m365.cloud.microsoft, m365copilot.com).",
         "confidence": "low for corporate vs another company's tenant: use tenant restrictions (below) to enforce",
+    },
+    {
+        "app": "perplexity",
+        "method": "session_endpoint",
+        "detects": "Account email domain only (Enterprise Pro vs a personal plan is not read: the domain decides)",
+        "basis": "The session JSON perplexity.ai loads for itself (/api/auth/session, NextAuth); only the email is kept.",
+        "confidence": "medium: needs validation with real personal and Enterprise Pro accounts",
+    },
+    {
+        "app": "mistral",
+        "method": "host_surface",
+        "detects": "Le Chat is in use (chat.mistral.ai); the account is not read",
+        "basis": "Its account is held by a separate sign-in service, not readable from the page without extra permissions.",
+        "confidence": "classified by site only: personal vs Team / Enterprise is not visible",
+    },
+    {
+        "app": "deepseek",
+        "method": "host_surface",
+        "detects": "DeepSeek chat is in use (chat.deepseek.com); a consumer service with no company accounts",
+        "basis": "The site. Its account details are only available with the page's own bearer token, which Hawk does not read.",
+        "confidence": "high that it is a personal account: DeepSeek offers no business workspace",
+    },
+    {
+        "app": "grok",
+        "method": "host_surface",
+        "detects": "Grok is in use (grok.com); the account is not read",
+        "basis": "The site. No same-origin account endpoint is documented.",
+        "confidence": "classified by site only: personal vs business is not visible",
+    },
+    {
+        "app": "meta_ai",
+        "method": "host_surface",
+        "detects": "Meta AI is in use (meta.ai); a consumer service signed in with a Facebook / Instagram / Meta account",
+        "basis": "The site.",
+        "confidence": "high that it is a personal account: Meta AI offers no company workspace",
     },
 ]
 
@@ -385,8 +426,9 @@ def record_account_observation(
     else:
         action = "allow"
     reported_action = _choice(payload.get("account_policy_action"), PERSONAL_ACCOUNT_ACTIONS, action)
-    if action == "block" and reported_action == "warn":
-        action = "warn"  # discovery mode: the extension downgraded block to warn
+    if _ACTION_RANK.get(reported_action, 0) < _ACTION_RANK.get(action, 0):
+        # The app's protection mode softened it in the browser (Monitor records only, Mask warns): store what happened.
+        action = reported_action
     email = str(user_email or "").strip().lower()[:320]
     endpoint = str(payload.get("endpoint_id") or payload.get("machine_id") or "").strip()[:200]
     subject_key = actor_user_id or (f"email:{email}" if email else f"endpoint:{endpoint or 'unknown'}")
@@ -427,6 +469,12 @@ def record_account_observation(
     row.last_seen = now
     if domain:
         row.domain = domain
+    # The device it was seen on (Deployments → Browser devices: which account is used on which machine).
+    if endpoint:
+        row.device_id = endpoint[:128]
+    hostname = str(payload.get("hostname") or "").strip()[:255]
+    if hostname:
+        row.hostname = hostname
     db.flush()
     return observation_to_dict(row)
 

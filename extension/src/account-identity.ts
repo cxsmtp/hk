@@ -8,7 +8,17 @@
 //
 // The probes are data (ACCOUNT_PROBES): when a vendor changes its page, update the table, not the code.
 
-export type AccountApp = "chatgpt" | "claude" | "gemini" | "copilot" | "m365_copilot";
+export type AccountApp =
+  | "chatgpt"
+  | "claude"
+  | "gemini"
+  | "copilot"
+  | "m365_copilot"
+  | "perplexity"
+  | "mistral"
+  | "deepseek"
+  | "grok"
+  | "meta_ai";
 export type WorkspaceType = "personal" | "team" | "enterprise" | "unknown";
 export type DetectionMethod = "session_endpoint" | "account_endpoint" | "dom_account_label" | "host_surface" | "none";
 export type AccountClassification = "corporate" | "personal" | "unknown";
@@ -144,6 +154,83 @@ export const ACCOUNT_PROBES: AccountProbeSpec[] = [
       },
     ],
   },
+  {
+    // Perplexity's front end is a NextAuth app: /api/auth/session is the session JSON its own page loads. Only the
+    // email is kept; whether it is an Enterprise Pro seat is not in it, so the email domain decides.
+    app: "perplexity",
+    label: "Perplexity",
+    hosts: ["perplexity.ai"],
+    probes: [
+      {
+        kind: "json",
+        method: "session_endpoint",
+        path: "/api/auth/session",
+        emailPaths: ["user.email"],
+        planRules: [],
+      },
+    ],
+  },
+  {
+    // Le Chat's account is held by a separate sign-in service (not readable from the page without extra host
+    // permissions): classified by site only, personal vs Team / Enterprise unknown.
+    app: "mistral",
+    label: "Mistral Le Chat",
+    hosts: ["chat.mistral.ai"],
+    probes: [
+      {
+        kind: "host",
+        method: "host_surface",
+        hosts: ["chat.mistral.ai"],
+        workspaceType: "unknown",
+        note: "Le Chat is in use; the signed-in account is not visible to the page.",
+      },
+    ],
+  },
+  {
+    // DeepSeek has no company accounts: whoever is signed in uses a personal account. Its account API needs the
+    // page's own bearer token, which Hawk does not read.
+    app: "deepseek",
+    label: "DeepSeek",
+    hosts: ["chat.deepseek.com"],
+    probes: [
+      {
+        kind: "host",
+        method: "host_surface",
+        hosts: ["chat.deepseek.com"],
+        workspaceType: "personal",
+        note: "DeepSeek chat is a consumer service with no business workspace.",
+      },
+    ],
+  },
+  {
+    app: "grok",
+    label: "Grok",
+    hosts: ["grok.com"],
+    probes: [
+      {
+        kind: "host",
+        method: "host_surface",
+        hosts: ["grok.com"],
+        workspaceType: "unknown",
+        note: "Grok is in use; no same-origin account endpoint is documented, so the account is not read.",
+      },
+    ],
+  },
+  {
+    // Meta AI signs in with a Facebook / Instagram / Meta account: a personal account, there is no company workspace.
+    app: "meta_ai",
+    label: "Meta AI",
+    hosts: ["meta.ai"],
+    probes: [
+      {
+        kind: "host",
+        method: "host_surface",
+        hosts: ["meta.ai"],
+        workspaceType: "personal",
+        note: "Meta AI is a consumer service signed in with a personal Meta account.",
+      },
+    ],
+  },
 ];
 
 /** Consumer mail domains: an account on one of these is a personal account whatever the app says. */
@@ -186,7 +273,9 @@ export const DEFAULT_ACCOUNT_POLICY: AccountPolicy = {
   detection_enabled: true,
 };
 
-const ACCOUNT_APPS: AccountApp[] = ["chatgpt", "claude", "gemini", "copilot", "m365_copilot"];
+const ACCOUNT_APPS: AccountApp[] = [
+  "chatgpt", "claude", "gemini", "copilot", "m365_copilot", "perplexity", "mistral", "deepseek", "grok", "meta_ai",
+];
 
 function normalizeAction(value: unknown): PersonalAccountAction {
   const raw = String(value || "").trim().toLowerCase();
@@ -446,18 +535,28 @@ export function classifyAccount(account: Pick<DetectedAccount, "app" | "emailDom
   return { classification: "unknown", reason: "account_not_visible", workspaceMatch };
 }
 
-/** The action for this verdict: block in discovery mode becomes warn, as everywhere else in the extension. */
+/** What the account rule says for this verdict, before the protection mode applies. */
+export function accountRuleAction(app: AccountApp, verdict: AccountVerdict, policy: AccountPolicy): PersonalAccountAction {
+  if (verdict.classification === "personal") return policy.personal_account_actions[app] || "allow";
+  if (verdict.classification === "unknown") return policy.unknown_account_action === "warn" ? "warn" : "allow";
+  return "allow";
+}
+
+/**
+ * The action for this verdict under the app's protection mode: Monitor records only (allow), Mask turns a block into
+ * a warning, Block applies the rule. The old two-value mode is accepted: enforce is Block, discovery is Monitor.
+ */
 export function accountPolicyAction(
   app: AccountApp,
   verdict: AccountVerdict,
   policy: AccountPolicy,
-  platformMode: string,
+  protectionMode: string,
 ): PersonalAccountAction {
-  let action: PersonalAccountAction = "allow";
-  if (verdict.classification === "personal") action = policy.personal_account_actions[app] || "allow";
-  else if (verdict.classification === "unknown") action = policy.unknown_account_action === "warn" ? "warn" : "allow";
-  if (action === "block" && String(platformMode || "").toLowerCase() !== "enforce") return "warn";
-  return action;
+  const action = accountRuleAction(app, verdict, policy);
+  const mode = String(protectionMode || "").toLowerCase();
+  if (mode === "block" || mode === "enforce") return action;
+  if (mode === "mask") return action === "block" ? "warn" : action;
+  return "allow";
 }
 
 /** Hex SHA-256 of the tenant id and the lowercased local part (salted so hashes do not match across tenants). */

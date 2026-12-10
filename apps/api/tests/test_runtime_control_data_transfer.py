@@ -387,6 +387,9 @@ def test_discovery_mode_differs_from_enforce_for_unknown_ai_destination(test_env
             platform_mode="enforce",
         ),
     )
+    # The server decides the mode, not the client: switch the company to Mask (which never blocks) first.
+    switched = client.put("/protection/mode", headers=headers, json={"mode": "mask"})
+    assert switched.status_code == 200, switched.text
     discovery = client.post(
         "/runtime-control/data-transfer-check",
         headers=headers,

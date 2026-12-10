@@ -117,7 +117,7 @@ describe("span detection and placeholders", () => {
     expect(redactionAppliesTo({ enabled: true, domains: [] }, "chatgpt.com")).toBe(true);
     expect(redactionAppliesTo({ enabled: true, domains: ["claude.ai"] }, "chatgpt.com")).toBe(false);
     expect(redactionAppliesTo({ enabled: false, domains: [] }, "chatgpt.com")).toBe(false);
-    // Discovery mode observes only: it never rewrites what the person typed.
+    // Discovery (now Monitor) observes only: it never rewrites what the person typed.
     expect(redactionAppliesTo({ enabled: true, domains: [] }, "chatgpt.com", "discovery")).toBe(false);
   });
 });

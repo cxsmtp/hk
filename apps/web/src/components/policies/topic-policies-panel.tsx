@@ -32,7 +32,7 @@ const ACTION_STYLE: Record<TopicAction, string> = {
 
 /**
  * Policies: ready-made topic policies. Each harmful-topic category (hacking, malware, phishing, ...) is off, warn or
- * block. Enforced where prompts are confirmed by the server: the managed browser extension (enforce mode), the gateway
+ * block. Enforced where prompts are confirmed by the server: the managed browser extension (Block mode), the gateway
  * (/gateway/llm/intercept and /llm-gateway) and, with "check answers" on, the answer scope check. Reason code
  * topic:<category>. Changes are audit-logged.
  */
@@ -122,8 +122,8 @@ export function TopicPoliciesPanel() {
       <span id="topic-policies" className="sr-only">Topic policies</span>
       <div className="grid gap-4">
         <p className="text-xs text-slate-400">
-          Enforced on the managed browser extension (prompts confirmed by the server in enforce mode; in discovery mode a
-          block is shown as a warning), on /gateway/llm/intercept and on /llm-gateway calls. Matches are recorded with the
+          Enforced on the managed browser extension (prompts confirmed by the server in Block mode; in Mask mode a
+          block is shown as a warning, in Monitor mode it is only recorded), on /gateway/llm/intercept and on /llm-gateway calls. Matches are recorded with the
           reason topic:&lt;category&gt;. Catalogue version {settings.version}
           {settings.uses_defaults ? " (the defaults: nothing saved yet)" : ""}.
         </p>
