@@ -11,8 +11,9 @@ import { api } from "@/lib/api";
 import { errorMessageFrom } from "@/lib/licence";
 import { ALGORITHM_LABELS, AUDIT_GROUPS, auditBase, auditDetails, auditGroups, auditLabel, auditRefused, FILTER_KEYS, queryString, shortFingerprint, signatureFile, verifyVerdict } from "@/lib/records";
 import type { AuditEvent, AuditPage, AuditVerify, EvidenceSigning } from "@/lib/records";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const dateTime = (iso?: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
 
 type Filters = Record<(typeof FILTER_KEYS)[number], string>;

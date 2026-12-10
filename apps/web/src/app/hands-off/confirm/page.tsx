@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { linkToken } from "@/lib/hands-off-settings";
 import { errorMessageFrom } from "@/lib/licence";
+import { errorBody } from "@/lib/api-error";
 
 const EXPIRED = { title: "This link has expired", message: "Links in Hawk AI emails work for 30 days. The next email has fresh ones." };
 
@@ -42,7 +43,7 @@ export default function HandsOffConfirmPage() {
       })
       .catch((error) => {
         setTitle(EXPIRED.title);
-        setText(errorMessageFrom(error instanceof Error ? error.message : "", EXPIRED.message));
+        setText(errorMessageFrom(errorBody(error), EXPIRED.message));
       });
   }, []);
 
@@ -54,7 +55,7 @@ export default function HandsOffConfirmPage() {
       setText(done.message);
     } catch (error) {
       setTitle("Not done");
-      setText(errorMessageFrom(error instanceof Error ? error.message : "", "Something went wrong on the server. The details are in its log."));
+      setText(errorMessageFrom(errorBody(error), "Something went wrong on the server. The details are in its log."));
     } finally {
       setToken("");
       setConfirm("");

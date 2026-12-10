@@ -19,8 +19,9 @@ import {
 import type { DataRequestDetail, DataRequestFilter, DataRequestKind, DataRequestLaw, DataRequestList, DataRequestStatus } from "@/lib/compliance";
 import { errorMessageFrom } from "@/lib/licence";
 import { signatureFile } from "@/lib/records";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const KINDS = Object.keys(DSR_KIND_LABELS) as DataRequestKind[];
 const LAWS = Object.keys(DSR_LAW_LABELS) as DataRequestLaw[];
 const day = (value: string | null) => (value ? value.slice(0, 10) : "—");

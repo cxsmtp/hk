@@ -11,8 +11,9 @@ import { api } from "@/lib/api";
 import { autosave, SAVES_AS_YOU_TYPE } from "@/lib/ftr-autosave";
 import { errorMessageFrom } from "@/lib/licence";
 import type { SmtpSettings, SmtpView } from "@/lib/settings-console";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const dateTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 
 /** What the form says, as the API takes it (FTR's wireSmtp `save`). */

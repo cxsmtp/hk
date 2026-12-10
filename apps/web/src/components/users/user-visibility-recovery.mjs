@@ -50,7 +50,8 @@ export async function loadUserVisibilityData({ loadUsers, loadDirectorySummary }
     users,
     directorySummary,
     allSucceeded: failures.length === 0,
-    capabilityRequired: failures.some((failure) => asError(failure.reason).message.includes("visibility_capability_required")),
+    // An ApiError keeps the API's answer in body; its message is the readable sentence.
+    capabilityRequired: failures.some((failure) => String(failure.reason?.body ?? asError(failure.reason).message).includes("visibility_capability_required")),
     firstError,
   };
 }

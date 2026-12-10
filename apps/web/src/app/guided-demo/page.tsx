@@ -16,6 +16,7 @@ import type {
   AuditorExportArtifacts,
   PolicyVersion,
 } from "@/lib/types";
+import { errorBody } from "@/lib/api-error";
 
 type ScenarioId = "bfsi" | "pharma" | "retail";
 type StepStatus = "pending" | "running" | "done" | "error";
@@ -374,7 +375,7 @@ export default function GuidedDemoPage() {
         await api.decideAiSystemApproval(asked.request.id, { decision: "approve" });
       } catch (approvalError) {
         throw new Error(
-          `The demo AI system needs approval: ${refusalMessage(approvalError instanceof Error ? approvalError.message : String(approvalError ?? ""))} Run the demo as the first administrator, approve it on Settings → AI system approvals, or allow self-approval for the ${scenario.riskTier} tier there.`,
+          `The demo AI system needs approval: ${refusalMessage(errorBody(approvalError))} Run the demo as the first administrator, approve it on Settings → AI system approvals, or allow self-approval for the ${scenario.riskTier} tier there.`,
         );
       }
       working.aiSystemId = aiSystem.id;

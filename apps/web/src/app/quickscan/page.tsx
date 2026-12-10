@@ -28,8 +28,9 @@ import {
   STATUS_LABELS,
 } from "@/lib/quickscan";
 import type { QuickScanCheck, QuickScanComparison, QuickScanFixOffer, QuickScanFixPreview, QuickScanRun } from "@/lib/quickscan";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const POLL_MS = 2000;
 
 function save(blob: Blob, name: string) {

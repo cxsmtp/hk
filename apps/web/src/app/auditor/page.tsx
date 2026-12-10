@@ -17,6 +17,7 @@ import { RankedBarsCard, TrendSparkCard } from "@/components/visual-metrics";
 import { api } from "@/lib/api";
 import { resolvePresentationState } from "@/lib/presentation-state";
 import type { AuditEvidenceExplanation, AuditorControlPostureView, AuditorDashboard } from "@/lib/types";
+import { errorBody } from "@/lib/api-error";
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
@@ -63,7 +64,7 @@ function AuditorContent() {
     } catch (error) {
       setDashboard(null);
       setFrameworkPosture(null);
-      setLoadError(error instanceof Error ? error.message : "Report sources are unavailable.");
+      setLoadError(errorBody(error) || "Report sources are unavailable.");
     } finally {
       setLoading(false);
     }

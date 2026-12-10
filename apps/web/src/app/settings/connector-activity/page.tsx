@@ -10,8 +10,9 @@ import { api } from "@/lib/api";
 import { errorMessageFrom } from "@/lib/licence";
 import { CALL_OUTCOMES, queryString } from "@/lib/records";
 import type { ConnectorActivity, ConnectorCall } from "@/lib/records";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const dateTime = (iso?: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
 const num = (n: number | null | undefined) => (n ?? 0).toLocaleString("en");
 

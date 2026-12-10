@@ -121,7 +121,7 @@ export function MaturityCurveWorkspace() {
       setError(null);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Maturity Curve is unavailable.";
-      setError(message.includes("404") || message.includes("Not found")
+      setError((cause as { status?: number } | null)?.status === 404 || message.includes("404") || message.includes("Not found")
         ? "Maturity Curve has not been enabled for this tenant. No maturity state is being inferred."
         : message);
     } finally {

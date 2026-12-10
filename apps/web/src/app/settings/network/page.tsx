@@ -13,8 +13,9 @@ import { useInstallationAdmin } from "@/lib/settings-console";
 import { errorMessageFrom } from "@/lib/licence";
 import { certificateFileData, networkAdvice, proxyNow, STEP_NAMES, TRUST_SOURCES, WINDOWS_EXPORT } from "@/lib/records";
 import type { NetworkInfo, NetworkResult, TrustDiagnosis, TrustedCertificate } from "@/lib/records";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const date = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—");
 
 function Steps({ results }: { results: NetworkResult[] }) {

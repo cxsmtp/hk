@@ -19,9 +19,10 @@ import {
   type AppProtectionMode,
   type AppProtectionRow,
 } from "@/lib/protection-modes";
+import { errorBody } from "@/lib/api-error";
 
 function errorText(error: unknown, fallback: string): string {
-  const raw = error instanceof Error ? error.message : String(error || "");
+  const raw = errorBody(error);
   try {
     const parsed = JSON.parse(raw) as { detail?: string };
     if (parsed.detail) return String(parsed.detail);

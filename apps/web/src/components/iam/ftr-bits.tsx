@@ -4,10 +4,11 @@ import { useEffect } from "react";
 import type { ReactNode } from "react";
 
 import { errorMessageFrom } from "@/lib/licence";
+import { errorBody } from "@/lib/api-error";
 
 /** The sentence the API refused with (its {error} or {detail}), or a fallback. */
 export const said = (error: unknown, fallback = "Something went wrong."): string =>
-  errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), fallback);
+  errorMessageFrom(errorBody(error), fallback);
 
 /** FTR's avatar(): the person's initials. */
 export function Avatar({ name }: { name: string }) {

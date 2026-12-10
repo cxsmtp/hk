@@ -11,8 +11,9 @@ import { api } from "@/lib/api";
 import { errorMessageFrom } from "@/lib/licence";
 import { brandingImage, fileToBase64, setBranding, useInstallationAdmin } from "@/lib/settings-console";
 import type { BrandingPatch, BrandingView } from "@/lib/settings-console";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const MODES = ["light", "dark", "system"] as const;
 const ACCEPT = "image/png,image/jpeg,image/svg+xml,image/webp";
 type Text = "appName" | "tagline" | "organisationName";

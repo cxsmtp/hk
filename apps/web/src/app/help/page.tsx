@@ -13,8 +13,9 @@ import { GUIDE_HREF } from "@/lib/guide";
 import { errorMessageFrom } from "@/lib/licence";
 import { HELP_KIND, HELP_PRIORITY, HELP_STATUS, helpCrumbs, sentToast } from "@/lib/records";
 import type { SupportKind, SupportList, SupportRequest, SupportStatus } from "@/lib/records";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : "");
 
 /** FTR's ago(): "3 min ago", "yesterday", or the date. */

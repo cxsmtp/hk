@@ -15,8 +15,9 @@ import { clockSentence, incidentQuery, OWNER_LABELS, retentionDays, STATUS_CHIP,
 import type { ComplianceView, ControlStatus } from "@/lib/compliance";
 import { errorMessageFrom } from "@/lib/licence";
 import { signatureFile } from "@/lib/records";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const ORDER: ControlStatus[] = ["action", "partial", "customer", "met"];
 
 function save(blob: Blob, name: string) {

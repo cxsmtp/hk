@@ -6,6 +6,7 @@ import { copyText } from "@/components/copy-button";
 import { api } from "@/lib/api";
 import { errorMessageFrom, LICENCE_FILE_EXTENSION, licenceFileProblem } from "@/lib/licence";
 import type { LicenceImported } from "@/lib/licence";
+import { errorBody } from "@/lib/api-error";
 
 /**
  * What Settings → Licence and the deactivation page share (/settings/guide/licence): the installation ID with a copy
@@ -54,7 +55,7 @@ export function LicenceRequestButton({ installationId }: { installationId: strin
     try {
       saveBlob(await api.downloadLicenceRequest(), `hawk-ai-${installationId || "installation"}.hawkai-request`);
     } catch (error) {
-      setProblem(errorMessageFrom(error instanceof Error ? error.message : "", "The licence request could not be downloaded."));
+      setProblem(errorMessageFrom(errorBody(error), "The licence request could not be downloaded."));
     } finally {
       setBusy(false);
     }
@@ -97,7 +98,7 @@ export function LicenceUpload({ onImported }: { onImported: (result: LicenceImpo
       if (input.current) input.current.value = "";
       onImported(result);
     } catch (error) {
-      setStatus({ text: errorMessageFrom(error instanceof Error ? error.message : ""), kind: "error" });
+      setStatus({ text: errorMessageFrom(errorBody(error)), kind: "error" });
     } finally {
       setBusy(false);
     }

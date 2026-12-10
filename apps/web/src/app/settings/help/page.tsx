@@ -10,8 +10,9 @@ import { api } from "@/lib/api";
 import { GUIDE_HREF } from "@/lib/guide";
 import { errorMessageFrom } from "@/lib/licence";
 import type { SupportChannel } from "@/lib/records";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 
 /**
  * Settings → Get help, laid out and worded as FTR Command Center's (public/js/settings.js `help()`): saved as it

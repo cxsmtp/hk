@@ -20,6 +20,7 @@ import {
   snapshotLine,
 } from "@/lib/value-report";
 import type { Criterion, ValueReport, ValueReportExportFormat, ValueReportSettings, ValueReportSnapshot } from "@/lib/value-report";
+import { errorBody } from "@/lib/api-error";
 
 /**
  * Reports → POV / value report (/settings/guide/licence#pov-report): the answer first, then what Hawk AI observed,
@@ -38,7 +39,7 @@ export default function ValueReportPage() {
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState<{ text: string; kind: "" | "ok" | "error" }>({ text: "", kind: "" });
 
-  const failed = (error: unknown, fallback: string) => setMessage({ text: errorMessageFrom(error instanceof Error ? error.message : "", fallback), kind: "error" });
+  const failed = (error: unknown, fallback: string) => setMessage({ text: errorMessageFrom(errorBody(error), fallback), kind: "error" });
 
   const loadLive = useCallback(async (from?: string, to?: string) => {
     const next = await api.getValueReport(from, to);
@@ -405,7 +406,7 @@ function AssumptionsPanel({ settings, onSave }: { settings: ValueReportSettings;
       await onSave({ assumptions: changes });
       setDrafts({});
     } catch (error) {
-      setProblem(errorMessageFrom(error instanceof Error ? error.message : "", "The assumptions could not be saved."));
+      setProblem(errorMessageFrom(errorBody(error), "The assumptions could not be saved."));
     } finally {
       setBusy(false);
     }
@@ -470,7 +471,7 @@ function CriteriaPanel({ settings, onSave }: { settings: ValueReportSettings; on
     try {
       await onSave({ criteria: customCriteria(items) });
     } catch (error) {
-      setProblem(errorMessageFrom(error instanceof Error ? error.message : "", "The success criteria could not be saved."));
+      setProblem(errorMessageFrom(errorBody(error), "The success criteria could not be saved."));
     } finally {
       setBusy(false);
     }

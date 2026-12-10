@@ -12,6 +12,7 @@ import { api } from "@/lib/api";
 import { autosave, SAVES_AS_YOU_TYPE } from "@/lib/ftr-autosave";
 import { idleHours, refusalFrom, RESET_POLICY_OPTIONS } from "@/lib/sign-in";
 import type { SignInPerson, SignInSettings } from "@/lib/sign-in";
+import { errorBody } from "@/lib/api-error";
 
 /**
  * Settings → Sign-in, for owners and admins (/settings/guide/people-and-access). The page is FTR Command Center's People → Sign-in
@@ -36,7 +37,7 @@ export default function SignInSettingsPage() {
       setPeople(list.people);
       setLoadError("");
     } catch (error) {
-      setLoadError(refusalFrom(error instanceof Error ? error.message : "", "Sign-in settings are for owners and admins.").message);
+      setLoadError(refusalFrom(errorBody(error), "Sign-in settings are for owners and admins.").message);
     }
   }, []);
 
@@ -70,7 +71,7 @@ export default function SignInSettingsPage() {
             }),
           );
         } catch (error) {
-          throw new Error(refusalFrom(error instanceof Error ? error.message : "").message);
+          throw new Error(refusalFrom(errorBody(error)).message);
         }
       },
       { status: statusRef.current },
@@ -85,7 +86,7 @@ export default function SignInSettingsPage() {
       setView(result);
       setMailNote({ text: result.message, bad: false });
     } catch (error) {
-      setMailNote({ text: refusalFrom(error instanceof Error ? error.message : "").message, bad: true });
+      setMailNote({ text: refusalFrom(errorBody(error)).message, bad: true });
     }
   }
 
@@ -95,7 +96,7 @@ export default function SignInSettingsPage() {
       setPeople((await api.resetPersonTwoStep(person.id)).people);
       setPeopleNote(`Two-step sign-in was reset for ${person.email}.`);
     } catch (error) {
-      setPeopleNote(refusalFrom(error instanceof Error ? error.message : "").message);
+      setPeopleNote(refusalFrom(errorBody(error)).message);
     }
   }
 
@@ -105,7 +106,7 @@ export default function SignInSettingsPage() {
       setPeople((await api.resetPersonSsoLink(person.id)).people);
       setPeopleNote(`The single sign-on link of ${person.email} was reset.`);
     } catch (error) {
-      setPeopleNote(refusalFrom(error instanceof Error ? error.message : "").message);
+      setPeopleNote(refusalFrom(errorBody(error)).message);
     }
   }
 

@@ -7,6 +7,7 @@ import { PageSection } from "@/components/page-section";
 import { api } from "@/lib/api";
 import { errorMessageFrom, graceLine, LICENCE_MODULES, shortDate, usageLine } from "@/lib/licence";
 import type { LicenceModules, LicenceUsage, LicenceUsageView, LicensedPerson } from "@/lib/licence";
+import { errorBody } from "@/lib/api-error";
 
 /**
  * Settings → Licence, v3 (/settings/guide/licence): the modules the licence turns on, and the licensed users: people
@@ -107,7 +108,7 @@ export function LicenceUsageSection() {
       setView(await api.getLicenceUsage());
       setProblem("");
     } catch (error) {
-      setProblem(errorMessageFrom(error instanceof Error ? error.message : "", "The licensed users are unavailable."));
+      setProblem(errorMessageFrom(errorBody(error), "The licensed users are unavailable."));
     }
   }, []);
 
@@ -120,7 +121,7 @@ export function LicenceUsageSection() {
     try {
       saveBlob(await api.downloadLicenceUsageCsv(), "hawk-ai-licensed-users.csv");
     } catch (error) {
-      setProblem(errorMessageFrom(error instanceof Error ? error.message : "", "The CSV could not be downloaded."));
+      setProblem(errorMessageFrom(errorBody(error), "The CSV could not be downloaded."));
     } finally {
       setBusy(false);
     }

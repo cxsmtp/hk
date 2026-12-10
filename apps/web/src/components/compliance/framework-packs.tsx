@@ -24,8 +24,9 @@ import {
 } from "@/lib/compliance";
 import type { Applicability, PackRequirement, PacksOverview, PackView, Region, StatusFilter } from "@/lib/compliance";
 import { errorMessageFrom } from "@/lib/licence";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const WHO: Array<Applicability | "all"> = ["all", "product", "customer", "organisational", "out_of_scope"];
 
 function save(blob: Blob, name: string) {
