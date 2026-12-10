@@ -15,12 +15,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.services.detection.data_types import HIGH_RISK_IDENTIFIER_TYPES
 from app.services.output_guardrails.profile import WITHHELD_MESSAGE, Profile
 from app.services.output_guardrails.types import CHECK_SENSITIVE_DATA, CheckRequest, CheckResult
 
 # Types that are sensitive wherever they appear.
 HIGH_RISK_TYPES = frozenset(
     {"credit_card", "iban", "emirates_id", "us_ssn", "uk_nino", "passport", "api_key", "private_key", "credential", "bank_account", "exact_data_match"}
+    | HIGH_RISK_IDENTIFIER_TYPES
 )
 # Contact and identity details: sensitive, but often legitimately in an answer (a support address): the profile's
 # allowlist exempts known ones.

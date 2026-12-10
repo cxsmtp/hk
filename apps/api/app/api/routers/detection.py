@@ -17,7 +17,7 @@ from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.session import get_db
 from app.services.audit_service import write_audit_log
-from app.services.detection import dlp_engine, injection_classifier, settings_service
+from app.services.detection import data_types, dlp_engine, injection_classifier, settings_service
 from app.services.detection.categories import DOCUMENT_CATEGORIES, dictionary_terms
 from app.services.detection.injection_engine import ENGINE_VERSION, assess, reason_code_catalogue
 from app.services.detection.injection_rules import CATEGORIES as INJECTION_CATEGORIES
@@ -47,6 +47,7 @@ def coverage() -> dict[str, Any]:
         "dlp": {
             "validated_entity_types": list(STRUCTURED_ENTITY_TYPES),
             "toggleable_entity_types": list(ENTITY_TYPES),
+            "data_types_by_region": data_types.coverage_by_region(),
             "document_categories": {category: dictionary_terms(category) for category in DOCUMENT_CATEGORIES},
             "named_entities": ner_status(),
             "obfuscation_handling": ["nfkc", "zero_width", "homoglyph", "leetspeak", "spaced_out", "base64", "base64url", "hex", "percent", "unicode_escape"],
