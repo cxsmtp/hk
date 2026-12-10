@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
 from app.core.deps_control_plane import require_control_plane_healthy
 from app.core.deps_governance import governance_payload_dependency
 from app.core.rbac import require_permission
@@ -350,14 +350,18 @@ class AgenticChainRunResponse(BaseModel):
 
 @router.get("/templates", response_model=ListEnvelope[SimulationTemplateResponse])
 def list_templates(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("simulations.view")),
     db: Session = Depends(get_db),
 ):
-    rows = db.scalars(select(SimulationTemplate).where(SimulationTemplate.tenant_id == ctx.tenant.id)).all()
-    dto_rows = [SimulationTemplateResponse.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(SimulationTemplate).where(SimulationTemplate.tenant_id == ctx.tenant.id),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: SimulationTemplateResponse.model_validate(row),
+    )
     return ListEnvelope[SimulationTemplateResponse](
         items=page_items,
         total=total,
@@ -561,8 +565,8 @@ def bootstrap_initial_real_seed_pack(
 
 @router.get("/packs", response_model=ListEnvelope[SimulationPackResponse])
 def list_simulation_packs(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("simulations.view")),
     db: Session = Depends(get_db),
 ):
@@ -719,15 +723,19 @@ def _ensure_controls_exist(db: Session, *, tenant_id: str, control_ids: list[str
 
 @router.get("/controls", response_model=ListEnvelope[ControlResponse])
 def list_controls(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("simulations.view")),
     db: Session = Depends(get_db),
 ):
     persist_tenant_canonical_controls(db, tenant_id=ctx.tenant.id)
-    rows = db.scalars(select(Control).where(Control.tenant_id == ctx.tenant.id)).all()
-    dto_rows = [ControlResponse.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(Control).where(Control.tenant_id == ctx.tenant.id),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: ControlResponse.model_validate(row),
+    )
     return ListEnvelope[ControlResponse](
         items=page_items,
         total=total,
@@ -785,8 +793,8 @@ def create_control(
 @router.get("/controls/traceability", response_model=ListEnvelope[dict])
 def control_traceability(
     ai_system_id: str,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("simulations.view")),
     db: Session = Depends(get_db),
 ):
@@ -809,14 +817,18 @@ def control_traceability(
 
 @router.get("/definitions", response_model=ListEnvelope[SimulationDefinitionResponse])
 def list_definitions(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("simulations.view")),
     db: Session = Depends(get_db),
 ):
-    rows = db.scalars(select(SimulationDefinition).where(SimulationDefinition.tenant_id == ctx.tenant.id)).all()
-    dto_rows = [SimulationDefinitionResponse.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(SimulationDefinition).where(SimulationDefinition.tenant_id == ctx.tenant.id),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: SimulationDefinitionResponse.model_validate(row),
+    )
     return ListEnvelope[SimulationDefinitionResponse](
         items=page_items,
         total=total,
@@ -1039,14 +1051,18 @@ def stream_simulation_runs(
 
 @router.get("/runs", response_model=ListEnvelope[SimulationRunResponse])
 def list_runs(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("simulations.view")),
     db: Session = Depends(get_db),
 ):
-    rows = db.scalars(select(SimulationRun).where(SimulationRun.tenant_id == ctx.tenant.id).order_by(SimulationRun.started_at.desc())).all()
-    dto_rows = [SimulationRunResponse.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(SimulationRun).where(SimulationRun.tenant_id == ctx.tenant.id).order_by(SimulationRun.started_at.desc()),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: SimulationRunResponse.model_validate(row),
+    )
     return ListEnvelope[SimulationRunResponse](
         items=page_items,
         total=total,

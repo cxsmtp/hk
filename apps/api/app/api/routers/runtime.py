@@ -3,12 +3,12 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import asc, desc, select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.models.runtime_intelligence import RuntimeEvent, RuntimeGovernanceRecommendation, RuntimePattern
@@ -422,8 +422,8 @@ def _trace_steps(events: list[RuntimeEventResponse]) -> list[RuntimeTraceStepRes
 
 @router.get("/patterns", response_model=ListEnvelope[RuntimePatternResponse])
 def runtime_patterns(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     type_filter: str | None = None,
     severity: str | None = None,
     ctx: TenantContext = Depends(require_permission("activity.view")),
@@ -434,16 +434,20 @@ def runtime_patterns(
         stmt = stmt.where(RuntimePattern.type == type_filter)
     if severity:
         stmt = stmt.where(RuntimePattern.severity == severity)
-    rows = db.scalars(stmt.order_by(desc(RuntimePattern.updated_at))).all()
-    dto_rows = [RuntimePatternResponse.model_validate(row, from_attributes=True) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        stmt.order_by(desc(RuntimePattern.updated_at)),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: RuntimePatternResponse.model_validate(row, from_attributes=True),
+    )
     return ListEnvelope[RuntimePatternResponse](items=page_items, total=total, page=safe_page, page_size=safe_page_size)
 
 
 @router.get("/recommendations", response_model=ListEnvelope[RuntimeRecommendationResponse])
 def runtime_recommendations(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     status_filter: str | None = None,
     recommendation_type: str | None = None,
     ai_system_id: str | None = None,
@@ -473,8 +477,8 @@ def runtime_recommendations(
 
 @router.get("/events", response_model=ListEnvelope[RuntimeEventResponse])
 def runtime_events(
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     source_surface: str | None = None,
     event_type: str | None = None,
     agent_id: str | None = None,
@@ -532,8 +536,8 @@ def runtime_events(
 
 @router.get("/activities", response_model=ListEnvelope[RuntimeEventResponse])
 def runtime_activities(
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     source_surface: str | None = None,
     event_type: str | None = None,
     application: str | None = None,
@@ -639,8 +643,8 @@ def runtime_activity_detail(
 @router.get("/users/{user_id}/activity", response_model=ListEnvelope[RuntimeEventResponse])
 def runtime_user_activity(
     user_id: str,
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("activity.view")),
     db: Session = Depends(get_db),
 ):
@@ -660,8 +664,8 @@ def runtime_user_activity(
 @router.get("/agents/{agent_id}/activity", response_model=ListEnvelope[RuntimeEventResponse])
 def runtime_agent_activity(
     agent_id: str,
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("activity.view")),
     db: Session = Depends(get_db),
 ):
@@ -681,8 +685,8 @@ def runtime_agent_activity(
 @router.get("/assets/{asset_id}/activity", response_model=ListEnvelope[RuntimeEventResponse])
 def runtime_asset_activity(
     asset_id: str,
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("activity.view")),
     db: Session = Depends(get_db),
 ):

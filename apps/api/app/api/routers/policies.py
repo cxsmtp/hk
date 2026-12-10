@@ -5,12 +5,12 @@ from datetime import datetime, timezone
 from io import StringIO
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
 from app.core.input_guard import column_max_length
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
@@ -647,8 +647,8 @@ def upsert_business_purpose_profile(
 
 @router.get("/business-purpose/functions", response_model=ListEnvelope[BusinessFunctionResponse])
 def list_business_purpose_functions(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.view")),
     db: Session = Depends(get_db),
 ):
@@ -701,8 +701,8 @@ def upsert_business_purpose_function(
 
 @router.get("/business-purpose/mappings", response_model=ListEnvelope[BusinessPurposeMappingResponse])
 def list_business_purpose_mappings(
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.view")),
     db: Session = Depends(get_db),
 ):
@@ -970,14 +970,18 @@ def create_business_purpose_exception(
 
 @router.get("/packs", response_model=ListEnvelope[PolicyPackResponse])
 def list_packs(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.view")),
     db: Session = Depends(get_db),
 ):
-    rows = db.scalars(select(PolicyPack).where(PolicyPack.tenant_id == ctx.tenant.id)).all()
-    dto_rows = [PolicyPackResponse.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(PolicyPack).where(PolicyPack.tenant_id == ctx.tenant.id),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: PolicyPackResponse.model_validate(row),
+    )
     return ListEnvelope[PolicyPackResponse](items=page_items, total=total, page=safe_page, page_size=safe_page_size)
 
 
@@ -1071,8 +1075,8 @@ def update_pack(
 @router.get("/packs/{pack_id}/versions", response_model=ListEnvelope[PolicyVersionResponse])
 def list_versions(
     pack_id: str,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.view")),
     db: Session = Depends(get_db),
 ):
@@ -1515,8 +1519,8 @@ def update_intent_aware_action_control(
 @router.get("/guardian-matrix", response_model=ListEnvelope[GuardianMatrixItemResponse])
 def guardian_matrix(
     policy_version_id: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.view")),
     db: Session = Depends(get_db),
 ):

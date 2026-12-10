@@ -9,7 +9,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope
 from app.core.config import settings
 from app.core.observability import (
     banking_runtime_metrics,
@@ -111,7 +111,7 @@ def _read_celery_queue_depth() -> CeleryQueueDepthResponse:
 
 @router.get("/jobs/status", response_model=ListEnvelope[JobStatusItemResponse])
 def list_job_status(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     limit_per_job: int = Query(default=5, ge=1, le=50),
     ctx: TenantContext = Depends(require_permission("monitoring.review")),

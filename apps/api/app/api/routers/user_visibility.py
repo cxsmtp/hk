@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.session import get_db
@@ -243,7 +243,7 @@ def get_users(
     last_activity_after: datetime | None = None,
     sort_by: str | None = Query(default=None, max_length=32),
     sort_direction: Literal["asc", "desc"] | None = None,
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=100),
     ctx: TenantContext = Depends(require_permission("identities.view")),
     db: Session = Depends(get_db),
@@ -329,7 +329,7 @@ def get_user_detail(
 def get_user_experience_section(
     user_id: str,
     section: str,
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=25, ge=1, le=100),
     ctx: TenantContext = Depends(require_permission("identities.view")),
     db: Session = Depends(get_db),
@@ -358,7 +358,7 @@ def get_user_experience_section(
 
 @router.get("/departments", response_model=ListEnvelope[dict[str, Any]])
 def get_departments(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=100),
     ctx: TenantContext = Depends(require_permission("identities.view")),
     db: Session = Depends(get_db),
@@ -425,7 +425,7 @@ def get_actions(
     surface: str | None = Query(default=None, max_length=32),
     start_time: datetime | None = None,
     end_time: datetime | None = None,
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=100),
     ctx: TenantContext = Depends(require_permission("identities.view")),
     db: Session = Depends(get_db),
@@ -475,7 +475,7 @@ def get_actions(
 
 @router.get("/groups", response_model=ListEnvelope[dict[str, Any]])
 def get_groups(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=100),
     ctx: TenantContext = Depends(require_permission("identities.view")),
     db: Session = Depends(get_db),
@@ -498,7 +498,7 @@ def get_groups(
 @router.get("/groups/{group_id}")
 def get_group(
     group_id: str,
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=100),
     ctx: TenantContext = Depends(require_permission("identities.view")),
     db: Session = Depends(get_db),

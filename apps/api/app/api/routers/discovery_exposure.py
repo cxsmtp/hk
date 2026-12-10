@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -141,7 +142,7 @@ def get_asset_exposure(
 )
 def get_asset_exposure_timeline(
     asset_id: str,
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     lookback_days: int = Query(default=30, ge=1, le=3650),
     as_of: datetime | None = Query(default=None),

@@ -3,12 +3,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope
 from app.core.auth import get_current_user
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
@@ -295,8 +295,8 @@ def ai_usage_events(
     lookback_hours: int = 24 * 7,
     source_surface: str | None = None,
     user_id: str | None = None,
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("discovery.view")),
     db: Session = Depends(get_db),
 ):

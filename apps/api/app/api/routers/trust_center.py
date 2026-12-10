@@ -3,12 +3,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.models.activity_audit import AISession
@@ -237,14 +237,18 @@ def _runtime_activity_row(row: RuntimeEvent) -> TrustCenterAssetActivityResponse
 
 @router.get("/evidence/nodes", response_model=ListEnvelope[EvidenceNodeResponse])
 def list_evidence_nodes(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("evidence.view")),
     db: Session = Depends(get_db),
 ):
-    rows = db.scalars(select(EvidenceNode).where(EvidenceNode.tenant_id == ctx.tenant.id).order_by(EvidenceNode.created_at.desc())).all()
-    dto_rows = [EvidenceNodeResponse.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(EvidenceNode).where(EvidenceNode.tenant_id == ctx.tenant.id).order_by(EvidenceNode.created_at.desc()),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: EvidenceNodeResponse.model_validate(row),
+    )
     return ListEnvelope[EvidenceNodeResponse](
         items=page_items,
         total=total,
@@ -255,14 +259,18 @@ def list_evidence_nodes(
 
 @router.get("/evidence/edges", response_model=ListEnvelope[EvidenceEdgeResponse])
 def list_evidence_edges(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("evidence.view")),
     db: Session = Depends(get_db),
 ):
-    rows = db.scalars(select(EvidenceEdge).where(EvidenceEdge.tenant_id == ctx.tenant.id).order_by(EvidenceEdge.created_at.desc())).all()
-    dto_rows = [EvidenceEdgeResponse.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(EvidenceEdge).where(EvidenceEdge.tenant_id == ctx.tenant.id).order_by(EvidenceEdge.created_at.desc()),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: EvidenceEdgeResponse.model_validate(row),
+    )
     return ListEnvelope[EvidenceEdgeResponse](
         items=page_items,
         total=total,
@@ -273,14 +281,18 @@ def list_evidence_edges(
 
 @router.get("/maturity", response_model=ListEnvelope[ControlMaturityResponse])
 def list_maturity(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("evidence.export")),
     db: Session = Depends(get_db),
 ):
-    rows = db.scalars(select(ControlMaturity).where(ControlMaturity.tenant_id == ctx.tenant.id)).all()
-    dto_rows = [ControlMaturityResponse.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(ControlMaturity).where(ControlMaturity.tenant_id == ctx.tenant.id),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: ControlMaturityResponse.model_validate(row),
+    )
     return ListEnvelope[ControlMaturityResponse](
         items=page_items,
         total=total,
@@ -309,8 +321,8 @@ def maturity_score_explanation(
 
 @router.get("/audit-logs", response_model=ListEnvelope[AuditLogResponse])
 def list_audit_logs(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("evidence.export")),
     db: Session = Depends(get_db),
 ):
@@ -430,8 +442,8 @@ def ai_system_remediation_state(
 @router.get("/assets/{asset_id}/activity", response_model=ListEnvelope[TrustCenterAssetActivityResponse])
 def trust_center_asset_activity(
     asset_id: str,
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("evidence.view")),
     db: Session = Depends(get_db),
 ):
@@ -458,8 +470,8 @@ def trust_center_asset_activity(
 @router.get("/assets/{asset_id}/findings", response_model=ListEnvelope[TrustCenterAssetFindingResponse])
 def trust_center_asset_findings(
     asset_id: str,
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("evidence.view")),
     db: Session = Depends(get_db),
 ):
@@ -526,8 +538,8 @@ def trust_center_asset_findings(
 @router.get("/assets/{asset_id}/evidence", response_model=ListEnvelope[EvidenceNodeResponse])
 def trust_center_asset_evidence(
     asset_id: str,
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("evidence.view")),
     db: Session = Depends(get_db),
 ):
@@ -581,8 +593,8 @@ def trust_center_asset_evidence(
 @router.get("/assets/{asset_id}/sessions", response_model=ListEnvelope[TrustCenterAssetSessionResponse])
 def trust_center_asset_sessions(
     asset_id: str,
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("evidence.view")),
     db: Session = Depends(get_db),
 ):

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_rows
 from app.core.auth import get_current_user
 from app.core.deps_control_plane import require_control_plane_healthy
 from app.core.rbac import require_permission
@@ -98,8 +98,8 @@ class ExternalRiskRecordResponse(BaseModel):
 
 @router.get("/sources", response_model=ListEnvelope[ExternalRiskSourceResponse])
 def get_sources(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("discovery.view")),
     db: Session = Depends(get_db),
 ):
@@ -146,8 +146,8 @@ def post_source(
 def get_records(
     severity: str | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=1000),
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("discovery.view")),
     db: Session = Depends(get_db),
 ):

@@ -4,12 +4,12 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
 from app.core.auth import get_current_user
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
@@ -961,8 +961,8 @@ def list_findings(
     finding_type_filter: str | None = None,
     department_filter: str | None = None,
     tool_filter: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("findings.view")),
     db: Session = Depends(get_db),
 ):
@@ -978,9 +978,13 @@ def list_findings(
     if tool_filter:
         query = query.where(Finding.ai_tool == tool_filter)
 
-    rows = db.scalars(query.order_by(Finding.updated_at.desc())).all()
-    dto_rows = [_finding_response(db, finding=row, tenant_id=ctx.tenant.id) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        query.order_by(Finding.updated_at.desc()),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: _finding_response(db, finding=row, tenant_id=ctx.tenant.id),
+    )
     return ListEnvelope[FindingResponse](
         items=page_items,
         total=total,
@@ -996,8 +1000,8 @@ def list_remediations(
     target_type: str | None = None,
     target_id: str | None = None,
     finding_id: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("findings.view")),
     db: Session = Depends(get_db),
 ):
@@ -1023,8 +1027,8 @@ def list_remediations(
 @router.get("/{finding_id}/remediations", response_model=ListEnvelope[RemediationActionResponse])
 def finding_remediations(
     finding_id: str,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("findings.view")),
     db: Session = Depends(get_db),
 ):

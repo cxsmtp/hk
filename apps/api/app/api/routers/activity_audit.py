@@ -3,12 +3,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope
 from app.core.auth import get_current_user
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
@@ -69,8 +69,8 @@ class UserEnforcementRequest(BaseModel):
 @router.get("/users", response_model=ListEnvelope[dict[str, Any]])
 def list_users_registry(
     q: str | None = None,
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("activity.view")),
     db: Session = Depends(get_db),
 ):
@@ -240,8 +240,8 @@ def enforce_policy_for_user(
 def list_endpoints_registry(
     q: str | None = None,
     user_id: str | None = None,
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("activity.view")),
     db: Session = Depends(get_db),
 ):
@@ -267,8 +267,8 @@ def user_timeline(
     action_type: str | None = None,
     enforcement_action: str | None = None,
     severity: str | None = None,
-    page: int = 1,
-    page_size: int = 200,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(200, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("activity.view")),
     db: Session = Depends(get_db),
 ):
@@ -291,8 +291,8 @@ def endpoint_timeline(
     action_type: str | None = None,
     enforcement_action: str | None = None,
     severity: str | None = None,
-    page: int = 1,
-    page_size: int = 200,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(200, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("activity.view")),
     db: Session = Depends(get_db),
 ):
@@ -317,8 +317,8 @@ def search_activity(
     prompt_keyword: str | None = None,
     alert_type: str | None = None,
     runtime_event_id: str | None = None,
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("activity.view")),
     db: Session = Depends(get_db),
 ):

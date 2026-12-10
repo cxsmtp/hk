@@ -5,13 +5,13 @@ from datetime import datetime
 import math
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
 from app.core.config import settings
 from app.core.control_engine.canonical_action import (
     MAX_DELEGATION_DEPTH,
@@ -1315,8 +1315,8 @@ def _event_response(row: RuntimeEvent) -> RuntimeEventResponse:
 
 @router.get("/events", response_model=ListEnvelope[RuntimeEventResponse])
 def list_runtime_events(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     source_surface: str | None = None,
     event_type: str | None = None,
     ai_system_id: str | None = None,
@@ -1337,16 +1337,20 @@ def list_runtime_events(
     if correlation_id:
         stmt = stmt.where(RuntimeEvent.correlation_id == correlation_id)
 
-    rows = db.scalars(stmt.order_by(desc(RuntimeEvent.created_at))).all()
-    dto_rows = [_event_response(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        stmt.order_by(desc(RuntimeEvent.created_at)),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: _event_response(row),
+    )
     return ListEnvelope[RuntimeEventResponse](items=page_items, total=total, page=safe_page, page_size=safe_page_size)
 
 
 @router.get("/findings", response_model=RuntimeFindingsEnvelope)
 def list_runtime_findings(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ai_system_id: str | None = None,
     severity: str | None = None,
     finding_type: str | None = None,
@@ -1365,9 +1369,13 @@ def list_runtime_findings(
     if finding_type:
         stmt = stmt.where(Finding.finding_type == finding_type)
 
-    rows = db.scalars(stmt.order_by(desc(Finding.updated_at))).all()
-    dto_rows = [RuntimeFindingResponse.model_validate(row, from_attributes=True) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        stmt.order_by(desc(Finding.updated_at)),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: RuntimeFindingResponse.model_validate(row, from_attributes=True),
+    )
 
     recommendation_count = int(
         db.scalar(
@@ -1898,8 +1906,8 @@ def runtime_agent_graph(
 
 @router.get("/triggers", response_model=ListEnvelope[RuntimeTriggerResponse])
 def list_runtime_triggers(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     status_filter: str | None = None,
     ai_system_id: str | None = None,
     reason_code: str | None = None,
@@ -1914,16 +1922,20 @@ def list_runtime_triggers(
     if reason_code:
         stmt = stmt.where(RuntimeSimulationTrigger.reason_code == reason_code)
 
-    rows = db.scalars(stmt.order_by(desc(RuntimeSimulationTrigger.created_at))).all()
-    dto_rows = [RuntimeTriggerResponse.model_validate(row, from_attributes=True) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        stmt.order_by(desc(RuntimeSimulationTrigger.created_at)),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: RuntimeTriggerResponse.model_validate(row, from_attributes=True),
+    )
     return ListEnvelope[RuntimeTriggerResponse](items=page_items, total=total, page=safe_page, page_size=safe_page_size)
 
 
 @router.get("/recommendations", response_model=ListEnvelope[RuntimeRecommendationResponse])
 def list_runtime_recommendations(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     status_filter: str | None = None,
     ai_system_id: str | None = None,
     recommendation_type: str | None = None,

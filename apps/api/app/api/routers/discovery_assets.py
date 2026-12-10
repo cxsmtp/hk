@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_rows
 from app.core.config import settings
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
@@ -394,7 +394,7 @@ def list_assets(
     usage_state: str | None = Query(default=None, max_length=32),
     verification_state: str | None = Query(default=None, max_length=32),
     search: str | None = Query(default=None, max_length=128),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     ctx: TenantContext = Depends(require_permission("discovery.view")),
     db: Session = Depends(get_db),
@@ -765,7 +765,7 @@ def get_asset_evidence(
 @router.get("/{asset_id}/capabilities", response_model=ListEnvelope[CapabilityResponse])
 def get_asset_capabilities(
     asset_id: str,
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     ctx: TenantContext = Depends(require_permission("discovery.view")),
     db: Session = Depends(get_db),
@@ -818,7 +818,7 @@ def get_asset_capabilities(
 @router.get("/{asset_id}/history", response_model=ListEnvelope[AssetHistoryResponse])
 def get_asset_history(
     asset_id: str,
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     ctx: TenantContext = Depends(require_permission("discovery.view")),
     db: Session = Depends(get_db),

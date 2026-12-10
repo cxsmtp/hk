@@ -10,7 +10,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.models.monitoring import Connector, DriftAlert
@@ -494,14 +494,18 @@ class ConnectorCoverageSummaryResponse(BaseModel):
 
 @router.get("/connectors", response_model=ListEnvelope[ConnectorResponse])
 def list_connectors(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("monitoring.view")),
     db: Session = Depends(get_db),
 ):
-    rows = db.scalars(select(Connector).where(Connector.tenant_id == ctx.tenant.id)).all()
-    dto_rows = [ConnectorResponse.model_validate(_connector_response_payload(row)) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(Connector).where(Connector.tenant_id == ctx.tenant.id),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: ConnectorResponse.model_validate(_connector_response_payload(row)),
+    )
     return ListEnvelope[ConnectorResponse](
         items=page_items,
         total=total,
@@ -512,8 +516,8 @@ def list_connectors(
 
 @router.get("/connectors/providers", response_model=ListEnvelope[dict])
 def list_connector_providers(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("monitoring.view")),
 ):
     items = connector_catalog()
@@ -523,8 +527,8 @@ def list_connector_providers(
 
 @router.get("/connectors/microsoft/permission-modes", response_model=ListEnvelope[dict])
 def list_microsoft_permission_modes(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("monitoring.view")),
 ):
     del ctx
@@ -1088,17 +1092,21 @@ def ingest_shadow(
 @router.get("/drift-alerts", response_model=ListEnvelope[DriftAlertResponse])
 def list_drift_alerts(
     status_filter: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("monitoring.review")),
     db: Session = Depends(get_db),
 ):
     query = select(DriftAlert).where(DriftAlert.tenant_id == ctx.tenant.id)
     if status_filter:
         query = query.where(DriftAlert.status == status_filter)
-    rows = db.scalars(query.order_by(DriftAlert.created_at.desc())).all()
-    dto_rows = [DriftAlertResponse.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        query.order_by(DriftAlert.created_at.desc()),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: DriftAlertResponse.model_validate(row),
+    )
     return ListEnvelope[DriftAlertResponse](
         items=page_items,
         total=total,
@@ -1110,8 +1118,8 @@ def list_drift_alerts(
 @router.get("/connectors/coverage", response_model=ListEnvelope[ConnectorCoverageResponse])
 def list_connector_coverage(
     provider_key: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("monitoring.view")),
     db: Session = Depends(get_db),
 ):
