@@ -2217,10 +2217,12 @@ _SETUP_FIELDS: dict[str, list[dict[str, Any]]] = {
     "azure_openai": _AZURE_APP_FIELDS,
     "microsoft_foundry": _AZURE_APP_FIELDS,
     "aws": [
-        _field("region", "Region", help="Where your Bedrock and CloudTrail are, for example us-east-1 or eu-west-1."),
+        _field("region", "Regions", help="Where your Bedrock and CloudTrail are, for example us-east-1, or several separated by commas: us-east-1, eu-west-1."),
         _field("access_key_id", "Access key ID", "text", "secrets"),
         _field("secret_access_key", "Secret access key", "secret", "secrets"),
         _field("session_token", "Session token (temporary credentials only)", "secret", "secrets", required=False),
+        _field("role_arn", "Role to assume (optional)", required=False, help="arn:aws:iam::<account>:role/<name>: Hawk AI signs in with the access key, then assumes this role (sts:AssumeRole) and reads with it."),
+        _field("external_id", "External ID (optional)", required=False, help="The external ID the role's trust policy requires (sts:ExternalId)."),
     ],
     "slack": [
         _field("access_token", "Org Owner user token (xoxp-…)", "secret", "secrets", help="From a Slack app installed on the Enterprise organization with the user scope auditlogs:read, installed by the Org Owner. Bot tokens (xoxb-…) cannot read audit logs."),
@@ -4623,6 +4625,53 @@ def _defender_endpoint_signals(collection: Any) -> list[PullSignal]:
     return out
 
 
+#: CloudTrail events of one read in one region per pull (at 2 LookupEvents a second, 50 events each: under a minute);
+#: the rest is read at the next pull, from where this one stopped.
+AWS_MAX_EVENTS = 5000
+AWS_MAX_REGIONS = 20
+
+
+def _aws_regions(connector_config: dict[str, Any], secrets: dict[str, Any]) -> list[str]:
+    raw = connector_config.get("regions") or connector_config.get("region") or secrets.get("region") or "us-east-1"
+    values = raw if isinstance(raw, list) else re.split(r"[,\s]+", str(raw))
+    return list(dict.fromkeys(str(v).strip().lower() for v in values if str(v).strip()))
+
+
+def aws_client_from_connector(
+    secrets: dict[str, Any],
+    connector_config: dict[str, Any],
+    *,
+    destination_policy: OutboundDestinationPolicy,
+    http: Any = None,
+) -> tuple[Any, list[str], str | None]:
+    """The AWS client of a connector (its access key, or the role it assumes with an external ID), its regions, or
+    what is wrong in plain words."""
+
+    from app.services.aws_connector_service import AwsClient
+
+    access_key = _first_non_empty(secrets, ["access_key_id", "aws_access_key_id"])
+    secret_key = _first_non_empty(secrets, ["secret_access_key", "aws_secret_access_key"])
+    session_token = _first_non_empty(secrets, ["session_token", "aws_session_token"]) or ""
+    regions = _aws_regions(connector_config, secrets)
+    if not access_key or not secret_key:
+        return None, regions, "AWS: enter the access key ID and secret access key of the Hawk AI IAM user."
+    bad = [r for r in regions if not re.fullmatch(r"[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d", r)]
+    if bad or not regions:
+        return None, regions, f"AWS: '{(bad or [''])[0]}' is not an AWS region (for example us-east-1, eu-west-1)."
+    if len(regions) > AWS_MAX_REGIONS:
+        return None, regions, f"AWS: at most {AWS_MAX_REGIONS} regions."
+    client = AwsClient(access_key=access_key, secret_key=secret_key, session_token=session_token, region=regions[0], policy=destination_policy, http=http)
+    role_arn = str(connector_config.get("role_arn") or "").strip()
+    if role_arn:
+        external_id = str(connector_config.get("external_id") or secrets.get("external_id") or "").strip()
+        client = client.assume_role(role_arn=role_arn, external_id=external_id)
+    return client, regions, None
+
+
+def _aws_cursor_mapping() -> SignalMapping:
+    return replace(PROVIDERS["aws"].signal_mappings[0], cursor_field="time", cursor_order="desc", cursor_overlap=1800)
+
+
 def _pull_aws_signals(
     secrets: dict[str, Any],
     connector_config: dict[str, Any],
@@ -4630,60 +4679,120 @@ def _pull_aws_signals(
     destination_policy: OutboundDestinationPolicy | None = None,
     items: list[dict[str, Any]] | None = None,
     errors: list[str] | None = None,
+    state: dict[str, Any] | None = None,
+    new_state: dict[str, Any] | None = None,
 ) -> tuple[list[PullSignal], str | None]:
-    """CloudTrail (all, and Amazon Bedrock's), IAM roles and Bedrock posture, each read on its own."""
+    """CloudTrail (all, and Amazon Bedrock's) per region from its cursor in pull_state["aws"], IAM roles once, and
+    Bedrock posture per region; each read on its own. LookupEvents is paced to 2 calls a second per region and a
+    throttled call is tried again."""
 
-    from app.services.aws_connector_service import AwsClient
-
-    access_key = _first_non_empty(secrets, ["access_key_id", "aws_access_key_id"])
-    secret_key = _first_non_empty(secrets, ["secret_access_key", "aws_secret_access_key"])
-    session_token = _first_non_empty(secrets, ["session_token", "aws_session_token"]) or ""
-    region = str(connector_config.get("region") or secrets.get("region") or "us-east-1").strip().lower()
-    if not access_key or not secret_key:
-        return [], "AWS: enter the access key ID and secret access key of the Hawk AI IAM user."
-    if not re.fullmatch(r"[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d", region):
-        return [], f"AWS: '{region}' is not an AWS region (for example us-east-1, eu-west-1)."
-    client = AwsClient(
-        access_key=access_key,
-        secret_key=secret_key,
-        session_token=session_token,
-        region=region,
-        policy=destination_policy or build_monitoring_destination_policy(),
-    )
-    try:
-        days = max(1, min(int(connector_config.get("lookback_days") or 7), 90))
-    except (TypeError, ValueError):
-        days = 7
     provider = PROVIDERS["aws"]
-    reads = {
-        "cloudtrail_events": lambda: client.lookup_events(days=days),
-        "bedrock_events": lambda: client.lookup_events(days=days, event_source="bedrock.amazonaws.com"),
-        "iam_roles": lambda: client.list_roles(),
-        "bedrock_logging": lambda: [client.bedrock_logging()],
-        "bedrock_guardrails": lambda: client.list_guardrails(),
-    }
-    pulled: list[PullSignal] = []
+    policy = destination_policy or build_monitoring_destination_policy()
+    http = _PULL_HTTP.get()
+    try:
+        client, regions, problem = aws_client_from_connector(secrets, connector_config, destination_policy=policy, http=http if http is not None and http.policy is policy else None)
+    except Exception as exc:  # noqa: BLE001 - AssumeRole refused, or the network
+        return [], str(exc) if type(exc).__name__ == "AwsError" else explain_connector_error(provider, exc, what="sts:AssumeRole")
+    if problem:
+        return [], problem
     now = datetime.now(timezone.utc)
+    lookback = _lookback_days(connector_config)
+    old_reads = ((state or {}).get("aws") or {}).get("reads") if isinstance((state or {}).get("aws"), dict) else None
+    old_reads = old_reads if isinstance(old_reads, dict) else {}
+    next_reads: dict[str, Any] = dict(old_reads)
+    cursor_mapping = _aws_cursor_mapping()
+    by_key: dict[str, list[dict[str, Any]]] = {m.signal_key: [] for m in provider.signal_mappings}
     failures: list[str] = []
-    for mapping in provider.signal_mappings:
+    worked = 0
+
+    def run(label: str, fn: Any) -> Any:
+        nonlocal worked
         try:
-            records = reads[mapping.signal_key]()
+            out = fn()
+            worked += 1
+            return out
         except Exception as exc:  # noqa: BLE001 - said per read
-            failures.append(str(exc) if type(exc).__name__ == "AwsError" else explain_connector_error(provider, exc, what=mapping.signal_key))
-            continue
+            failures.append(str(exc) if type(exc).__name__ == "AwsError" else explain_connector_error(provider, exc, what=label))
+            return None
+
+    for region in regions:
+        regional = client.in_region(region)
+        for signal_key, event_source in (("cloudtrail_events", ""), ("bedrock_events", "bedrock.amazonaws.com")):
+            key = f"{region}|{event_source or 'all'}"
+            window = read_window(old_reads.get(key), now=now, lookback_days=lookback)
+            got = run(f"{signal_key} ({region})", lambda: regional.lookup_window(start=window.since, end=window.until, event_source=event_source, max_records=AWS_MAX_EVENTS))
+            if got is None:
+                continue
+            events, complete = got
+            times = [t for t in (_parse_time(e.get("time")) for e in events) if t is not None]
+            outcome = {"complete": complete, "newest": max(times) if times else None, "oldest": min(times) if times else None}
+            next_reads[key] = advance_window(cursor_mapping, window, outcome, now=now)
+            by_key[signal_key].extend(events)
+        logging_row = run(f"bedrock_logging ({region})", regional.bedrock_logging)
+        if logging_row:
+            by_key["bedrock_logging"].append(logging_row)
+        guardrails = run(f"bedrock_guardrails ({region})", regional.list_guardrails)
+        if guardrails:
+            by_key["bedrock_guardrails"].extend(guardrails)
+    roles = run("iam_roles", client.list_roles)
+    if roles:
+        by_key["iam_roles"].extend(roles)
+
+    failures = list(dict.fromkeys(failures))
+    if failures and not worked:
+        return [], " ".join(failures)
+    if new_state is not None:
+        new_state["aws"] = {"reads": next_reads}
+    pulled: list[PullSignal] = []
+    for mapping in provider.signal_mappings:
+        records = by_key.get(mapping.signal_key) or []
         if not records:
             continue
         if items is not None:
             for record in records:
                 items.append(_record_item(provider, mapping, record, details=_scalar_details(record)))
         pulled.append(PullSignal(signal_key=mapping.signal_key, payload={**records[0], "_record_count": len(records)}, observed_at=now))
-    every_read_failed = bool(failures) and len(failures) >= len(provider.signal_mappings)
-    failures = list(dict.fromkeys(failures))
-    if every_read_failed:
-        return [], " ".join(failures)
     if errors is not None:
         errors.extend(failures)
     return pulled, None
+
+
+def aws_test_steps(secrets: dict[str, Any], connector_config: dict[str, Any], *, destination_policy: OutboundDestinationPolicy) -> list[dict[str, Any]]:
+    """Test connection for AWS: sign in (and assume the role), then each read once per region with the pull's own
+    parameters and a page of one. No pull runs and nothing is kept."""
+
+    provider = PROVIDERS["aws"]
+    http = _PULL_HTTP.get()
+    try:
+        client, regions, problem = aws_client_from_connector(secrets, connector_config, destination_policy=destination_policy, http=http if http is not None and http.policy is destination_policy else None)
+    except Exception as exc:  # noqa: BLE001
+        return [{"step": "Sign-in", "ok": False, "message": str(exc) if type(exc).__name__ == "AwsError" else explain_connector_error(provider, exc)}]
+    if problem:
+        return [{"step": "Configuration", "ok": False, "message": problem}]
+    steps: list[dict[str, Any]] = []
+    if str(connector_config.get("role_arn") or "").strip():
+        steps.append({"step": "Sign-in", "ok": True, "message": f"AWS accepted the access key and Hawk AI assumed {connector_config.get('role_arn')}."})
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=_lookback_days(connector_config))
+
+    def check(label: str, fn: Any) -> None:
+        try:
+            fn()
+            steps.append({"step": label, "ok": True, "message": f"Read {label}."})
+        except Exception as exc:  # noqa: BLE001
+            steps.append({"step": label, "ok": False, "message": str(exc) if type(exc).__name__ == "AwsError" else explain_connector_error(provider, exc, what=label)})
+
+    for region in regions:
+        regional = client.in_region(region)
+        check(f"CloudTrail events in {region}", lambda: regional.lookup_window(start=since, end=now, max_records=1, page_size=1, max_pages=1))
+        check(f"Bedrock events in {region}", lambda: regional.lookup_window(start=since, end=now, event_source="bedrock.amazonaws.com", max_records=1, page_size=1, max_pages=1))
+        check(f"Bedrock invocation logging in {region}", regional.bedrock_logging)
+        check(f"Bedrock guardrails in {region}", lambda: regional.list_guardrails(max_records=1, page_size=1))
+    check("IAM roles", lambda: client.list_roles(max_records=1, page_size=1))
+    if not any(step["step"] == "Sign-in" for step in steps):
+        signed = any(step["ok"] for step in steps)
+        steps.insert(0, {"step": "Sign-in", "ok": signed, "message": "AWS accepted the access key." if signed else "No read answered."})
+    return steps
 
 
 def _merged_state(state: dict[str, Any] | None, endpoint_collection: Any, new_state: dict[str, Any]) -> dict[str, Any] | None:
@@ -4739,7 +4848,8 @@ def run_provider_pull(
         with ExitStack() as stack:
             if provider.auth_mode == "aws_sdk":
                 aws_policy = destination_policy or build_monitoring_destination_policy()
-                pulled, aws_error = _pull_aws_signals(secrets, connector_config, destination_policy=aws_policy, items=items, errors=read_errors)
+                stack.enter_context(connector_http_session(aws_policy, source=_monitoring_destination_source(provider_key)))
+                pulled, aws_error = _pull_aws_signals(secrets, connector_config, destination_policy=aws_policy, items=items, errors=read_errors, state=state, new_state=new_state)
                 if aws_error:
                     logger.warning("Connector pull failed: %s: %s", provider_key, aws_error, extra={"provider_key": provider_key, "reason_code": "aws_pull_error"})
                     return ConnectorPullResult(

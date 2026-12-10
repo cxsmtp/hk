@@ -506,3 +506,90 @@ def test_renamed_reads_keep_their_modules_and_name_what_they_read() -> None:
     keys = {p: [m.signal_key for m in ics.PROVIDERS[p].signal_mappings] for p in ("teams", "office_apps", "power_platform", "zscaler", "fortinet")}
     assert "chat_messages" not in keys["teams"] and "sensitive_content_signal" not in keys["office_apps"]
     assert "flow_activity" not in keys["power_platform"] and "audit_logs" not in keys["zscaler"] and "interfaces" not in keys["fortinet"]
+
+
+# ── AWS ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def _aws_fake(fake: Fake, monkeypatch: pytest.MonkeyPatch, *, events_per_region: int = 120) -> dict[str, Any]:
+    from app.services import aws_connector_service
+
+    seen: dict[str, Any] = {"throttled": False, "keys": []}
+    now = datetime.now(timezone.utc)
+
+    def sts(r: Request) -> tuple[int, dict[str, str], Any]:
+        form = {k: v[0] for k, v in parse_qs(r.body.decode()).items()}
+        if form.get("Action") != "AssumeRole" or form.get("ExternalId") != "ext-123" or not form.get("RoleArn", "").endswith(":role/HawkAIRead"):
+            return 403, {"Content-Type": "text/xml"}, b"<ErrorResponse><Error><Code>AccessDenied</Code><Message>not authorized to perform sts:AssumeRole</Message></Error></ErrorResponse>"
+        xml = ("<AssumeRoleResponse xmlns=\"https://sts.amazonaws.com/doc/2011-06-15/\"><AssumeRoleResult><Credentials>"
+               "<AccessKeyId>ASIAROLE</AccessKeyId><SecretAccessKey>role-secret</SecretAccessKey><SessionToken>role-token</SessionToken>"
+               "<Expiration>2026-12-10T12:00:00Z</Expiration></Credentials></AssumeRoleResult></AssumeRoleResponse>")
+        return 200, {"Content-Type": "text/xml"}, xml.encode()
+
+    def cloudtrail(r: Request) -> tuple[int, dict[str, str], Any]:
+        seen["keys"].append(str(r.headers.get("Authorization") or "").split("Credential=")[1].split("/")[0])
+        if not seen["throttled"]:
+            seen["throttled"] = True
+            return 400, {"Content-Type": "application/x-amz-json-1.1"}, {"__type": "ThrottlingException", "message": "Rate exceeded"}
+        request = json.loads(r.body)
+        region = r.host.split(".")[1]
+        rows = []
+        for i in range(events_per_region):
+            when = now - timedelta(minutes=1 + i * 5)
+            if request["StartTime"] <= when.timestamp() <= request["EndTime"]:
+                detail = {"eventType": "AwsApiCall", "eventName": "InvokeModelWithResponseStream", "awsRegion": region}
+                rows.append({"EventId": f"{region}-{i}", "EventName": "InvokeModelWithResponseStream", "EventTime": when.timestamp(), "EventSource": "bedrock.amazonaws.com", "CloudTrailEvent": json.dumps(detail)})
+                # The stream's completion record: same eventName, eventType AwsServiceEvent.
+                service = dict(detail, eventType="AwsServiceEvent", serviceEventDetails={"parentRequestId": f"{region}-{i}"})
+                rows.append({"EventId": f"{region}-{i}-done", "EventName": "InvokeModelWithResponseStream", "EventTime": when.timestamp(), "EventSource": "bedrock.amazonaws.com", "CloudTrailEvent": json.dumps(service)})
+        start = int(request.get("NextToken") or 0)
+        page = rows[start : start + request["MaxResults"]]
+        body: dict[str, Any] = {"Events": page}
+        if start + request["MaxResults"] < len(rows):
+            body["NextToken"] = str(start + request["MaxResults"])
+        return 200, {"Content-Type": "application/x-amz-json-1.1"}, body
+
+    for region in ("us-east-1", "eu-west-1"):
+        fake.on(f"sts.{region}.amazonaws.com", "/", sts)
+        fake.on(f"cloudtrail.{region}.amazonaws.com", "/", cloudtrail)
+        fake.on(f"bedrock.{region}.amazonaws.com", "/logging", lambda r: (200, {}, {"loggingConfig": {}}))
+        fake.on(f"bedrock.{region}.amazonaws.com", "/guardrails", lambda r: (200, {}, {"guardrails": []}))
+    fake.on("iam.amazonaws.com", "/", lambda r: (200, {"Content-Type": "text/xml"}, b"<ListRolesResponse><ListRolesResult><Roles/><IsTruncated>false</IsTruncated></ListRolesResult></ListRolesResponse>"))
+    ticks = iter(range(0, 1_000_000))
+    monkeypatch.setattr(aws_connector_service, "_clock", lambda: next(ticks) * 0.1)  # each call 0.1 s after the previous
+    return seen
+
+
+AWS_SECRETS = {"access_key_id": "AKIAHAWK", "secret_access_key": "s"}  # gitleaks:allow - test value
+AWS_CONFIG = {"region": "us-east-1, eu-west-1", "role_arn": "arn:aws:iam::123456789012:role/HawkAIRead", "external_id": "ext-123"}
+
+
+def test_aws_assumes_the_role_reads_each_region_paced_and_counts_streams_once(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _aws_fake(fake, monkeypatch)
+    result = _pull("aws", {}, config=AWS_CONFIG, secrets=AWS_SECRETS)
+    assert result.status == "success", result.error
+    bedrock = [i for i in result.items if i["item_type"] == "bedrock_events"]
+    # Before: one region, and each streamed call counted twice (its AwsServiceEvent completion too).
+    assert len(bedrock) == 240 and not any(i["external_id"].endswith("-done") for i in bedrock)
+    assert {i["details"].get("awsRegion") for i in bedrock} == {"us-east-1", "eu-west-1"}
+    assert set(seen["keys"]) == {"ASIAROLE"}  # every read signed with the assumed role's credentials
+    # The throttled call was tried again; LookupEvents calls in a region were spaced to 2 a second.
+    assert seen["throttled"] and any(0.3 <= s <= 0.5 for s in fake.sleeps)
+    assert set(result.state["aws"]["reads"]) == {"us-east-1|all", "us-east-1|bedrock.amazonaws.com", "eu-west-1|all", "eu-west-1|bedrock.amazonaws.com"}
+    fake.requests.clear()
+    again = _pull("aws", result.state, config=AWS_CONFIG, secrets=AWS_SECRETS)
+    assert again.status == "success"
+    first = json.loads(next(r for r in fake.requests if r.host.startswith("cloudtrail.")).body)
+    assert first["StartTime"] > (datetime.now(timezone.utc) - timedelta(hours=1)).timestamp()  # from the cursor
+
+
+def test_aws_test_connection_reads_once_each_and_does_not_pull(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    _aws_fake(fake, monkeypatch)
+    steps = ics.aws_test_steps(AWS_SECRETS, AWS_CONFIG, destination_policy=_policy())
+    assert all(step["ok"] for step in steps), steps
+    lookups = [json.loads(r.body) for r in fake.requests if r.host.startswith("cloudtrail.")]
+    assert lookups and all(body["MaxResults"] == 1 and "StartTime" in body and "NextToken" not in body for body in lookups)
+    assert len([r for r in fake.requests if r.host.startswith("cloudtrail.")]) <= 2 * 2 + 1  # one per read and region (+ one throttled)
+    wrong = dict(AWS_CONFIG, external_id="nope")
+    (step,) = ics.aws_test_steps(AWS_SECRETS, wrong, destination_policy=_policy())
+    assert not step["ok"] and "sts:AssumeRole" in step["message"]

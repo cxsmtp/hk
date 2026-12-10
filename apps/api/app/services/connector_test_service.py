@@ -124,19 +124,11 @@ def check_connector_connection(connector: Connector) -> dict[str, Any]:
     if provider.key == "checkmarx":
         return _test_checkmarx(connector_config, secrets)
     if provider.auth_mode == "aws_sdk":
-        from app.services.integration_connector_service import _pull_aws_signals
+        from app.services.integration_connector_service import aws_test_steps
 
-        errors: list[str] = []
-        items: list[dict[str, Any]] = []
-        _pulled, fatal = _pull_aws_signals(secrets, connector_config, destination_policy=policy, items=items, errors=errors)
-        if fatal:
-            return _result([{"step": "Sign-in and reads", "ok": False, "message": fatal}])
-        steps.append({"step": "Sign-in", "ok": True, "message": "AWS accepted the access key."})
-        for message in errors:
-            steps.append({"step": "Read", "ok": False, "message": message})
-        if not errors:
-            steps.append({"step": "Reads", "ok": True, "message": f"Read CloudTrail, Bedrock and IAM: {len(items)} records."})
-        return _result(steps)
+        # One small read each (a page of one, the pull's own parameters), never the whole pull.
+        with connector_http_session(policy, source=_monitoring_destination_source(provider.key)):
+            return _result(aws_test_steps(secrets, connector_config, destination_policy=policy))
     try:
         verify = _connector_verify(provider, connector_config)
     except ValueError as exc:
