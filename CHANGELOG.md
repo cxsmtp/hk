@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.28 — pending · [#37](https://github.com/cxsmtp/hk/pull/37)
+## HK-00.03.28 — 2026-12-10 18:36 UTC · [#37](https://github.com/cxsmtp/hk/pull/37)
 
 - **Connect Claude Desktop or Cursor in one step.** Under Governance → an AI system's Model & keys, "Connect an MCP client" makes everything Claude Desktop or Cursor needs to use a files server through Hawk AI: an agent for the connection, your owner attestation, a capability token and an application key with only the "mcp" scope. Choose the app (or both), the computer (macOS, Windows or Linux), the folder the files server may use (a hawk-demo folder by default), and whether it may only read files or also change them (each change is still checked). Then download one file and run it on that computer. It checks Node.js 22 or later is there, downloads Hawk AI's MCP proxy from your server and checks its SHA-256, saves the keys in a file only that person can read, and adds Hawk AI to Claude Desktop's and Cursor's settings where they are installed. Other servers in those settings are kept, the old file is backed up first, and running it again changes nothing. Restart the app and Hawk AI decides every tool call.
 - **The keys are shown once.** The installer, the application key, the capability token and the agent ID are shown only once after Connect, each with a Copy button; Hawk AI keeps only hashes. The keys last 90 days by default (1 to 365). Each part is recorded in the audit log.
