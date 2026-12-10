@@ -18,6 +18,7 @@ from typing import Any
 
 from app.services.detection import fingerprints as edm
 from app.services.detection.categories import CATEGORY_RULESET_VERSION, CategoryResult, classify_document
+from app.services.detection.identifiers import IDENTIFIER_TYPES
 from app.services.detection.normalize import Normalized, normalize
 from app.services.detection.profile import REPORT_MIN_CONFIDENCE, DetectionProfile, current_profile
 from app.services.detection.structured import STRUCTURED_RULESET_VERSION, Finding, detect_structured
@@ -104,7 +105,7 @@ def scan(text: str, *, profile: DetectionProfile | None = None) -> DLPScan:
 
 _ALL_TYPES = (
     "credit_card", "iban", "emirates_id", "us_ssn", "uk_nino", "passport", "email", "phone", "ip_address",
-    "date_of_birth", "api_key", "private_key", "credential",
+    "date_of_birth", "api_key", "private_key", "credential", *IDENTIFIER_TYPES,
 )
 
 

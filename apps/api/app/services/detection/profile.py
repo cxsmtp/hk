@@ -18,12 +18,14 @@ from typing import Any, Callable, Iterator, TypeVar
 
 from app.services.detection.categories import DOCUMENT_CATEGORIES, CustomDictionary
 from app.services.detection.fingerprints import FingerprintSet
+from app.services.detection.identifiers import IDENTIFIER_TYPES
 
 # Every toggle the console and API know about. Entity types cover both the validated detectors and the long-standing
 # pattern detectors (``person``, ``address``, ``organization``, ``bank_account``).
 ENTITY_TYPES: tuple[str, ...] = (
     "credit_card", "iban", "bank_account", "emirates_id", "us_ssn", "uk_nino", "passport", "email", "phone",
     "ip_address", "date_of_birth", "api_key", "private_key", "credential", "person", "address", "organization",
+    *IDENTIFIER_TYPES,
 )
 TOGGLE_KEYS: tuple[str, ...] = (*ENTITY_TYPES, *DOCUMENT_CATEGORIES, "exact_data_match", "custom_dictionary")
 
@@ -33,6 +35,7 @@ DEFAULT_SENSITIVE_TYPES: frozenset[str] = frozenset(
     {
         "email", "phone", "credit_card", "api_key", "emirates_id", "bank_account", "person", "address", "organization",
         "iban", "us_ssn", "uk_nino", "passport", "private_key", "credential", "date_of_birth", "exact_data_match",
+        *IDENTIFIER_TYPES,
     }
 )
 

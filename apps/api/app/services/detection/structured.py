@@ -14,9 +14,10 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
+from app.services.detection.identifiers import IDENTIFIER_TYPES, detect_identifiers
 from app.services.detection.normalize import Normalized
 
-STRUCTURED_RULESET_VERSION = "2026.12.1"
+STRUCTURED_RULESET_VERSION = "2026.12.2"
 
 
 @dataclass(frozen=True)
@@ -529,6 +530,17 @@ def _detect_spelled_numbers(norm: Normalized, low: str, out: list[Finding]) -> N
         )
 
 
+def _detect_identifiers(norm: Normalized, low: str, out: list[Finding]) -> None:
+    """National, tax, health and bank identifiers by region (identifiers.py)."""
+
+    for found in detect_identifiers(norm.folded, low):
+        out.append(
+            Finding(found.entity_type, found.start, found.end, _clamp(found.confidence), found.detector, found.subtype, found.context_hit, reasons=found.reasons)
+        )
+
+
+_IDENTIFIER_TYPE_SET = frozenset(IDENTIFIER_TYPES)
+
 _SPELLED_NUMBER_TYPES = frozenset({"credit_card", "us_ssn", "emirates_id", "iban"})
 
 _DETECTORS = (
@@ -544,11 +556,12 @@ _DETECTORS = (
     ("date_of_birth", _detect_dob),
     ("secrets", _detect_secrets),
     ("spelled_numbers", _detect_spelled_numbers),
+    ("identifiers", _detect_identifiers),
 )
 
 STRUCTURED_ENTITY_TYPES = (
     "credit_card", "iban", "emirates_id", "us_ssn", "uk_nino", "passport", "email", "phone", "ip_address",
-    "date_of_birth", "api_key", "private_key", "credential",
+    "date_of_birth", "api_key", "private_key", "credential", *IDENTIFIER_TYPES,
 )
 
 
@@ -560,6 +573,9 @@ def _overlaps(a: Finding, b: Finding) -> bool:
 _TYPE_PRIORITY = {
     "private_key": 0, "credential": 1, "api_key": 2, "passport": 3, "iban": 4, "emirates_id": 5, "credit_card": 6,
     "us_ssn": 7, "uk_nino": 8, "email": 9, "date_of_birth": 10, "ip_address": 11, "phone": 12,
+    # A US passport is a passport named as one; the other identifiers sit between the UK NINO and email addresses (a
+    # checked identifier's digits are not also a phone number or a date).
+    "us_passport": 2.5, **{t: 8.5 for t in IDENTIFIER_TYPES if t != "us_passport"},
 }
 
 
@@ -580,7 +596,9 @@ def detect_structured(norm: Normalized, *, enabled: frozenset[str] | None = None
     findings: list[Finding] = []
     for group, detector in _DETECTORS:
         if enabled is not None and group not in enabled and not (group == "secrets" and enabled & {"api_key", "private_key", "credential"}):
-            if not (group == "spelled_numbers" and enabled & _SPELLED_NUMBER_TYPES):
+            if not (group == "spelled_numbers" and enabled & _SPELLED_NUMBER_TYPES) and not (
+                group == "identifiers" and enabled & _IDENTIFIER_TYPE_SET
+            ):
                 continue
         detector(norm, low, findings)
     if enabled is not None:

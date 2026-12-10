@@ -1,0 +1,370 @@
+{
+ "description": "Shared vectors for the identifier detectors: apps/api/app/services/detection/identifiers.py (tests/test_detection_identifiers.py) and extension/src/identifiers.ts (identifiers.test.ts). 'expected' lists the identifier types found (sorted). Synthetic values only: check digits computed from the published algorithms.",
+ "cases": [
+  {
+   "name": "Aadhaar with context, bare",
+   "text": "Aadhaar: 234567890124",
+   "expected": [
+    "in_aadhaar"
+   ]
+  },
+  {
+   "name": "Aadhaar grouped 4-4-4, no context",
+   "text": "on file 2345 6789 0124 thanks",
+   "expected": [
+    "in_aadhaar"
+   ]
+  },
+  {
+   "name": "Aadhaar wrong Verhoeff digit",
+   "text": "Aadhaar: 234567890125",
+   "expected": []
+  },
+  {
+   "name": "Aadhaar bare without context",
+   "text": "ref 234567890124 closed",
+   "expected": []
+  },
+  {
+   "name": "India PAN",
+   "text": "PAN ABCPE1234F for the ITR",
+   "expected": [
+    "in_pan"
+   ]
+  },
+  {
+   "name": "India PAN wrong holder letter",
+   "text": "code ABCQE1234F",
+   "expected": []
+  },
+  {
+   "name": "Saudi national ID with context",
+   "text": "National ID 1023456781",
+   "expected": [
+    "sa_national_id"
+   ]
+  },
+  {
+   "name": "Saudi national ID, Arabic context",
+   "text": "رقم الهوية 1023456781",
+   "expected": [
+    "sa_national_id"
+   ]
+  },
+  {
+   "name": "Saudi national ID without context",
+   "text": "order 1023456781 shipped",
+   "expected": []
+  },
+  {
+   "name": "Saudi national ID wrong check",
+   "text": "National ID 1023456782",
+   "expected": []
+  },
+  {
+   "name": "Iqama",
+   "text": "Iqama number 2345678904",
+   "expected": [
+    "sa_iqama"
+   ]
+  },
+  {
+   "name": "Kuwait civil ID",
+   "text": "Civil ID: 285011501232",
+   "expected": [
+    "kw_civil_id"
+   ]
+  },
+  {
+   "name": "Kuwait civil ID wrong check",
+   "text": "Civil ID: 285011501233",
+   "expected": []
+  },
+  {
+   "name": "Qatar QID",
+   "text": "QID 28563412345",
+   "expected": [
+    "qa_qid"
+   ]
+  },
+  {
+   "name": "Bahrain CPR",
+   "text": "CPR 850112345",
+   "expected": [
+    "bh_cpr"
+   ]
+  },
+  {
+   "name": "Oman civil number",
+   "text": "Oman civil number 12345678",
+   "expected": [
+    "om_civil_id"
+   ]
+  },
+  {
+   "name": "Singapore NRIC",
+   "text": "NRIC S1234567D",
+   "expected": [
+    "sg_nric"
+   ]
+  },
+  {
+   "name": "Singapore FIN M series, no context",
+   "text": "applicant M2345678P attached",
+   "expected": [
+    "sg_nric"
+   ]
+  },
+  {
+   "name": "Singapore NRIC wrong letter",
+   "text": "NRIC S1234567A",
+   "expected": []
+  },
+  {
+   "name": "Canada SIN",
+   "text": "SIN 130 692 544",
+   "expected": [
+    "ca_sin"
+   ]
+  },
+  {
+   "name": "Canada SIN without context",
+   "text": "room 130 692 544",
+   "expected": []
+  },
+  {
+   "name": "Brazil CPF formatted",
+   "text": "cliente 123.456.789-09",
+   "expected": [
+    "br_cpf"
+   ]
+  },
+  {
+   "name": "Brazil CPF wrong digits",
+   "text": "cliente 123.456.789-00",
+   "expected": []
+  },
+  {
+   "name": "Brazil CNPJ formatted",
+   "text": "11.222.333/0001-81",
+   "expected": [
+    "br_cnpj"
+   ]
+  },
+  {
+   "name": "Australia TFN",
+   "text": "TFN 123456782",
+   "expected": [
+    "au_tfn"
+   ]
+  },
+  {
+   "name": "Australia Medicare card",
+   "text": "2950 12348 1",
+   "expected": [
+    "au_medicare"
+   ]
+  },
+  {
+   "name": "UK NHS number",
+   "text": "NHS number 943 476 5919",
+   "expected": [
+    "uk_nhs"
+   ]
+  },
+  {
+   "name": "UK NHS-shaped without context",
+   "text": "call 943 476 5919",
+   "expected": []
+  },
+  {
+   "name": "UK driving licence",
+   "text": "licence MORGA753116SM9IJ",
+   "expected": [
+    "uk_driving_licence"
+   ]
+  },
+  {
+   "name": "Spain DNI",
+   "text": "DNI 12345678Z",
+   "expected": [
+    "es_dni"
+   ]
+  },
+  {
+   "name": "Spain NIE",
+   "text": "titular X1234567L",
+   "expected": [
+    "es_dni"
+   ]
+  },
+  {
+   "name": "Spain DNI wrong letter",
+   "text": "DNI 12345678A",
+   "expected": []
+  },
+  {
+   "name": "Italy codice fiscale",
+   "text": "CF RSSMRA85T10A562S",
+   "expected": [
+    "it_codice_fiscale"
+   ]
+  },
+  {
+   "name": "Italy codice fiscale wrong letter",
+   "text": "RSSMRA85T10A562A",
+   "expected": []
+  },
+  {
+   "name": "France NIR spaced",
+   "text": "NIR 1 84 05 76 451 089 31",
+   "expected": [
+    "fr_nir"
+   ]
+  },
+  {
+   "name": "France NIR Corsica",
+   "text": "sécurité sociale 284022A00400528",
+   "expected": [
+    "fr_nir"
+   ]
+  },
+  {
+   "name": "Germany Steuer-ID",
+   "text": "Steuer-ID 86095742719",
+   "expected": [
+    "de_steuer_id"
+   ]
+  },
+  {
+   "name": "Netherlands BSN",
+   "text": "BSN 111222333",
+   "expected": [
+    "nl_bsn"
+   ]
+  },
+  {
+   "name": "Poland PESEL",
+   "text": "PESEL 85011501232",
+   "expected": [
+    "pl_pesel"
+   ]
+  },
+  {
+   "name": "Sweden personnummer",
+   "text": "811218-9876",
+   "expected": [
+    "se_personnummer"
+   ]
+  },
+  {
+   "name": "US ITIN",
+   "text": "ITIN 912-70-1234",
+   "expected": [
+    "us_itin"
+   ]
+  },
+  {
+   "name": "ABA routing number",
+   "text": "routing number 321076548",
+   "expected": [
+    "us_aba_routing"
+   ]
+  },
+  {
+   "name": "ABA-valid number without context",
+   "text": "invoice 321076548",
+   "expected": []
+  },
+  {
+   "name": "US passport",
+   "text": "US passport 123456789",
+   "expected": [
+    "us_passport"
+   ]
+  },
+  {
+   "name": "German VAT",
+   "text": "VAT DE136547899",
+   "expected": [
+    "vat_number"
+   ]
+  },
+  {
+   "name": "Saudi VAT",
+   "text": "VAT number 300000000000003",
+   "expected": [
+    "vat_number"
+   ]
+  },
+  {
+   "name": "India GSTIN",
+   "text": "supplier 27ABCPE1234F1ZB",
+   "expected": [
+    "vat_number"
+   ]
+  },
+  {
+   "name": "NPI",
+   "text": "NPI 1234567893",
+   "expected": [
+    "us_npi"
+   ]
+  },
+  {
+   "name": "DEA number",
+   "text": "DEA AB1234563",
+   "expected": [
+    "us_dea"
+   ]
+  },
+  {
+   "name": "DEA wrong check",
+   "text": "DEA AB1234564",
+   "expected": []
+  },
+  {
+   "name": "Medicare MBI",
+   "text": "MBI 1EG4TE5MK73",
+   "expected": [
+    "us_mbi"
+   ]
+  },
+  {
+   "name": "Medical record number",
+   "text": "MRN: 00482913",
+   "expected": [
+    "medical_record_number"
+   ]
+  },
+  {
+   "name": "Health plan member ID",
+   "text": "Member ID: XJH448812931",
+   "expected": [
+    "health_plan_id"
+   ]
+  },
+  {
+   "name": "ICD-10 code",
+   "text": "Diagnosis: E11.9",
+   "expected": [
+    "icd10_code"
+   ]
+  },
+  {
+   "name": "ICD-10 shape without a diagnosis word",
+   "text": "Version E11.9 of the firmware",
+   "expected": []
+  },
+  {
+   "name": "Epoch timestamp",
+   "text": "timestamp 1733824800 in the log",
+   "expected": []
+  },
+  {
+   "name": "Lower-case PAN shape",
+   "text": "abcpe1234f is a token",
+   "expected": []
+  }
+ ]
+}
