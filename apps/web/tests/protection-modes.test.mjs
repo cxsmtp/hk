@@ -18,6 +18,10 @@ test("the mode semantics are stated once and used by the console", () => {
   assert.match(lib, /id: "mask"[\s\S]*?placeholders/);
   assert.match(lib, /id: "block"[\s\S]*?Full enforcement/);
   assert.match(lib, /The default when the extension is installed/);
+  // Monitor never blocks a file; Mask cannot mask one, so a blocked upload stays blocked.
+  assert.match(lib, /id: "monitor"[\s\S]*?file uploads are not blocked/);
+  assert.match(lib, /id: "mask"[\s\S]*?A file can't be masked, so a file upload a rule blocks is still blocked/);
+  assert.match(guideTopic, /\["Mask", [^\n]*A file can't be masked/);
   assert.match(lib, /\{ id: "company_only", label: "Company accounts only" \}/);
   assert.match(lib, /\{ id: "any", label: "Any account" \}/);
   assert.match(lib, /\{ id: "blocked", label: "Block entirely" \}/);
