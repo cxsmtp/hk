@@ -4,7 +4,7 @@ import type { GuideTopic } from "../types";
 export const licence: GuideTopic = {
   slug: "licence",
   title: "Licence",
-  summary: "The 3-day trial every installation starts with, the installation ID, the licence request, the .hawkai licence file, the banner and the deactivation page.",
+  summary: "The 3-day trial every installation starts with, the installation ID, the licence request, the .hawkai licence file, licensed users and the grace period, the five modules, the banner and the deactivation page.",
   sections: [
     {
       id: "trial",
@@ -53,10 +53,59 @@ export const licence: GuideTopic = {
           items: [
             "A licence works only on the installation whose ID it names: one for another installation is refused, with both IDs in the message.",
             "Also refused: a file changed after it was signed, an expired licence, a licence issued before the one in force, a file that is not a `.hawkai` licence, and any file over 16 KB.",
-            "A licence may also allow several tenants: how many, and optionally how many active users each may have. Tenants and users already there are never removed or turned off; above a cap, new ones are refused, including people who join by themselves.",
+            "A licence names the number of licensed users and the modules it includes (see below). It may also allow several tenants: how many (and, in a licence of the earlier format, how many active console users each may have). Tenants and users already there are never removed or turned off; above a cap, new ones are refused, including people who join by themselves.",
             "Every licence uploaded or refused is in the audit log and in the list on the page.",
             "Only the owners and admins of the server's first workspace upload a licence; the admins of other workspaces see it, read only.",
           ],
+        },
+      ],
+    },
+    {
+      id: "licensed-users",
+      title: "Licensed users",
+      who: "Owners and admins",
+      blocks: [
+        {
+          kind: "p",
+          text: "Hawk AI is licensed per person. A **licensed user** is a distinct person (by email) seen using AI through Hawk AI in the last 30 days: AI activity reported by the browser extension or the desktop guard, and gateway calls made for a person. Administrators who only use the console are not counted, and neither are application keys. The count is kept automatically; a seat is released 30 days after its person last used AI.",
+        },
+        {
+          kind: "p",
+          text: "[Settings → Licence](/settings/activation) shows the licensed users in use against the licence's number with a progress bar, how many are still available to deploy, the last 90 days, people quiet for 14 days (and the day their seat frees up), people inactive for over 30 days, the top teams, and **Export licensed users (CSV)** with when each person was first and last seen.",
+        },
+        {
+          kind: "list",
+          items: [
+            "From 90% in use, owners and admins see a banner at the top of every page.",
+            "Over the number, up to **10% more** people (rounded up) are still admitted for a **7-day grace period** from the moment the number was first exceeded. Owners and admins are told at once: the banner, an email when email is set up, and the audit log.",
+            "After the 7 days, people beyond the number are refused: the browser extension tells them \"Your organisation's Hawk AI licence is full — contact your administrator\" and blocks AI sites for them, and the gateway refuses their calls. People already counted keep working, first come first served.",
+            "Once the count is back within the number (people stop using AI, or a licence with more users is uploaded), the grace period resets.",
+            "A licence of the earlier format (v2) has no cap on licensed users; its cap on each tenant's active console users still applies.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "modules",
+      title: "Modules",
+      blocks: [
+        {
+          kind: "p",
+          text: "A licence turns each of the five modules on or off. During the trial, and with a licence of the earlier format, every module is on.",
+        },
+        {
+          kind: "list",
+          items: [
+            "**Discover**: shadow AI discovery and inventory, QuickScan, AI tools usage, the people seen using AI.",
+            "**Browser protection**: the browser extension's monitor, mask and block, account policies, connector blocking and topic policies. When it is off, the extension stops monitoring.",
+            "**Govern**: policies, compliance packs, evidence export and reports.",
+            "**AI gateway**: the LLM gateway, output guardrails, MCP proxy and agent controls, application keys.",
+            "**Red team & assurance**: red team, simulations and continuous assurance.",
+          ],
+        },
+        {
+          kind: "p",
+          text: "The menu items of a module that is off are greyed with **Not licensed**, and its pages say so. Its data is kept: once a licence that includes it is uploaded, everything is back. Signing in, people, settings, the licence, the audit log, the dashboards and the inventory of AI systems are always open.",
         },
       ],
     },

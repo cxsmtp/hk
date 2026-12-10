@@ -15,6 +15,8 @@ export type BlockedPageInput = {
   policyVersion?: string;
   /** Approved AI tools the company offers instead (host names). */
   alternatives?: string[];
+  /** Set when the organisation's Hawk AI licence is full (licence-state.ts): shown in place of the policy text. */
+  licenceMessage?: string;
 };
 
 export function blockedDomainFromSearch(search: string): string {
@@ -65,10 +67,14 @@ export function renderBlockedPage(root: HTMLElement, input: BlockedPageInput): v
   brand.appendChild(el(doc, "span", "brand-mark", "H"));
   brand.appendChild(el(doc, "span", "brand-name", "Hawk AI"));
 
-  const title = el(doc, "h1", "title", "This AI site is blocked");
+  const licenceMessage = String(input.licenceMessage || "").trim();
+  const title = el(doc, "h1", "title", licenceMessage ? "Hawk AI licence is full" : "This AI site is blocked");
 
   const lead = el(doc, "p", "lead");
-  if (domain) {
+  if (licenceMessage) {
+    lead.textContent = licenceMessage;
+    lead.setAttribute("data-testid", "hawk-licence-full");
+  } else if (domain) {
     const site = el(doc, "strong", "domain", domain);
     site.setAttribute("data-testid", "hawk-blocked-domain");
     lead.append(site, " is blocked by your company's AI usage policy.");
@@ -78,7 +84,7 @@ export function renderBlockedPage(root: HTMLElement, input: BlockedPageInput): v
 
   card.append(brand, title, lead);
 
-  const alternatives = (input.alternatives || []).map(cleanDomain).filter(Boolean);
+  const alternatives = licenceMessage ? [] : (input.alternatives || []).map(cleanDomain).filter(Boolean);
   if (alternatives.length) {
     const section = el(doc, "section", "alternatives");
     section.setAttribute("data-testid", "hawk-blocked-alternatives");

@@ -729,6 +729,7 @@ def test_extension_policy_sync_shape(test_env) -> None:
         "detection_patterns_version",
         "intent_aware_action_control",
         "interaction_rules",
+        "licence",
         "platform_mode",
         "policy_version",
         "protection_mode",
@@ -745,6 +746,7 @@ def test_extension_policy_sync_shape(test_env) -> None:
     assert {profile["app_id"] for profile in payload["site_profiles"]} >= {"chatgpt", "claude", "gemini", "perplexity", "generic_ai_app"}
     assert set(payload["detection_patterns"]) == {"prompt_injection_patterns", "prompt_decomposition_patterns", "spelled_numbers"}
     assert payload["tenant_id"] == owner["tenant_id"]
+    assert payload["licence"]["licensed"] is True and payload["licence"]["inert"] is False
     # The organisational AI use notice is off until an administrator turns it on.
     assert payload["ai_use_notice"] == {"enabled": False, "text": ""}
     assert payload["account_policy"]["corporate_domains"] == []

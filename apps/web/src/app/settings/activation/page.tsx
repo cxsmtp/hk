@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { InstallationId, LicenceRequestButton, LicenceUpload } from "@/components/licence-tools";
+import { LicenceModulesList, LicenceUsageSection } from "@/components/licence-usage";
 import { PageHeader } from "@/components/page-header";
 import { PageSection } from "@/components/page-section";
 import { api } from "@/lib/api";
@@ -24,8 +25,9 @@ import { SET_BY_SERVER } from "@/lib/settings-console";
 /**
  * Settings → Licence (/settings/guide/licence): this installation's ID, its 3-day trial or the licence in force and
  * how long is left, the licence request to send to the owner of Hawk AI, the upload of the .hawkai licence they make
- * for this installation, and what was imported or refused. Owners and admins; only the server's administrators
- * import a licence.
+ * for this installation, and what was imported or refused; the modules the licence turns on, and the licensed users
+ * (people using AI through Hawk AI in 30 days) against its number. Owners and admins; only the server's
+ * administrators import a licence.
  */
 export default function LicencePage() {
   const [view, setView] = useState<LicenceView | null>(null);
@@ -82,7 +84,8 @@ export default function LicencePage() {
                 {licence ? (
                   <li data-ui="licence-holder" className="break-words">
                     Licensed to <strong>{licence.org}</strong> · {licence.valid ? `until the end of ${lastDayOf(licence.expires, "short")} (UTC)` : `expired ${shortDate(licence.expires)}`} ·{" "}
-                    {licence.scopes.includes("tenants") ? "Hawk AI and several tenants" : "Hawk AI"} · licence {licence.id}
+                    {licence.scopes.includes("tenants") ? "Hawk AI and several tenants" : "Hawk AI"}
+                    {licence.licensedUsers ? ` · ${licence.licensedUsers} licensed users` : ""} · licence {licence.id}
                     {licence.at ? ` · imported ${shortDate(licence.at)}${licence.by ? ` by ${licence.by}` : ""}` : ""}
                   </li>
                 ) : (
@@ -100,6 +103,15 @@ export default function LicencePage() {
             </div>
           ) : null}
         </PageSection>
+        {view ? (
+          <PageSection
+            title="Modules"
+            description={product?.trial ? "Every module is on during the trial." : "Each module is on or off in the licence. A module that is off keeps its data; its pages and API say it is not licensed, and the browser extension stops monitoring when Browser protection is off."}
+          >
+            <LicenceModulesList modules={view.modules ?? product?.modules} />
+          </PageSection>
+        ) : null}
+        {view ? <LicenceUsageSection key={licence?.id ?? "trial"} /> : null}
         <PageSection
           title="Get and upload a licence"
           description="The request names this installation, its address, its version and your organisation; nothing secret is in it. The licence you receive works only on this installation."

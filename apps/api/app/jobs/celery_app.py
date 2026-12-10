@@ -368,3 +368,12 @@ celery_app.conf.beat_schedule["output-drift-daily"] = {
     "schedule": crontab(hour=output_drift_jobs.EVALUATE_HOUR_UTC, minute=output_drift_jobs.EVALUATE_MINUTE_UTC),
     "options": {"queue": "monitoring"},
 }
+
+# The licensed users' daily count and grace period (app/jobs/licence_usage_jobs.py): every six hours.
+from app.jobs import licence_usage_jobs  # noqa: E402
+
+celery_app.conf.beat_schedule["licence-usage-snapshot"] = {
+    "task": licence_usage_jobs.SNAPSHOT_TASK,
+    "schedule": licence_usage_jobs.SNAPSHOT_EVERY_SECONDS,
+    "options": {"queue": "default"},
+}

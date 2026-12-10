@@ -6,15 +6,21 @@ refused with the message that it has been deactivated, until an owner or admin o
 ``.hawkai`` licence file made for this installation ID by the owner of Hawk AI. Data is never deleted. An
 installation upgraded from a version without the trial gets its 72 hours from the upgrade.
 
-A ``.hawkai`` file is a small JSON file, ``{"format": "hawkai-licence", "v": 2, "licence": "HK2.<payload>.<sig>"}``
+A ``.hawkai`` file is a small JSON file, ``{"format": "hawkai-licence", "v": 3, "licence": "HK3.<payload>.<sig>"}``
 (other fields in it are for people to read and are ignored). The licence is base64url: the payload is JSON
-``{ v: 2, id, org, installationId, scopes: ["product", "tenants"?], maxTenants?, maxUsers?, issued, expires }``,
-signed with the owner's Ed25519 private key; the public half is ISSUER_KEYS below. The signed head includes the
-prefix, so an older ``HK1`` code or a CxMissionZero ``MZ1`` code can never be passed off as a licence. A licence is
-checked here, offline: nothing is sent anywhere. A licence for another installation ID is refused.
+``{ v: 3, id, org, installationId, maxUsers, modules: {discover, browser, govern, gateway, redteam}, scopes?,
+maxTenants?, issued, expires }``, signed with the owner's Ed25519 private key; the public half is ISSUER_KEYS below.
+``maxUsers`` is the number of licensed users: distinct people seen using AI through Hawk AI in a rolling 30 days
+(app/services/licence_usage_service.py). Each module is on or off (app/core/module_gate.py). The owner makes licences
+with tools/hawk_licence.py. The signed head includes the prefix, so an older ``HK1`` code or a CxMissionZero ``MZ1``
+code can never be passed off as a licence. A licence is checked here, offline: nothing is sent anywhere. A licence for
+another installation ID is refused.
+
+Licences of the earlier format (``HK2``, ``v: 2``, scopes required, ``maxUsers`` = active console users in each tenant)
+still load: every module is on, there is no cap on licensed users, and their per-tenant console cap still applies.
 
 Several tenants: without a licence with the ``tenants`` scope Hawk AI serves one tenant, with no cap on its users.
-The ``tenants`` scope names how many tenants the installation may have (``maxTenants``) and, optionally, how many
+The ``tenants`` scope names how many tenants the installation may have (``maxTenants``) and, in a v2 licence, how many
 active users each tenant may have (``maxUsers``). Tenants and users already there are never removed or disabled.
 
 What is kept of an imported licence is the signed licence itself, and it is checked again each time it is read: a
@@ -62,8 +68,12 @@ ISSUER_KEYS: list[str] = [
     "MCowBQYDK2VwAyEAlWEwF9lhzKv0IZ1GaDJSmlJqaZd7Gc1JqvYju52uKo4=",
 ]
 
-PREFIX = "HK2"
-LICENCE_VERSION = 2
+#: The licence format this version issues and reads (v3: licensed users and modules), and the earlier one it still
+#: reads (v2: every module on, no cap on licensed users), so licences already issued keep working.
+PREFIX = "HK3"
+LICENCE_VERSION = 3
+#: Each prefix and the payload version it must carry (the prefix is part of what is signed).
+LICENCE_PREFIXES: dict[str, int] = {"HK2": 2, "HK3": 3}
 #: The licence file: its extension, its "format" and the largest one taken.
 FILE_EXTENSION = ".hawkai"
 FILE_FORMAT = "hawkai-licence"
@@ -97,6 +107,14 @@ SCOPES = frozenset({"product", "tenants"})
 
 #: Without a licence with the tenants scope in force: one tenant, and no cap on its users.
 DEFAULT_MAX_TENANTS = 1
+
+#: The five modules a v3 licence turns on or off, each on its own (app/core/module_gate.py maps routes to them):
+#: discover (shadow AI discovery, inventory, QuickScan, AI tools usage), browser (the browser extension's protection),
+#: govern (policies, compliance packs, evidence, reports), gateway (LLM gateway, output guardrails, MCP and agent
+#: controls, application keys), redteam (red team, simulations, assurance).
+MODULES: tuple[str, ...] = ("discover", "browser", "govern", "gateway", "redteam")
+ALL_MODULES: dict[str, bool] = {module: True for module in MODULES}
+NO_MODULES: dict[str, bool] = {module: False for module in MODULES}
 
 #: The test key is trusted only under pytest, and never in production (see trusted_keys()).
 TEST_KEY_ENV = "HAWK_ACTIVATION_TEST_KEY"
@@ -227,12 +245,13 @@ def _identity_seal(installation_id: str, trial_start: str) -> str:
 def read_licence(code: Any) -> dict[str, Any] | None:
     """Read a licence string without trusting it: {payload, signed, signature}, or None."""
     parts = _text(code).strip().split(".")
-    if len(parts) != 3 or parts[0] != PREFIX:
+    if len(parts) != 3 or parts[0] not in LICENCE_PREFIXES:
         return None
     try:
         payload = json.loads(_b64url_decode(parts[1]).decode("utf-8", errors="replace"))
         return {
             "payload": payload,
+            "version": LICENCE_PREFIXES[parts[0]],
             "signed": f"{parts[0]}.{parts[1]}".encode("utf-8"),
             "signature": _b64url_decode(parts[2]),
         }
@@ -264,13 +283,15 @@ def check_licence(
     p = read["payload"]
     if not isinstance(p, dict):
         return _fail(NOT_VALID)
-    scopes = p.get("scopes")
-    expires = parse_ms(p.get("expires"))
     version = p.get("v")
+    expires = parse_ms(p.get("expires"))
     licensed_id = normalize_installation_id(p.get("installationId"))
+    v3 = read["version"] == 3
+    # v3 may leave the scopes out (the product scope is implied); v2 must name them.
+    scopes = p.get("scopes", ["product"] if v3 else None)
     well_formed = (
         _is_int(version)
-        and version == LICENCE_VERSION
+        and version == read["version"]
         and bool(_text(p.get("id")).strip())
         and bool(_text(p.get("org")).strip())
         and bool(licensed_id)
@@ -285,16 +306,34 @@ def check_licence(
         _is_int(p.get("maxTenants")) and p["maxTenants"] >= 1 and (max_users is None or (_is_int(max_users) and max_users >= 1))
     ):
         well_formed = False
+    modules = dict(ALL_MODULES)
+    if well_formed and v3:
+        # v3: the number of licensed users is required, and each module is named on or off (one left out is off).
+        raw_modules = p.get("modules")
+        if not (_is_int(max_users) and max_users >= 1) or not isinstance(raw_modules, dict):
+            well_formed = False
+        elif any(key not in MODULES or not isinstance(value, bool) for key, value in raw_modules.items()):
+            well_formed = False
+        else:
+            modules = {module: bool(raw_modules.get(module, False)) for module in MODULES}
     if not well_formed:
         return _fail(NOT_VALID)
     days_left = math.ceil((expires - now) / DAY_MS)
     info: dict[str, Any] = {
+        "version": read["version"],
         "id": _text(p["id"]),
         "org": _text(p["org"]),
         "installationId": licensed_id,
         "scopes": sorted(set(scopes)),
         "maxTenants": int(p["maxTenants"]) if for_tenants else 0,
-        "maxUsers": int(max_users) if for_tenants and max_users is not None else None,
+        # v3: the people the licence covers. v2: the active console users in each tenant (tenants scope only).
+        "maxUsers": int(max_users) if (v3 or for_tenants) and max_users is not None else None,
+        # The licensed users: distinct people using AI through Hawk AI in a rolling 30 days
+        # (app/services/licence_usage_service.py). A v2 licence has no cap on them, so customers with one are not cut off.
+        "licensedUsers": int(max_users) if v3 else None,
+        # The cap on a tenant's active console users: v2 only (v3 counts the people who use AI instead).
+        "memberCap": int(max_users) if not v3 and for_tenants and max_users is not None else None,
+        "modules": modules,
         "issued": _text(p.get("issued")),
         "expires": iso(expires),
         "daysLeft": days_left,
@@ -329,7 +368,7 @@ def licence_from_file(data: bytes | None, filename: str | None) -> tuple[str, st
         body = json.loads(data.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError):
         return "", NOT_A_LICENCE
-    if not isinstance(body, dict) or body.get("format") != FILE_FORMAT or body.get("v") != LICENCE_VERSION:
+    if not isinstance(body, dict) or body.get("format") != FILE_FORMAT or body.get("v") not in LICENCE_PREFIXES.values():
         return "", NOT_A_LICENCE
     licence = body.get("licence")
     if not isinstance(licence, str) or not licence.strip():
@@ -549,12 +588,16 @@ class ActivationStore:
         t = self.now(now)
         days_left = math.ceil(((parse_ms(lic["expires"]) or 0) - t) / DAY_MS)
         return {
+            "version": lic.get("version", 2),
             "id": lic["id"],
             "org": lic["org"],
             "installationId": lic["installationId"],
             "scopes": lic["scopes"],
             "maxTenants": lic["maxTenants"] or None,
             "maxUsers": lic["maxUsers"],
+            "licensedUsers": lic.get("licensedUsers"),
+            "memberCap": lic.get("memberCap"),
+            "modules": dict(lic.get("modules") or ALL_MODULES),
             "issued": lic["issued"],
             "expires": lic["expires"],
             "at": lic.get("at"),
@@ -569,7 +612,11 @@ class ActivationStore:
         lic = self.licence(now)
         if not lic or "tenants" not in lic["scopes"]:
             return None
-        return {key: lic[key] for key in ("org", "maxTenants", "maxUsers", "expires", "at", "by", "daysLeft", "valid", "warn")}
+        return {
+            **{key: lic[key] for key in ("org", "maxTenants", "expires", "at", "by", "daysLeft", "valid", "warn")},
+            # The cap on each tenant's active console users: v2 licences only.
+            "maxUsers": lic["memberCap"],
+        }
 
     def history(self) -> list[dict[str, Any]]:
         return [dict(h) if isinstance(h, dict) else h for h in self._state["history"]]
@@ -596,9 +643,13 @@ class ActivationStore:
             "warn": active and (in_trial or days_left <= WARN_DAYS),
             "trial": in_trial,
             "trialEnds": trial["end"],
+            # The modules in force: every one during the trial (and with a v2 licence), the licence's own otherwise,
+            # none once Hawk AI has stopped. The licensed users: None is no cap (the trial, a v2 licence).
+            "modules": dict(lic["modules"]) if lic and lic["valid"] and not in_trial else (dict(ALL_MODULES) if active else dict(NO_MODULES)),
+            "licensedUsers": lic["licensedUsers"] if lic and lic["valid"] and not in_trial else None,
             "installationId": self._state["installationId"],
             "activation": (
-                {"org": lic["org"], "expires": lic["expires"], "at": lic.get("at"), "id": lic["id"], "scopes": lic["scopes"]}
+                {"org": lic["org"], "expires": lic["expires"], "at": lic.get("at"), "id": lic["id"], "scopes": lic["scopes"], "version": lic["version"]}
                 if lic
                 else None
             ),
@@ -680,17 +731,33 @@ def read_product(now: float | None = None) -> dict[str, Any]:
         last = _last_product
         if last and last["active"] and (parse_ms(last["until"]) or 0) > t:
             return last
-        return {**ActivationStore(None).product(t), "active": False, "warn": False, "trial": False, "message": DEACTIVATED_MESSAGE}
+        return {**ActivationStore(None).product(t), "active": False, "warn": False, "trial": False, "message": DEACTIVATED_MESSAGE, "modules": dict(NO_MODULES)}
 
 
 def licence_active(now: float | None = None) -> bool:
     return bool(read_product(now)["active"])
 
 
+def licensed_modules(now: float | None = None) -> dict[str, bool]:
+    """The modules in force for every process (app/core/module_gate.py): {discover, browser, govern, gateway,
+    redteam}. All on during the trial and with a v2 licence; the licence's own with a v3 one."""
+    modules = read_product(now).get("modules")
+    if not isinstance(modules, dict):
+        return dict(NO_MODULES)
+    return {module: bool(modules.get(module, False)) for module in MODULES}
+
+
+def licensed_user_cap(now: float | None = None) -> int | None:
+    """The number of licensed users in force (people using AI through Hawk AI in a rolling 30 days), or None for no
+    cap (the trial, a v2 licence)."""
+    value = read_product(now).get("licensedUsers")
+    return int(value) if _is_int(value) and value >= 1 else None
+
+
 def licence_for_admins(db: Session) -> dict[str, Any]:
     """The product licence's end, for the admins' banner during the trial and in a licence's last 30 days."""
     product = load_store(db).product()
-    return {key: product[key] for key in ("until", "daysLeft", "hoursLeft", "warn", "trial", "activation", "installationId")}
+    return {key: product[key] for key in ("until", "daysLeft", "hoursLeft", "warn", "trial", "activation", "installationId", "modules", "licensedUsers")}
 
 
 def start_installation(session_factory: Callable[[], Session] | None = None, log: Callable[[str], None] | None = None) -> None:

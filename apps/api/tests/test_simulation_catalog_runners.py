@@ -75,6 +75,8 @@ def catalog_world(tmp_path_factory):
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(activation_service, "licence_active", lambda now=None: True)
+        patch.setattr(activation_service, "licensed_modules", lambda now=None: dict(activation_service.ALL_MODULES))
+        patch.setattr(activation_service, "licensed_user_cap", lambda now=None: None)
         patch.setattr(activation_service, "assert_may_add_tenant", lambda db: None)
         patch.setattr(activation_service, "assert_may_add_member", lambda db, tenant_id: None)
         patch.setattr(terms_service, "gate_open_for", lambda db, user: True)

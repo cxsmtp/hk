@@ -23,6 +23,9 @@ def _licence_out_of_the_way(request, monkeypatch):
     from app.services import activation_service
 
     monkeypatch.setattr(activation_service, "licence_active", lambda now=None: True)
+    # Every module on and no cap on licensed users (as in the trial), unless a test says otherwise.
+    monkeypatch.setattr(activation_service, "licensed_modules", lambda now=None: dict(activation_service.ALL_MODULES))
+    monkeypatch.setattr(activation_service, "licensed_user_cap", lambda now=None: None)
     monkeypatch.setattr(activation_service, "assert_may_add_tenant", lambda db: None)
     monkeypatch.setattr(activation_service, "assert_may_add_member", lambda db, tenant_id: None)
 

@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.deps_control_plane import require_control_plane_healthy
+from app.core.licensed_person import gateway_ai_use
 from app.core.deps_governance import governance_payload_dependency
 from app.core.provenance import (
     OpaqueProvenanceId,
@@ -50,13 +51,13 @@ from app.services.llm_gateway_streaming import (
 router = APIRouter(
     prefix="/llm-gateway",
     tags=["llm-gateway"],
-    dependencies=[Depends(require_control_plane_healthy(module="gateway"))],
+    dependencies=[Depends(require_control_plane_healthy(module="gateway")), Depends(gateway_ai_use)],
 )
 
 openai_compatible_router = APIRouter(
     prefix="/openai-compatible",
     tags=["llm-gateway"],
-    dependencies=[Depends(require_control_plane_healthy(module="gateway"))],
+    dependencies=[Depends(require_control_plane_healthy(module="gateway")), Depends(gateway_ai_use)],
 )
 
 LLM_GATEWAY_ACTOR_CLAIM_MAX_LENGTH = 128
