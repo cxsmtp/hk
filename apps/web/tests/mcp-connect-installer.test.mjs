@@ -156,6 +156,14 @@ test("the bash installer downloads, checks and runs the proxy's install with the
         child.then(resolve);
       });
     };
+    if (Number(process.versions.node.split(".")[0]) < lib.MIN_NODE_MAJOR) {
+      // This Node.js is older than the proxy needs: the installer stops at once, says why, and installs nothing.
+      const old = await run("b".repeat(64));
+      assert.equal(old.status, 1, old.stdout + old.stderr);
+      assert.match(old.stderr, new RegExp(`Node\\.js ${lib.MIN_NODE_MAJOR} or later is needed \\(this computer has ${process.versions.node.replaceAll(".", "\\.")}\\)`));
+      assert.ok(!fs.existsSync(path.join(home, ".hawk")));
+      return;
+    }
     const wrong = await run("b".repeat(64));
     assert.equal(wrong.status, 1, wrong.stdout + wrong.stderr);
     assert.match(wrong.stderr, /SHA-256/);
