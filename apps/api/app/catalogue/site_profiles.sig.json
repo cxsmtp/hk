@@ -1,0 +1,8 @@
+{
+  "format": "hawk-site-catalogue-signature/v1",
+  "alg": "EdDSA",
+  "kid": "135f0c5da87ccb1f",
+  "version": "2026.12.2",
+  "digest": "a6852647fc0f931b6780ffbfa4ee0e41ee9bfa43c8d1dfb10aa281dafcb16b62",
+  "signature": "DoohbDMWAfQV4zF12CVYvd1hdC4Qwl6L5g3a2quPOAZtMMj4NwWqanknrjNbWbsu_lDnIeFPH6Vrk4mpqJebCw"
+}

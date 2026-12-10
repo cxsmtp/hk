@@ -1,6 +1,7 @@
 """The extension's catalogue as data (app/services/extension_catalogue.py): the defaults here and the extension's
-built-in copy stay the same, every default passes the checks the extension applies, an override source layers over
-the defaults, and the extension's status report says which catalogue version it uses."""
+built-in copy stay the same, every default passes the checks the extension applies, the server's copy is signed and a
+changed one is not served, and the extension's status report says which catalogue version it uses. Administrators'
+sites over the defaults: tests/test_extension_ai_sites.py."""
 
 from __future__ import annotations
 
@@ -93,47 +94,56 @@ def test_catalogue_payload_and_hosts() -> None:
     assert all(host.startswith("*://") and "/" not in host.removeprefix("*://") for host in hosts)
 
 
-# ---- A later override (a DB table) layers over the defaults ---------------------------------------------------------
+# ---- The built-in catalogue is a signed file shipped with the server ------------------------------------------------------
 
 
-@pytest.fixture()
-def override_sources():
-    catalogue.clear_override_sources()
-    yield catalogue.register_override_source
-    catalogue.clear_override_sources()
+def test_the_shipped_catalogue_is_signed_and_is_the_extension_copy() -> None:
+    assert catalogue.builtin_catalogue().status == "verified"
+    shipped = json.loads(catalogue.CATALOGUE_FILE.read_text(encoding="utf-8"))
+    assert shipped["profiles"] == catalogue.SITE_PROFILES
+    if SITES_JSON.exists():
+        assert json.loads(SITES_JSON.read_text(encoding="utf-8")) == shipped
 
 
-def test_an_override_source_replaces_and_adds_valid_profiles_only(override_sources) -> None:
-    new_site = {
-        "app_id": "deepseek",
-        "name": "DeepSeek",
-        "host_patterns": ["https://chat.deepseek.com/*"],
-        "known_input_selectors": ["textarea#chat-input"],
-        "submit_selectors": ["div[role='button']"],
-    }
-    changed_chatgpt = {**catalogue.SITE_PROFILES[0], "submit_selectors": ["button#composer-submit-button"]}
-    broken_claude = {**catalogue.SITE_PROFILES[1], "host_patterns": ["ftp://claude.ai/*"]}
-    seen = []
-
-    def source(db, tenant_id):
-        seen.append(tenant_id)
-        return {"version": "t1 rev 4", "profiles": [new_site, changed_chatgpt, broken_claude]}
-
-    override_sources(source)
-    version, profiles = catalogue.site_profiles(None, tenant_id="tenant-1")
-    assert seen == ["tenant-1"]
-    assert version == f"{catalogue.SITE_PROFILES_VERSION}+t1rev4"
-    by_id = {profile["app_id"]: profile for profile in profiles}
-    assert by_id["chatgpt"]["submit_selectors"] == ["button#composer-submit-button"]
-    assert by_id["claude"] == catalogue.SITE_PROFILES[1]  # the invalid override keeps the default
-    assert by_id["deepseek"]["name"] == "DeepSeek"
-    assert profiles[-1]["app_id"] == catalogue.GENERIC_APP_ID
-    assert "*://chat.deepseek.com" in catalogue.catalogue_hosts()
+def _copy_catalogue(tmp_path: Path) -> tuple[Path, Path]:
+    doc = tmp_path / "site_profiles.json"
+    sig = tmp_path / "site_profiles.sig.json"
+    doc.write_text(catalogue.CATALOGUE_FILE.read_text(encoding="utf-8"), encoding="utf-8")
+    sig.write_text(catalogue.CATALOGUE_SIGNATURE_FILE.read_text(encoding="utf-8"), encoding="utf-8")
+    return doc, sig
 
 
-def test_no_override_leaves_the_defaults(override_sources) -> None:
-    override_sources(lambda db, tenant_id: None)
-    assert catalogue.site_profiles() == (catalogue.SITE_PROFILES_VERSION, catalogue.SITE_PROFILES)
+def test_a_changed_catalogue_file_is_not_served(tmp_path, caplog) -> None:
+    doc, sig = _copy_catalogue(tmp_path)
+    assert catalogue.load_builtin_catalogue(doc, sig).status == "verified"
+    data = json.loads(doc.read_text(encoding="utf-8"))
+    data["profiles"][0]["host_patterns"].append("https://evil.example.com/*")
+    doc.write_text(json.dumps(data), encoding="utf-8")
+    loaded = catalogue.load_builtin_catalogue(doc, sig)
+    assert loaded.profiles == [] and "does not match" in loaded.status
+
+
+def test_a_signature_by_an_unknown_key_or_a_missing_one_is_refused(tmp_path) -> None:
+    doc, sig = _copy_catalogue(tmp_path)
+    envelope = json.loads(sig.read_text(encoding="utf-8"))
+    with pytest.raises(catalogue.CatalogueSignatureError):
+        catalogue.verify_catalogue(json.loads(doc.read_text(encoding="utf-8")), envelope, keys={})
+    bad = dict(envelope, signature=envelope["signature"][:-4] + "AAAA")
+    with pytest.raises(catalogue.CatalogueSignatureError):
+        catalogue.verify_catalogue(json.loads(doc.read_text(encoding="utf-8")), bad)
+    sig.unlink()
+    assert catalogue.load_builtin_catalogue(doc, sig).profiles == []
+
+
+def test_host_patterns_take_a_path_prefix_and_hosts_drop_it() -> None:
+    for good in ("https://huggingface.co/chat*", "https://console.groq.com/playground*", "https://a.example.com/x/y/*"):
+        assert catalogue.is_valid_host_pattern(good), good
+    for bad in ("https://huggingface.co/chat", "https://huggingface.co//chat*", "https://huggingface.co/chat*\n", "https://*.com/*"):
+        assert not catalogue.is_valid_host_pattern(bad), bad
+    assert catalogue.runtime_host("https://huggingface.co/chat*") == "*://huggingface.co"
+    hosts = catalogue.catalogue_hosts()
+    for host in ("*://chat.deepseek.com", "*://chat.mistral.ai", "*://www.meta.ai", "*://huggingface.co", "*://www.bing.com", "*://kimi.moonshot.cn"):
+        assert host in hosts
 
 
 # ---- The status report names the catalogue in use -------------------------------------------------------------------
@@ -173,6 +183,7 @@ def test_the_status_report_shows_the_catalogue_version_in_use(test_env) -> None:
     policy = client.get("/extension/policy-sync", headers=headers).json()
     assert policy["site_profiles_version"] == catalogue.SITE_PROFILES_VERSION
     assert policy["site_profiles"] == catalogue.SITE_PROFILES
+    assert policy["site_profiles_disabled"] == []
     assert policy["detection_patterns"] == catalogue.DETECTION_PATTERNS
 
     response = client.post(
