@@ -1,5 +1,6 @@
 import { getExtensionBuildHash } from "./build-info";
 import { fetchWithTenantAuth, getCachedPolicy, getSettings, STORAGE_KEYS, type BrowserType, type ExtensionSettings } from "./policy-sync";
+import { telemetryEnabled } from "./licence-state";
 
 const ENDPOINT_ID_KEY = "endpointId";
 const ENDPOINT_CONTEXT_KEY = "endpointContext";
@@ -552,6 +553,8 @@ export async function enqueueTelemetryEvent(event: BrowserTelemetryEvent, option
   await hydrateTelemetryQueueOnce();
   const settings = await getSettings();
   const cachedPolicy = await getCachedPolicy();
+  // No reports while the licence leaves out browser protection (licence-state.ts).
+  if (!telemetryEnabled(cachedPolicy)) return;
   const endpoint = await getEndpointContext();
   const identity = await getPilotIdentityContext(settings);
   const scope = telemetryQueueScope(settings);

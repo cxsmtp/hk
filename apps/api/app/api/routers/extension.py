@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user
 from app.core.config import settings
+from app.core.licensed_person import browser_ai_use, extension_licence
 from app.core.control_engine.canonical_action import CanonicalProjectionError
 from app.core.observability import log_structured
 from app.core.rbac import require_permission
@@ -195,6 +196,10 @@ class ExtensionPolicySyncResponse(BaseModel):
     ai_connector_policy: dict[str, Any] = Field(default_factory=dict)
     connector_catalogue_version: str = ""
     connector_catalogue: dict[str, Any] = Field(default_factory=dict)
+    # The licence for this person (app/services/licence_usage_service.py): {licensed, reason, message, inert}.
+    # licensed false: the organisation's licence is full, the extension blocks AI sites with the message. inert true:
+    # the licence does not include the browser module, the extension stops monitoring.
+    licence: dict[str, Any] = Field(default_factory=dict)
 
 
 class BrowserTelemetryEventRequest(BaseModel):
@@ -823,6 +828,7 @@ def extension_policy_sync(
         ai_connector_policy=dict(payload.ai_connector_policy or {}),
         connector_catalogue_version=payload.connector_catalogue_version,
         connector_catalogue=dict(payload.connector_catalogue or {}),
+        licence=extension_licence(db, current_user),
     )
 
 
@@ -968,7 +974,7 @@ def _extension_health_summary_for_tenant(db: Session, *, tenant_id: str) -> Exte
     )
 
 
-@router.post("/telemetry/browser", response_model=BrowserTelemetryIngestResponse)
+@router.post("/telemetry/browser", response_model=BrowserTelemetryIngestResponse, dependencies=[Depends(browser_ai_use("browser"))])
 def ingest_browser_telemetry(
     request: Request,
     payload: BrowserTelemetryEventRequest,
@@ -1102,7 +1108,7 @@ def _schedule_interaction_enrichment(background_tasks: BackgroundTasks, db: Sess
         background_tasks.add_task(schedule_deferred_interaction_enrichment, enrichment, bind=bind)
 
 
-@router.post("/telemetry/browser/interaction-eval", response_model=BrowserInteractionEvalResponse)
+@router.post("/telemetry/browser/interaction-eval", response_model=BrowserInteractionEvalResponse, dependencies=[Depends(browser_ai_use("browser"))])
 def browser_interaction_eval(
     request: Request,
     payload: BrowserInteractionEvalRequest,
@@ -1162,7 +1168,7 @@ def browser_interaction_eval(
     return BrowserInteractionEvalResponse.model_validate(result)
 
 
-@router.post("/telemetry/desktop/interaction-eval", response_model=BrowserInteractionEvalResponse)
+@router.post("/telemetry/desktop/interaction-eval", response_model=BrowserInteractionEvalResponse, dependencies=[Depends(browser_ai_use("desktop"))])
 def desktop_interaction_eval(
     request: Request,
     payload: DesktopInteractionEvalRequest,

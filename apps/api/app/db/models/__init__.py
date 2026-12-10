@@ -62,6 +62,7 @@ from app.db.models.execution_effect import (
 )
 from app.db.models.access import ComplianceAttestation, CompliancePolicy, FirstRunState, SignInPolicy, TermsAcceptance, TermsCopyEmail, TermsTextRecord
 from app.db.models.activation import ActivationState
+from app.db.models.licence_usage import LicenceUsageDay, LicenceUsageState, LicenceUser
 from app.db.models.data_subject import DataSubjectRequest, DataSubjectRequestEvent, DataSubjectRequestSettings
 from app.db.models.account_identity import AIAccountObservation, TenantAccountPolicy
 from app.db.models.ai_use_notice import TenantAIUseNotice
@@ -336,6 +337,9 @@ __all__ = [
     "AIReasoningTrace",
     "RefreshToken",
     "ActivationState",
+    "LicenceUsageDay",
+    "LicenceUsageState",
+    "LicenceUser",
     "FirstRunState",
     "SignInPolicy",
     "ComplianceAttestation",

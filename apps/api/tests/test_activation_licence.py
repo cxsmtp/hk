@@ -258,7 +258,7 @@ def test_no_key_means_no_licence_is_valid_and_the_test_key_is_trusted_only_under
 def test_the_owners_issuer_key_and_the_trial_are_built_in():
     assert activation_service.ISSUER_KEYS == ["MCowBQYDK2VwAyEAlWEwF9lhzKv0IZ1GaDJSmlJqaZd7Gc1JqvYju52uKo4="]
     assert activation_service.TRIAL_HOURS == 72
-    assert activation_service.PREFIX == "HK2"
+    assert activation_service.PREFIX == "HK3"
     assert activation_service.MAX_FILE_BYTES == 16 * 1024
     assert activation_service.DEACTIVATED_MESSAGE == DEACTIVATED
     assert activation_service.WARN_DAYS == 30

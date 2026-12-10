@@ -26,6 +26,7 @@ from app.api.routers import ai_connectors
 from app.core.access_gate import AccessRequired, access_required_response
 from app.core.config import configured_secret_sources, settings
 from app.core.licence_gate import licence_gate
+from app.core.module_gate import module_gate
 from app.core.app_key_fence import app_key_route_fence
 from app.core.log_config import (
     bind_log_context,
@@ -308,6 +309,10 @@ def _record_activity(entry: dict) -> None:
 
 
 app.middleware("http")(user_activity_middleware)
+
+# The module gate (app/core/module_gate.py): 403 module_not_licensed for a route of a module the licence leaves out.
+# Registered before the licence gate, so a deactivated installation still answers 503 first.
+app.middleware("http")(module_gate)
 
 # The licence gate (app/core/licence_gate.py): registered before CORS, so CORS wraps it and the console can read the
 # 503 that says Hawk AI has been deactivated.

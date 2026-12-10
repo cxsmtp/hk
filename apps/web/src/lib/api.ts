@@ -22,7 +22,7 @@ import { accessNeededFrom, PASSWORD_CHANGE_EVENT, TERMS_REQUIRED_EVENT } from "@
 import type { TermsAcceptPayload, TermsAcceptance, TermsAcceptances, TermsState, TermsView } from "@/lib/access";
 import type { SignInPerson, SignInSettings, TwoStepChallenge, TwoStepSetup, TwoStepState } from "@/lib/sign-in";
 import type { IamJoinSettings, IamRole, IamView, JoinLink } from "@/lib/iam";
-import type { AdminLicence, LicenceImported, LicenceStatus, LicenceView } from "@/lib/licence";
+import type { AdminLicence, LicenceImported, LicenceModules, LicenceStatus, LicenceUsageView, LicenceView } from "@/lib/licence";
 import { mcpConfigQuery } from "@/lib/downloads";
 import type { ChromePolicy, DownloadsList, McpConfig, McpConfigParams } from "@/lib/downloads";
 import type { QuickScanComparison, QuickScanFix, QuickScanFixPreview, QuickScanRun, QuickScanRunList } from "@/lib/quickscan";
@@ -682,6 +682,8 @@ export type CurrentUser = {
   full_name: string;
   tenants: { id: string; name: string; role: string }[];
   licence?: AdminLicence | null;
+  // The licence's modules in force (the menu greys a module not licensed).
+  modules?: LicenceModules | null;
   // A temporary password to change, and the terms of use, first (/settings/guide/install).
   must_change_password?: boolean;
   // That password is the first administrator's, printed by the installer (not one an administrator set).
@@ -789,6 +791,9 @@ export const api = {
   getLicence: () => request<LicenceStatus>("/licence", undefined, false),
   getLicenceStatus: () => request<LicenceView>("/licence/status"),
   downloadLicenceRequest: () => requestBlob("/licence/request"),
+  // The licensed users: the count, the grace period, the trend, inactive people (Settings → Licence), and as CSV.
+  getLicenceUsage: () => request<LicenceUsageView>("/licence/usage"),
+  downloadLicenceUsageCsv: () => requestBlob("/licence/usage.csv"),
   // Red team & validation exports (/validation/expectations/export, /validation/runs/{id}/evidence): signed files.
   downloadValidationFile: (path: string) => requestBlob(path),
   importLicence: (file: File) => uploadLicence(file),
