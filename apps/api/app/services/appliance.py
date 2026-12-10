@@ -130,6 +130,6 @@ def installer_command(tag: str = "latest", env: Mapping[str, str] | None = None)
     prefix = prefix if _IMAGE.match(prefix) else DEFAULT_IMAGE_PREFIX
     volume = _name(env.get("HAWK_INSTALLER_VOLUME"), "hawk-ai")
     return (
-        "podman run --rm -it -v /run/podman/podman.sock:/var/run/docker.sock "
+        "podman run --rm -it --pull=always --security-opt label=disable -v /run/podman/podman.sock:/var/run/docker.sock "
         f"-v {volume}:/hawk {prefix}-installer:{tag}"
     )

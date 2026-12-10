@@ -1,7 +1,7 @@
 # Hawk AI's installer (infra/installer/hawk-install.sh): installs or updates Hawk AI on a machine that has only a
 # container engine (Podman on macOS or Windows included), with nothing to download but this image:
 #
-#   podman run --rm -it -v /run/podman/podman.sock:/var/run/docker.sock -v hawk-ai:/hawk ghcr.io/cxsmtp/hk-installer
+#   podman run --rm -it --pull=always --security-opt label=disable -v /run/podman/podman.sock:/var/run/docker.sock -v hawk-ai:/hawk ghcr.io/cxsmtp/hk-installer
 #
 # It carries this release's deploy/ folder and the docker CLI with its compose plugin, which drive the engine through
 # the socket it is given. It runs once and exits; it is not part of the running stack.

@@ -5,6 +5,7 @@ Every release, newest first: the version shown bottom-left in the console (HK-xx
 ## HK-00.03.24 — pending · [#33](https://github.com/cxsmtp/hk/pull/33)
 
 - **Settings → Updates tells a Podman install how to update.** An installation made with the installer image (Podman on macOS or Windows) has no one-click updater, and the page used to tell it to edit deploy/.env and run deploy/install.sh, which such an installation doesn't have. It now says to run the installer image again and shows that exact command, with your volume's name and a Copy button. Settings, keys and data are kept. The page knows this from the next time the installer runs.
+- **Podman installs start again.** Podman refused two of the multi-container setup's temporary folders ("unknown mount option uid=1000"), so the console and the database could not be recreated on an update. They now set permissions in a way Docker and Podman both accept. The installer's message about the engine's socket now gives the exact Podman command, and the update command shown always downloads the version asked for.
 
 ## HK-00.03.23 — 2026-12-10 05:05 UTC · [#32](https://github.com/cxsmtp/hk/pull/32)
 

@@ -4,7 +4,7 @@
 # but this image. It runs this release's deploy/install.sh against the engine it is given:
 #
 #   podman machine set --rootful          (once; then podman machine start)
-#   podman run --rm -it -v /run/podman/podman.sock:/var/run/docker.sock -v hawk-ai:/hawk ghcr.io/cxsmtp/hk-installer
+#   podman run --rm -it --pull=always --security-opt label=disable -v /run/podman/podman.sock:/var/run/docker.sock -v hawk-ai:/hawk ghcr.io/cxsmtp/hk-installer
 #
 # /hawk is where everything is kept: the settings (install/deploy/.env), the secrets and the data folder. The engine
 # sees that volume at its own path; this container links that path to /hawk, so the paths install.sh writes into the
@@ -18,7 +18,7 @@ set -euo pipefail
 say() { printf '%s\n' "$*"; }
 fail() { printf '! %s\n' "$*" >&2; exit 1; }
 
-[ -S /var/run/docker.sock ] || fail "Give this container the engine's socket: -v /run/podman/podman.sock:/var/run/docker.sock (Podman: run 'podman machine set --rootful' once, then 'podman machine start')."
+[ -S /var/run/docker.sock ] || fail "Give this container the engine's socket. Podman: SOCK=\$(podman info --format '{{.Host.RemoteSocket.Path}}' | sed 's|^unix://||') then run this with --security-opt label=disable -v \"\$SOCK:/var/run/docker.sock\". Docker: -v /var/run/docker.sock:/var/run/docker.sock."
 docker info >/dev/null 2>&1 || fail "The container engine does not answer on /var/run/docker.sock. Podman: 'podman machine set --rootful', then 'podman machine start', then run this again."
 [ -d /hawk ] || fail "Give this container a volume for Hawk AI's files: -v hawk-ai:/hawk"
 

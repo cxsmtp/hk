@@ -288,3 +288,11 @@ def test_images_are_scanned_and_a_fixable_high_or_critical_fails() -> None:
     smoke = workflow("release.yml")["jobs"]["smoke-test"]["steps"]
     scan = next(step for step in smoke if step.get("name") == "The image has no fixable High or Critical vulnerability")
     assert "continue-on-error" not in scan
+
+
+def test_no_tmpfs_sets_an_owner_because_podman_refuses_it() -> None:
+    import re
+    from pathlib import Path
+
+    compose = (Path(__file__).resolve().parents[2] / "deploy/compose.yaml").read_text(encoding="utf-8")
+    assert not re.search(r"^\s*- /\S+:\S*\b(uid|gid)=", compose, re.M), "Podman refuses uid=/gid= on a tmpfs: use mode="

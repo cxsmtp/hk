@@ -548,7 +548,7 @@ def test_an_installation_made_by_the_installer_image_is_given_its_command(tmp_pa
     monkeypatch.setenv("HAWK_INSTALLED_WITH", "installer")
     monkeypatch.setenv("HAWK_INSTALLER_VOLUME", "hawk-ai")
     template = service.status()["installer"]["commandTemplate"]
-    assert template.startswith("podman run --rm -it -v /run/podman/podman.sock:/var/run/docker.sock -v hawk-ai:/hawk ")
+    assert template.startswith("podman run --rm -it --pull=always --security-opt label=disable -v /run/podman/podman.sock:/var/run/docker.sock -v hawk-ai:/hawk ")
     assert template.endswith("-installer:{tag}")
     # A volume name that is not one is never pasted into the command.
     monkeypatch.setenv("HAWK_INSTALLER_VOLUME", "x; rm -rf /")
