@@ -571,10 +571,11 @@ def test_defender_connector_saved_with_the_old_security_base_url_still_pulls(env
 def test_a_connector_whose_address_is_not_allowed_says_so_and_the_schedule_runs_the_others(env, vendors) -> None:
     from app.jobs.monitoring_jobs import run_all_connectors
 
-    jira = _create(env, "jira", {"base_url": "https://acme.atlassian.net"}, {"email": "a@example.com", "api_token": "t"}, name="Jira")
+    # A self-managed Jira (Jira Cloud sites under atlassian.net are allowed since HK-00.03.31).
+    jira = _create(env, "jira", {"base_url": "https://jira.acme-corp.example"}, {"email": "a@example.com", "api_token": "t"}, name="Jira")
     card = _pull(env, jira)  # was an unexplained server error
     assert card["last_pull_status"] == "error"
-    assert "OUTBOUND_DESTINATION_ALLOWLIST" in card["last_pull_error"] and "https://acme.atlassian.net" in card["last_pull_error"]
+    assert "OUTBOUND_DESTINATION_ALLOWLIST" in card["last_pull_error"] and "https://jira.acme-corp.example" in card["last_pull_error"]
 
     checkmarx = _create(env, "checkmarx", {"region": "eu", "tenant_name": "acme"}, {"api_key": CX_KEY_EU})
     with env["SessionLocal"]() as db:

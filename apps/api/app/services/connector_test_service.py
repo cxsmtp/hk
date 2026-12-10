@@ -16,8 +16,10 @@ from app.services.integration_connector_service import (
     PROVIDERS,
     _authenticate_http,
     _fetch_records,
+    _endpoint_urls,
     _resolve_endpoint,
     _sailpoint_signal_mappings,
+    read_context,
     explain_connector_error,
     run_provider_pull,
     validate_monitoring_connector_destination,
@@ -26,7 +28,9 @@ from app.services.integration_connector_service import (
 
 def _small(endpoint: str) -> str:
     endpoint = re.sub(r"(\$top=)\d+", r"\g<1>1", endpoint)
-    return re.sub(r"(?<![a-z_])(limit=|maxResults=|count=|pageSize=)\d+", r"\g<1>1", endpoint)
+    # Netskope's data-export iterator remembers where an index stopped: a test reads its own index, not the pull's.
+    endpoint = endpoint.replace("index=hawkai_", "index=hawkaitest_")
+    return re.sub(r"(?<![a-z_])(limit=|maxResults=|count=|pageSize=|rows=)\d+", r"\g<1>1", endpoint)
 
 
 def _result(steps: list[dict[str, Any]]) -> dict[str, Any]:
@@ -115,9 +119,19 @@ def check_connector_connection(connector: Connector) -> dict[str, Any]:
     if provider.key == "checkmarx":
         return _test_checkmarx(connector_config, secrets)
     if provider.auth_mode == "aws_sdk":
-        pulled = run_provider_pull(provider_key=provider_key, connector_config=connector_config, secrets=secrets)
-        ok = pulled.status in {"success", "partial"}
-        return _result([{"step": "Sign-in and reads", "ok": ok, "message": pulled.error or "Signed in to AWS and read CloudTrail, IAM and S3."}])
+        from app.services.integration_connector_service import _pull_aws_signals
+
+        errors: list[str] = []
+        items: list[dict[str, Any]] = []
+        _pulled, fatal = _pull_aws_signals(secrets, connector_config, destination_policy=policy, items=items, errors=errors)
+        if fatal:
+            return _result([{"step": "Sign-in and reads", "ok": False, "message": fatal}])
+        steps.append({"step": "Sign-in", "ok": True, "message": "AWS accepted the access key."})
+        for message in errors:
+            steps.append({"step": "Read", "ok": False, "message": message})
+        if not errors:
+            steps.append({"step": "Reads", "ok": True, "message": f"Read CloudTrail, Bedrock and IAM: {len(items)} records."})
+        return _result(steps)
     try:
         base_url, headers, auth_error = _authenticate_http(provider, connector_config, secrets, destination_policy=policy)
     except Exception as exc:  # noqa: BLE001
@@ -126,16 +140,36 @@ def check_connector_connection(connector: Connector) -> dict[str, Any]:
         return _result([{"step": "Sign-in", "ok": False, "message": auth_error}])
     steps.append({"step": "Sign-in", "ok": True, "message": f"Signed in to {provider.display_name}."})
     mappings = _sailpoint_signal_mappings(connector_config, secrets) if provider.key == "sailpoint" else provider.signal_mappings
+    context = read_context(connector_config, secrets)
     seen: set[str] = set()
+    parents: dict[str, list[dict[str, Any]] | None] = {}
     for mapping in mappings:
-        endpoint = _small(_resolve_endpoint(mapping.endpoint, {**connector_config, **secrets}))
-        if endpoint in seen:
+        if mapping.endpoint == "custom:purview_audit":
+            label = "Purview audit"
+            try:
+                _fetch_records(provider, replace(mapping, endpoint="", max_records=1), url=f"{base_url}/security/auditLog/queries", headers=headers, destination_policy=policy)
+                steps.append({"step": label, "ok": True, "message": "Listed audit log queries (Copilot and AI app interactions arrive one pull after they are asked for)."})
+            except Exception as exc:  # noqa: BLE001
+                steps.append({"step": label, "ok": False, "message": explain_connector_error(provider, exc, what=label, permission=mapping.permission)})
             continue
-        seen.add(endpoint)
-        label = endpoint.split("?")[0]
+        small = replace(mapping, endpoint=_small(mapping.endpoint), max_records=1, match_any=())
+        urls = _endpoint_urls(small, base_url=base_url, context_fields=context, parents=parents)
+        label = _resolve_endpoint(mapping.endpoint, context).split("?")[0].replace("{{parent_id}}", "(each account)")
+        if mapping.per_parent and not urls:
+            parents[mapping.signal_key] = []
+            if parents.get(mapping.per_parent) is not None:
+                steps.append({"step": label, "ok": True, "message": f"Nothing to read under {mapping.per_parent.replace('_', ' ')}: none found."})
+            continue
+        if urls and urls[0] in seen:
+            continue
+        seen.update(urls)
         try:
-            _fetch_records(provider, replace(mapping, max_records=1), url=f"{base_url}{endpoint}", headers=headers, destination_policy=policy)
+            records: list[dict[str, Any]] = []
+            for url in urls[:1]:
+                records.extend(_fetch_records(provider, small, url=url, headers=headers, destination_policy=policy))
+            parents[mapping.signal_key] = records
             steps.append({"step": label, "ok": True, "message": f"Read {label}."})
         except Exception as exc:  # noqa: BLE001
+            parents[mapping.signal_key] = None
             steps.append({"step": label, "ok": False, "message": explain_connector_error(provider, exc, what=label, permission=mapping.permission)})
     return _result(steps)

@@ -78,20 +78,24 @@ MICROSOFT_PERMISSION_MODES: dict[str, dict[str, Any]] = {
     },
 }
 
+#: The application permissions each provider's reads need (app/services/integration_connector_service.py PROVIDERS):
+#: sign-in logs need AuditLog.Read.All and Directory.Read.All (and an Entra ID P1/P2 licence).
 _PROVIDER_REQUIRED_SCOPE_HINTS: dict[str, tuple[str, ...]] = {
-    "entra_id": ("AuditLog.Read.All", "User.Read.All"),
-    "microsoft_365": ("AuditLog.Read.All", "Files.Read.All", "ChatMessage.Read.All", "ChannelMessage.Read.All"),
-    "outlook": ("AuditLog.Read.All", "Mail.ReadBasic.All"),
-    "teams": ("AuditLog.Read.All", "ChatMessage.Read.All", "ChannelMessage.Read.All"),
-    "onedrive_sharepoint": ("AuditLog.Read.All", "Files.Read.All", "Sites.Read.All"),
-    "office_apps": ("AuditLog.Read.All", "Files.Read.All"),
+    "entra_id": ("AuditLog.Read.All", "Directory.Read.All", "Application.Read.All"),
+    "microsoft_365": ("AuditLog.Read.All", "Directory.Read.All", "Sites.Read.All", "AuditLogsQuery.Read.All"),
+    "outlook": ("AuditLog.Read.All", "Directory.Read.All"),
+    "teams": ("Team.ReadBasic.All", "AppCatalog.Read.All", "AuditLog.Read.All", "Directory.Read.All"),
+    "onedrive_sharepoint": ("Sites.Read.All", "Directory.Read.All"),
+    "office_apps": ("AuditLog.Read.All", "Directory.Read.All"),
     # Microsoft Graph security API (alerts_v2, incidents); SecurityEvents.Read.All was for the legacy alerts API,
     # which Microsoft retired in 2026.
     "microsoft_defender": ("SecurityAlert.Read.All", "SecurityIncident.Read.All"),
-    "power_platform": ("AuditLog.Read.All", "User.Read.All", "Files.Read.All"),
+    "power_platform": ("AuditLog.Read.All", "Directory.Read.All"),
 }
 
-_PROVIDERS_WITH_OWN_SCOPES_ONLY = {"microsoft_defender"}
+#: Providers whose reads need only their own permissions: the permission profile's mail, files and chats are not
+#: asked for them (HK-00.03.31: Entra ID, Teams, OneDrive/SharePoint, Office apps and Power Platform read no content).
+_PROVIDERS_WITH_OWN_SCOPES_ONLY = {"microsoft_defender", "entra_id", "teams", "onedrive_sharepoint", "office_apps", "power_platform"}
 
 #: Defender alert and incident fields kept as metadata (no evidence contents, no comments).
 _DEFENDER_METADATA_KEYS = {
@@ -136,6 +140,32 @@ _METADATA_ALLOWED_KEYS = {
     "correlationId",
     "operationType",
     "targetResources",
+    # Enterprise applications, OAuth grants, sites, Teams apps, Purview audit records (HK-00.03.31).
+    "displayName",
+    "appId",
+    "publisherName",
+    "appOwnerOrganizationId",
+    "servicePrincipalType",
+    "accountEnabled",
+    "clientId",
+    "consentType",
+    "scope",
+    "principalId",
+    "resourceId",
+    "webUrl",
+    "name",
+    "distributionMethod",
+    "externalId",
+    "activityDateTime",
+    "category",
+    "result",
+    "loggedByService",
+    "operation",
+    "auditLogRecordType",
+    "service",
+    "userType",
+    "objectId",
+    "clientIp",
 }
 
 _CONTENT_KEYS = {

@@ -83,12 +83,13 @@ class _FakeHTTPClient:
         return self.get(url, headers=kwargs.get("headers"))
 
     def get(self, url: str, headers=None):
+        # OpenAI usage and costs answer daily buckets, each with its results (HK-00.03.31 reads the results).
         if "/organization/usage/completions" in url:
-            return _FakeResponse({"data": [{"id": "cmp-1", "prompt_tokens": 12}]})
+            return _FakeResponse({"object": "page", "has_more": False, "data": [{"start_time": 1765000000, "results": [{"model": "gpt-4o", "input_tokens": 12}]}]})
         if "/organization/usage/embeddings" in url:
-            return _FakeResponse({"data": [{"id": "emb-1", "tokens": 33}]})
+            return _FakeResponse({"object": "page", "has_more": False, "data": [{"start_time": 1765000000, "results": [{"model": "text-embedding-3-small", "input_tokens": 33}]}]})
         if "/organization/costs" in url:
-            return _FakeResponse({"data": [{"id": "cost-1", "amount": 99.0}]})
+            return _FakeResponse({"object": "page", "has_more": False, "data": [{"start_time": 1765000000, "results": [{"amount": {"value": 99.0, "currency": "usd"}}]}]})
         return _FakeResponse({"data": []})
 
     def post(self, url: str, data=None, json=None, headers=None):
