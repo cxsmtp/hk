@@ -44,6 +44,8 @@ OPENAI_BUCKET_ID_FIELDS = ("start_time", "model", "project_id", "api_key_id", "u
 ANTHROPIC_BUCKET_ID_FIELDS = ("starting_at", "model", "workspace_id", "api_key_id", "service_tier", "context_window", "inference_geo", "description", "cost_type", "token_type")
 #: Safety caps of one read in one pull (the rest is read at the next pull, from where this one stopped).
 EVENT_MAX_RECORDS = 10000
+#: Akamai SIEM refuses a from time more than 12 hours ago.
+AKAMAI_SIEM_MAX_AGE_SECONDS = 12 * 3600 - 300
 INVENTORY_MAX_RECORDS = 20000
 #: Usage and cost buckets: today's (and, near midnight, yesterday's) bucket still grows, so two days are read again.
 USAGE_OVERLAP_SECONDS = 2 * 86400
@@ -131,6 +133,10 @@ class SignalMapping:
     server_prefixes: tuple[str, ...] = ()
     #: The field of a parent record that names it in {{parent_id}}.
     parent_id_key: str = "id"
+    #: The vendor refuses a start older than this (Akamai SIEM: 12 hours); 0 is the default (30 days).
+    cursor_max_age_seconds: int = 0
+    #: The read runs only when the connector names this setting (Akamai SIEM: the security configuration's ID).
+    needs_config: str = ""
     #: Where the read is made: "" is the provider's own HTTP API at ``endpoint``; "mde" is Microsoft Defender for
     #: Endpoint (app/services/defender_endpoint_service.py), read by its own client, not by ``endpoint``.
     source: str = ""
@@ -1927,13 +1933,16 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="akamai",
         display_name="Akamai API Security",
         category="api_security",
+        # Akamai's APIs take EdgeGrid (EG1-HMAC-SHA256) signatures only; until HK-00.03.36 the connector sent a Bearer
+        # token, which Akamai refuses, so it never fetched anything.
         supports_live_pull=True,
         base_url=None,
-        auth_mode="bearer",
+        auth_mode="edgegrid",
+        host_suffixes=("akamaiapis.net",),
         connector_spec=_spec(
-            auth_method="Bearer API token",
-            scopes=("appsec:read", "config:read"),
-            data_pulled=("AppSec events", "Security configs", "Security policies"),
+            auth_method="EdgeGrid API client (client token, client secret, access token) at https://akab-….luna.akamaiapis.net",
+            scopes=("Application Security: READ-ONLY", "SIEM: READ-WRITE (only to read security events)"),
+            data_pulled=("Security configurations", "Security policies of each configuration's latest version", "Security events (SIEM)"),
             polling_cadence_minutes=15,
             evidence_nodes_produced=(
                 "connector.akamai.appsec.events",
@@ -1943,16 +1952,6 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         ),
         signal_mappings=(
             SignalMapping(
-                signal_key="appsec_events",
-                signal_type="api.akamai.appsec.events",
-                control_id="CTRL-TOOL-001",
-                severity="high",
-                evidence_signal_type="connector.akamai.appsec.events",
-                drift_title="Akamai AppSec event drift",
-                endpoint="/appsec/v1/events?limit=5",
-                list_key="events",
-            ),
-            SignalMapping(
                 signal_key="appsec_configs",
                 signal_type="api.akamai.appsec.configs",
                 control_id="CTRL-AI-IAM-001",
@@ -1961,6 +1960,8 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 drift_title="Akamai AppSec config drift",
                 endpoint="/appsec/v1/configs",
                 list_key="configurations",
+                paging="none",
+                permission="the API client's access to Application Security (READ-ONLY) in Akamai Control Center → Identity & access → API clients",
             ),
             SignalMapping(
                 signal_key="appsec_policies",
@@ -1969,8 +1970,30 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.akamai.appsec.policies",
                 drift_title="Akamai AppSec policy drift",
-                endpoint="/appsec/v1/security-policies",
+                endpoint="/appsec/v1/configs/{{parent_id}}/versions/{{parent.latestVersion}}/security-policies",
                 list_key="policies",
+                paging="none",
+                per_parent="appsec_configs",
+                permission="the API client's access to Application Security (READ-ONLY)",
+            ),
+            SignalMapping(
+                signal_key="appsec_events",
+                signal_type="api.akamai.appsec.events",
+                control_id="CTRL-TOOL-001",
+                severity="high",
+                evidence_signal_type="connector.akamai.appsec.events",
+                drift_title="Akamai AppSec event drift",
+                endpoint="/siem/v1/configs/{{siem_config_id}}?from={{since_unix}}&limit=10000",
+                list_key="events",
+                paging="akamai_siem",
+                cursor_field="httpMessage.start",
+                cursor_order="asc",
+                cursor_overlap=300,
+                cursor_max_age_seconds=AKAMAI_SIEM_MAX_AGE_SECONDS,
+                max_records=50000,
+                needs_config="siem_config_id",
+                permission="the API client's access to SIEM (READ-WRITE, which reading security events needs) and SIEM integration turned on for the security configuration",
+                needs="the SIEM integration turned on for the security configuration (its ID in the connector)",
             ),
         ),
     ),
@@ -2272,6 +2295,13 @@ _SETUP_FIELDS: dict[str, list[dict[str, Any]]] = {
         _field("username", "CyberArk user (self-hosted)", "text", "secrets", required=False),
         _field("password", "Password (self-hosted)", "secret", "secrets", required=False),
         _field("access_token", "Or a session token", "secret", "secrets", required=False),
+    ],
+    "akamai": [
+        _field("base_url", "API host", help="The host of the API client's credentials: https://akab-….luna.akamaiapis.net."),
+        _field("client_token", "Client token", "secret", "secrets"),
+        _field("client_secret", "Client secret", "secret", "secrets"),
+        _field("access_token", "Access token", "secret", "secrets", help="Akamai Control Center → Identity & access → API clients → your client: Application Security READ-ONLY, and SIEM READ-WRITE for security events."),
+        _field("siem_config_id", "Security configuration ID for SIEM (optional)", required=False, help="The ID of a security configuration with the SIEM integration turned on; without it, security events are not read."),
     ],
     "sailpoint": [
         _field("api_variant", "SailPoint", "select", required=False, options=[
@@ -3455,6 +3485,18 @@ def _authenticate_http(
         except (ValueError, CheckmarxAuthError) as exc:
             return "", {}, f"Checkmarx One authentication failed: {exc}"
 
+    if provider.auth_mode == "edgegrid":
+        client_token = _first_non_empty(secrets, ["client_token"])
+        client_secret = _first_non_empty(secrets, ["client_secret"])
+        access_token = _first_non_empty(secrets, ["access_token"])
+        if not client_token or not client_secret or not access_token:
+            return "", {}, "Akamai: enter the API client's client token, client secret and access token (Identity & access → API clients → the client → Credentials)."
+        if not urlsplit(base_url).netloc.lower().endswith(".akamaiapis.net"):
+            return "", {}, "Akamai: the address is the API client's host, https://akab-….luna.akamaiapis.net."
+        headers = SignedHeaders({"Accept": "application/json"})
+        headers.auth = EdgeGridAuth(client_token=client_token, client_secret=client_secret, access_token=access_token)
+        return base_url, headers, ""
+
     if provider.auth_mode == "cyberark_logon":
         token = _first_non_empty(secrets, ["access_token", "token"])
         if cyberark_variant(connector_config) == "privilege_cloud":
@@ -4131,9 +4173,9 @@ def _is_timed(mapping: SignalMapping) -> bool:
     return bool(mapping.cursor_field) or mapping.paging == "netskope" or "{{since_" in mapping.endpoint or "{{until_" in mapping.endpoint
 
 
-def read_window(entry: Any, *, now: datetime, lookback_days: int) -> ReadWindow:
+def read_window(entry: Any, *, now: datetime, lookback_days: int, max_age_seconds: int = 0) -> ReadWindow:
     entry = entry if isinstance(entry, dict) else {}
-    floor = now - timedelta(days=CURSOR_MAX_AGE_DAYS)
+    floor = now - (timedelta(seconds=max_age_seconds) if max_age_seconds else timedelta(days=CURSOR_MAX_AGE_DAYS))
     since = _parse_time(entry.get("since")) or (now - timedelta(days=lookback_days))
     since = min(max(since, floor), now)
     until = _parse_time(entry.get("until"))
@@ -4165,7 +4207,7 @@ def advance_window(mapping: SignalMapping, window: ReadWindow, outcome: dict[str
         # Netskope's iterator remembers where the index stopped; the first pull starts it at the lookback time.
         return {"started": True}
     overlap = timedelta(seconds=max(0, int(mapping.cursor_overlap)))
-    floor = now - timedelta(days=CURSOR_MAX_AGE_DAYS)
+    floor = now - (timedelta(seconds=mapping.cursor_max_age_seconds) if mapping.cursor_max_age_seconds else timedelta(days=CURSOR_MAX_AGE_DAYS))
     newest, oldest = outcome.get("newest"), outcome.get("oldest")
     if outcome.get("complete", True):
         top = window.hwm or window.until
@@ -4218,6 +4260,11 @@ def _send(
     """One request of a connector, through the pull's client when there is one (retries, Retry-After, timeouts; the
     destination policy checked on the request and each redirect)."""
 
+    signer = getattr(kwargs.get("headers"), "auth", None)
+    if signer is not None:
+        # Signed per request (Akamai EdgeGrid): the signature covers the path, the query and a fresh timestamp.
+        kwargs["headers"] = dict(kwargs["headers"])
+        kwargs["auth"] = signer
     http = _PULL_HTTP.get()
     if http is not None and http.policy is policy:
         return http.request(method, url, timeout=timeout, retry=retry, retry_if=retry_if, **kwargs)
@@ -4231,6 +4278,43 @@ def _pause(seconds: float) -> None:
         http.sleep(seconds)
     else:
         _connector_http._sleep(seconds)
+
+
+class SignedHeaders(dict):
+    """Headers whose requests are also signed one by one (``auth``: an httpx.Auth)."""
+
+    auth: Any = None
+
+
+class EdgeGridAuth(httpx.Auth):
+    """Akamai EdgeGrid (EG1-HMAC-SHA256), as techdocs.akamai.com/developer/docs/authenticate-with-edgegrid describes:
+    the signing key is HMAC-SHA256(client_secret, timestamp) in base64; the signature is HMAC-SHA256(signing key, the
+    tab-joined method, scheme, host, path and query, canonical headers (none), the body's SHA-256 in base64 (POST
+    only) and the Authorization header so far) in base64."""
+
+    MAX_BODY = 131072
+
+    def __init__(self, *, client_token: str, client_secret: str, access_token: str) -> None:
+        self.client_token, self.client_secret, self.access_token = client_token, client_secret, access_token
+
+    def header(self, method: str, url: str, body: bytes = b"", *, timestamp: str | None = None, nonce: str | None = None) -> str:
+        import hmac
+        import uuid
+
+        moment = timestamp or datetime.now(timezone.utc).strftime("%Y%m%dT%H:%M:%S+0000")
+        unsigned = f"EG1-HMAC-SHA256 client_token={self.client_token};access_token={self.access_token};timestamp={moment};nonce={nonce or uuid.uuid4()};"
+        parts = urlsplit(url)
+        content_hash = ""
+        if method.upper() == "POST" and body:
+            content_hash = base64.b64encode(hashlib.sha256(body[: self.MAX_BODY]).digest()).decode()
+        data = "\t".join([method.upper(), parts.scheme, parts.netloc.lower(), parts.path + (f"?{parts.query}" if parts.query else ""), "", content_hash, unsigned])
+        signing_key = base64.b64encode(hmac.new(self.client_secret.encode(), moment.encode(), hashlib.sha256).digest())
+        signature = base64.b64encode(hmac.new(signing_key, data.encode(), hashlib.sha256).digest()).decode()
+        return f"{unsigned}signature={signature}"
+
+    def auth_flow(self, request: httpx.Request) -> Any:
+        request.headers["Authorization"] = self.header(request.method, str(request.url), request.content or b"")
+        yield request
 
 
 def _connector_verify(provider: ProviderDefinition, connector_config: dict[str, Any]) -> Any:
@@ -4358,7 +4442,9 @@ def _pull_http_signals(
         key = ""
         if _is_timed(mapping) and not mapping.per_parent:
             key = read_state_key(provider.key, mapping.endpoint + _app_filter_clause(mapping))
-            window = read_window(old_reads.get(key), now=now, lookback_days=lookback)
+            window = read_window(old_reads.get(key), now=now, lookback_days=lookback, max_age_seconds=mapping.cursor_max_age_seconds)
+        if mapping.needs_config and not str(connector_config.get(mapping.needs_config) or "").strip():
+            continue  # an optional read the connector has not been set up for
         fields = _mapping_fields(mapping, context_fields, window)
         urls = _endpoint_urls(mapping, base_url=base_url, context_fields=fields, parents=by_signal)
         if mapping.per_parent and by_signal.get(mapping.per_parent) is None and errors is not None:

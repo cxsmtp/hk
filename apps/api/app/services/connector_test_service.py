@@ -163,6 +163,10 @@ def _test_http(provider: Any, connector_config: dict[str, Any], secrets: dict[st
             except Exception as exc:  # noqa: BLE001
                 steps.append({"step": label, "ok": False, "message": explain_connector_error(provider, exc, what=label, permission=mapping.permission)})
             continue
+        if mapping.needs_config and not str(connector_config.get(mapping.needs_config) or "").strip():
+            label = _resolve_endpoint(mapping.endpoint, context).split("?")[0].split("/{{")[0]
+            steps.append({"step": label, "ok": True, "skipped": True, "message": f"Skipped {label}: the connector has no {mapping.needs_config.replace('_', ' ')}."})
+            continue
         small = replace(mapping, max_records=1, match_any=(), detail_max=1)
         urls = [_small(url) for url in _endpoint_urls(mapping, base_url=base_url, context_fields=_mapping_fields(mapping, context), parents=parents)]
         label = _resolve_endpoint(mapping.endpoint, context).split("?")[0].replace("{{parent_id}}", "(each account)")

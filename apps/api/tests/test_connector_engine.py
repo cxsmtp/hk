@@ -593,3 +593,50 @@ def test_aws_test_connection_reads_once_each_and_does_not_pull(fake: Fake, monke
     wrong = dict(AWS_CONFIG, external_id="nope")
     (step,) = ics.aws_test_steps(AWS_SECRETS, wrong, destination_policy=_policy())
     assert not step["ok"] and "sts:AssumeRole" in step["message"]
+
+
+# ── Akamai: EdgeGrid ───────────────────────────────────────────────────────────────────────────────────────────────
+
+#: Akamai's own EdgeGrid test vectors (github.com/akamai/AkamaiOPEN-edgegrid-python, akamai/edgegrid/test/testcases.json
+#: and testdata.json): dummy credentials, a fixed timestamp and nonce, and the Authorization header each must give.
+EG_HOST = "akaa-baseurl-xxxxxxxxxxx-xxxxxxxxxxxxx.luna.akamaiapis.net"
+EG_PREFIX = "EG1-HMAC-SHA256 client_token=akab-client-token-xxx-xxxxxxxxxxxxxxxx;access_token=akab-access-token-xxx-xxxxxxxxxxxxxxxx;timestamp=20140321T19:34:21+0000;nonce=nonce-xx-xxxx-xxxx-xxxx-xxxxxxxxxxxx;"  # gitleaks:allow - Akamai's public test vector
+
+
+def test_edgegrid_signatures_match_akamais_test_vectors() -> None:
+    auth = ics.EdgeGridAuth(
+        client_token="akab-client-token-xxx-xxxxxxxxxxxxxxxx",  # gitleaks:allow - Akamai's public test vector
+        client_secret="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=",  # gitleaks:allow - Akamai's public test vector
+        access_token="akab-access-token-xxx-xxxxxxxxxxxxxxxx",  # gitleaks:allow - Akamai's public test vector
+    )
+    fixed = {"timestamp": "20140321T19:34:21+0000", "nonce": "nonce-xx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"}
+    assert auth.header("GET", f"https://{EG_HOST}/", **fixed) == EG_PREFIX + "signature=tL+y4hxyHxgWVD30X3pWnGKHcPzmrIF+LThiAOhMxYU="
+    assert auth.header("GET", f"https://{EG_HOST}/testapi/v1/t1?p1=1&p2=2", **fixed) == EG_PREFIX + "signature=hKDH1UlnQySSHjvIcZpDMbQHihTQ0XyVAKZaApabdeA="
+    assert auth.header("POST", f"https://{EG_HOST}/testapi/v1/t3", b"datadatadatadatadatadatadatadata", **fixed) == EG_PREFIX + "signature=hXm4iCxtpN22m4cbZb4lVLW5rhX8Ca82vCFqXzSTPe4="
+
+
+def test_akamai_reads_configs_policies_and_siem_events_signed_with_edgegrid(fake: Fake) -> None:
+    host = "akab-hawk.luna.akamaiapis.net"
+
+    def signed(route: Route) -> Route:
+        def check(r: Request) -> tuple[int, dict[str, str], Any]:
+            if not str(r.headers.get("Authorization") or "").startswith("EG1-HMAC-SHA256 client_token=ct;access_token=at;timestamp="):
+                return 401, {}, {"type": "https://problems.luna.akamaiapis.net/-/pep-authn/deny", "title": "Not authorized"}
+            return route(r)
+
+        return check
+
+    events = [{"httpMessage": {"start": str(int(datetime.now(timezone.utc).timestamp()) - 60 * i), "host": "api.acme.example", "path": "/v1/chat"}, "attackData": {"configId": "14227", "rules": "OWASP"}} for i in range(3)]
+    ndjson = ("\n".join(json.dumps(e) for e in events) + "\n" + json.dumps({"total": 3, "offset": "0d6c-abc", "limit": 10000})).encode()
+    fake.on(host, "/appsec/v1/configs", signed(lambda r: (200, {}, {"configurations": [{"id": 14227, "name": "Web", "latestVersion": 4, "productionVersion": 3}]})))
+    fake.on(host, "/appsec/v1/configs/14227/versions/4/security-policies", signed(lambda r: (200, {}, {"configId": 14227, "version": 4, "policies": [{"policyId": "PL_1", "policyName": "API policy"}]})))
+    fake.on(host, "/siem/v1/configs/14227", signed(lambda r: (200, {"Content-Type": "application/json"}, ndjson)))
+    secrets = {"client_token": "ct", "client_secret": "cs", "access_token": "at"}  # gitleaks:allow - test values
+    result = _pull("akamai", {}, config={"base_url": f"https://{host}", "siem_config_id": "14227"}, secrets=secrets)
+    assert result.status == "success", result.error
+    counts: dict[str, int] = {}
+    for item in result.items:
+        counts[item["item_type"]] = counts.get(item["item_type"], 0) + 1
+    assert counts == {"appsec_configs": 1, "appsec_policies": 1, "appsec_events": 3}
+    siem = next(r for r in fake.requests if r.path.startswith("/siem/"))
+    assert int(siem.q("from")) >= datetime.now(timezone.utc).timestamp() - 12 * 3600  # SIEM takes 12 hours back at most
