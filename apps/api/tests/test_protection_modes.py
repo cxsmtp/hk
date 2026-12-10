@@ -330,6 +330,120 @@ def test_data_transfer_check_follows_the_mode(test_env) -> None:
     assert masked["decision"] not in {"block", "require_justification"}
 
 
+# A file cannot be masked: in Mask mode an upload a rule blocks stays blocked.
+CUSTOMER_ROWS = [
+    "Customer list Q3 - account owner export",
+    "Jane Doe, jane.doe@acme-customer.example, +1 415 555 0100, 4111 1111 1111 1111",
+    "John Roe, john.roe@globex-client.example, +1 415 555 0101, 5555 5555 5555 4444",
+    "Ana Lima, ana.lima@initech-corp.example, +44 20 7946 0958, 4012 8888 8888 1881",
+]
+
+
+def _customer_pdf() -> bytes:
+    import fitz
+
+    doc = fitz.open()
+    page = doc.new_page()
+    for index, line in enumerate(CUSTOMER_ROWS):
+        page.insert_text((72, 72 + 14 * index), line, fontsize=10)
+    return doc.tobytes()
+
+
+def _customer_docx() -> bytes:
+    import io
+    import zipfile
+
+    body = "".join(f"<w:p><w:r><w:t>{line}</w:t></w:r></w:p>" for line in CUSTOMER_ROWS)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", f"<w:document><w:body>{body}</w:body></w:document>")
+    return buffer.getvalue()
+
+
+def _file_check(client: TestClient, headers: dict[str, str], file_meta: dict, *, domain: str = "chatgpt.com") -> dict:
+    import base64 as _b64
+
+    meta = dict(file_meta)
+    if isinstance(meta.get("content"), bytes):
+        meta["content_b64"] = _b64.b64encode(meta.pop("content")).decode()
+        meta["content_encoding"] = "base64"
+    payload = {
+        "correlation_id": f"file-{meta.get('name')}-{abs(hash(str(sorted(meta))))}",
+        "copy_context": {
+            "source_url": f"https://{domain}/", "source_domain": domain, "source_surface_type": "ai_tool",
+            "source_classification_hint": "protected", "copied_text_hash": "y" * 64,
+            "copied_text_preview_redacted": meta.get("name"), "timestamp": "2026-12-10T10:00:00Z",
+        },
+        "paste_context": {
+            "destination_url": f"https://{domain}/", "destination_domain": domain, "destination_surface_type": "ai_tool",
+            "destination_input_context": "file_input", "timestamp": "2026-12-10T10:00:01Z",
+        },
+        "file_meta": [meta],
+    }
+    result = client.post("/runtime-control/data-transfer-check", headers=headers, json=payload)
+    assert result.status_code == 200, result.text
+    return result.json()
+
+
+def _sanction(test_env, headers: dict[str, str], domain: str = "chatgpt.com") -> None:
+    from app.db.models.discovery import DiscoveryApplication
+    from app.services.discovery_service import discovery_key_for_name
+
+    with test_env["SessionLocal"]() as db:
+        db.add(DiscoveryApplication(
+            tenant_id=headers["X-Tenant-ID"], tool_key=discovery_key_for_name(domain), tool_name=domain,
+            vendor="OpenAI", status="approved", provisional_risk_tier="high",
+        ))
+        db.commit()
+
+
+def test_mask_keeps_a_file_upload_blocked_while_a_paste_becomes_a_warning(test_env) -> None:
+    client = test_env["client"]
+    headers = _owner(client, "modes-file@example.com")
+    pdf = {"name": "q3-customers.pdf", "size": 1, "type": "application/pdf", "mime_type": "application/pdf", "content": _customer_pdf()}
+
+    _set_mode(client, headers, "block")
+    assert _file_check(client, headers, pdf)["decision"] == "block"
+    _set_mode(client, headers, "mask")
+    masked = _file_check(client, headers, pdf)
+    assert masked["decision"] == "block", masked
+    assert masked["protection_mode"] == "mask"
+    # (Pastes keep Mask's own handling, never a block: test_data_transfer_check_follows_the_mode.)
+    _set_mode(client, headers, "monitor")
+    monitored = _file_check(client, headers, pdf)
+    assert monitored["decision"] == "allow"
+    assert monitored["monitored_decision"] == "block"
+
+
+def test_a_customer_pdf_or_word_file_to_an_approved_chatgpt_is_checked_on_its_content(test_env) -> None:
+    client = test_env["client"]
+    headers = _owner(client, "modes-content@example.com")
+    _sanction(test_env, headers)
+    _set_mode(client, headers, "block")
+    pdf = _file_check(client, headers, {"name": "q3.pdf", "size": 1, "type": "application/pdf", "mime_type": "application/pdf", "content": _customer_pdf()})
+    assert pdf["decision"] == "block", pdf
+    assert not pdf.get("content_unverified")
+    docx_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    docx = _file_check(client, headers, {"name": "q3.docx", "size": 1, "type": docx_type, "mime_type": docx_type, "content": _customer_docx()})
+    assert docx["decision"] == "block", docx
+    assert not docx.get("content_unverified")
+    # Only a name and a size: nothing was read, and the client is told so (it then asks for a justification).
+    unread = _file_check(client, headers, {"name": "q3-big.pdf", "size": 9_000_000, "type": "application/pdf", "mime_type": "application/pdf"})
+    assert unread["content_unverified"] is True
+    _set_mode(client, headers, "mask")
+    assert _file_check(client, headers, {"name": "q3.pdf", "size": 1, "type": "application/pdf", "mime_type": "application/pdf", "content": _customer_pdf()})["decision"] == "block"
+
+
+def test_office_files_are_read_from_their_bytes() -> None:
+    from app.services.sensitive_data_detection_service import extract_text_from_binary_for_ocr_task
+
+    text = extract_text_from_binary_for_ocr_task(file_name="q3.docx", mime_type="", content_bytes=_customer_docx())
+    assert "jane.doe@acme-customer.example" in text
+    assert text.count("\n") >= len(CUSTOMER_ROWS) - 1
+    assert extract_text_from_binary_for_ocr_task(file_name="q3.docx", mime_type="", content_bytes=b"not a zip") == ""
+
+
 # ---- LLM gateway -------------------------------------------------------------------------------------------------------
 
 

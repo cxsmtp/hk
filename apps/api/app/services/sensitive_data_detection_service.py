@@ -487,6 +487,58 @@ def _looks_like_image(file_meta: dict[str, Any]) -> bool:
     )
 
 
+_OFFICE_TEXT_PARTS = {
+    "docx": re.compile(r"^word/(?:document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml$", re.I),
+    "pptx": re.compile(r"^ppt/(?:slides/slide\d+|notesSlides/notesSlide\d+)\.xml$", re.I),
+    "xlsx": re.compile(r"^xl/(?:sharedStrings|worksheets/sheet\d+)\.xml$", re.I),
+}
+#: Uncompressed XML read from one Office file at most (a ZIP bomb stops here).
+_OFFICE_TEXT_MAX_XML_BYTES = 40 * 1024 * 1024
+
+
+def _office_kind(file_meta: dict[str, Any]) -> str:
+    name = _normalize_text(file_meta.get("name")).lower()
+    mime = _normalize_text(file_meta.get("mime_type") or file_meta.get("content_type")).lower()
+    if name.endswith((".docx", ".docm")) or "wordprocessingml" in mime:
+        return "docx"
+    if name.endswith(".pptx") or "presentationml" in mime:
+        return "pptx"
+    if name.endswith((".xlsx", ".xlsm")) or "spreadsheetml" in mime:
+        return "xlsx"
+    return ""
+
+
+def _extract_text_from_office_zip(file_bytes: bytes, kind: str) -> str:
+    """The text of a Word / PowerPoint / Excel file (its XML parts), so their content is checked like a PDF's."""
+
+    import zipfile
+
+    pattern = _OFFICE_TEXT_PARTS.get(kind)
+    if pattern is None:
+        return ""
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(file_bytes))
+    except Exception:
+        return ""
+    parts: list[str] = []
+    budget = _OFFICE_TEXT_MAX_XML_BYTES
+    with archive:
+        for info in sorted(archive.infolist(), key=lambda item: item.filename):
+            if not pattern.match(info.filename) or info.file_size > budget:
+                continue
+            budget -= info.file_size
+            try:
+                xml = archive.read(info).decode("utf-8", errors="ignore")
+            except Exception:
+                continue
+            xml = re.sub(r"</(?:w:p|a:p|row|si)>", "\n", xml)
+            text = re.sub(r"<[^>]+>", " ", xml)
+            for entity, char in (("&lt;", "<"), ("&gt;", ">"), ("&quot;", '"'), ("&apos;", "'"), ("&amp;", "&")):
+                text = text.replace(entity, char)
+            parts.append(re.sub(r"[ \t]+", " ", text))
+    return "\n".join(part.strip() for part in parts if part.strip())
+
+
 def _extract_text_with_pdf_libs(file_bytes: bytes) -> str:
     try:
         import fitz  # type: ignore
@@ -546,6 +598,9 @@ def extract_text_from_binary_for_ocr_task(
         return _extract_text_with_tesseract(content_bytes)
     if _looks_like_image(meta):
         return _extract_text_with_tesseract(content_bytes)
+    office_kind = _office_kind(meta)
+    if office_kind:
+        return _extract_text_from_office_zip(content_bytes, office_kind)
     return ""
 
 
