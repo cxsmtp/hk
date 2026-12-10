@@ -8,6 +8,7 @@ import type { AiUseNoticeBody, AiUseNoticeSettings } from "@/lib/ai-use-notice";
 import type { AiConnectorAttempt, AiConnectorPolicyBody, AiConnectorPolicyView } from "@/lib/ai-connector-policy";
 import type { TopicPolicyBody, TopicPolicySettings, TopicPolicyTestResult } from "@/lib/topic-policies";
 import type { CreatedToken, DeviceListing, EnrollmentToken, RolloutInfo } from "@/lib/extension-devices";
+import type { AiSite, AiSiteInput, AiSitesView } from "@/lib/extension-ai-sites";
 import type { AppKeyCreated, AppKeyList, AppKey, ConnectionTestResult, ModelEndpoint, ModelEndpointInput, ModelEndpointResponse } from "@/lib/ai-system-connectivity";
 import type { AcmeStatus, HttpsCertificateReport, HttpsMode, HttpsStatus, UploadFile } from "@/lib/https-settings";
 import type { BackupEncryption, BackupFile, BackupInfo, BackupKeyShown, BackupNotice, BackupsStatus, Readiness } from "@/lib/backups-settings";
@@ -2267,6 +2268,13 @@ export const api = {
   createEnrollmentToken: (body: { label?: string; expires_in_days?: number | null; rotate?: boolean }) =>
     request<CreatedToken>("/extension/enrollment-tokens", { method: "POST", body: JSON.stringify(body) }),
   revokeEnrollmentToken: (id: string) => request<EnrollmentToken>(`/extension/enrollment-tokens/${encodeURIComponent(id)}/revoke`, { method: "POST", body: "{}" }),
+  // Deployments → AI sites (apps/api/app/api/routers/extension_ai_sites.py).
+  aiSites: () => request<AiSitesView>("/extension/ai-sites"),
+  addAiSite: (body: AiSiteInput) => request<AiSite>("/extension/ai-sites", { method: "POST", body: JSON.stringify(body) }),
+  updateAiSite: (appId: string, body: AiSiteInput) =>
+    request<AiSite>(`/extension/ai-sites/${encodeURIComponent(appId)}`, { method: "PATCH", body: JSON.stringify(body) }),
+  removeAiSite: (appId: string, scope: "workspace" | "server" = "workspace") =>
+    request<{ ok: boolean }>(`/extension/ai-sites/${encodeURIComponent(appId)}?scope=${scope}`, { method: "DELETE" }),
   aiToolsUsage: () => request<AIToolsUsageWorkspace>("/ai-tools-usage?limit=250"),
   getEndpointFloorStatus: () =>
     request<EndpointEnforcementFloorSummary>("/endpoint-agent/floor/status"),

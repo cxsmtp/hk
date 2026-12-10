@@ -102,7 +102,7 @@ def update_site(app_id: str, body: dict[str, Any] = Body(...), db: Session = Dep
     return site
 
 
-@router.delete("/{app_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{app_id}")
 def remove_site(app_id: str, scope: str | None = Query(default=None), db: Session = Depends(get_db), ctx: TenantContext = Depends(manager)):
     chosen = _scope(ctx, scope)
     try:
@@ -112,4 +112,4 @@ def remove_site(app_id: str, scope: str | None = Query(default=None), db: Sessio
         raise _refused(error) from None
     _audit(db, ctx, action="extension.ai_site.removed", app_id=app_id[:40], scope=chosen)
     db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return {"ok": True}

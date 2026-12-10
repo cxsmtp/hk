@@ -72,6 +72,7 @@ export const LIFECYCLE_NAV_ITEMS = [
       { href: "/surface-coverage", label: "Surface Coverage", description: "Inline, monitor-only and outside control" },
       { href: "/deploy/silent-rollout", label: "Silent rollout", description: "Push the browser extension with no sign-in" },
       { href: "/deploy/devices", label: "Browser devices", description: "Machines, people and AI accounts per device" },
+      { href: "/deploy/ai-sites", label: "AI sites", description: "The AI sites the browser extension inspects, and your own" },
       { href: "/control-coverage/source-control/github-repository-boundary", label: "GitHub", description: "Connect repositories and govern AI access" },
     ],
   },

@@ -142,7 +142,7 @@ def test_a_custom_site_is_changed_turned_off_and_removed(env) -> None:
     policy = client.get("/extension/policy-sync", headers=headers).json()
     assert "corp_assistant" not in [item["app_id"] for item in policy["site_profiles"]]
     assert "corp_assistant" in policy["site_profiles_disabled"]
-    assert client.delete("/extension/ai-sites/corp_assistant", headers=headers).status_code == 204
+    assert client.delete("/extension/ai-sites/corp_assistant", headers=headers).json() == {"ok": True}
     assert client.delete("/extension/ai-sites/corp_assistant", headers=headers).status_code == 404
     assert client.get("/extension/policy-sync", headers=headers).json()["site_profiles_disabled"] == []
 
