@@ -957,14 +957,15 @@ def test_the_network_sheet_lists_the_connectors_services(env, monkeypatch):
         db.commit()
     info = env["client"].get("/network", headers=headers).json()
     rows = info["requirements"]
-    slack = [r for r in rows if r["host"] == "slack.com"]
+    # Slack is read through its Audit Logs API at api.slack.com (HK-00.03.31).
+    slack = [r for r in rows if r["host"] == "api.slack.com"]
     assert slack and slack[0]["why"].startswith("A connector you set up")
     assert any(r["host"] == "graph.microsoft.com" and r["why"] == "Only if you connect it." for r in rows)
     assert any(r["host"] == "iam.checkmarx.net" for r in rows)
     assert any(r["what"] == "Email server" and r["route"].startswith("Direct") for r in rows)
-    assert info["targets"] == [{"host": "slack.com", "port": 443}]
+    assert info["targets"] == [{"host": "api.slack.com", "port": 443}]
     assert info["text"].startswith("Network requirements for Hawk AI\n\nOutgoing web traffic goes directly")
-    assert "- Outgoing to slack.com, port 443 (Direct): Slack." in info["text"]
+    assert "- Outgoing to api.slack.com, port 443 (Direct): Slack." in info["text"]
 
 
 # ---------------------------------------------------------------------------------------------------------------------

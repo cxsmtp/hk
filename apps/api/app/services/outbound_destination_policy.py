@@ -148,8 +148,18 @@ class OutboundDestinationPolicy:
         allowed_origins: Mapping[str, Collection[str]],
         *,
         resolver: Resolver | None = None,
+        allowed_host_suffixes: Mapping[str, Collection[str]] | None = None,
     ) -> None:
         self._resolver = resolver or _system_resolver
+        # Vendor-owned domains under which each customer has its own host (acme.atlassian.net, acme.goskope.com,
+        # acme.openai.azure.com): https on port 443 only, built in by the server, never from a connector's config.
+        self._allowed_host_suffixes = {
+            str(source).strip().lower(): tuple(
+                "." + str(suffix).strip().lower().lstrip(".") for suffix in suffixes if str(suffix).strip(" .")
+            )
+            for source, suffixes in (allowed_host_suffixes or {}).items()
+            if str(source).strip()
+        }
         self._allowed_origins = {
             str(source).strip().lower(): frozenset(
                 _canonical_allowlist_origin(origin) for origin in origins
@@ -161,7 +171,11 @@ class OutboundDestinationPolicy:
     def validate(self, url: str, *, source: str) -> ValidatedDestination:
         source_key = str(source or "").strip().lower()
         origin, hostname, port = _canonical_destination(url)
-        if origin not in self._allowed_origins.get(source_key, frozenset()):
+        under_vendor_domain = port == 443 and any(
+            hostname.endswith(suffix) and len(hostname) > len(suffix)
+            for suffix in self._allowed_host_suffixes.get(source_key, ())
+        )
+        if origin not in self._allowed_origins.get(source_key, frozenset()) and not under_vendor_domain:
             raise OutboundDestinationPolicyError(
                 f"destination_not_allowed:{source_key}:{origin}"
             )
@@ -213,6 +227,7 @@ def build_outbound_destination_policy(
     *,
     administrator_allowlist: str | None = None,
     resolver: Resolver | None = None,
+    allowed_host_suffixes: Mapping[str, Collection[str]] | None = None,
 ) -> OutboundDestinationPolicy:
     if administrator_allowlist is None:
         from app.core.config import settings
@@ -224,7 +239,7 @@ def build_outbound_destination_policy(
     }
     for source, origins in parse_administrator_allowlist(administrator_allowlist).items():
         merged.setdefault(source, []).extend(origins)
-    return OutboundDestinationPolicy(merged, resolver=resolver)
+    return OutboundDestinationPolicy(merged, resolver=resolver, allowed_host_suffixes=allowed_host_suffixes)
 
 
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}

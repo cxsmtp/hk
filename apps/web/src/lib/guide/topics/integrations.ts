@@ -1,11 +1,13 @@
 import type { GuideTopic } from "../types";
 
 /** app/services/integration_connector_service.py, app/services/checkmarx_one_service.py, app/services/connector_test_service.py,
- * app/services/connector_item_service.py, Integrations (/integrations), deploy/.env.example. */
+ * app/services/aws_connector_service.py, app/services/microsoft_graph_integration_service.py,
+ * app/services/connector_item_service.py, Integrations (/integrations), deploy/.env.example.
+ * Section ids match PROVIDER_SETUP_GUIDES in integration_connector_service.py. */
 export const integrations: GuideTopic = {
   slug: "integrations",
-  title: "Integrations: Checkmarx One, Microsoft Defender and other connectors",
-  summary: "Connecting Checkmarx One and Microsoft Defender step by step, what each needs on the vendor's side, and how to tell whether a connector is fetching.",
+  title: "Integrations: setting up each connector",
+  summary: "Connecting Checkmarx One, Microsoft Defender and 365, Google Workspace, OpenAI, Anthropic, Azure AI, AWS, Slack, Jira, CrowdStrike, Netskope, Zscaler and the rest step by step: what each needs at the vendor, which permission to grant, and how to tell whether a connector is fetching.",
   sections: [
     {
       id: "how-connectors-work",
@@ -16,8 +18,8 @@ export const integrations: GuideTopic = {
           items: [
             "A connector signs in with credentials you create at the vendor, and reads. It never changes anything there.",
             "It pulls when you create it, every 15 minutes after that, and whenever you press **Run live evaluation** on its card under Integrations.",
-            "What it read is listed under **Fetched items** on its card: findings, projects and scans for Checkmarx One; alerts and incidents for Microsoft Defender. Each row links to the record at the vendor.",
-            "The card says when it last pulled, when it last worked, how many items it fetched and, in plain words, what failed. **Test connection** checks the sign-in and each read one by one and names the permission to grant when one is missing.",
+            "What it read is listed under **Fetched items** on its card: findings for Checkmarx One, alerts for Defender and CrowdStrike, sign-ins and audit records for Microsoft 365, usage buckets for OpenAI and Anthropic, and so on. Each row links to the record at the vendor where the vendor has a page for it.",
+            "Audit and usage reads cover the last 7 days and go on page by page; records already fetched are not counted twice. The card says when it last pulled, when it last worked, how many items it fetched and, in plain words, what failed. **Test connection** checks the sign-in and each read one by one and names the permission to grant when one is missing.",
             "Credentials are stored encrypted on this server and never shown again. To change them, select the connector, fill in the form for the same provider and press **Update** under it.",
           ],
         },
@@ -80,6 +82,226 @@ export const integrations: GuideTopic = {
       ],
     },
     {
+      id: "microsoft-365",
+      title: "Microsoft Entra ID, Microsoft 365, Teams, SharePoint, Outlook, Office and Power Platform",
+      who: "Owners and admins",
+      blocks: [
+        {
+          kind: "p",
+          text: "These connectors read through Microsoft Graph with an app registration of your own, signed in as the app (no user). They read sign-ins to AI apps, AI apps added to the tenant (service principals and their consents), directory audit records, SharePoint sites, Teams apps and, for Microsoft 365, the Purview audit records of Copilot and other AI app interactions. They never read mail, files or chat messages.",
+        },
+        {
+          kind: "steps",
+          items: [
+            "In the Microsoft Entra admin center open App registrations → **New registration** (single tenant). One app can serve all of these connectors.",
+            "API permissions → Add a permission → **Microsoft Graph** → **Application permissions**. Add what the connectors you use need: `AuditLog.Read.All` and `Directory.Read.All` (all of them; sign-ins also need a Microsoft Entra ID P1 or P2 licence), `Application.Read.All` (Entra ID: AI apps and their consents), `Sites.Read.All` (Microsoft 365, OneDrive/SharePoint), `Team.ReadBasic.All` and `AppCatalog.Read.All` (Teams), `AuditLogsQuery.Read.All` (Microsoft 365: Purview audit of Copilot and AI apps). Then press **Grant admin consent**.",
+            "Certificates & secrets → New client secret; copy its **Value**. Copy the Application (client) ID and Directory (tenant) ID from Overview.",
+            "In Hawk AI open Integrations, choose the connector, enter the tenant ID, client ID, redirect URI and secret, and press **Save credentials and verify**. **Test connection** names any permission still missing.",
+          ],
+        },
+        {
+          kind: "list",
+          items: [
+            "Purview audit records arrive with a delay: Hawk AI starts an audit search for Copilot, AI app and connected AI app interactions, and reads its results on the next pull (Microsoft takes minutes to hours to finish a search). Auditing must be on in Microsoft Purview (it is by default).",
+            "Teams reads apps installed for the organisation and the list of teams, not chats: Microsoft does not let an app read chats across the tenant without a separate protected-API approval.",
+            "AADSTS7000215 or AADSTS7000222: the secret is wrong or expired. Create a new one and update the connector.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "google-workspace",
+      title: "Google Workspace and Gmail",
+      who: "Super admins",
+      blocks: [
+        {
+          kind: "p",
+          text: "Hawk AI reads the Admin console audit reports (admin, Drive, login, OAuth token grants and Gemini in Workspace apps) with a service account that acts as one of your admins. Gmail reads one mailbox's message headers. A pasted access token is not used: it expires after an hour.",
+        },
+        {
+          kind: "steps",
+          items: [
+            "In the Google Cloud console create (or pick) a project, enable the **Admin SDK API** (and the **Gmail API** for Gmail), then IAM & Admin → Service accounts → Create. Open it → Keys → Add key → **JSON**, and keep the file.",
+            "Copy the service account's **unique ID** (client ID). In the Google Admin console open Security → Access and data control → API controls → **Manage Domain Wide Delegation** → Add new: the client ID and the scope `https://www.googleapis.com/auth/admin.reports.audit.readonly` (Gmail: `https://www.googleapis.com/auth/gmail.readonly`).",
+            "In Hawk AI choose **Google Workspace** (or **Gmail**), enter the email of a super admin (or an admin with the Reports privilege) to act as (for Gmail, the mailbox to read), paste the whole JSON file, and create the connector.",
+          ],
+        },
+        {
+          kind: "list",
+          items: [
+            "unauthorized_client: the delegation above is missing or lists another scope or client ID.",
+            "Gemini in Workspace apps audit logs exist only for activity since June 2025, and only on editions that include Gemini.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "openai",
+      title: "OpenAI",
+      who: "Organization owners",
+      blocks: [
+        {
+          kind: "steps",
+          items: [
+            "At platform.openai.com open Settings → Organization → **Admin keys** and create one (`sk-admin-…`). Project keys (`sk-proj-…`) cannot read usage, costs or audit logs.",
+            "For the audit log, an owner turns on **Audit logging** under Settings → Organization → Data controls; until then the audit read answers that it is off.",
+            "In Hawk AI choose **OpenAI**, paste the admin key and create the connector. It reads completions and embeddings usage, costs, audit log events, users and projects.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "anthropic",
+      title: "Anthropic (Claude Console)",
+      who: "Organization admins",
+      blocks: [
+        {
+          kind: "steps",
+          items: [
+            "In the Claude Console open Settings → **Admin keys** and create one (`sk-ant-admin01-…`). Only organization admins can, and only for organizations (not individual accounts). A regular API key cannot read the Admin API.",
+            "In Hawk AI choose **Anthropic**, paste the admin key and create the connector. It reads message usage by model and workspace, costs, workspaces, API keys and users.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "azure-ai",
+      title: "Azure OpenAI and Microsoft Foundry",
+      who: "Azure subscription owners",
+      blocks: [
+        {
+          kind: "p",
+          text: "Hawk AI lists your Azure OpenAI and Foundry resources, their model deployments, content filter policies and Foundry projects through Azure Resource Manager. It sends no prompts, so a resource API key is not used.",
+        },
+        {
+          kind: "steps",
+          items: [
+            "Create an app registration in Microsoft Entra (as for Microsoft 365) and a client secret. It needs no Graph permission.",
+            "In the Azure portal open the subscription that holds the resources → Access control (IAM) → Add role assignment → **Reader** (or Cognitive Services User) → the app.",
+            "In Hawk AI choose **Azure OpenAI** or **Microsoft Foundry**, enter the tenant ID, client ID, client secret and subscription ID, and create the connector.",
+          ],
+        },
+        {
+          kind: "note",
+          tone: "info",
+          text: "Foundry agents are not read: they are listed only from each project's own endpoint with a separate data-plane role.",
+        },
+      ],
+    },
+    {
+      id: "aws",
+      title: "AWS (Bedrock and CloudTrail)",
+      who: "AWS account admins",
+      blocks: [
+        {
+          kind: "steps",
+          items: [
+            "In IAM create a user (or role) for Hawk AI with an access key, and attach a policy allowing `cloudtrail:LookupEvents`, `iam:ListRoles`, `bedrock:GetModelInvocationLoggingConfiguration` and `bedrock:ListGuardrails`. The AWS managed policies `AWSCloudTrail_ReadOnlyAccess` and `AmazonBedrockReadOnly` cover them.",
+            "In Hawk AI choose **AWS**, enter the region your Bedrock runs in, the access key ID and secret (and the session token for temporary credentials), and create the connector.",
+            "It reads CloudTrail management events of the last 7 days (Bedrock calls among them), IAM roles, whether Bedrock invocation logging is on, and your Bedrock guardrails. A 403 names the action the policy lacks.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "slack",
+      title: "Slack",
+      who: "Enterprise Org Owners",
+      blocks: [
+        {
+          kind: "p",
+          text: "Hawk AI reads Slack's Audit Logs API: apps and bots installed or approved, AI-related app activity and admin changes. Slack offers it on Enterprise plans only, with a user token of the Org Owner.",
+        },
+        {
+          kind: "steps",
+          items: [
+            "At api.slack.com/apps create an app, add the **user** token scope `auditlogs:read`, and enable distribution so it can be installed on the organization.",
+            "The **Org Owner** installs it at the organization level (not on a single workspace), and copies the user OAuth token (`xoxp-…`).",
+            "In Hawk AI choose **Slack**, paste the token and create the connector. Bot tokens (`xoxb-…`) are refused: they cannot read audit logs.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "jira",
+      title: "Jira Cloud",
+      who: "Jira administrators",
+      blocks: [
+        {
+          kind: "steps",
+          items: [
+            "Pick an Atlassian account with the **Administer Jira** global permission (needed for audit records) and create an API token at id.atlassian.com → Security → API tokens.",
+            "In Hawk AI choose **Jira**, enter your site (https://acme.atlassian.net), the account's email and the API token, and create the connector. It reads audit records, permission schemes and projects.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "crowdstrike",
+      title: "CrowdStrike Falcon",
+      who: "Falcon administrators",
+      blocks: [
+        {
+          kind: "steps",
+          items: [
+            "In the Falcon console open Support and resources → **API clients and keys** → Create API client, with the scopes **Alerts: Read**, **Incidents: Read** and **Hosts: Read**. Copy the client ID and secret.",
+            "In Hawk AI choose **CrowdStrike**, pick the cloud your console is on (US-1, US-2, EU-1, US-GOV-1 or US-GOV-2), enter the client ID and secret, and create the connector.",
+            "A 403 names the missing scope. The older detections API was retired by CrowdStrike in 2025; Hawk AI reads alerts.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "netskope",
+      title: "Netskope",
+      who: "Netskope administrators",
+      blocks: [
+        {
+          kind: "steps",
+          items: [
+            "In the Netskope tenant open Settings → Tools → **REST API v2** → New token, and allow Read on `/api/v2/events/dataexport/events/application`, `/api/v2/events/dataexport/events/alert` and `/api/v2/events/dataexport/events/audit`.",
+            "In Hawk AI choose **Netskope**, enter your tenant address (acme.goskope.com) and the token, and create the connector.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "zscaler",
+      title: "Zscaler Internet Access",
+      who: "Zscaler administrators",
+      blocks: [
+        {
+          kind: "steps",
+          items: [
+            "Your tenant must be on **ZIdentity** (OneAPI). In the ZIdentity admin portal open Integration → **API Clients** → Add API client, with a ZIA role that can read URL filtering and firewall policies. Copy the client ID and secret.",
+            "In Hawk AI choose **Zscaler**, enter the vanity domain (acme for acme.zslogin.net), the client ID and secret, and create the connector. It reads URL filtering rules, firewall rules and custom URL categories.",
+          ],
+        },
+        {
+          kind: "note",
+          tone: "warn",
+          text: "The legacy ZIA API key with admin username and password is not supported.",
+        },
+      ],
+    },
+    {
+      id: "other-connectors",
+      title: "Gemini API, Fortinet, CyberArk, SailPoint and Akamai",
+      who: "Owners and admins",
+      blocks: [
+        {
+          kind: "list",
+          items: [
+            "**Gemini API**: an API key from aistudio.google.com of the Google Cloud project to watch. Hawk AI lists the models and uploaded files it can see.",
+            "**Fortinet FortiGate**: a REST API administrator (System → Administrators → Create New → REST API Admin) with a read-only profile, its key, the FortiGate address and VDOM. Hawk AI sends credentials only to public addresses; a FortiGate on a private address cannot be read from this server.",
+            "**CyberArk**: the PVWA or Privilege Cloud address and a user that can list accounts and safes (or a session token). It reads accounts and safes.",
+            "**SailPoint Identity Security Cloud**: `https://<tenant>.api.identitynow.com` and a personal access token with read access to identities, access requests and roles.",
+            "**Akamai** is not working yet: Akamai's APIs need EdgeGrid request signing, which Hawk AI does not do.",
+          ],
+        },
+      ],
+    },
+    {
       id: "when-nothing-arrives",
       title: "When a connector fetches nothing",
       who: "Owners and admins",
@@ -89,7 +311,7 @@ export const integrations: GuideTopic = {
           items: [
             "Select the connector under Integrations and press **Test connection**. Each step says what it checked.",
             "Could not connect, or a certificate not trusted: this server cannot reach the vendor. Set the company proxy and trust its certificate on [Settings → Network & proxy](/settings/network); see [Network, proxy and trusted certificates](/settings/guide/network#proxy).",
-            "Not allowed to send credentials to an address: a connector to a service on your own address (Jira Cloud, Fortinet, Netskope, Zscaler, Akamai, CyberArk, Azure OpenAI, SailPoint, a Checkmarx One private cloud) needs that address in `OUTBOUND_DESTINATION_ALLOWLIST`, as the card's message shows. Add it to `deploy/.env` and run `sudo deploy/install.sh`; with the single-container install give it with `-e` once.",
+            "Not allowed to send credentials to an address: vendor addresses (atlassian.net, goskope.com, zslogin.net, zsapi.net, amazonaws.com, cyberark.cloud, identitynow.com and the CrowdStrike clouds) are allowed already. A self-hosted service (Jira Data Center, Fortinet, CyberArk PVWA, a Checkmarx One private cloud) needs its address in `OUTBOUND_DESTINATION_ALLOWLIST`, as the card's message shows. Add it to `deploy/.env` and run `sudo deploy/install.sh`; with the single-container install give it with `-e` once.",
             "401 or refused sign-in: the credentials are wrong, expired or for another tenant. 403: the credentials work but lack the permission the message names.",
           ],
         },

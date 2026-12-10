@@ -4,7 +4,7 @@ import base64
 import hashlib
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -54,6 +54,24 @@ class SignalMapping:
     permission: str = ""
     #: Records kept from this read, following the vendor's next-page links (Microsoft Graph @odata.nextLink).
     max_records: int = 200
+    #: How the vendor says there is a next page (see _next_page_url): odata (@odata.nextLink / ARM nextLink), google
+    #: (nextPageToken), openai_page (has_more + next_page), after_id (has_more + last_id), slack (response_metadata
+    #: .next_cursor), start_at (Jira startAt / isLast), none.
+    paging: str = "odata"
+    #: Each record's list under this key becomes the records (OpenAI and Anthropic usage buckets → their results), with
+    #: the bucket's own scalars (start/end time) kept on each.
+    flatten_key: str = ""
+    #: Keep only records naming one of these words (case-insensitive) in match_fields (or any text field when empty):
+    #: AI apps among sign-ins or service principals, Azure accounts of kind OpenAI/AIServices.
+    match_any: tuple[str, ...] = ()
+    match_fields: tuple[str, ...] = ()
+    #: Two-step reads (CrowdStrike): the first read answers ids; POST them here as {detail_body_key: [...]} for records.
+    detail_endpoint: str = ""
+    detail_body_key: str = "ids"
+    #: One read per record of another read of this connector ({{parent_id}} in the endpoint is the parent's id).
+    per_parent: str = ""
+    #: Plain words for the setup guide and Test connection: which vendor feature or licence this read needs.
+    needs: str = ""
 
 
 @dataclass(frozen=True)
@@ -67,6 +85,11 @@ class ProviderDefinition:
     signal_mappings: tuple[SignalMapping, ...]
     connector_spec: ConnectorSpec
     stub_reason: str = ""
+    #: Vendor-owned domains under which each customer has its own host (acme.atlassian.net): connector credentials may
+    #: go there without an OUTBOUND_DESTINATION_ALLOWLIST entry.
+    host_suffixes: tuple[str, ...] = ()
+    #: Hosts the sign-in goes to when it is not the base URL's (Google's token endpoint, Zscaler ZIdentity).
+    extra_origins: tuple[str, ...] = ()
 
 
 @dataclass
@@ -130,6 +153,8 @@ def _sailpoint_api_variant(connector_config: dict[str, Any], secrets: dict[str, 
     return "identitynow_v3"
 
 
+#: Identity Security Cloud (IdentityNow) v3 lists answer a JSON array. Before HK-00.03.31 the reads were
+#: /v3/identities, /v3/access-requests (POST only) and /v3/role-assignments, none of which is a v3 list.
 SAILPOINT_SIGNAL_MAPPINGS_IDN: tuple[SignalMapping, ...] = (
     SignalMapping(
         signal_key="identities",
@@ -138,8 +163,11 @@ SAILPOINT_SIGNAL_MAPPINGS_IDN: tuple[SignalMapping, ...] = (
         severity="high",
         evidence_signal_type="connector.sailpoint.identities",
         drift_title="SailPoint identity drift",
-        endpoint="/v3/identities?limit=5",
+        endpoint="/v3/public-identities?limit=250",
         list_key="items",
+        paging="none",
+        max_records=250,
+        permission="the scope idn:public-identity:read (or sp:scopes:all) on the personal access token's user",
     ),
     SignalMapping(
         signal_key="access_requests",
@@ -148,8 +176,11 @@ SAILPOINT_SIGNAL_MAPPINGS_IDN: tuple[SignalMapping, ...] = (
         severity="med",
         evidence_signal_type="connector.sailpoint.access_requests",
         drift_title="SailPoint access request anomalies",
-        endpoint="/v3/access-requests?limit=5",
+        endpoint="/v3/access-request-status?limit=250",
         list_key="items",
+        paging="none",
+        max_records=250,
+        permission="the scope idn:access-request-status:read (or sp:scopes:all)",
     ),
     SignalMapping(
         signal_key="role_assignments",
@@ -157,9 +188,12 @@ SAILPOINT_SIGNAL_MAPPINGS_IDN: tuple[SignalMapping, ...] = (
         control_id="CTRL-AI-IAM-001",
         severity="high",
         evidence_signal_type="connector.sailpoint.role_assignments",
-        drift_title="SailPoint role assignment drift",
-        endpoint="/v3/role-assignments?limit=5",
+        drift_title="SailPoint role drift",
+        endpoint="/v3/roles?limit=250",
         list_key="items",
+        paging="none",
+        max_records=250,
+        permission="the scope idn:role-unchecked:read (or sp:scopes:all)",
     ),
 )
 
@@ -230,19 +264,17 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="entra_id",
         display_name="Microsoft Entra ID",
         category="identity",
+        # Only reads an app-only (client credentials) token can make. Before HK-00.03.31 each read asked for 5 records
+        # and the AI reads used contains() on sign-ins, which Graph refuses (400).
         supports_live_pull=True,
         base_url="https://graph.microsoft.com/v1.0",
         auth_mode="bearer",
         connector_spec=_spec(
-            auth_method="OAuth2 bearer token (Microsoft Graph)",
-            scopes=("AuditLog.Read.All", "Directory.Read.All"),
-            data_pulled=("Sign-ins", "Directory audits", "Provisioning events"),
+            auth_method="OAuth2 client credentials (Microsoft Graph, customer app registration)",
+            scopes=("AuditLog.Read.All", "Directory.Read.All", "Application.Read.All"),
+            data_pulled=("Sign-ins", "Directory audits", "Provisioning events", "AI apps among enterprise applications", "Delegated OAuth grants"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.entra.signin_risk",
-                "connector.entra.directory_audit",
-                "connector.entra.provisioning",
-            ),
+            evidence_nodes_produced=("connector.entra.signin_risk", "connector.entra.directory_audit", "connector.entra.provisioning", "connector.entra.ai_apps", "connector.entra.oauth_grants"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -252,8 +284,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.entra.signin_risk",
                 drift_title="Entra risky sign-in activity",
-                endpoint="/auditLogs/signIns?$top=5",
+                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
                 list_key="value",
+                permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
             SignalMapping(
                 signal_key="directory_audit",
@@ -262,8 +295,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.entra.directory_audit",
                 drift_title="Entra directory audit drift",
-                endpoint="/auditLogs/directoryAudits?$top=5",
+                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}}",
                 list_key="value",
+                permission="the Microsoft Graph application permission AuditLog.Read.All",
             ),
             SignalMapping(
                 signal_key="provisioning",
@@ -272,8 +306,34 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.entra.provisioning",
                 drift_title="Entra provisioning anomalies",
-                endpoint="/auditLogs/provisioning?$top=5",
+                endpoint="/auditLogs/provisioning?$top=100",
                 list_key="value",
+                permission="the Microsoft Graph application permission AuditLog.Read.All",
+            ),
+            SignalMapping(
+                signal_key="ai_apps",
+                signal_type="identity.entra.ai_apps",
+                control_id="CTRL-AI-IAM-001",
+                severity="high",
+                evidence_signal_type="connector.entra.ai_apps",
+                drift_title="AI applications in Entra drift",
+                endpoint="/servicePrincipals?$top=999&$select=id,appId,displayName,publisherName,appOwnerOrganizationId,servicePrincipalType,createdDateTime,accountEnabled,tags",
+                list_key="value",
+                match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
+                match_fields=("displayName", "publisherName", "appDisplayName"),
+                max_records=5000,
+                permission="the Microsoft Graph application permission Application.Read.All",
+            ),
+            SignalMapping(
+                signal_key="oauth_grants",
+                signal_type="identity.entra.oauth_grants",
+                control_id="CTRL-RAG-001",
+                severity="med",
+                evidence_signal_type="connector.entra.oauth_grants",
+                drift_title="Entra delegated OAuth grant drift",
+                endpoint="/oauth2PermissionGrants?$top=999",
+                list_key="value",
+                permission="the Microsoft Graph application permission Directory.Read.All",
             ),
         ),
     ),
@@ -284,6 +344,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         supports_live_pull=True,
         base_url=None,
         auth_mode="sailpoint_client_credentials",
+        host_suffixes=("identitynow.com", "identitynow-demo.com"),
         connector_spec=_spec(
             auth_method="IdentityNow OAuth2 client credentials OR IdentityIQ SCIM basic/api-key",
             scopes=("sp:scopes:all", "IdentityIQ SCIM role-based access"),
@@ -306,19 +367,18 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="aws",
         display_name="AWS",
         category="cloud",
+        # Signed with SigV4 by app/services/aws_connector_service.py: the image never had boto3, so before
+        # HK-00.03.31 every AWS pull ended with 'boto3 is not installed'.
         supports_live_pull=True,
         base_url=None,
         auth_mode="aws_sdk",
+        host_suffixes=("amazonaws.com",),
         connector_spec=_spec(
-            auth_method="AWS access key + secret key (boto3)",
-            scopes=("cloudtrail:LookupEvents", "iam:ListRoles", "s3:ListAllMyBuckets"),
-            data_pulled=("CloudTrail events", "IAM roles", "S3 ACL/public exposure"),
+            auth_method="AWS access key (IAM user or role session), requests signed with Signature Version 4",
+            scopes=("cloudtrail:LookupEvents", "iam:ListRoles", "bedrock:GetModelInvocationLoggingConfiguration", "bedrock:ListGuardrails"),
+            data_pulled=("CloudTrail management events", "Amazon Bedrock activity (CloudTrail)", "IAM roles", "Bedrock invocation logging", "Bedrock guardrails"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.aws.cloudtrail",
-                "connector.aws.iam",
-                "connector.aws.s3_public",
-            ),
+            evidence_nodes_produced=("connector.aws.cloudtrail", "connector.aws.bedrock_events", "connector.aws.iam", "connector.aws.bedrock_logging", "connector.aws.bedrock_guardrails"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -329,6 +389,17 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 evidence_signal_type="connector.aws.cloudtrail",
                 drift_title="AWS CloudTrail anomaly detected",
                 endpoint="cloudtrail.lookup_events",
+                permission="the IAM permission cloudtrail:LookupEvents",
+            ),
+            SignalMapping(
+                signal_key="bedrock_events",
+                signal_type="cloud.aws.bedrock.activity",
+                control_id="CTRL-INPUT-001",
+                severity="high",
+                evidence_signal_type="connector.aws.bedrock_events",
+                drift_title="Amazon Bedrock activity drift",
+                endpoint="cloudtrail.lookup_events?EventSource=bedrock.amazonaws.com",
+                permission="the IAM permission cloudtrail:LookupEvents",
             ),
             SignalMapping(
                 signal_key="iam_roles",
@@ -338,15 +409,27 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 evidence_signal_type="connector.aws.iam",
                 drift_title="AWS IAM privilege drift",
                 endpoint="iam.list_roles",
+                permission="the IAM permission iam:ListRoles",
             ),
             SignalMapping(
-                signal_key="s3_public_access",
-                signal_type="cloud.aws.s3.public_access",
+                signal_key="bedrock_logging",
+                signal_type="cloud.aws.bedrock.invocation_logging",
                 control_id="CTRL-DLP-001",
-                severity="critical",
-                evidence_signal_type="connector.aws.s3_public",
-                drift_title="AWS S3 public access drift",
-                endpoint="s3.public_access",
+                severity="high",
+                evidence_signal_type="connector.aws.bedrock_logging",
+                drift_title="Amazon Bedrock invocation logging drift",
+                endpoint="bedrock.get_model_invocation_logging_configuration",
+                permission="the IAM permission bedrock:GetModelInvocationLoggingConfiguration",
+            ),
+            SignalMapping(
+                signal_key="bedrock_guardrails",
+                signal_type="cloud.aws.bedrock.guardrails",
+                control_id="CTRL-INPUT-001",
+                severity="med",
+                evidence_signal_type="connector.aws.bedrock_guardrails",
+                drift_title="Amazon Bedrock guardrail drift",
+                endpoint="bedrock.list_guardrails",
+                permission="the IAM permission bedrock:ListGuardrails",
             ),
         ),
     ),
@@ -354,20 +437,17 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="microsoft_365",
         display_name="Microsoft 365 / SharePoint",
         category="collaboration",
+        # Purview audit (Copilot interactions, AI app activity) is read with the Audit Log Query API: see
+        # _pull_purview_audit. The old exchange_activity read was provisioning logs under another name and is gone.
         supports_live_pull=True,
         base_url="https://graph.microsoft.com/v1.0",
         auth_mode="bearer",
         connector_spec=_spec(
-            auth_method="OAuth2 bearer token (Microsoft Graph)",
-            scopes=("AuditLog.Read.All", "Sites.Read.All", "Reports.Read.All"),
-            data_pulled=("SharePoint activity", "Directory audit logs", "Provisioning events", "Copilot/AI usage indicators"),
+            auth_method="OAuth2 client credentials (Microsoft Graph, customer app registration)",
+            scopes=("AuditLog.Read.All", "Directory.Read.All", "Sites.Read.All", "AuditLogsQuery.Read.All"),
+            data_pulled=("SharePoint sites", "Directory audit logs", "Sign-ins to AI apps (Copilot, ChatGPT, Claude, Gemini…)", "Purview audit: Copilot and AI app interactions"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.m365.sharepoint.activity",
-                "connector.m365.audit.unified",
-                "connector.m365.exchange.activity",
-                "connector.m365.ai_usage",
-            ),
+            evidence_nodes_produced=("connector.m365.sharepoint.activity", "connector.m365.audit.unified", "connector.m365.ai_usage", "connector.m365.purview_audit"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -377,8 +457,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.m365.sharepoint.activity",
                 drift_title="SharePoint activity drift",
-                endpoint="/auditLogs/signIns?$top=5",
+                endpoint="/sites?search=*&$top=200",
                 list_key="value",
+                permission="the Microsoft Graph application permission Sites.Read.All",
             ),
             SignalMapping(
                 signal_key="unified_audit",
@@ -387,18 +468,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.m365.audit.unified",
                 drift_title="Microsoft 365 unified audit drift",
-                endpoint="/auditLogs/directoryAudits?$top=5",
+                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}}",
                 list_key="value",
-            ),
-            SignalMapping(
-                signal_key="exchange_activity",
-                signal_type="saas.microsoft365.exchange.activity",
-                control_id="CTRL-AI-IAM-001",
-                severity="med",
-                evidence_signal_type="connector.m365.exchange.activity",
-                drift_title="Exchange mailbox activity drift",
-                endpoint="/auditLogs/provisioning?$top=5",
-                list_key="value",
+                permission="the Microsoft Graph application permission AuditLog.Read.All",
             ),
             SignalMapping(
                 signal_key="ai_usage",
@@ -407,8 +479,22 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.m365.ai_usage",
                 drift_title="Microsoft 365 AI/Copilot usage drift",
-                endpoint="/auditLogs/signIns?$top=5&$filter=contains(appDisplayName,'Copilot')",
+                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
                 list_key="value",
+                match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
+                match_fields=("appDisplayName", "resourceDisplayName"),
+                max_records=1000,
+                permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
+            ),
+            SignalMapping(
+                signal_key="purview_audit",
+                signal_type="saas.microsoft365.purview_audit",
+                control_id="CTRL-INPUT-001",
+                severity="high",
+                evidence_signal_type="connector.m365.purview_audit",
+                drift_title="Microsoft 365 Copilot and AI app interaction drift (Purview audit)",
+                endpoint="custom:purview_audit",
+                permission="the Microsoft Graph application permission AuditLogsQuery.Read.All (and auditing turned on in Microsoft Purview)",
             ),
         ),
     ),
@@ -420,15 +506,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         base_url="https://graph.microsoft.com/v1.0",
         auth_mode="bearer",
         connector_spec=_spec(
-            auth_method="OAuth2 bearer token (Microsoft Graph)",
-            scopes=("AuditLog.Read.All", "Mail.ReadBasic.All"),
-            data_pulled=("Mailbox activity", "Exchange audit activity", "AI-related mailbox usage"),
+            auth_method="OAuth2 client credentials (Microsoft Graph, customer app registration)",
+            scopes=("AuditLog.Read.All", "Directory.Read.All"),
+            data_pulled=("Exchange Online sign-ins", "Directory audit activity", "Sign-ins to AI apps from Outlook users"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.outlook.mail_activity",
-                "connector.outlook.mailbox_rules",
-                "connector.outlook.ai_usage",
-            ),
+            evidence_nodes_produced=("connector.outlook.mail_activity", "connector.outlook.mailbox_rules", "connector.outlook.ai_usage"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -438,8 +520,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.outlook.mail_activity",
                 drift_title="Outlook mailbox activity drift",
-                endpoint="/auditLogs/signIns?$top=5",
+                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
                 list_key="value",
+                match_any=("exchange", "outlook"),
+                match_fields=("appDisplayName", "resourceDisplayName"),
+                max_records=1000,
+                permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
             SignalMapping(
                 signal_key="mailbox_rules",
@@ -448,8 +534,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.outlook.mailbox_rules",
                 drift_title="Outlook mailbox rules drift",
-                endpoint="/auditLogs/directoryAudits?$top=5",
+                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}}",
                 list_key="value",
+                permission="the Microsoft Graph application permission AuditLog.Read.All",
             ),
             SignalMapping(
                 signal_key="ai_usage",
@@ -458,8 +545,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.outlook.ai_usage",
                 drift_title="Outlook AI usage drift",
-                endpoint="/auditLogs/signIns?$top=5&$filter=contains(appDisplayName,'Copilot')",
+                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
                 list_key="value",
+                match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
+                match_fields=("appDisplayName", "resourceDisplayName"),
+                max_records=1000,
+                permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
         ),
     ),
@@ -467,19 +558,17 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="teams",
         display_name="Microsoft Teams",
         category="collaboration",
+        # GET /chats cannot be called with an app-only token (Microsoft answers 403 for every tenant), so the pull
+        # reads the organisation's own Teams apps and bots and the teams themselves.
         supports_live_pull=True,
         base_url="https://graph.microsoft.com/v1.0",
         auth_mode="bearer",
         connector_spec=_spec(
-            auth_method="OAuth2 bearer token (Microsoft Graph)",
-            scopes=("AuditLog.Read.All", "ChatMessage.Read.All", "ChannelMessage.Read.All", "Files.Read.All"),
-            data_pulled=("Teams chat metadata", "Teams channel activity", "Teams AI usage indicators"),
+            auth_method="OAuth2 client credentials (Microsoft Graph, customer app registration)",
+            scopes=("Team.ReadBasic.All", "AppCatalog.Read.All", "AuditLog.Read.All", "Directory.Read.All"),
+            data_pulled=("Teams inventory", "Custom and bot apps in the Teams app catalog", "Sign-ins to AI apps"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.teams.chat_messages",
-                "connector.teams.channel_messages",
-                "connector.teams.ai_usage",
-            ),
+            evidence_nodes_produced=("connector.teams.chat_messages", "connector.teams.channel_messages", "connector.teams.ai_usage"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -488,9 +577,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-INPUT-001",
                 severity="high",
                 evidence_signal_type="connector.teams.chat_messages",
-                drift_title="Teams chat message activity drift",
-                endpoint="/chats?$top=5",
+                drift_title="Teams app catalog drift (custom apps and bots)",
+                endpoint="/appCatalogs/teamsApps?$filter=distributionMethod eq 'organization'&$expand=appDefinitions($select=id,displayName,publishingState,createdBy,lastModifiedDateTime)",
                 list_key="value",
+                permission="the Microsoft Graph application permission AppCatalog.Read.All",
             ),
             SignalMapping(
                 signal_key="channel_messages",
@@ -498,9 +588,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-DLP-001",
                 severity="high",
                 evidence_signal_type="connector.teams.channel_messages",
-                drift_title="Teams channel message drift",
-                endpoint="/teams?$top=5",
+                drift_title="Teams inventory drift",
+                endpoint="/teams?$top=100",
                 list_key="value",
+                permission="the Microsoft Graph application permission Team.ReadBasic.All",
             ),
             SignalMapping(
                 signal_key="ai_usage",
@@ -509,8 +600,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.teams.ai_usage",
                 drift_title="Teams AI usage drift",
-                endpoint="/auditLogs/signIns?$top=5&$filter=contains(appDisplayName,'Teams')",
+                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
                 list_key="value",
+                match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
+                match_fields=("appDisplayName", "resourceDisplayName"),
+                max_records=1000,
+                permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
         ),
     ),
@@ -519,23 +614,15 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         display_name="OneDrive / SharePoint",
         category="storage",
         # Only endpoints an app-only (client credentials) token can call: the old pull used /me/drive, which it cannot.
-        # Which apps and AI agents hold file access, their risk and revoking them is the Microsoft 365 agent access
-        # integration: app/services/m365_agent_access_service.py, /integrations/microsoft-365.
         supports_live_pull=True,
         base_url="https://graph.microsoft.com/v1.0",
         auth_mode="bearer",
         connector_spec=_spec(
             auth_method="OAuth2 client credentials (Microsoft Graph, customer app registration)",
             scopes=("Sites.Read.All", "Directory.Read.All"),
-            data_pulled=(
-                "SharePoint site metadata (names and URLs, no file contents)",
-                "Delegated permission grants (app access sample; full inventory under /integrations/microsoft-365)",
-            ),
+            data_pulled=("SharePoint site inventory", "Delegated OAuth grants to apps (AI apps reading files)"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.sharepoint.site_inventory",
-                "connector.m365.delegated_grants",
-            ),
+            evidence_nodes_produced=("connector.sharepoint.site_inventory", "connector.m365.delegated_grants"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -545,18 +632,20 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="low",
                 evidence_signal_type="connector.sharepoint.site_inventory",
                 drift_title="SharePoint site inventory drift",
-                endpoint="/sites?search=*&$top=5",
+                endpoint="/sites?search=*&$top=200",
                 list_key="value",
+                permission="the Microsoft Graph application permission Sites.Read.All",
             ),
             SignalMapping(
-                signal_key="m365_delegated_grants",  # gitleaks:allow - a signal name, not a secret
+                signal_key="m365_delegated_grants",  # gitleaks:allow - a signal name, not a key
                 signal_type="saas.microsoft365.delegated_grants",
                 control_id="CTRL-RAG-001",
                 severity="med",
                 evidence_signal_type="connector.m365.delegated_grants",
                 drift_title="Microsoft 365 delegated grant drift",
-                endpoint="/oauth2PermissionGrants?$top=5",
+                endpoint="/oauth2PermissionGrants?$top=999",
                 list_key="value",
+                permission="the Microsoft Graph application permission Directory.Read.All",
             ),
         ),
     ),
@@ -568,15 +657,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         base_url="https://graph.microsoft.com/v1.0",
         auth_mode="bearer",
         connector_spec=_spec(
-            auth_method="OAuth2 bearer token (Microsoft Graph)",
-            scopes=("AuditLog.Read.All", "Files.Read.All", "Reports.Read.All"),
-            data_pulled=("Copilot usage indicators", "Document activity metadata", "Office app governance posture"),
+            auth_method="OAuth2 client credentials (Microsoft Graph, customer app registration)",
+            scopes=("AuditLog.Read.All", "Directory.Read.All"),
+            data_pulled=("Sign-ins to Copilot and AI apps", "Directory audit activity", "Provisioning events"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.office_apps.copilot_usage",
-                "connector.office_apps.document_activity",
-                "connector.office_apps.sensitive_content_signal",
-            ),
+            evidence_nodes_produced=("connector.office_apps.copilot_usage", "connector.office_apps.document_activity", "connector.office_apps.sensitive_content_signal"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -586,8 +671,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.office_apps.copilot_usage",
                 drift_title="Office Copilot usage drift",
-                endpoint="/auditLogs/signIns?$top=5&$filter=contains(appDisplayName,'Copilot')",
+                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
                 list_key="value",
+                match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
+                match_fields=("appDisplayName", "resourceDisplayName"),
+                max_records=1000,
+                permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
             SignalMapping(
                 signal_key="document_activity",
@@ -596,8 +685,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.office_apps.document_activity",
                 drift_title="Office document activity drift",
-                endpoint="/auditLogs/directoryAudits?$top=5",
+                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}}",
                 list_key="value",
+                permission="the Microsoft Graph application permission AuditLog.Read.All",
             ),
             SignalMapping(
                 signal_key="sensitive_content_signal",
@@ -606,8 +696,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.office_apps.sensitive_content_signal",
                 drift_title="Office sensitive content signal drift",
-                endpoint="/auditLogs/provisioning?$top=5",
+                endpoint="/auditLogs/provisioning?$top=100",
                 list_key="value",
+                permission="the Microsoft Graph application permission AuditLog.Read.All",
             ),
         ),
     ),
@@ -675,19 +766,18 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="azure_openai",
         display_name="Azure OpenAI Service",
         category="ai_platform",
+        # Deployments are listed by Azure Resource Manager; the data-plane /openai/deployments read of HK-00.03.30 was
+        # retired by Microsoft, and it was sent the key as a Bearer token, which Azure OpenAI refuses (it takes api-key).
         supports_live_pull=True,
-        base_url=None,
-        auth_mode="bearer",
+        base_url="https://management.azure.com",
+        auth_mode="azure_arm",
+        extra_origins=("https://login.microsoftonline.com",),
         connector_spec=_spec(
-            auth_method="Bearer token or API key (Azure endpoint)",
-            scopes=("Cognitive Services User", "Monitoring Reader"),
-            data_pulled=("Azure OpenAI deployment metadata", "API usage indicators", "Gateway routing posture"),
+            auth_method="OAuth2 client credentials (Entra app registration) to Azure Resource Manager, Reader on the subscription",
+            scopes=("Reader (Azure RBAC) on the subscription",),
+            data_pulled=("Azure OpenAI and AI Services accounts", "Model deployments per account", "Content filter (RAI) policies per account"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.azure_openai.api_usage",
-                "connector.azure_openai.prompt_activity",
-                "connector.azure_openai.gateway_routing",
-            ),
+            evidence_nodes_produced=("connector.azure_openai.api_usage", "connector.azure_openai.prompt_activity", "connector.azure_openai.gateway_routing"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -696,9 +786,13 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-INPUT-001",
                 severity="med",
                 evidence_signal_type="connector.azure_openai.api_usage",
-                drift_title="Azure OpenAI API usage drift",
-                endpoint="/openai/deployments?api-version=2024-02-15-preview",
-                list_key="data",
+                drift_title="Azure OpenAI account inventory drift",
+                endpoint="/subscriptions/{{subscription_id}}/providers/Microsoft.CognitiveServices/accounts?api-version=2024-10-01",
+                list_key="value",
+                match_any=("openai", "aiservices"),
+                match_fields=("kind",),
+                max_records=500,
+                permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
             SignalMapping(
                 signal_key="prompt_activity",
@@ -706,9 +800,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-DLP-001",
                 severity="high",
                 evidence_signal_type="connector.azure_openai.prompt_activity",
-                drift_title="Azure OpenAI prompt activity drift",
-                endpoint="/openai/files?api-version=2024-02-15-preview",
-                list_key="data",
+                drift_title="Azure OpenAI model deployment drift",
+                endpoint="{{parent_id}}/deployments?api-version=2024-10-01",
+                list_key="value",
+                per_parent="api_usage",
+                max_records=500,
+                permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
             SignalMapping(
                 signal_key="gateway_routing",
@@ -716,9 +813,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-TOOL-001",
                 severity="high",
                 evidence_signal_type="connector.azure_openai.gateway_routing",
-                drift_title="Azure OpenAI gateway routing posture drift",
-                endpoint="/openai/deployments?api-version=2024-02-15-preview",
-                list_key="data",
+                drift_title="Azure OpenAI content filter policy drift",
+                endpoint="{{parent_id}}/raiPolicies?api-version=2024-10-01",
+                list_key="value",
+                per_parent="api_usage",
+                max_records=500,
+                permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
         ),
     ),
@@ -726,30 +826,34 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="microsoft_foundry",
         display_name="Microsoft Azure AI Foundry",
         category="ai_platform",
+        # Foundry resources, projects and deployments through Azure Resource Manager. Agents live in each project's
+        # own data plane (https://<resource>.services.ai.azure.com) and are not read yet.
         supports_live_pull=True,
-        base_url=None,
-        auth_mode="bearer",
+        base_url="https://management.azure.com",
+        auth_mode="azure_arm",
+        extra_origins=("https://login.microsoftonline.com",),
         connector_spec=_spec(
-            auth_method="Bearer token (Azure AI Foundry / Azure Resource Manager)",
-            scopes=("Azure AI User", "Cognitive Services User", "Reader", "Monitoring Reader"),
-            data_pulled=(
-                "Foundry projects",
-                "Foundry agents",
-                "Model deployments",
-                "Models",
-                "Service principals and managed identities",
-                "Agent tools",
-                "Agent data sources",
-            ),
+            auth_method="OAuth2 client credentials (Entra app registration) to Azure Resource Manager, Reader on the subscription",
+            scopes=("Reader (Azure RBAC) on the subscription",),
+            data_pulled=("Foundry (AI Services) resources", "Foundry projects", "Model deployments"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.microsoft_foundry.projects",
-                "connector.microsoft_foundry.agents",
-                "connector.microsoft_foundry.deployments",
-                "connector.microsoft_foundry.agent_touchpoints",
-            ),
+            evidence_nodes_produced=("connector.microsoft_foundry.accounts", "connector.microsoft_foundry.projects", "connector.microsoft_foundry.deployments"),
         ),
         signal_mappings=(
+            SignalMapping(
+                signal_key="accounts",
+                signal_type="ai.microsoft_foundry.accounts",
+                control_id="CTRL-AI-IAM-001",
+                severity="med",
+                evidence_signal_type="connector.microsoft_foundry.accounts",
+                drift_title="Microsoft Foundry resource inventory drift",
+                endpoint="/subscriptions/{{subscription_id}}/providers/Microsoft.CognitiveServices/accounts?api-version=2024-10-01",
+                list_key="value",
+                match_any=("aiservices",),
+                match_fields=("kind",),
+                max_records=500,
+                permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
+            ),
             SignalMapping(
                 signal_key="projects",
                 signal_type="ai.microsoft_foundry.projects",
@@ -757,18 +861,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.microsoft_foundry.projects",
                 drift_title="Microsoft Foundry project inventory drift",
-                endpoint="/projects?api-version=2025-05-01-preview",
+                endpoint="{{parent_id}}/projects?api-version=2025-06-01",
                 list_key="value",
-            ),
-            SignalMapping(
-                signal_key="agents",
-                signal_type="ai.microsoft_foundry.agents",
-                control_id="CTRL-AI-IAM-001",
-                severity="high",
-                evidence_signal_type="connector.microsoft_foundry.agents",
-                drift_title="Microsoft Foundry agent inventory drift",
-                endpoint="/agents?api-version=2025-05-01-preview",
-                list_key="value",
+                per_parent="accounts",
+                max_records=500,
+                permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
             SignalMapping(
                 signal_key="deployments",
@@ -777,18 +874,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.microsoft_foundry.deployments",
                 drift_title="Microsoft Foundry model deployment drift",
-                endpoint="/deployments?api-version=2025-05-01-preview",
+                endpoint="{{parent_id}}/deployments?api-version=2024-10-01",
                 list_key="value",
-            ),
-            SignalMapping(
-                signal_key="agent_touchpoints",
-                signal_type="ai.microsoft_foundry.agent_touchpoints",
-                control_id="CTRL-CHAIN-001",
-                severity="high",
-                evidence_signal_type="connector.microsoft_foundry.agent_touchpoints",
-                drift_title="Microsoft Foundry agent tool/data-source touchpoint drift",
-                endpoint="/agents?api-version=2025-05-01-preview",
-                list_key="value",
+                per_parent="accounts",
+                max_records=500,
+                permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
         ),
     ),
@@ -800,15 +890,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         base_url="https://graph.microsoft.com/v1.0",
         auth_mode="bearer",
         connector_spec=_spec(
-            auth_method="OAuth2 bearer token (Microsoft Graph + M365 activity signals)",
-            scopes=("AuditLog.Read.All", "User.Read.All", "Files.Read.All"),
-            data_pulled=("Power Platform usage indicators", "Flow/app activity metadata", "AI workflow governance signals"),
+            auth_method="OAuth2 client credentials (Microsoft Graph, customer app registration)",
+            scopes=("AuditLog.Read.All", "Directory.Read.All"),
+            data_pulled=("Sign-ins to Power Apps, Power Automate and Copilot Studio", "Directory audit activity", "Sign-ins to AI apps"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.power_platform.usage",
-                "connector.power_platform.flow_activity",
-                "connector.power_platform.ai_workflow_risk",
-            ),
+            evidence_nodes_produced=("connector.power_platform.usage", "connector.power_platform.flow_activity", "connector.power_platform.ai_workflow_risk"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -818,8 +904,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.power_platform.usage",
                 drift_title="Power Platform usage drift",
-                endpoint="/auditLogs/signIns?$top=5&$filter=contains(appDisplayName,'Power')",
+                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
                 list_key="value",
+                match_any=("power apps", "powerapps", "power automate", "microsoft flow", "copilot studio", "power virtual agents", "dataverse", "dynamics crm"),
+                match_fields=("appDisplayName", "resourceDisplayName"),
+                max_records=1000,
+                permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
             SignalMapping(
                 signal_key="flow_activity",
@@ -828,8 +918,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.power_platform.flow_activity",
                 drift_title="Power Platform flow activity drift",
-                endpoint="/auditLogs/directoryAudits?$top=5",
+                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}}",
                 list_key="value",
+                permission="the Microsoft Graph application permission AuditLog.Read.All",
             ),
             SignalMapping(
                 signal_key="ai_workflow_risk",
@@ -838,8 +929,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.power_platform.ai_workflow_risk",
                 drift_title="Power Platform AI workflow risk signal",
-                endpoint="/auditLogs/provisioning?$top=5",
+                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
                 list_key="value",
+                match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
+                match_fields=("appDisplayName", "resourceDisplayName"),
+                max_records=1000,
+                permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
         ),
     ),
@@ -847,22 +942,18 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="google_workspace",
         display_name="Google Workspace / Drive",
         category="collaboration",
+        # Before HK-00.03.31 the form took a pasted access token, which Google expires after an hour; the gmail report
+        # is not an Admin SDK Reports application.
         supports_live_pull=True,
         base_url="https://admin.googleapis.com",
-        auth_mode="bearer",
+        auth_mode="google_service_account",
+        extra_origins=("https://oauth2.googleapis.com",),
         connector_spec=_spec(
-            auth_method="OAuth2 bearer token",
-            scopes=(
-                "https://www.googleapis.com/auth/admin.reports.audit.readonly",
-                "https://www.googleapis.com/auth/admin.reports.usage.readonly",
-            ),
-            data_pulled=("Admin activity", "Drive activity", "Login activity"),
+            auth_method="Service account with domain-wide delegation, acting as a Workspace admin (Admin SDK Reports API)",
+            scopes=("https://www.googleapis.com/auth/admin.reports.audit.readonly",),
+            data_pulled=("Admin console activity", "Drive activity", "Login activity", "Gemini in Workspace usage", "Third-party app (OAuth) grants"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.gworkspace.admin_activity",
-                "connector.gworkspace.drive_activity",
-                "connector.gworkspace.login_activity",
-            ),
+            evidence_nodes_produced=("connector.gworkspace.admin_activity", "connector.gworkspace.drive_activity", "connector.gworkspace.login_activity", "connector.gworkspace.ai_usage", "connector.gworkspace.oauth_tokens"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -872,8 +963,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gworkspace.admin_activity",
                 drift_title="Google Workspace admin activity drift",
-                endpoint="/admin/reports/v1/activity/users/all/applications/admin?maxResults=5",
+                endpoint="/admin/reports/v1/activity/users/all/applications/admin?maxResults=1000&startTime={{since_iso}}",
                 list_key="items",
+                paging="google",
+                max_records=2000,
+                permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
             ),
             SignalMapping(
                 signal_key="drive_activity",
@@ -882,8 +976,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gworkspace.drive_activity",
                 drift_title="Google Drive sharing drift",
-                endpoint="/admin/reports/v1/activity/users/all/applications/drive?maxResults=5",
+                endpoint="/admin/reports/v1/activity/users/all/applications/drive?maxResults=1000&startTime={{since_iso}}",
                 list_key="items",
+                paging="google",
+                max_records=2000,
+                permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
             ),
             SignalMapping(
                 signal_key="login_activity",
@@ -892,8 +989,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.gworkspace.login_activity",
                 drift_title="Google login anomaly drift",
-                endpoint="/admin/reports/v1/activity/users/all/applications/login?maxResults=5",
+                endpoint="/admin/reports/v1/activity/users/all/applications/login?maxResults=1000&startTime={{since_iso}}",
                 list_key="items",
+                paging="google",
+                max_records=2000,
+                permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
             ),
             SignalMapping(
                 signal_key="ai_usage",
@@ -902,8 +1002,24 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gworkspace.ai_usage",
                 drift_title="Google Workspace AI usage drift",
-                endpoint="/admin/reports/v1/activity/users/all/applications/gmail?maxResults=5",
+                endpoint="/admin/reports/v1/activity/users/all/applications/gemini_in_workspace_apps?maxResults=1000&startTime={{since_iso}}",
                 list_key="items",
+                paging="google",
+                max_records=2000,
+                permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
+            ),
+            SignalMapping(
+                signal_key="oauth_tokens",
+                signal_type="saas.google_workspace.oauth_tokens",
+                control_id="CTRL-AI-IAM-001",
+                severity="high",
+                evidence_signal_type="connector.gworkspace.oauth_tokens",
+                drift_title="Google Workspace third-party app grant drift",
+                endpoint="/admin/reports/v1/activity/users/all/applications/token?maxResults=1000&startTime={{since_iso}}",
+                list_key="items",
+                paging="google",
+                max_records=2000,
+                permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
             ),
         ),
     ),
@@ -911,19 +1027,17 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="slack",
         display_name="Slack",
         category="collaboration",
+        # search.messages (the read before HK-00.03.31) needs a person's user token and searches message text; a bot
+        # token is refused (not_allowed_token_type). The Audit Logs API is Slack's organization-wide, app-friendly read.
         supports_live_pull=True,
-        base_url="https://slack.com/api",
+        base_url="https://api.slack.com/audit/v1",
         auth_mode="bearer",
         connector_spec=_spec(
-            auth_method="Bearer API token",
-            scopes=("channels:history", "search:read", "auditlogs:read"),
-            data_pulled=("Workspace audit events", "Message search", "Channel activity"),
+            auth_method="Audit Logs API: Enterprise organization Owner's user token (xoxp-…) with auditlogs:read",
+            scopes=("auditlogs:read",),
+            data_pulled=("Audit log of the Enterprise organization", "App and bot installs, approvals and scope changes", "AI apps and bots in the audit log"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.slack.audit.events",
-                "connector.slack.messages.search",
-                "connector.slack.ai_usage",
-            ),
+            evidence_nodes_produced=("connector.slack.audit.events", "connector.slack.messages.search", "connector.slack.ai_usage"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -933,8 +1047,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.slack.audit.events",
                 drift_title="Slack audit activity drift",
-                endpoint="/team.accessLogs?count=5",
-                list_key="logins",
+                endpoint="/logs?limit=200&oldest={{since_unix}}",
+                list_key="entries",
+                paging="slack",
+                max_records=2000,
+                permission="a Slack user token (xoxp-…) of the Enterprise organization's Owner, from an app installed on the organization (not a workspace) with the scope auditlogs:read",
+                needs="Slack Enterprise (Enterprise Grid); Pro and Business+ plans have no Audit Logs API",
             ),
             SignalMapping(
                 signal_key="message_search",
@@ -942,9 +1060,14 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-DLP-001",
                 severity="high",
                 evidence_signal_type="connector.slack.messages.search",
-                drift_title="Slack message activity drift",
-                endpoint="/search.messages?query=chatgpt%20OR%20claude%20OR%20gemini%20OR%20mistral&count=5",
-                list_key="matches",
+                drift_title="Slack app and integration changes",
+                endpoint="/logs?limit=200&oldest={{since_unix}}",
+                list_key="entries",
+                paging="slack",
+                max_records=2000,
+                match_any=("app_", "bot_", "integration", "oauth", "workflow"),
+                match_fields=("action",),
+                permission="a Slack user token (xoxp-…) of the Enterprise organization's Owner, from an app installed on the organization (not a workspace) with the scope auditlogs:read",
             ),
             SignalMapping(
                 signal_key="ai_usage",
@@ -953,8 +1076,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.slack.ai_usage",
                 drift_title="Slack AI usage drift",
-                endpoint="/search.messages?query=chatgpt%20OR%20claude%20OR%20gemini%20OR%20copilot&count=5",
-                list_key="matches",
+                endpoint="/logs?limit=200&oldest={{since_unix}}",
+                list_key="entries",
+                paging="slack",
+                max_records=2000,
+                match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
+                permission="a Slack user token (xoxp-…) of the Enterprise organization's Owner, from an app installed on the organization (not a workspace) with the scope auditlogs:read",
             ),
         ),
     ),
@@ -962,19 +1089,17 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="gmail",
         display_name="Gmail",
         category="collaboration",
+        # users/me is the mailbox the service account acts as (config mailbox); a pasted access token still works.
         supports_live_pull=True,
         base_url="https://gmail.googleapis.com/gmail/v1/users/me",
-        auth_mode="bearer",
+        auth_mode="google_service_account",
+        extra_origins=("https://oauth2.googleapis.com",),
         connector_spec=_spec(
-            auth_method="OAuth2 bearer token",
+            auth_method="Service account with domain-wide delegation, acting as one mailbox (Gmail API, read-only)",
             scopes=("https://www.googleapis.com/auth/gmail.readonly",),
-            data_pulled=("Mailbox metadata", "Filtered messages", "AI-related patterns"),
+            data_pulled=("Messages of the chosen mailbox (ids and thread ids)", "Labels", "Messages mentioning AI tools"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.gmail.messages.list",
-                "connector.gmail.labels",
-                "connector.gmail.ai_usage",
-            ),
+            evidence_nodes_produced=("connector.gmail.messages.list", "connector.gmail.labels", "connector.gmail.ai_usage"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -984,8 +1109,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.gmail.messages.list",
                 drift_title="Gmail message metadata drift",
-                endpoint="/messages?maxResults=5",
+                endpoint="/messages?maxResults=100&q=newer_than:7d",
                 list_key="messages",
+                paging="google",
+                max_records=500,
+                permission="the scope https://www.googleapis.com/auth/gmail.readonly in Domain-wide delegation for the service account's client ID",
             ),
             SignalMapping(
                 signal_key="labels",
@@ -996,6 +1124,8 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 drift_title="Gmail label posture drift",
                 endpoint="/labels",
                 list_key="labels",
+                paging="none",
+                permission="the scope https://www.googleapis.com/auth/gmail.readonly in Domain-wide delegation for the service account's client ID",
             ),
             SignalMapping(
                 signal_key="ai_usage",
@@ -1004,8 +1134,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gmail.ai_usage",
                 drift_title="Gmail AI usage drift",
-                endpoint="/messages?q=chatgpt+OR+claude+OR+gemini+OR+mistral&maxResults=5",
+                endpoint="/messages?q=(chatgpt OR openai OR claude OR anthropic OR gemini OR copilot OR mistral) newer_than:7d&maxResults=100",
                 list_key="messages",
+                paging="google",
+                max_records=500,
+                permission="the scope https://www.googleapis.com/auth/gmail.readonly in Domain-wide delegation for the service account's client ID",
             ),
         ),
     ),
@@ -1016,16 +1149,13 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         supports_live_pull=True,
         base_url=None,
         auth_mode="jira_basic",
+        host_suffixes=("atlassian.net", "jira.com"),
         connector_spec=_spec(
-            auth_method="Basic auth (email + API token)",
-            scopes=("read:jira-work", "manage:jira-configuration"),
-            data_pulled=("Audit records", "Permission schemes", "Project roles"),
+            auth_method="Basic auth (Atlassian account email + API token) to your Jira Cloud site",
+            scopes=("Administer Jira (global permission) for audit records and permission schemes", "Browse projects"),
+            data_pulled=("Audit records", "Permission schemes", "Projects"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.jira.audit.records",
-                "connector.jira.permission_schemes",
-                "connector.jira.project_roles",
-            ),
+            evidence_nodes_produced=("connector.jira.audit.records", "connector.jira.permission_schemes", "connector.jira.project_roles"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -1035,8 +1165,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.jira.audit.records",
                 drift_title="Jira audit records drift",
-                endpoint="/rest/api/3/auditing/record?maxResults=5",
+                endpoint="/rest/api/3/auditing/record?limit=1000&from={{since_iso}}",
                 list_key="records",
+                paging="offset",
+                max_records=5000,
+                permission="the Jira global permission Administer Jira for the account that owns the API token",
             ),
             SignalMapping(
                 signal_key="permission_schemes",
@@ -1045,8 +1178,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.jira.permission_schemes",
                 drift_title="Jira permission scheme drift",
-                endpoint="/rest/api/3/permissionscheme?maxResults=5",
+                endpoint="/rest/api/3/permissionscheme",
                 list_key="permissionSchemes",
+                paging="none",
+                permission="the Jira global permission Administer Jira for the account that owns the API token",
             ),
             SignalMapping(
                 signal_key="project_roles",
@@ -1055,8 +1190,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.jira.project_roles",
                 drift_title="Jira project role drift",
-                endpoint="/rest/api/3/project/search?maxResults=5",
+                endpoint="/rest/api/3/project/search?maxResults=100",
                 list_key="values",
+                paging="start_at",
+                max_records=2000,
+                permission="the Jira permission Browse projects",
             ),
         ),
     ),
@@ -1064,19 +1202,16 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="openai",
         display_name="OpenAI",
         category="ai_platform",
+        # Usage and cost reads require start_time; before HK-00.03.31 they were asked without it and OpenAI answered 400.
         supports_live_pull=True,
         base_url="https://api.openai.com/v1",
         auth_mode="openai_admin",
         connector_spec=_spec(
-            auth_method="Admin API key / bearer token",
-            scopes=("organization.usage.read", "organization.costs.read"),
-            data_pulled=("Completions usage", "Embeddings usage", "Daily costs"),
+            auth_method="OpenAI Admin API key (sk-admin-…)",
+            scopes=("Admin API key: usage, costs, audit logs, users, projects (read)",),
+            data_pulled=("Completions usage by model and project", "Embeddings usage", "Daily costs", "Audit log", "Users", "Projects"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.openai.usage.completions",
-                "connector.openai.usage.embeddings",
-                "connector.openai.costs.daily",
-            ),
+            evidence_nodes_produced=("connector.openai.usage.completions", "connector.openai.usage.embeddings", "connector.openai.costs.daily", "connector.openai.audit_logs", "connector.openai.users", "connector.openai.projects"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -1086,8 +1221,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.openai.usage.completions",
                 drift_title="OpenAI completion usage drift",
-                endpoint="/organization/usage/completions?limit=5",
+                endpoint="/organization/usage/completions?start_time={{since_unix}}&bucket_width=1d&group_by=model&group_by=project_id&limit=31",
                 list_key="data",
+                paging="openai_page",
+                flatten_key="results",
+                max_records=2000,
+                permission="an OpenAI Admin API key (sk-admin-…) made by an Organization Owner at platform.openai.com → Settings → Organization → Admin keys; a project key (sk-proj-…) cannot read these",
             ),
             SignalMapping(
                 signal_key="usage_embeddings",
@@ -1096,8 +1235,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.openai.usage.embeddings",
                 drift_title="OpenAI embeddings usage drift",
-                endpoint="/organization/usage/embeddings?limit=5",
+                endpoint="/organization/usage/embeddings?start_time={{since_unix}}&bucket_width=1d&group_by=model&group_by=project_id&limit=31",
                 list_key="data",
+                paging="openai_page",
+                flatten_key="results",
+                max_records=2000,
+                permission="an OpenAI Admin API key (sk-admin-…) made by an Organization Owner at platform.openai.com → Settings → Organization → Admin keys; a project key (sk-proj-…) cannot read these",
             ),
             SignalMapping(
                 signal_key="costs",
@@ -1106,8 +1249,51 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.openai.costs.daily",
                 drift_title="OpenAI cost anomaly",
-                endpoint="/organization/costs?limit=5",
+                endpoint="/organization/costs?start_time={{since_unix}}&bucket_width=1d&group_by=project_id&limit=31",
                 list_key="data",
+                paging="openai_page",
+                flatten_key="results",
+                max_records=2000,
+                permission="an OpenAI Admin API key (sk-admin-…) made by an Organization Owner at platform.openai.com → Settings → Organization → Admin keys; a project key (sk-proj-…) cannot read these",
+            ),
+            SignalMapping(
+                signal_key="audit_logs",
+                signal_type="ai.openai.audit_logs",
+                control_id="CTRL-AI-IAM-001",
+                severity="high",
+                evidence_signal_type="connector.openai.audit_logs",
+                drift_title="OpenAI audit log drift",
+                endpoint="/organization/audit_logs?limit=100&effective_at[gte]={{since_unix}}",
+                list_key="data",
+                paging="after_id",
+                max_records=2000,
+                permission="an OpenAI Admin API key (sk-admin-…) made by an Organization Owner at platform.openai.com → Settings → Organization → Admin keys; a project key (sk-proj-…) cannot read these, with audit logging turned on (Settings → Organization → Data controls → Audit logging)",
+            ),
+            SignalMapping(
+                signal_key="users",
+                signal_type="ai.openai.users",
+                control_id="CTRL-AI-IAM-001",
+                severity="med",
+                evidence_signal_type="connector.openai.users",
+                drift_title="OpenAI organization members drift",
+                endpoint="/organization/users?limit=100",
+                list_key="data",
+                paging="after_id",
+                max_records=5000,
+                permission="an OpenAI Admin API key (sk-admin-…) made by an Organization Owner at platform.openai.com → Settings → Organization → Admin keys; a project key (sk-proj-…) cannot read these",
+            ),
+            SignalMapping(
+                signal_key="projects",
+                signal_type="ai.openai.projects",
+                control_id="CTRL-TOOL-001",
+                severity="med",
+                evidence_signal_type="connector.openai.projects",
+                drift_title="OpenAI project inventory drift",
+                endpoint="/organization/projects?limit=100",
+                list_key="data",
+                paging="after_id",
+                max_records=1000,
+                permission="an OpenAI Admin API key (sk-admin-…) made by an Organization Owner at platform.openai.com → Settings → Organization → Admin keys; a project key (sk-proj-…) cannot read these",
             ),
         ),
     ),
@@ -1115,19 +1301,17 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="anthropic",
         display_name="Anthropic / Claude",
         category="ai_platform",
+        # The Admin API lives under /v1/organizations/…; before HK-00.03.31 usage was asked at /organizations/usage,
+        # which does not exist (404).
         supports_live_pull=True,
         base_url="https://api.anthropic.com/v1",
         auth_mode="anthropic_key",
         connector_spec=_spec(
-            auth_method="x-api-key",
-            scopes=("organization:read",),
-            data_pulled=("Usage telemetry", "Workspace metadata", "API key inventory"),
+            auth_method="Anthropic Admin API key (x-api-key, sk-ant-admin01-…)",
+            scopes=("Admin API key (organization admin)",),
+            data_pulled=("Messages usage by model, workspace and API key", "Workspaces", "API key inventory", "Organization members", "Costs"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.anthropic.usage",
-                "connector.anthropic.workspace.membership",
-                "connector.anthropic.keys.rotation",
-            ),
+            evidence_nodes_produced=("connector.anthropic.usage", "connector.anthropic.workspace.membership", "connector.anthropic.keys.rotation", "connector.anthropic.users", "connector.anthropic.costs"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -1137,8 +1321,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.anthropic.usage",
                 drift_title="Anthropic usage drift",
-                endpoint="/organizations/usage?limit=5",
+                endpoint="/organizations/usage_report/messages?starting_at={{since_iso}}&bucket_width=1d&group_by[]=model&group_by[]=workspace_id&group_by[]=api_key_id&limit=31",
                 list_key="data",
+                paging="openai_page",
+                flatten_key="results",
+                max_records=2000,
+                permission="an Anthropic Admin API key (sk-ant-admin01-…) made by an organization admin in Claude Console → Settings → Admin keys; a regular API key or a workspace key cannot read these",
             ),
             SignalMapping(
                 signal_key="workspace_membership",
@@ -1147,8 +1335,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.anthropic.workspace.membership",
                 drift_title="Anthropic workspace membership drift",
-                endpoint="/organizations/workspaces?limit=5",
+                endpoint="/organizations/workspaces?limit=100",
                 list_key="data",
+                paging="after_id",
+                max_records=1000,
+                permission="an Anthropic Admin API key (sk-ant-admin01-…) made by an organization admin in Claude Console → Settings → Admin keys; a regular API key or a workspace key cannot read these",
             ),
             SignalMapping(
                 signal_key="api_keys",
@@ -1157,8 +1348,38 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.anthropic.keys.rotation",
                 drift_title="Anthropic API key hygiene drift",
-                endpoint="/organizations/api_keys?limit=5",
+                endpoint="/organizations/api_keys?limit=100",
                 list_key="data",
+                paging="after_id",
+                max_records=5000,
+                permission="an Anthropic Admin API key (sk-ant-admin01-…) made by an organization admin in Claude Console → Settings → Admin keys; a regular API key or a workspace key cannot read these",
+            ),
+            SignalMapping(
+                signal_key="users",
+                signal_type="ai.anthropic.users",
+                control_id="CTRL-AI-IAM-001",
+                severity="med",
+                evidence_signal_type="connector.anthropic.users",
+                drift_title="Anthropic organization members drift",
+                endpoint="/organizations/users?limit=100",
+                list_key="data",
+                paging="after_id",
+                max_records=5000,
+                permission="an Anthropic Admin API key (sk-ant-admin01-…) made by an organization admin in Claude Console → Settings → Admin keys; a regular API key or a workspace key cannot read these",
+            ),
+            SignalMapping(
+                signal_key="costs",
+                signal_type="ai.anthropic.costs",
+                control_id="CTRL-TOOL-001",
+                severity="high",
+                evidence_signal_type="connector.anthropic.costs",
+                drift_title="Anthropic cost anomaly",
+                endpoint="/organizations/cost_report?starting_at={{since_iso}}&group_by[]=workspace_id&group_by[]=description&limit=31",
+                list_key="data",
+                paging="openai_page",
+                flatten_key="results",
+                max_records=2000,
+                permission="an Anthropic Admin API key (sk-ant-admin01-…) made by an organization admin in Claude Console → Settings → Admin keys; a regular API key or a workspace key cannot read these",
             ),
         ),
     ),
@@ -1166,19 +1387,16 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="gemini",
         display_name="Google Gemini",
         category="ai_platform",
+        # Tuned models are gone from the Gemini API (Google ended tuning there in 2025), so that read was dropped.
         supports_live_pull=True,
         base_url="https://generativelanguage.googleapis.com/v1beta",
         auth_mode="gemini_api_key",
         connector_spec=_spec(
-            auth_method="x-goog-api-key",
+            auth_method="x-goog-api-key (Gemini API key of the Google Cloud project)",
             scopes=("generativelanguage.models.readonly",),
-            data_pulled=("Model metadata", "File inventory", "Tuned model inventory"),
+            data_pulled=("Models the key can use", "Files uploaded with the project's keys"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.gemini.models",
-                "connector.gemini.files",
-                "connector.gemini.tuned_models",
-            ),
+            evidence_nodes_produced=("connector.gemini.models", "connector.gemini.files"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -1188,8 +1406,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.gemini.models",
                 drift_title="Gemini model inventory drift",
-                endpoint="/models?pageSize=5",
+                endpoint="/models?pageSize=1000",
                 list_key="models",
+                paging="google",
             ),
             SignalMapping(
                 signal_key="files",
@@ -1198,18 +1417,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gemini.files",
                 drift_title="Gemini file handling drift",
-                endpoint="/files?pageSize=5",
+                endpoint="/files?pageSize=100",
                 list_key="files",
-            ),
-            SignalMapping(
-                signal_key="tuned_models",
-                signal_type="ai.gemini.tuned_models",
-                control_id="CTRL-TOOL-001",
-                severity="med",
-                evidence_signal_type="connector.gemini.tuned_models",
-                drift_title="Gemini tuned model drift",
-                endpoint="/tunedModels?pageSize=5",
-                list_key="tunedModels",
+                paging="google",
+                max_records=1000,
             ),
         ),
     ),
@@ -1217,19 +1428,16 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="fortinet",
         display_name="Fortinet",
         category="network_firewall",
+        # /api/v2/monitor/log/event does not exist on FortiOS; logs are /api/v2/log/<memory|disk|fortianalyzer>/….
         supports_live_pull=True,
         base_url=None,
         auth_mode="bearer",
         connector_spec=_spec(
-            auth_method="Bearer API token",
-            scopes=("read:firewall", "read:eventlog"),
-            data_pulled=("Event logs", "Firewall policies", "Interface posture"),
+            auth_method="FortiGate REST API administrator token (Authorization: Bearer)",
+            scopes=("Admin profile: Log & Report read, Firewall read, System read",),
+            data_pulled=("System event logs", "Application control logs (incl. generative AI apps)", "Firewall policies"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.fortinet.events",
-                "connector.fortinet.policies",
-                "connector.fortinet.interfaces",
-            ),
+            evidence_nodes_produced=("connector.fortinet.events", "connector.fortinet.policies", "connector.fortinet.interfaces"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -1239,8 +1447,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.fortinet.events",
                 drift_title="Fortinet event drift",
-                endpoint="/api/v2/monitor/log/event?count=5",
+                endpoint="/api/v2/log/{{log_device}}/event/system?rows=500",
                 list_key="results",
+                paging="none",
+                max_records=500,
+                permission="a REST API administrator (System → Administrators → Create New → REST API Admin) with an admin profile that can read Log & Report",
             ),
             SignalMapping(
                 signal_key="firewall_policies",
@@ -1249,8 +1460,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.fortinet.policies",
                 drift_title="Fortinet firewall policy drift",
-                endpoint="/api/v2/cmdb/firewall/policy?vdom=root",
+                endpoint="/api/v2/cmdb/firewall/policy?vdom={{vdom}}",
                 list_key="results",
+                paging="none",
+                max_records=5000,
+                permission="a REST API administrator (System → Administrators → Create New → REST API Admin) with an admin profile that can read Firewall",
             ),
             SignalMapping(
                 signal_key="interfaces",
@@ -1258,9 +1472,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-AI-IAM-001",
                 severity="med",
                 evidence_signal_type="connector.fortinet.interfaces",
-                drift_title="Fortinet interface drift",
-                endpoint="/api/v2/monitor/system/interface?count=5",
+                drift_title="Fortinet application control drift",
+                endpoint="/api/v2/log/{{log_device}}/app-ctrl?rows=500",
                 list_key="results",
+                paging="none",
+                max_records=500,
+                permission="a REST API administrator (System → Administrators → Create New → REST API Admin) with an admin profile that can read Log & Report",
             ),
         ),
     ),
@@ -1268,19 +1485,18 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="netskope",
         display_name="Netskope",
         category="network_firewall",
+        # The data-export iterator: each pull continues where the last stopped (index hawkai_<type>). The token goes in
+        # Netskope-Api-Token, not Authorization: Bearer, and /api/v2/tenant does not exist.
         supports_live_pull=True,
         base_url=None,
-        auth_mode="bearer",
+        auth_mode="netskope_token",
+        host_suffixes=("goskope.com",),
         connector_spec=_spec(
-            auth_method="Bearer API token",
-            scopes=("events:read", "alerts:read", "tenant:read"),
-            data_pulled=("Security events", "Alerts", "Tenant posture"),
+            auth_method="REST API v2 token (Netskope-Api-Token header) at https://<tenant>.goskope.com",
+            scopes=("/api/v2/events/dataexport/events/application", "/api/v2/events/dataexport/events/alert", "/api/v2/events/dataexport/events/audit"),
+            data_pulled=("Cloud app events (incl. generative AI apps)", "Alerts", "Admin audit events"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.netskope.events",
-                "connector.netskope.alerts",
-                "connector.netskope.tenant",
-            ),
+            evidence_nodes_produced=("connector.netskope.events", "connector.netskope.alerts", "connector.netskope.tenant"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -1289,9 +1505,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-TOOL-001",
                 severity="high",
                 evidence_signal_type="connector.netskope.events",
-                drift_title="Netskope event drift",
-                endpoint="/api/v2/events?limit=5",
-                list_key="data",
+                drift_title="Netskope cloud app event drift",
+                endpoint="/api/v2/events/dataexport/events/application?index=hawkai_application&operation=next",
+                list_key="result",
+                paging="none",
+                max_records=10000,
+                permission="a REST API v2 token (Settings → Tools → REST API v2) with Read access to /api/v2/events/dataexport/events/application",
             ),
             SignalMapping(
                 signal_key="alerts",
@@ -1300,8 +1519,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.netskope.alerts",
                 drift_title="Netskope alert drift",
-                endpoint="/api/v2/alerts?limit=5",
-                list_key="data",
+                endpoint="/api/v2/events/dataexport/events/alert?index=hawkai_alert&operation=next",
+                list_key="result",
+                paging="none",
+                max_records=10000,
+                permission="a REST API v2 token (Settings → Tools → REST API v2) with Read access to /api/v2/events/dataexport/events/alert",
             ),
             SignalMapping(
                 signal_key="tenant",
@@ -1309,8 +1531,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-AI-IAM-001",
                 severity="med",
                 evidence_signal_type="connector.netskope.tenant",
-                drift_title="Netskope tenant posture drift",
-                endpoint="/api/v2/tenant",
+                drift_title="Netskope admin audit drift",
+                endpoint="/api/v2/events/dataexport/events/audit?index=hawkai_audit&operation=next",
+                list_key="result",
+                paging="none",
+                max_records=10000,
+                permission="a REST API v2 token (Settings → Tools → REST API v2) with Read access to /api/v2/events/dataexport/events/audit",
             ),
         ),
     ),
@@ -1318,19 +1544,18 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="zscaler",
         display_name="Zscaler",
         category="network_firewall",
+        # The legacy ZIA API (zsapi.<cloud>.net, obfuscated key + session cookie) is not supported; ZIA audit logs
+        # are an asynchronous report and are not read yet.
         supports_live_pull=True,
-        base_url=None,
-        auth_mode="bearer",
+        base_url="https://api.zsapi.net",
+        auth_mode="zscaler_oneapi",
+        host_suffixes=("zslogin.net", "zslogin.us", "zsapi.net"),
         connector_spec=_spec(
-            auth_method="Bearer API token",
-            scopes=("auditlogs.read", "firewall.read", "urlcategories.read"),
-            data_pulled=("Audit logs", "Firewall rules", "URL category posture"),
+            auth_method="OneAPI: ZIdentity API client (client credentials) at https://<vanity>.zslogin.net, audience https://api.zscaler.com",
+            scopes=("ZIA API role with read access to policies",),
+            data_pulled=("URL filtering rules (incl. AI/ML app categories)", "Firewall filtering rules", "Custom URL categories"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.zscaler.audit_logs",
-                "connector.zscaler.firewall_rules",
-                "connector.zscaler.url_categories",
-            ),
+            evidence_nodes_produced=("connector.zscaler.audit_logs", "connector.zscaler.firewall_rules", "connector.zscaler.url_categories"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -1339,9 +1564,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-TOOL-001",
                 severity="high",
                 evidence_signal_type="connector.zscaler.audit_logs",
-                drift_title="Zscaler audit log drift",
-                endpoint="/api/v1/auditLogs?limit=5",
-                list_key="data",
+                drift_title="Zscaler URL filtering rule drift",
+                endpoint="/zia/api/v1/urlFilteringRules",
+                paging="none",
+                max_records=2000,
+                permission="an API client in ZIdentity (Integration → API Clients) with the ZIA API role (read) for URL filtering policy",
             ),
             SignalMapping(
                 signal_key="firewall_rules",
@@ -1350,8 +1577,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.zscaler.firewall_rules",
                 drift_title="Zscaler firewall rule drift",
-                endpoint="/api/v1/firewallRules?limit=5",
-                list_key="list",
+                endpoint="/zia/api/v1/firewallFilteringRules",
+                paging="none",
+                max_records=2000,
+                permission="an API client in ZIdentity (Integration → API Clients) with the ZIA API role (read) for firewall policy",
             ),
             SignalMapping(
                 signal_key="url_categories",
@@ -1360,8 +1589,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.zscaler.url_categories",
                 drift_title="Zscaler URL category drift",
-                endpoint="/api/v1/urlCategories?limit=5",
-                list_key="list",
+                endpoint="/zia/api/v1/urlCategories?customOnly=true",
+                paging="none",
+                max_records=2000,
+                permission="an API client in ZIdentity (Integration → API Clients) with the ZIA API role (read) for URL categories",
             ),
         ),
     ),
@@ -1499,19 +1730,17 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="crowdstrike",
         display_name="CrowdStrike",
         category="endpoint",
+        # The detects API was retired by CrowdStrike in 2025; its query reads answered ids only, which were stored as
+        # the records. Now: the query read, then the records of those ids.
         supports_live_pull=True,
         base_url="https://api.crowdstrike.com",
         auth_mode="crowdstrike_client_credentials",
         connector_spec=_spec(
-            auth_method="OAuth2 client credentials",
-            scopes=("detects:read", "incidents:read", "hosts:read"),
-            data_pulled=("Detections", "Incidents", "Host posture"),
+            auth_method="OAuth2 client credentials (Falcon API client) at your Falcon cloud",
+            scopes=("Alerts: Read", "Incidents: Read", "Hosts: Read"),
+            data_pulled=("Alerts (successor of detections)", "Incidents", "Hosts"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.crowdstrike.detects",
-                "connector.crowdstrike.incidents",
-                "connector.crowdstrike.hosts",
-            ),
+            evidence_nodes_produced=("connector.crowdstrike.detects", "connector.crowdstrike.incidents", "connector.crowdstrike.hosts"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -1520,9 +1749,14 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-TOOL-001",
                 severity="high",
                 evidence_signal_type="connector.crowdstrike.detects",
-                drift_title="CrowdStrike detection drift",
-                endpoint="/detects/queries/detects/v1?limit=5",
+                drift_title="CrowdStrike alert drift",
+                endpoint="/alerts/queries/alerts/v2?limit=500&sort=created_timestamp.desc&filter=created_timestamp:>'{{since_iso}}'",
                 list_key="resources",
+                paging="offset",
+                detail_endpoint="/alerts/entities/alerts/v2",
+                detail_body_key="composite_ids",
+                max_records=2000,
+                permission="the API client scope Alerts: Read (Falcon console → Support and resources → API clients and keys)",
             ),
             SignalMapping(
                 signal_key="incidents",
@@ -1531,8 +1765,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.crowdstrike.incidents",
                 drift_title="CrowdStrike incident drift",
-                endpoint="/incidents/queries/incidents/v1?limit=5",
+                endpoint="/incidents/queries/incidents/v1?limit=500&sort=start.desc",
                 list_key="resources",
+                paging="offset",
+                detail_endpoint="/incidents/entities/incidents/GET/v1",
+                max_records=2000,
+                permission="the API client scope Incidents: Read (Falcon console → Support and resources → API clients and keys)",
             ),
             SignalMapping(
                 signal_key="hosts",
@@ -1541,8 +1779,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.crowdstrike.hosts",
                 drift_title="CrowdStrike host posture drift",
-                endpoint="/devices/queries/devices/v1?limit=5",
+                endpoint="/devices/queries/devices/v1?limit=500",
                 list_key="resources",
+                paging="offset",
+                detail_endpoint="/devices/entities/devices/v2",
+                max_records=5000,
+                permission="the API client scope Hosts: Read (Falcon console → Support and resources → API clients and keys)",
             ),
         ),
     ),
@@ -1550,19 +1792,17 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="cyberark",
         display_name="CyberArk",
         category="pam",
+        # The PVWA REST API is under /PasswordVault/API; the reads of HK-00.03.30 (/api/Accounts) were not.
         supports_live_pull=True,
         base_url=None,
         auth_mode="cyberark_logon",
+        host_suffixes=("privilegecloud.cyberark.cloud", "cyberark.cloud"),
         connector_spec=_spec(
-            auth_method="CyberArk logon token or pre-issued authorization token",
-            scopes=("accounts:read", "safes:read", "activities:read"),
-            data_pulled=("Privileged accounts", "Safe posture", "Vault activities"),
+            auth_method="PVWA logon (CyberArk user) or a pre-issued token; Privilege Cloud at https://<subdomain>.privilegecloud.cyberark.cloud",
+            scopes=("List accounts on the Safes to monitor", "Safe membership: view Safe members"),
+            data_pulled=("Privileged accounts", "Safes"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=(
-                "connector.cyberark.accounts",
-                "connector.cyberark.safes",
-                "connector.cyberark.activities",
-            ),
+            evidence_nodes_produced=("connector.cyberark.accounts", "connector.cyberark.safes"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -1572,8 +1812,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.cyberark.accounts",
                 drift_title="CyberArk account drift",
-                endpoint="/api/Accounts?limit=5",
+                endpoint="/PasswordVault/API/Accounts?limit=1000",
                 list_key="value",
+                paging="odata",
+                max_records=5000,
+                permission="the Safe permission List accounts on the Safes to monitor for the Hawk AI user",
             ),
             SignalMapping(
                 signal_key="safes",
@@ -1582,21 +1825,24 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.cyberark.safes",
                 drift_title="CyberArk safe drift",
-                endpoint="/api/Safes?limit=5",
+                endpoint="/PasswordVault/API/Safes?limit=1000",
                 list_key="value",
-            ),
-            SignalMapping(
-                signal_key="activities",
-                signal_type="pam.cyberark.activities",
-                control_id="CTRL-TOOL-001",
-                severity="med",
-                evidence_signal_type="connector.cyberark.activities",
-                drift_title="CyberArk activity drift",
-                endpoint="/api/Activities?limit=5",
-                list_key="value",
+                paging="odata",
+                max_records=5000,
+                permission="membership of the Safes to monitor for the Hawk AI user",
             ),
         ),
     ),
+}
+
+
+#: CrowdStrike Falcon clouds (the API host differs per cloud; a client of one cloud is unknown at the others).
+CROWDSTRIKE_CLOUDS: dict[str, tuple[str, str]] = {
+    "us-1": ("US-1", "https://api.crowdstrike.com"),
+    "us-2": ("US-2", "https://api.us-2.crowdstrike.com"),
+    "eu-1": ("EU-1", "https://api.eu-1.crowdstrike.com"),
+    "us-gov-1": ("US-GOV-1", "https://api.laggar.gcw.crowdstrike.com"),
+    "us-gov-2": ("US-GOV-2", "https://api.us-gov-2.crowdstrike.mil"),
 }
 
 
@@ -1662,6 +1908,106 @@ def list_provider_catalog() -> list[dict[str, Any]]:
 PROVIDER_SETUP_GUIDES: dict[str, str] = {
     "checkmarx": "/settings/guide/integrations#checkmarx-one",
     "microsoft_defender": "/settings/guide/integrations#microsoft-defender",
+    **{key: "/settings/guide/integrations#microsoft-365" for key in ("entra_id", "microsoft_365", "outlook", "teams", "onedrive_sharepoint", "office_apps", "power_platform")},
+    "google_workspace": "/settings/guide/integrations#google-workspace",
+    "gmail": "/settings/guide/integrations#google-workspace",
+    "openai": "/settings/guide/integrations#openai",
+    "anthropic": "/settings/guide/integrations#anthropic",
+    "azure_openai": "/settings/guide/integrations#azure-ai",
+    "microsoft_foundry": "/settings/guide/integrations#azure-ai",
+    "aws": "/settings/guide/integrations#aws",
+    "slack": "/settings/guide/integrations#slack",
+    "jira": "/settings/guide/integrations#jira",
+    "crowdstrike": "/settings/guide/integrations#crowdstrike",
+    "netskope": "/settings/guide/integrations#netskope",
+    "zscaler": "/settings/guide/integrations#zscaler",
+    "gemini": "/settings/guide/integrations#other-connectors",
+    "fortinet": "/settings/guide/integrations#other-connectors",
+    "cyberark": "/settings/guide/integrations#other-connectors",
+    "sailpoint": "/settings/guide/integrations#other-connectors",
+    "akamai": "/settings/guide/integrations#other-connectors",
+}
+
+
+def _field(key: str, label: str, kind: str = "text", target: str = "config", required: bool = True, help: str = "", options: list[dict[str, str]] | None = None) -> dict[str, Any]:  # noqa: A002
+    row: dict[str, Any] = {"key": key, "label": label, "kind": kind, "target": target, "required": required, "help": help}
+    if options is not None:
+        row["options"] = options
+    return row
+
+
+_AZURE_APP_FIELDS = [
+    _field("tenant_id", "Directory (tenant) ID", help="Entra admin center → App registrations → your app → Overview."),
+    _field("client_id", "Application (client) ID", help="Same Overview page."),
+    _field("client_secret", "Client secret value", "secret", "secrets", help="Certificates & secrets → New client secret: copy its Value, not its ID."),
+    _field("subscription_id", "Subscription ID", help="The subscription holding your Azure OpenAI / Foundry resources; the app needs Reader on it."),
+]
+
+#: The form of each provider whose sign-in is more than one token (Integrations → Add a source).
+_SETUP_FIELDS: dict[str, list[dict[str, Any]]] = {
+    "google_workspace": [
+        _field("admin_email", "Admin to act as", help="Email of a Workspace super admin (or an admin with the Reports privilege) the service account acts as."),
+        _field("service_account_json", "Service account JSON key", "secret_multiline", "secrets", help="Google Cloud console → IAM & Admin → Service accounts → Keys → Add key → JSON. Paste the whole file."),
+    ],
+    "gmail": [
+        _field("mailbox", "Mailbox to read", help="The Workspace user whose mailbox the service account reads (domain-wide delegation)."),
+        _field("service_account_json", "Service account JSON key", "secret_multiline", "secrets", help="The JSON key of a service account with domain-wide delegation for gmail.readonly."),
+    ],
+    "openai": [
+        _field("api_key", "Admin API key (sk-admin-…)", "secret", "secrets", help="platform.openai.com → Settings → Organization → Admin keys. Project keys (sk-proj-…) cannot read usage or audit logs."),
+    ],
+    "anthropic": [
+        _field("api_key", "Admin API key (sk-ant-admin01-…)", "secret", "secrets", help="Claude Console → Settings → Admin keys (organization admins only). Regular API keys cannot read the Admin API."),
+    ],
+    "azure_openai": _AZURE_APP_FIELDS,
+    "microsoft_foundry": _AZURE_APP_FIELDS,
+    "aws": [
+        _field("region", "Region", help="Where your Bedrock and CloudTrail are, for example us-east-1 or eu-west-1."),
+        _field("access_key_id", "Access key ID", "text", "secrets"),
+        _field("secret_access_key", "Secret access key", "secret", "secrets"),
+        _field("session_token", "Session token (temporary credentials only)", "secret", "secrets", required=False),
+    ],
+    "slack": [
+        _field("access_token", "Org Owner user token (xoxp-…)", "secret", "secrets", help="From a Slack app installed on the Enterprise organization with the user scope auditlogs:read, installed by the Org Owner. Bot tokens (xoxb-…) cannot read audit logs."),
+    ],
+    "jira": [
+        _field("base_url", "Jira site", help="Your Jira Cloud address, for example https://acme.atlassian.net."),
+        _field("email", "Atlassian account email", "text", "secrets"),
+        _field("api_token", "API token", "secret", "secrets", help="id.atlassian.com → Security → API tokens. The account needs the Administer Jira global permission for audit records."),
+    ],
+    "crowdstrike": [
+        _field("cloud", "Falcon cloud", "select", options=[{"value": key, "label": f"{label} ({url.removeprefix('https://')})"} for key, (label, url) in CROWDSTRIKE_CLOUDS.items()], help="The cloud of your Falcon console: falcon.crowdstrike.com is US-1, falcon.us-2… US-2, falcon.eu-1… EU-1."),
+        _field("client_id", "API client ID", "text", "secrets"),
+        _field("client_secret", "API client secret", "secret", "secrets", help="Support and resources → API clients and keys; scopes Alerts, Incidents and Hosts: Read."),
+    ],
+    "netskope": [
+        _field("tenant", "Tenant", help="Your tenant's address, for example acme.goskope.com (or acme.eu.goskope.com)."),
+        _field("api_token", "REST API v2 token", "secret", "secrets", help="Settings → Tools → REST API v2 → New token, with Read on the three dataexport event endpoints."),
+    ],
+    "zscaler": [
+        _field("vanity_domain", "ZIdentity vanity domain", help="The first part of your ZIdentity sign-in address: acme for acme.zslogin.net."),
+        _field("client_id", "API client ID", "text", "secrets"),
+        _field("client_secret", "API client secret", "secret", "secrets", help="ZIdentity → Integration → API Clients → Add, with a ZIA API role that can read policies."),
+    ],
+    "gemini": [
+        _field("api_key", "Gemini API key", "secret", "secrets", help="aistudio.google.com → Get API key (the key of the Google Cloud project to watch)."),
+    ],
+    "fortinet": [
+        _field("base_url", "FortiGate address", help="https://<FortiGate>:<admin port>. Hawk AI sends credentials only to public addresses."),
+        _field("access_token", "REST API administrator key", "secret", "secrets"),
+        _field("vdom", "VDOM", required=False, help="Default root."),
+    ],
+    "cyberark": [
+        _field("base_url", "PVWA or Privilege Cloud address", help="https://pvwa.example.com or https://<subdomain>.privilegecloud.cyberark.cloud."),
+        _field("username", "CyberArk user", "text", "secrets", required=False),
+        _field("password", "Password", "secret", "secrets", required=False),
+        _field("access_token", "Or a session token", "secret", "secrets", required=False),
+    ],
+    "sailpoint": [
+        _field("base_url", "API address", help="https://<tenant>.api.identitynow.com (Identity Security Cloud)."),
+        _field("client_id", "Personal access token client ID", "text", "secrets"),
+        _field("client_secret", "Personal access token secret", "secret", "secrets"),
+    ],
 }
 
 
@@ -1715,7 +2061,7 @@ def provider_setup_fields(provider_key: str) -> list[dict[str, Any]]:
                 "help": "",
             },
         ]
-    return []
+    return [dict(row) for row in _SETUP_FIELDS.get(provider_key, [])]
 
 
 def _first_non_empty(data: dict[str, Any], keys: list[str]) -> str | None:
@@ -1741,6 +2087,10 @@ def _extract_records(payload: Any, list_key: str | None) -> list[dict[str, Any]]
     if isinstance(payload, dict):
         if list_key and isinstance(payload.get(list_key), list):
             return _normalize_list(payload[list_key])
+        if list_key and list_key not in payload and ("kind" in payload or "ok" in payload or "meta" in payload or "has_more" in payload):
+            # An empty answer (Google Reports leaves "items" out, Slack/CrowdStrike/Anthropic list nothing): no records,
+            # not the envelope as one record.
+            return []
         for key in ("data", "value", "items", "records", "values", "resources", "results", "list", "models", "files", "tunedModels", "Resources"):
             value = payload.get(key)
             if isinstance(value, list):
@@ -2261,17 +2611,42 @@ def _monitoring_destination_source(provider_key: str) -> str:
     return "checkmarx" if provider_key == "checkmarx" else f"monitoring:{provider_key}"
 
 
+def provider_base_url(provider: ProviderDefinition, connector_config: dict[str, Any]) -> str:
+    """Where a connector reads: its own base URL, else the cloud/region chosen in the form, else the provider's."""
+
+    explicit = str(connector_config.get("base_url") or "").strip()
+    if provider.auth_mode == "azure_arm":
+        # Azure Resource Manager only: a connector saved by HK-00.03.30 with its resource endpoint is read there too.
+        explicit = ""
+    if not explicit and provider.key == "crowdstrike":
+        cloud = str(connector_config.get("cloud") or "").strip().lower()
+        if cloud in CROWDSTRIKE_CLOUDS:
+            explicit = CROWDSTRIKE_CLOUDS[cloud][1]
+    if not explicit and provider.key == "netskope":
+        tenant = str(connector_config.get("tenant") or "").strip().lower().removeprefix("https://").split("/")[0]
+        if tenant:
+            explicit = f"https://{tenant if '.' in tenant else tenant + '.goskope.com'}"
+    value = _resolve_endpoint(explicit or str(provider.base_url or ""), connector_config).rstrip("/")
+    if provider.key == "cyberark" and value.lower().endswith("/passwordvault"):
+        value = value[: -len("/passwordvault")]
+    if provider.key == "jira" and value.lower().endswith("/jira"):
+        value = value[: -len("/jira")]
+    return value
+
+
 def build_monitoring_destination_policy() -> OutboundDestinationPolicy:
     allowed: dict[str, list[str]] = {}
+    suffixes: dict[str, list[str]] = {}
     for provider in PROVIDERS.values():
+        source = _monitoring_destination_source(provider.key)
         if provider.base_url and "{{" not in provider.base_url and "}}" not in provider.base_url:
-            allowed.setdefault(_monitoring_destination_source(provider.key), []).append(
-                canonical_origin(provider.base_url)
-            )
+            allowed.setdefault(source, []).append(canonical_origin(provider.base_url))
         if is_microsoft_graph_provider(provider.key):
-            allowed.setdefault(_monitoring_destination_source(provider.key), []).append(
-                "https://login.microsoftonline.com"
-            )
+            allowed.setdefault(source, []).append("https://login.microsoftonline.com")
+        allowed.setdefault(source, []).extend(provider.extra_origins)
+        if provider.host_suffixes:
+            suffixes[source] = list(provider.host_suffixes)
+    allowed.setdefault(_monitoring_destination_source("crowdstrike"), []).extend(row[1] for row in CROWDSTRIKE_CLOUDS.values())
     from app.services.checkmarx_one_service import CHECKMARX_REGIONS
 
     allowed["checkmarx"] = [
@@ -2279,7 +2654,7 @@ def build_monitoring_destination_policy() -> OutboundDestinationPolicy:
         for region in CHECKMARX_REGIONS.values()
         for origin in (region["api_url"], region["iam_url"])
     ]
-    return build_outbound_destination_policy(allowed)
+    return build_outbound_destination_policy(allowed, allowed_host_suffixes=suffixes)
 
 
 def validate_monitoring_connector_destination(
@@ -2302,16 +2677,15 @@ def validate_monitoring_connector_destination(
         policy.validate(endpoints["api_url"], source=source)
         policy.validate(endpoints["iam_url"], source=source)
         return policy
-    base_url = _resolve_endpoint(
-        str(connector_config.get("base_url") or provider.base_url or ""),
-        connector_config,
-    ).rstrip("/")
+    base_url = provider_base_url(provider, connector_config)
     if "{{" in base_url or "}}" in base_url:
         raise ValueError("Unresolved base_url template.")
     if not base_url:
-        raise ValueError("Missing base_url configuration.")
+        raise ValueError(f"Enter the address of your {provider.display_name} (base URL) on the connector.")
     policy.validate(base_url, source=source)
 
+    if provider.auth_mode == "zscaler_oneapi":
+        policy.validate(_zscaler_token_url(connector_config), source=source)
     if is_microsoft_graph_provider(provider_key):
         tenant_id = str(connector_config.get("tenant_id") or "common").strip()
         token_url = _resolve_endpoint(
@@ -2337,10 +2711,12 @@ def _oauth_client_credentials_token(
     scope: str | None = None,
     destination_policy: OutboundDestinationPolicy,
     destination_source: str,
+    extra_form: dict[str, str] | None = None,
 ) -> str:
     form_data: dict[str, str] = {
         "grant_type": "client_credentials",
         "client_id": client_id,
+        **(extra_form or {}),
     }
     if client_secret:
         form_data["client_secret"] = client_secret
@@ -2441,6 +2817,96 @@ def _cyberark_logon_token(
     return token
 
 
+def _zscaler_token_url(connector_config: dict[str, Any]) -> str:
+    vanity = str(connector_config.get("vanity_domain") or "").strip().lower().removeprefix("https://").split("/")[0]
+    if not vanity:
+        return "https://zslogin.net/oauth2/v1/token"
+    host = vanity if "." in vanity else f"{vanity}.zslogin.net"
+    return f"https://{host}/oauth2/v1/token"
+
+
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+
+
+def _google_service_account_auth(
+    provider: ProviderDefinition,
+    base_url: str,
+    connector_config: dict[str, Any],
+    secrets: dict[str, Any],
+    destination_policy: OutboundDestinationPolicy,
+    destination_source: str,
+) -> tuple[str, dict[str, str], str]:
+    """Google: a service account key with domain-wide delegation signs a JWT acting as a Workspace user (an admin for
+    the Reports API, the mailbox for Gmail) and exchanges it for an hour's access token (RFC 7523)."""
+
+    import json as _json
+    import time as _time
+
+    import jwt as _jwt
+
+    raw = secrets.get("service_account_json")
+    if not raw:
+        token = _first_non_empty(secrets, ["access_token", "token"])
+        if token:
+            return base_url, {"Authorization": f"Bearer {token}"}, ""
+        return "", {}, f"{provider.display_name}: paste the service account's JSON key."
+    try:
+        key = raw if isinstance(raw, dict) else _json.loads(str(raw))
+    except ValueError:
+        return "", {}, f"{provider.display_name}: the service account key is not valid JSON. Paste the whole .json file Google downloaded."
+    client_email = str(key.get("client_email") or "").strip()
+    private_key = str(key.get("private_key") or "")
+    if key.get("type") != "service_account" or not client_email or "PRIVATE KEY" not in private_key:
+        return "", {}, f"{provider.display_name}: the JSON is not a service account key (it needs type service_account, client_email and private_key)."
+    subject_field = "mailbox" if provider.key == "gmail" else "admin_email"
+    subject = _first_non_empty(connector_config, [subject_field, "admin_email", "subject"])
+    if not subject:
+        who = "the mailbox to read" if provider.key == "gmail" else "the email of a Workspace admin the service account acts as"
+        return "", {}, f"{provider.display_name}: enter {who}."
+    scope = " ".join(provider.connector_spec.scopes)
+    now = int(_time.time())
+    assertion = _jwt.encode(
+        {"iss": client_email, "sub": subject, "scope": scope, "aud": GOOGLE_TOKEN_URL, "iat": now, "exp": now + 3600},
+        private_key,
+        algorithm="RS256",
+        headers={"kid": str(key.get("private_key_id") or "")} if key.get("private_key_id") else None,
+    )
+    response = request_with_redirect_validation(
+        "POST",
+        GOOGLE_TOKEN_URL,
+        source=destination_source,
+        policy=destination_policy,
+        timeout=20.0,
+        client_factory=httpx.Client,
+        data={"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion},
+    )
+    if response.status_code >= 400:
+        try:
+            body = response.json()
+        except ValueError:
+            body = {}
+        error = str((body or {}).get("error") or "")
+        description = str((body or {}).get("error_description") or "")
+        client_id = str(key.get("client_id") or "")
+        if error == "unauthorized_client":
+            reason = (
+                f"domain-wide delegation is not set up for this service account. In the Google Admin console open "
+                f"Security → Access and data control → API controls → Manage Domain Wide Delegation, add the client ID "
+                f"{client_id} with the scope {scope}"
+            )
+        elif "Invalid email" in description or "User ID" in description:
+            reason = f"there is no Workspace user {subject}; enter an existing user's email"
+        elif "Invalid JWT Signature" in description or error == "invalid_client":
+            reason = "the service account key was deleted or disabled; create a new JSON key"
+        else:
+            reason = description or error or f"HTTP {response.status_code}"
+        raise ConnectorSignInError(f"Google sign-in refused ({response.status_code}{', ' + error if error else ''}): {reason}.")
+    token = str(response.json().get("access_token") or "")
+    if not token:
+        raise ConnectorSignInError("Google sign-in answered without an access token.")
+    return base_url, {"Authorization": f"Bearer {token}"}, ""
+
+
 def _authenticate_http(
     provider: ProviderDefinition,
     connector_config: dict[str, Any],
@@ -2448,12 +2914,9 @@ def _authenticate_http(
     *,
     destination_policy: OutboundDestinationPolicy,
 ) -> tuple[str, dict[str, str], str]:
-    base_url = _resolve_endpoint(
-        str(connector_config.get("base_url") or provider.base_url or ""),
-        connector_config,
-    ).rstrip("/")
+    base_url = provider_base_url(provider, connector_config)
     if not base_url:
-        return "", {}, "Missing base_url configuration."
+        return "", {}, f"{provider.display_name}: enter the address of your {provider.display_name} (base URL)."
     if not base_url.lower().startswith("https://"):
         return "", {}, "Transport security violation: base_url must use HTTPS/TLS."
     if provider.key == "microsoft_defender" and base_url.lower().endswith("/security"):
@@ -2499,6 +2962,59 @@ def _authenticate_http(
             destination_policy=destination_policy,
             destination_source=destination_source,
         )
+        return base_url, {"Authorization": f"Bearer {token}"}, ""
+
+    if provider.auth_mode == "google_service_account":
+        return _google_service_account_auth(provider, base_url, connector_config, secrets, destination_policy, destination_source)
+
+    if provider.auth_mode == "azure_arm":
+        tenant_id = _first_non_empty(connector_config, ["tenant_id"]) or _first_non_empty(secrets, ["tenant_id"])
+        client_id = _first_non_empty(connector_config, ["client_id"]) or _first_non_empty(secrets, ["client_id"])
+        client_secret = _first_non_empty(secrets, ["client_secret"])
+        missing = [label for label, value in (("Directory (tenant) ID", tenant_id), ("Application (client) ID", client_id), ("client secret", client_secret), ("subscription ID", _first_non_empty(connector_config, ["subscription_id"]))) if not value]
+        if missing:
+            legacy = " The connector was saved with an endpoint and API key; Azure lists AI resources and deployments through Azure Resource Manager, so enter an app registration instead." if _first_non_empty(secrets, ["api_key", "access_token", "token"]) else ""
+            return "", {}, f"{provider.display_name}: missing {', '.join(missing)}.{legacy}"
+        token = _oauth_client_credentials_token(
+            token_url=f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token",
+            client_id=client_id,
+            client_secret=client_secret,
+            scope="https://management.azure.com/.default",
+            destination_policy=destination_policy,
+            destination_source=destination_source,
+        )
+        return base_url, {"Authorization": f"Bearer {token}"}, ""
+
+    if provider.auth_mode == "netskope_token":
+        token = _first_non_empty(secrets, ["api_token", "access_token", "api_key", "token"])
+        if not token:
+            return "", {}, "Missing Netskope REST API v2 token."
+        return base_url, {"Netskope-Api-Token": token}, ""
+
+    if provider.auth_mode == "zscaler_oneapi":
+        client_id = _first_non_empty(secrets, ["client_id"]) or _first_non_empty(connector_config, ["client_id"])
+        client_secret = _first_non_empty(secrets, ["client_secret"])
+        if not _first_non_empty(connector_config, ["vanity_domain"]) or not client_id or not client_secret:
+            return "", {}, "Zscaler: enter the ZIdentity vanity domain, the API client ID and its secret (Zscaler OneAPI). The legacy ZIA API key is not supported."
+        token = _oauth_client_credentials_token(
+            token_url=_zscaler_token_url(connector_config),
+            client_id=client_id,
+            client_secret=client_secret,
+            destination_policy=destination_policy,
+            destination_source=destination_source,
+            extra_form={"audience": "https://api.zscaler.com"},
+        )
+        return base_url, {"Authorization": f"Bearer {token}"}, ""
+
+    if provider.key == "slack":
+        token = _first_non_empty(secrets, ["access_token", "api_key", "token"])
+        if not token:
+            return "", {}, "Missing Slack user token (xoxp-…)."
+        if token.startswith("xoxb-"):
+            return "", {}, (
+                "Slack: this is a bot token (xoxb-…). The Audit Logs API takes only a user token (xoxp-…) of the "
+                "Enterprise organization's Owner, from an app installed on the organization with the scope auditlogs:read."
+            )
         return base_url, {"Authorization": f"Bearer {token}"}, ""
 
     if provider.auth_mode == "okta_token":
@@ -2660,6 +3176,19 @@ def explain_connector_error(provider: ProviderDefinition | None, exc: BaseExcept
         if code == "https_required":
             return f"{name}'s address must start with https://."
         return f"Hawk AI refused to contact {name}: {code}."
+    if isinstance(exc, VendorRefusedError):
+        hints = {
+            "missing_scope": f"the token lacks the scope {exc.needed or 'this read needs'}",
+            "not_allowed_token_type": "this read takes a different kind of token (Slack's Audit Logs API takes only an Enterprise organization Owner's user token, xoxp-…)",
+            "feature_not_enabled": "the feature is not available on this plan (Slack's Audit Logs API needs Slack Enterprise)",
+            "invalid_auth": "the token is not valid (revoked or mistyped)",
+            "not_authed": "no token was accepted",
+            "token_revoked": "the token was revoked",
+            "account_inactive": "the token's user or app is deactivated",
+            "ekm_access_denied": "Enterprise Key Management denied access",
+        }
+        grant = f" Grant {permission}." if permission and exc.code in {"missing_scope", "not_allowed_token_type"} else ""
+        return f"{name} refused{target} ({exc.code}): {hints.get(exc.code, 'see the code')}.{grant}"
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code if exc.response is not None else 0
         vendor_message = ""
@@ -2714,9 +3243,9 @@ def explain_connector_error(provider: ProviderDefinition | None, exc: BaseExcept
 
 
 _ITEM_ID_KEYS = ("id", "uuid", "_id", "key", "name", "Id", "ID")
-_ITEM_TITLE_KEYS = ("title", "displayName", "name", "summary", "activityDisplayName", "appDisplayName", "key", "eventType", "type")
-_ITEM_URL_KEYS = ("alertWebUrl", "incidentWebUrl", "webUrl", "html_url", "self", "url", "link")
-_ITEM_TIME_KEYS = ("lastUpdateDateTime", "createdDateTime", "activityDateTime", "lastModifiedDateTime", "updatedAt", "createdAt", "created", "timestamp", "time")
+_ITEM_TITLE_KEYS = ("title", "displayName", "display_name", "name", "summary", "activityDisplayName", "appDisplayName", "app_name", "event_name", "action", "model", "description", "hostname", "app", "key", "eventType", "type", "value")
+_ITEM_URL_KEYS = ("alertWebUrl", "incidentWebUrl", "webUrl", "falcon_host_link", "html_url", "self", "url", "link")
+_ITEM_TIME_KEYS = ("lastUpdateDateTime", "createdDateTime", "activityDateTime", "lastModifiedDateTime", "updatedAt", "createdAt", "created", "created_timestamp", "creationDate", "timestamp", "time", "observed_time", "last_seen", "start")
 _ITEM_SECRET_WORDS = ("token", "secret", "password", "apikey", "api_key", "credential", "private_key")
 
 
@@ -2744,17 +3273,185 @@ def _record_item(provider: ProviderDefinition, mapping: SignalMapping, record: d
     if isinstance(status_value, dict):
         status_value = status_value.get("errorCode") if status_value.get("errorCode") not in (None, 0) else "ok"
     severity_value = record.get("severity")
+    if not isinstance(severity_value, str):
+        severity_value = record.get("severity_name") or record.get("severityLevel") or record.get("risk_level")
     return {
         "item_type": mapping.signal_key,
         "external_id": external_id[:255],
         "title": title[:500],
         "severity": str(severity_value).lower() if isinstance(severity_value, str) else "",
         "status": str(status_value)[:64] if isinstance(status_value, (str, int)) else "",
-        "category": str(record.get("category") or record.get("serviceSource") or "")[:128],
+        "category": str(record.get("category") or record.get("serviceSource") or record.get("appcategory") or record.get("kind") or record.get("applicationName") or "")[:128],
         "url": next((str(record[k]) for k in _ITEM_URL_KEYS if isinstance(record.get(k), str) and str(record.get(k)).startswith("https://")), ""),
         "observed_at": next((str(record[k]) for k in _ITEM_TIME_KEYS if isinstance(record.get(k), str) and record.get(k)), ""),
         "details": details,
     }
+
+
+def _vendor_refusal(payload: Any) -> str:
+    """Slack (and a few others) answer 200 with {"ok": false, "error": "..."}: a refusal all the same."""
+
+    if isinstance(payload, dict) and payload.get("ok") is False:
+        return str(payload.get("error") or "refused")
+    return ""
+
+
+class VendorRefusedError(RuntimeError):
+    """The vendor answered 200 but said no (Slack's {"ok": false, "error": "missing_scope"})."""
+
+    def __init__(self, code: str, needed: str = "") -> None:
+        super().__init__(code)
+        self.code = code
+        self.needed = needed
+
+
+def _with_query(url: str, **params: str) -> str:
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+    parts = urlsplit(url)
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in params]
+    query.extend((k, v) for k, v in params.items())
+    return urlunsplit(parts._replace(query=urlencode(query, safe="[]$,:'()")))
+
+
+def _next_page_url(mapping: SignalMapping, url: str, payload: Any, records_on_page: int) -> str | None:
+    """The next page of one read, as the vendor says it (same origin only)."""
+
+    if not isinstance(payload, dict):
+        return None
+    paging = mapping.paging
+    if paging == "odata":
+        link = payload.get("@odata.nextLink") or payload.get("nextLink")
+        if isinstance(link, str) and link.lower().startswith("https://") and canonical_origin(link) == canonical_origin(url):
+            return link
+        return None
+    if paging == "google":
+        token = payload.get("nextPageToken")
+        return _with_query(url, pageToken=str(token)) if token else None
+    if paging == "openai_page":
+        token = payload.get("next_page")
+        return _with_query(url, page=str(token)) if payload.get("has_more") and token else None
+    if paging == "after_id":
+        last = payload.get("last_id")
+        if payload.get("has_more") and last:
+            # OpenAI's list reads take ?after=, Anthropic's ?after_id=.
+            key = "after_id" if "after_id" in url or "anthropic" in url else "after"
+            return _with_query(url, **{key: str(last)})
+        return None
+    if paging == "slack":
+        meta = payload.get("response_metadata")
+        cursor = meta.get("next_cursor") if isinstance(meta, dict) else None
+        return _with_query(url, cursor=str(cursor)) if cursor else None
+    if paging == "start_at":
+        if payload.get("isLast") is True or not records_on_page:
+            return None
+        start = int(payload.get("startAt") or 0) + records_on_page
+        total = payload.get("total")
+        if isinstance(total, int) and start >= total:
+            return None
+        return _with_query(url, startAt=str(start))
+    if paging == "offset":
+        meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+        # CrowdStrike: meta.pagination {offset, limit, total}; Jira audit: offset/limit/total at the top.
+        pagination = meta.get("pagination") if isinstance(meta.get("pagination"), dict) else payload
+        total, offset = pagination.get("total"), pagination.get("offset")
+        if isinstance(total, int) and isinstance(offset, (int, str)) and str(offset).isdigit():
+            nxt = int(offset) + records_on_page
+            return _with_query(url, offset=str(nxt)) if records_on_page and nxt < total else None
+        return None
+    return None
+
+
+def _flatten(records: list[dict[str, Any]], key: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for record in records:
+        inner = record.get(key)
+        if not isinstance(inner, list):
+            continue
+        parent = {k: v for k, v in record.items() if k != key and isinstance(v, (str, int, float, bool))}
+        for row in inner:
+            if isinstance(row, dict):
+                merged = {**{f"bucket_{k}" if k in row else k: v for k, v in parent.items()}, **row}
+                out.append(merged)
+    return out
+
+
+def _epoch_iso(value: Any) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return ""
+    if number > 1e12:  # milliseconds
+        number /= 1000
+    return datetime.fromtimestamp(number, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if number > 0 else ""
+
+
+def _normalize_record(record: dict[str, Any]) -> dict[str, Any]:
+    """Lift the fields a person reads (who, what, when, which app) out of the vendors' nested shapes, keeping the
+    record: Google activity (id/actor/events), Azure Resource Manager (properties, sku), Slack and OpenAI audit
+    entries (actor, entity/app), usage buckets (epoch times)."""
+
+    out = dict(record)
+    rid = record.get("id")
+    if isinstance(rid, dict):  # Google Reports activity
+        out["id"] = f"{rid.get('time', '')}-{rid.get('uniqueQualifier', '')}"
+        out.setdefault("time", rid.get("time"))
+        out.setdefault("applicationName", rid.get("applicationName"))
+    actor = record.get("actor")
+    if isinstance(actor, dict):
+        user = actor.get("user") if isinstance(actor.get("user"), dict) else {}
+        session = actor.get("session") if isinstance(actor.get("session"), dict) else {}
+        session_user = session.get("user") if isinstance(session.get("user"), dict) else {}
+        api_key = actor.get("api_key") if isinstance(actor.get("api_key"), dict) else {}
+        api_key_user = api_key.get("user") if isinstance(api_key.get("user"), dict) else {}
+        email = actor.get("email") or user.get("email") or session_user.get("email") or api_key_user.get("email")
+        if email:
+            out.setdefault("actor_email", email)
+    events = record.get("events")
+    if isinstance(events, list) and events and isinstance(events[0], dict):
+        first = events[0]
+        out.setdefault("event_name", first.get("name"))
+        out.setdefault("event_type", first.get("type"))
+        for param in first.get("parameters") or []:
+            if isinstance(param, dict) and param.get("name"):
+                value = param.get("value", param.get("intValue", param.get("boolValue")))
+                if value is None and isinstance(param.get("multiValue"), list):
+                    value = ", ".join(str(v) for v in param["multiValue"][:10])
+                if isinstance(value, (str, int, float, bool)):
+                    out.setdefault(str(param["name"]), value)
+        subject = out.get("app_name") or out.get("doc_title")
+        if first.get("name") and not out.get("title"):
+            out["title"] = f"{first.get('name')}: {subject}" if subject else str(first.get("name"))
+    entity = record.get("entity")
+    if isinstance(entity, dict):  # Slack audit
+        out.setdefault("entity_type", entity.get("type"))
+        for kind in ("app", "workspace", "user", "channel", "file", "workflow"):
+            inner = entity.get(kind)
+            if isinstance(inner, dict) and inner.get("name"):
+                out.setdefault(f"{kind}_name", inner.get("name"))
+                if kind == "app" and isinstance(inner.get("scopes"), list):
+                    out.setdefault("app_scopes", ", ".join(str(x) for x in inner["scopes"][:30]))
+    props = record.get("properties")
+    if isinstance(props, dict):  # Azure Resource Manager
+        for key, value in props.items():
+            if isinstance(value, (str, int, float, bool)):
+                out.setdefault(key, value)
+        model = props.get("model")
+        if isinstance(model, dict):
+            out.setdefault("model", "/".join(str(model.get(k)) for k in ("name", "version") if model.get(k)))
+    sku = record.get("sku")
+    if isinstance(sku, dict) and sku.get("name"):
+        out.setdefault("sku_name", sku.get("name"))
+    for key in ("effective_at", "date_create", "start_time", "bucket_start_time", "created_at"):
+        if isinstance(record.get(key), (int, float)) and not out.get("observed_time"):
+            out["observed_time"] = _epoch_iso(record[key])
+    return out
+
+
+def _matches(record: dict[str, Any], words: tuple[str, ...], fields: tuple[str, ...]) -> bool:
+    values = [record.get(f) for f in fields] if fields else list(record.values())
+    text = " ".join(str(v) for v in values if isinstance(v, (str, int))).lower()
+    return any(word.lower() in text for word in words)
 
 
 def _fetch_records(
@@ -2765,17 +3462,18 @@ def _fetch_records(
     headers: dict[str, str],
     destination_policy: OutboundDestinationPolicy,
 ) -> list[dict[str, Any]]:
-    """The records of one read, following Microsoft Graph's @odata.nextLink (same origin only) up to max_records."""
+    """The records of one read, following the vendor's next-page links (same origin only) up to max_records."""
 
     records: list[dict[str, Any]] = []
     next_url: str | None = url
     pages = 0
+    source = _monitoring_destination_source(provider.key)
     while next_url and len(records) < mapping.max_records and pages < 20:
         pages += 1
         response = request_with_redirect_validation(
             "GET",
             next_url,
-            source=_monitoring_destination_source(provider.key),
+            source=source,
             policy=destination_policy,
             timeout=30.0,
             client_factory=httpx.Client,
@@ -2783,10 +3481,81 @@ def _fetch_records(
         )
         response.raise_for_status()
         payload = response.json()
-        records.extend(_extract_records(payload, mapping.list_key))
-        link = payload.get("@odata.nextLink") if isinstance(payload, dict) else None
-        next_url = str(link) if isinstance(link, str) and canonical_origin(link) == canonical_origin(url) else None
+        refused = _vendor_refusal(payload)
+        if refused:
+            needed = payload.get("needed") if isinstance(payload, dict) else ""
+            raise VendorRefusedError(refused, str(needed or ""))
+        page = _extract_records(payload, mapping.list_key)
+        if mapping.detail_endpoint and page:
+            ids = [str(row.get("value") if "value" in row and len(row) == 1 else row.get("id") or "") for row in page]
+            ids = [i for i in ids if i]
+            if ids:
+                detail = request_with_redirect_validation(
+                    "POST",
+                    f"{url.split('/', 3)[0]}//{url.split('/', 3)[2]}{mapping.detail_endpoint}",
+                    source=source,
+                    policy=destination_policy,
+                    timeout=30.0,
+                    client_factory=httpx.Client,
+                    headers={**headers, "Content-Type": "application/json"},
+                    json={mapping.detail_body_key: ids},
+                )
+                detail.raise_for_status()
+                page = _extract_records(detail.json(), mapping.list_key)
+        records.extend(page)
+        next_url = _next_page_url(mapping, next_url, payload, len(page))
+    if mapping.flatten_key:
+        records = _flatten(records, mapping.flatten_key)
+    records = [_normalize_record(row) for row in records]
+    if mapping.match_any:
+        records = [row for row in records if _matches(row, mapping.match_any, mapping.match_fields)]
     return records[: mapping.max_records]
+
+
+#: Defaults for the templates of some reads, overridden by the connector's config.
+_READ_DEFAULTS: dict[str, str] = {"log_device": "memory", "vdom": "root"}
+
+
+def _time_fields(connector_config: dict[str, Any]) -> dict[str, str]:
+    """Templates the reads may use for "since when": {{since_unix}}, {{since_iso}}, {{since_date}} (the last N days)."""
+
+    from datetime import timedelta
+
+    try:
+        days = max(1, min(int(connector_config.get("lookback_days") or 7), 30))
+    except (TypeError, ValueError):
+        days = 7
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).replace(minute=0, second=0, microsecond=0)
+    return {
+        "since_unix": str(int(since.timestamp())),
+        "since_iso": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "since_date": since.strftime("%Y-%m-%d"),
+    }
+
+
+def read_context(connector_config: dict[str, Any], secrets: dict[str, Any]) -> dict[str, Any]:
+    """What the reads' {{templates}} are filled from."""
+
+    return {**_READ_DEFAULTS, **_time_fields(connector_config), **connector_config, **secrets}
+
+
+def _endpoint_urls(
+    mapping: SignalMapping,
+    *,
+    base_url: str,
+    context_fields: dict[str, Any],
+    parents: dict[str, list[dict[str, Any]] | None],
+) -> list[str]:
+    endpoint = _resolve_endpoint(mapping.endpoint, context_fields)
+    if not mapping.per_parent:
+        return [endpoint if endpoint.startswith("https://") else f"{base_url}{endpoint}"]
+    urls = []
+    for parent in (parents.get(mapping.per_parent) or [])[:50]:
+        parent_id = str(parent.get("id") or "")
+        if parent_id:
+            resolved = endpoint.replace("{{parent_id}}", parent_id.rstrip("/"))
+            urls.append(resolved if resolved.startswith("https://") else f"{base_url}{resolved}")
+    return urls
 
 
 def _pull_http_signals(
@@ -2805,32 +3574,50 @@ def _pull_http_signals(
     ``errors`` in plain words; when ``errors`` is None the first failure is raised, as before."""
 
     output: list[PullSignal] = []
-    context_fields = {**connector_config, **secrets}
+    context_fields = read_context(connector_config, secrets)
     forbidden_query_markers = ("access_token=", "token=", "api_key=", "client_secret=", "password=")
     selected_mappings = mappings or provider.signal_mappings
-    fetched: dict[str, list[dict[str, Any]] | None] = {}
+    fetched: dict[tuple[str, ...], list[dict[str, Any]] | None] = {}
+    by_signal: dict[str, list[dict[str, Any]] | None] = {}
     for mapping in selected_mappings:
-        endpoint = _resolve_endpoint(mapping.endpoint, context_fields)
-        endpoint_lower = endpoint.lower()
-        if "?" in endpoint_lower and any(marker in endpoint_lower for marker in forbidden_query_markers):
-            raise ValueError(
-                f"Transport security violation for provider {provider.key}: sensitive token material in query string."
-            )
-        first_read = endpoint not in fetched
-        if first_read:
-            try:
-                fetched[endpoint] = _fetch_records(
-                    provider, mapping, url=f"{base_url}{endpoint}", headers=headers, destination_policy=destination_policy
+        if mapping.endpoint.startswith("custom:"):
+            continue
+        urls = _endpoint_urls(mapping, base_url=base_url, context_fields=context_fields, parents=by_signal)
+        if mapping.per_parent and by_signal.get(mapping.per_parent) is None and errors is not None:
+            # Its parent read failed: this one could not be asked either (counted, so all-failed is an error).
+            errors.append(errors[-1] if errors else f"{provider.display_name}: {mapping.per_parent} could not be read.")
+            by_signal[mapping.signal_key] = None
+            continue
+        for url in urls:
+            lowered = url.lower()
+            if "?" in lowered and any(marker in lowered.split("?", 1)[1] for marker in forbidden_query_markers):
+                raise ValueError(
+                    f"Transport security violation for provider {provider.key}: sensitive token material in query string."
                 )
+        # The same read asked by two mappings is fetched once; a filtered read (match_any) is its own.
+        cache_key = (*urls, *mapping.match_any, mapping.flatten_key)
+        first_read = cache_key not in fetched
+        if first_read:
+            records: list[dict[str, Any]] = []
+            try:
+                for url in urls:
+                    records.extend(
+                        _fetch_records(provider, mapping, url=url, headers=headers, destination_policy=destination_policy)
+                    )
+                fetched[cache_key] = records
             except Exception as exc:  # noqa: BLE001 - said on the connector, per read
-                fetched[endpoint] = None
+                fetched[cache_key] = None
+                by_signal[mapping.signal_key] = None
                 if errors is None:
                     raise
-                errors.append(explain_connector_error(provider, exc, what=f"{endpoint.split('?')[0]}", permission=mapping.permission))
+                label = _resolve_endpoint(mapping.endpoint, context_fields).split("?")[0].replace("{{parent_id}}", "(each account)")
+                errors.append(explain_connector_error(provider, exc, what=label, permission=mapping.permission))
                 continue
-        records = fetched[endpoint]
-        if not records:
+        records_or_none = fetched[cache_key]
+        by_signal[mapping.signal_key] = records_or_none
+        if not records_or_none:
             continue
+        records = records_or_none
         if first_read and items is not None:
             for record in records:
                 if is_microsoft_graph_provider(provider.key):
@@ -2846,6 +3633,77 @@ def _pull_http_signals(
             )
         )
     return output
+
+
+PURVIEW_QUERY_PREFIX = "Hawk AI AI interactions"
+#: Operations of Microsoft Purview audit records for Copilot and other AI apps (keywordless, indexed).
+PURVIEW_AI_OPERATIONS = ["CopilotInteraction", "AIAppInteraction", "ConnectedAIAppInteraction"]
+
+
+def _pull_purview_audit(
+    provider: ProviderDefinition,
+    *,
+    base_url: str,
+    headers: dict[str, str],
+    connector_config: dict[str, Any],
+    destination_policy: OutboundDestinationPolicy,
+    items: list[dict[str, Any]],
+    errors: list[str],
+) -> list[PullSignal]:
+    """Microsoft Purview audit through the Graph Audit Log Query API, which answers asynchronously: each pull reads the
+    records of Hawk AI's latest finished query and starts the next one (unless one is still running), so records
+    arrive one pull (15 minutes) after they are asked for. Copilot and AI app interactions only (operations
+    CopilotInteraction, AIAppInteraction, ConnectedAIAppInteraction)."""
+
+    mapping = next(m for m in provider.signal_mappings if m.signal_key == "purview_audit")
+    source = _monitoring_destination_source(provider.key)
+    queries_url = f"{base_url}/security/auditLog/queries"
+    records: list[dict[str, Any]] = []
+    try:
+        listing = request_with_redirect_validation(
+            "GET", queries_url, source=source, policy=destination_policy, timeout=30.0, client_factory=httpx.Client, headers=headers
+        )
+        listing.raise_for_status()
+        ours = [q for q in _extract_records(listing.json(), "value") if str(q.get("displayName") or "").startswith(PURVIEW_QUERY_PREFIX)]
+        ours.sort(key=lambda q: str(q.get("displayName") or ""), reverse=True)
+        finished = next((q for q in ours if q.get("status") == "succeeded"), None)
+        pending = any(q.get("status") in {"notStarted", "running"} for q in ours)
+        if finished:
+            records = _fetch_records(
+                provider,
+                replace(mapping, endpoint="", max_records=5000),
+                url=f"{queries_url}/{finished['id']}/records?$top=1000",
+                headers=headers,
+                destination_policy=destination_policy,
+            )
+        if not pending:
+            window = _time_fields({"lookback_days": 1})
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            created = request_with_redirect_validation(
+                "POST",
+                queries_url,
+                source=source,
+                policy=destination_policy,
+                timeout=30.0,
+                client_factory=httpx.Client,
+                headers={**headers, "Content-Type": "application/json"},
+                json={
+                    "@odata.type": "#microsoft.graph.security.auditLogQuery",
+                    "displayName": f"{PURVIEW_QUERY_PREFIX} {now}",
+                    "filterStartDateTime": window["since_iso"],
+                    "filterEndDateTime": now,
+                    "operationFilters": PURVIEW_AI_OPERATIONS,
+                },
+            )
+            created.raise_for_status()
+    except Exception as exc:  # noqa: BLE001 - said on the connector
+        errors.append(explain_connector_error(provider, exc, what="Purview audit (/security/auditLog/queries)", permission=mapping.permission))
+        return []
+    for record in records:
+        items.append(_record_item(provider, mapping, record, details=metadata_only_graph_record(record=record, provider_key=provider.key, signal_type=mapping.signal_type)))
+    if not records:
+        return []
+    return [PullSignal(signal_key="purview_audit", payload={**records[0], "_record_count": len(records)}, observed_at=datetime.now(timezone.utc))]
 
 
 def _pull_checkmarx(
@@ -2887,52 +3745,66 @@ def _pull_checkmarx(
     return signals, items, list(collected["warnings"])
 
 
-def _pull_aws_signals(secrets: dict[str, Any], connector_config: dict[str, Any]) -> tuple[list[PullSignal], str | None]:
-    try:
-        import boto3
-    except Exception:
-        return [], "boto3 is not installed; unable to run AWS connector."
+def _pull_aws_signals(
+    secrets: dict[str, Any],
+    connector_config: dict[str, Any],
+    *,
+    destination_policy: OutboundDestinationPolicy | None = None,
+    items: list[dict[str, Any]] | None = None,
+    errors: list[str] | None = None,
+) -> tuple[list[PullSignal], str | None]:
+    """CloudTrail (all, and Amazon Bedrock's), IAM roles and Bedrock posture, each read on its own."""
+
+    from app.services.aws_connector_service import AwsClient
 
     access_key = _first_non_empty(secrets, ["access_key_id", "aws_access_key_id"])
     secret_key = _first_non_empty(secrets, ["secret_access_key", "aws_secret_access_key"])
-    region = str(connector_config.get("region") or secrets.get("region") or "us-east-1")
+    session_token = _first_non_empty(secrets, ["session_token", "aws_session_token"]) or ""
+    region = str(connector_config.get("region") or secrets.get("region") or "us-east-1").strip().lower()
     if not access_key or not secret_key:
-        return [], "Missing AWS credentials (access_key_id/secret_access_key)."
-
-    session = boto3.session.Session(
-        aws_access_key_id=access_key,
-        aws_secret_access_key=secret_key,
-        region_name=region,
+        return [], "AWS: enter the access key ID and secret access key of the Hawk AI IAM user."
+    if not re.fullmatch(r"[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d", region):
+        return [], f"AWS: '{region}' is not an AWS region (for example us-east-1, eu-west-1)."
+    client = AwsClient(
+        access_key=access_key,
+        secret_key=secret_key,
+        session_token=session_token,
+        region=region,
+        policy=destination_policy or build_monitoring_destination_policy(),
     )
-
+    try:
+        days = max(1, min(int(connector_config.get("lookback_days") or 7), 90))
+    except (TypeError, ValueError):
+        days = 7
+    provider = PROVIDERS["aws"]
+    reads = {
+        "cloudtrail_events": lambda: client.lookup_events(days=days),
+        "bedrock_events": lambda: client.lookup_events(days=days, event_source="bedrock.amazonaws.com"),
+        "iam_roles": lambda: client.list_roles(),
+        "bedrock_logging": lambda: [client.bedrock_logging()],
+        "bedrock_guardrails": lambda: client.list_guardrails(),
+    }
     pulled: list[PullSignal] = []
     now = datetime.now(timezone.utc)
-
-    from app.services import connector_activity
-
-    # Connector API activity (app/services/connector_activity.py): one record per AWS API call.
-    session.events.register("before-call", connector_activity.boto3_before_hook())
-    session.events.register("after-call", connector_activity.boto3_hook("aws"))
-    cloudtrail = session.client("cloudtrail")
-    iam = session.client("iam")
-    s3 = session.client("s3")
-
-    ct = cloudtrail.lookup_events(MaxResults=5)
-    ct_events = ct.get("Events") or []
-    if ct_events:
-        pulled.append(PullSignal(signal_key="cloudtrail_events", payload=ct_events[0], observed_at=now))
-
-    roles = iam.list_roles(MaxItems=5)
-    iam_roles = roles.get("Roles") or []
-    if iam_roles:
-        pulled.append(PullSignal(signal_key="iam_roles", payload=iam_roles[0], observed_at=now))
-
-    buckets = s3.list_buckets().get("Buckets") or []
-    if buckets:
-        bucket_name = buckets[0].get("Name")
-        acl = s3.get_bucket_acl(Bucket=bucket_name) if bucket_name else {}
-        pulled.append(PullSignal(signal_key="s3_public_access", payload={"bucket": bucket_name, "acl": acl}, observed_at=now))
-
+    failures: list[str] = []
+    for mapping in provider.signal_mappings:
+        try:
+            records = reads[mapping.signal_key]()
+        except Exception as exc:  # noqa: BLE001 - said per read
+            failures.append(str(exc) if type(exc).__name__ == "AwsError" else explain_connector_error(provider, exc, what=mapping.signal_key))
+            continue
+        if not records:
+            continue
+        if items is not None:
+            for record in records:
+                items.append(_record_item(provider, mapping, record, details=_scalar_details(record)))
+        pulled.append(PullSignal(signal_key=mapping.signal_key, payload={**records[0], "_record_count": len(records)}, observed_at=now))
+    every_read_failed = bool(failures) and len(failures) >= len(provider.signal_mappings)
+    failures = list(dict.fromkeys(failures))
+    if every_read_failed:
+        return [], " ".join(failures)
+    if errors is not None:
+        errors.extend(failures)
     return pulled, None
 
 
@@ -2971,7 +3843,8 @@ def run_provider_pull(
     read_errors: list[str] = []
     try:
         if provider.auth_mode == "aws_sdk":
-            pulled, aws_error = _pull_aws_signals(secrets, connector_config)
+            aws_policy = destination_policy or build_monitoring_destination_policy()
+            pulled, aws_error = _pull_aws_signals(secrets, connector_config, destination_policy=aws_policy, items=items, errors=read_errors)
             if aws_error:
                 logger.warning("Connector pull failed: %s: %s", provider_key, aws_error, extra={"provider_key": provider_key, "reason_code": "aws_pull_error"})
                 return ConnectorPullResult(
@@ -3024,7 +3897,9 @@ def run_provider_pull(
                 items=items,
                 errors=read_errors,
             )
-            distinct_reads = {_resolve_endpoint(m.endpoint, {**connector_config, **secrets}) for m in active_mappings}
+            if provider.key == "microsoft_365":
+                pulled.extend(_pull_purview_audit(provider, base_url=base_url, headers=headers, connector_config=connector_config, destination_policy=policy, items=items, errors=read_errors))
+            distinct_reads = {(_resolve_endpoint(m.endpoint, read_context(connector_config, secrets)), m.match_any) for m in active_mappings}
             if read_errors and len(read_errors) >= len(distinct_reads):
                 error_text = " ".join(dict.fromkeys(read_errors))
                 logger.warning("Connector pull failed: %s: %s", provider_key, error_text, extra={"provider_key": provider_key, "reason_code": "pull_error"})
@@ -3251,7 +4126,7 @@ def check_connector_health(
         found = re.search(r"\((\d{3})\)", auth_error)
         raise ConnectorHealthError(auth_error, int(found.group(1)) if found else None)
     mappings = _sailpoint_signal_mappings(connector_config, secrets) if provider.key == "sailpoint" else provider.signal_mappings
-    endpoint = _resolve_endpoint(mappings[0].endpoint, {**connector_config, **secrets})
+    endpoint = _resolve_endpoint(mappings[0].endpoint, read_context(connector_config, secrets))
     response = request_with_redirect_validation(
         "GET",
         f"{base_url}{endpoint}",

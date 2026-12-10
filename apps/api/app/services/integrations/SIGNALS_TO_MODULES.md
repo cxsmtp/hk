@@ -23,7 +23,6 @@ This mapping defines which product modules consume connector signals.
 | `sailpoint` | `identity.sailpoint.role_assignments` | `ai_iam`, `monitoring`, `validation` |
 | `aws` | `cloud.aws.cloudtrail.anomaly` | `monitoring`, `validation`, `auditor` |
 | `aws` | `cloud.aws.iam.role_exposure` | `ai_iam`, `monitoring`, `auditor` |
-| `aws` | `cloud.aws.s3.public_access` | `interaction_security`, `monitoring`, `auditor` |
 | `microsoft_365` | `saas.microsoft365.sharepoint.activity` | `interaction_security`, `monitoring`, `auditor` |
 | `microsoft_365` | `saas.microsoft365.audit.unified` | `governance`, `monitoring`, `auditor` |
 | `microsoft_365` | `saas.microsoft365.exchange.activity` | `shadow_ai`, `monitoring`, `auditor` |
@@ -41,7 +40,6 @@ This mapping defines which product modules consume connector signals.
 | `anthropic` | `ai.anthropic.keys.rotation` | `ai_iam`, `monitoring`, `auditor` |
 | `gemini` | `ai.gemini.models` | `governance`, `monitoring`, `auditor` |
 | `gemini` | `ai.gemini.files` | `interaction_security`, `monitoring`, `auditor` |
-| `gemini` | `ai.gemini.tuned_models` | `validation`, `monitoring`, `auditor` |
 | `fortinet` | `network.fortinet.events` | `interaction_security`, `monitoring`, `auditor` |
 | `fortinet` | `network.fortinet.firewall_policies` | `governance`, `monitoring`, `auditor` |
 | `fortinet` | `network.fortinet.interfaces` | `monitoring`, `validation`, `auditor` |
@@ -64,4 +62,18 @@ This mapping defines which product modules consume connector signals.
 | `crowdstrike` | `endpoint.crowdstrike.hosts` | `ai_iam`, `monitoring`, `auditor` |
 | `cyberark` | `pam.cyberark.accounts` | `ai_iam`, `monitoring`, `auditor` |
 | `cyberark` | `pam.cyberark.safes` | `governance`, `monitoring`, `auditor` |
-| `cyberark` | `pam.cyberark.activities` | `ai_iam`, `monitoring`, `auditor` |
+| `entra_id` | `identity.entra.ai_apps` | `shadow_ai`, `ai_iam`, `governance` |
+| `entra_id` | `identity.entra.oauth_grants` | `ai_iam`, `shadow_ai`, `auditor` |
+| `aws` | `cloud.aws.bedrock.activity` | `interaction_security`, `monitoring`, `auditor` |
+| `aws` | `cloud.aws.bedrock.invocation_logging` | `governance`, `monitoring`, `auditor` |
+| `aws` | `cloud.aws.bedrock.guardrails` | `interaction_security`, `governance`, `auditor` |
+| `microsoft_365` | `saas.microsoft365.ai_usage` | `shadow_ai`, `monitoring`, `auditor` |
+| `microsoft_365` | `saas.microsoft365.purview_audit` | `shadow_ai`, `interaction_security`, `auditor` |
+| `google_workspace` | `saas.google_workspace.ai_usage` | `shadow_ai`, `monitoring`, `auditor` |
+| `google_workspace` | `saas.google_workspace.oauth_tokens` | `shadow_ai`, `ai_iam`, `auditor` |
+| `openai` | `ai.openai.audit_logs` | `governance`, `ai_iam`, `auditor` |
+| `openai` | `ai.openai.users` | `ai_iam`, `monitoring`, `auditor` |
+| `openai` | `ai.openai.projects` | `governance`, `monitoring`, `auditor` |
+| `anthropic` | `ai.anthropic.users` | `ai_iam`, `monitoring`, `auditor` |
+| `anthropic` | `ai.anthropic.costs` | `governance`, `monitoring`, `auditor` |
+| `microsoft_foundry` | `ai.microsoft_foundry.accounts` | `governance`, `shadow_ai`, `auditor` |

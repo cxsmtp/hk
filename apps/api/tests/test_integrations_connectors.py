@@ -137,7 +137,14 @@ class _FakeHTTPClient:
                             "appDisplayName": "Microsoft Copilot",
                             "body": {"contentType": "text", "content": "sensitive"},
                             "userPrincipalName": "ops@example.com",
-                        }
+                        },
+                        {
+                            "id": "signin-2",
+                            "appDisplayName": "Office 365 Exchange Online",
+                            "subject": "Quarterly numbers",
+                            "bodyPreview": "sensitive",
+                            "userPrincipalName": "ops@example.com",
+                        },
                     ]
                 }
             )
@@ -146,12 +153,13 @@ class _FakeHTTPClient:
         if "/auditLogs/provisioning" in url:
             return _FakeResponse({"value": [{"id": "prov-1", "status": "failure"}]})
 
-        if "/v3/identities" in url:
-            return _FakeResponse({"items": [{"id": "sp-ident-1", "name": "svc-user"}]})
-        if "/v3/access-requests" in url:
-            return _FakeResponse({"items": [{"id": "sp-req-1", "state": "approved"}]})
-        if "/v3/role-assignments" in url:
-            return _FakeResponse({"items": [{"id": "sp-role-1", "role": "admin"}]})
+        # Identity Security Cloud v3 lists answer a JSON array.
+        if "/v3/public-identities" in url:
+            return _FakeResponse([{"id": "sp-ident-1", "name": "svc-user"}])
+        if "/v3/access-request-status" in url:
+            return _FakeResponse([{"id": "sp-req-1", "state": "EXECUTING"}])
+        if "/v3/roles" in url:
+            return _FakeResponse([{"id": "sp-role-1", "name": "admin"}])
         if "/Users" in url:
             return _FakeResponse({"Resources": [{"id": "iiq-user-1", "userName": "svc-user"}]})
         if "/Roles" in url:
@@ -177,26 +185,30 @@ class _FakeHTTPClient:
         if "/api/results" in url:
             return _FakeResponse({"results": [{"id": "cx-find-1", "severity": "High"}]})
 
-        if "/api/v2/monitor/log/event" in url:
+        if "/api/v2/log/memory/event/system" in url:
             return _FakeResponse({"results": [{"id": "ft-event-1", "level": "warning"}]})
+        if "/api/v2/log/memory/app-ctrl" in url:
+            return _FakeResponse({"results": [{"id": "ft-app-1", "app": "ChatGPT", "appcat": "GenAI"}]})
         if "/api/v2/cmdb/firewall/policy" in url:
             return _FakeResponse({"results": [{"id": "ft-policy-1", "action": "deny"}]})
         if "/api/v2/monitor/system/interface" in url:
             return _FakeResponse({"results": [{"id": "ft-intf-1", "status": "up"}]})
 
-        if "/detects/queries/detects/v1" in url:
-            return _FakeResponse({"resources": [{"id": "cs-detect-1"}]})
+        # CrowdStrike query reads answer ids; the records come from the entities reads (post below).
+        if "/alerts/queries/alerts/v2" in url:
+            return _FakeResponse({"meta": {"pagination": {"offset": 0, "limit": 500, "total": 1}}, "resources": ["cs-alert-1"]})
         if "/incidents/queries/incidents/v1" in url:
-            return _FakeResponse({"resources": [{"id": "cs-inc-1"}]})
+            return _FakeResponse({"meta": {"pagination": {"offset": 0, "limit": 500, "total": 1}}, "resources": ["cs-inc-1"]})
         if "/devices/queries/devices/v1" in url:
-            return _FakeResponse({"resources": [{"id": "cs-host-1"}]})
+            return _FakeResponse({"meta": {"pagination": {"offset": 0, "limit": 500, "total": 1}}, "resources": ["cs-host-1"]})
 
+        # OpenAI usage and costs answer daily buckets, each with its results.
         if "usage/completions" in url:
-            return _FakeResponse({"data": [{"id": "cmp-1", "prompt_tokens": 10}]})
+            return _FakeResponse({"object": "page", "has_more": False, "data": [{"start_time": 1765000000, "end_time": 1765086400, "results": [{"model": "gpt-4o", "input_tokens": 10, "num_model_requests": 2}]}]})
         if "usage/embeddings" in url:
-            return _FakeResponse({"data": [{"id": "emb-1", "tokens": 25}]})
+            return _FakeResponse({"object": "page", "has_more": False, "data": [{"start_time": 1765000000, "end_time": 1765086400, "results": [{"model": "text-embedding-3-small", "input_tokens": 25}]}]})
         if "organization/costs" in url:
-            return _FakeResponse({"data": [{"id": "cost-1", "amount": 123.4}]})
+            return _FakeResponse({"object": "page", "has_more": False, "data": [{"start_time": 1765000000, "end_time": 1765086400, "results": [{"amount": {"value": 123.4, "currency": "usd"}, "project_id": "proj_1"}]}]})
 
         if "/models" in url:
             return _FakeResponse({"models": [{"name": "gemini-1.5-pro"}]})
@@ -208,6 +220,9 @@ class _FakeHTTPClient:
         return _FakeResponse({"data": []})
 
     def post(self, url: str, data=None, json=None, headers=None):
+        if "/entities/" in url:
+            ids = (json or {}).get("ids") or (json or {}).get("composite_ids") or []
+            return _FakeResponse({"resources": [{"id": item, "severity_name": "High", "status": "new"} for item in ids]})
         if "oauth" in url or "token" in url:
             return _FakeResponse({"access_token": "token-1"})
         if "Logon" in url:
@@ -834,7 +849,8 @@ def test_gemini_connector_ingestion_produces_evidence_and_drift_alerts(test_env,
     payload = pull_resp.json()
     assert payload["is_stub"] is False
     assert payload["last_pull_status"] == "success"
-    assert payload["last_signal_count"] >= 3
+    # Models and files: tuned models are gone from the Gemini API (HK-00.03.31).
+    assert payload["last_signal_count"] >= 2
 
     with session_local() as db:
         evidence_nodes = db.scalars(
@@ -843,7 +859,7 @@ def test_gemini_connector_ingestion_produces_evidence_and_drift_alerts(test_env,
                 EvidenceNode.signal_type.like("connector.gemini.%"),
             )
         ).all()
-        assert len(evidence_nodes) >= 3
+        assert len(evidence_nodes) >= 2
 
         alerts = db.scalars(
             select(DriftAlert).where(
@@ -1028,6 +1044,8 @@ def test_microsoft_graph_pull_enriches_oauth_supply_chain_context(test_env, monk
         ]
 
     monkeypatch.setattr("app.services.integration_connector_service._pull_http_signals", _fake_pull_http_signals)
+    # Purview audit (Audit Log Query API) is its own read since HK-00.03.31; nothing there in this test.
+    monkeypatch.setattr("app.services.integration_connector_service._pull_purview_audit", lambda *args, **kwargs: [])
 
     pull_resp = client.post(f"/monitoring/connectors/{connector_id}/pull", headers=headers)
     assert pull_resp.status_code == 200, pull_resp.text
@@ -1349,7 +1367,7 @@ def test_first_real_connector_pack_ingests_identity_cloud_and_jira_flows(test_en
 
     monkeypatch.setattr("app.services.integration_connector_service.httpx.Client", _FakeHTTPClient)
 
-    def _fake_pull_aws_signals(secrets: dict, connector_config: dict):
+    def _fake_pull_aws_signals(secrets: dict, connector_config: dict, **_kwargs):
         del secrets, connector_config
         from datetime import datetime, timezone
         from app.services.integration_connector_service import PullSignal
@@ -1359,7 +1377,7 @@ def test_first_real_connector_pack_ingests_identity_cloud_and_jira_flows(test_en
             [
                 PullSignal(signal_key="cloudtrail_events", payload={"eventName": "PutBucketAcl"}, observed_at=now),
                 PullSignal(signal_key="iam_roles", payload={"roleName": "AdminRole"}, observed_at=now),
-                PullSignal(signal_key="s3_public_access", payload={"bucket": "public-bucket", "acl": {"Grants": ["AllUsers"]}}, observed_at=now),
+                PullSignal(signal_key="bedrock_logging", payload={"id": "bedrock-logging-us-east-1", "status": "off"}, observed_at=now),
             ],
             None,
         )
@@ -1457,7 +1475,7 @@ def test_first_real_connector_pack_ingests_identity_cloud_and_jira_flows(test_en
         aws_signal = db.scalar(
             select(MonitoringSignal).where(
                 MonitoringSignal.tenant_id == auth["tenant_id"],
-                MonitoringSignal.signal_type == "cloud.aws.s3.public_access",
+                MonitoringSignal.signal_type == "cloud.aws.bedrock.invocation_logging",
             )
         )
         assert aws_signal is not None
@@ -1512,6 +1530,6 @@ def test_first_real_connector_pack_ingests_identity_cloud_and_jira_flows(test_en
     assert all(isinstance(row["modules"], list) for row in target_rows)
     assert all(row["control_id"] for row in target_rows)
 
-    aws_coverage = [row for row in target_rows if row["provider_key"] == "aws" and row["signal_type"] == "cloud.aws.s3.public_access"]
+    aws_coverage = [row for row in target_rows if row["provider_key"] == "aws" and row["signal_type"] == "cloud.aws.bedrock.invocation_logging"]
     assert aws_coverage
     assert aws_coverage[0]["observed_count"] >= 1
