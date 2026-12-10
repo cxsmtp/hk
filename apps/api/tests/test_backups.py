@@ -840,3 +840,15 @@ def test_the_instance_lock_is_postgres_only_and_a_missing_tool_is_said_plainly(m
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(pg_tools.DatabaseToolError, match="pg_dump is not installed"):
         pg_tools.dump_database("postgresql+psycopg2://hawk:x@db/hawk")
+
+
+def test_keys_from_a_restored_backup_are_put_in_place_with_the_one_container_installs_own_command(monkeypatch):
+    done = {"secretsDiffer": ["SECRET_KEY"]}
+    monkeypatch.delenv("HAWK_APPLIANCE", raising=False)
+    assert any("deploy/compose.yaml" in line for line in backup_service.secrets_instructions(done))
+    monkeypatch.setenv("HAWK_APPLIANCE", "1")
+    monkeypatch.delenv("HAWK_APPLIANCE_CONTAINER", raising=False)
+    lines = backup_service.secrets_instructions(done)
+    assert "  docker exec hawk-ai hawk-appliance use-restored-keys" in lines and "  docker restart -t 60 hawk-ai" in lines
+    assert not any("compose" in line for line in lines)
+    assert backup_service.secrets_instructions({"secretsDiffer": []}) == []

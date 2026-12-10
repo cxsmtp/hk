@@ -1,0 +1,8 @@
+#!/command/with-contenv sh
+# Celery beat, the scheduler (deploy/compose.yaml's beat), as the application's user (1000).
+exec 2>&1
+. /run/hawk/appliance.env
+cd /workspace/apps/api
+export HOME=/home/appuser COMPONENT_TYPE=celery_beat
+exec /command/s6-setuidgid appuser celery -A app.jobs.celery_app.celery_app beat --loglevel=info \
+  --schedule /tmp/celerybeat-schedule

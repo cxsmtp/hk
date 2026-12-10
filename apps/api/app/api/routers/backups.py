@@ -30,7 +30,7 @@ from app.db.models.audit import AuditLog
 from app.db.models.user import User, UserTenantRole
 from app.db.session import get_db
 from app.services import backup_archive as archive
-from app.services import backup_service, mailer
+from app.services import appliance, backup_service, mailer
 from app.services.audit_service import write_audit_log
 from app.services.state_file import read_state, write_state
 
@@ -214,7 +214,8 @@ async def backup_restore(request: Request, check: str = "", db: Session = Depend
         outcome="changed",
         details={"createdAt": info["createdAt"], "host": info["host"], "files": info["files"], "sha256": info["sha256"]},
     )
-    return {"backup": info, "staged": True, "restartRequired": True}
+    # How to restart this installation: the one-container install names its own command (app/services/appliance.py).
+    return {"backup": info, "staged": True, "restartRequired": True, "restart": appliance.restart_command() if appliance.is_appliance() else ""}
 
 
 @router.delete("/backups/restore")

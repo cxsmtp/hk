@@ -1,0 +1,20 @@
+#!/command/with-contenv sh
+# PostgreSQL 16 as the postgres user (999), on 127.0.0.1 and its socket only, with deploy/compose.yaml's settings
+# (SCRAM-SHA-256, the connection log, schema changes and slow statements logged). Stopped with SIGINT (down-signal):
+# PostgreSQL's fast shutdown, after api, worker and beat have stopped.
+exec 2>&1
+. /run/hawk/appliance.env
+exec env -i PATH=/usr/lib/postgresql/16/bin:/usr/bin:/bin LANG=C.UTF-8 TZ="${TZ:-UTC}" HOME=/data/postgres \
+  /command/s6-setuidgid postgres postgres -D /data/postgres \
+  -c listen_addresses=127.0.0.1 \
+  -c unix_socket_directories=/run/postgresql \
+  -c hba_file=/usr/local/lib/hawk-appliance/pg_hba.conf \
+  -c password_encryption=scram-sha-256 \
+  -c jit=off \
+  -c log_connections=on \
+  -c log_disconnections=on \
+  -c "log_line_prefix=%m [%p] %q%u@%d %h %a " \
+  -c log_statement=ddl \
+  -c log_lock_waits=on \
+  -c log_min_duration_statement=5000 \
+  -c log_min_error_statement=error

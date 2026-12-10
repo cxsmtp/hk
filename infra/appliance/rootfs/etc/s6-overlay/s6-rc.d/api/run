@@ -1,0 +1,9 @@
+#!/command/with-contenv sh
+# The API (deploy/compose.yaml's api) as the application's user (1000), on 127.0.0.1:8000: only Caddy reaches it. On an
+# empty database it makes the first administrator and prints the sign-in once in this log (FIRST_RUN_ACCESS).
+exec 2>&1
+. /run/hawk/appliance.env
+cd /workspace/apps/api
+export HOME=/home/appuser COMPONENT_TYPE=api FIRST_RUN_ACCESS=true
+exec /command/s6-setuidgid appuser uvicorn app.main:app --host 127.0.0.1 --port 8000 \
+  --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-access-log

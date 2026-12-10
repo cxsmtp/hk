@@ -38,7 +38,24 @@ export type UpdaterState = {
 
 export type UpdateSettings = { auto: boolean; windowHour: number | null; channel: "latest" | "stable"; lastAutoAt: string | null; lastAutoResult: string };
 
+/**
+ * Hawk AI in one container (infra/Dockerfile.appliance, app/services/appliance.py): no updater, so the page shows the
+ * two commands that update it, typed on the machine that runs it. `commandTemplate` holds `{tag}` for the version.
+ */
+export type ApplianceState = {
+  container: string;
+  volume: string;
+  image: string;
+  commands: string[];
+  commandTemplate: string[];
+  restart: string;
+  running: string;
+};
+
 export type UpdatesStatus = {
+  /** "appliance" in the one-container install; "compose" (or absent, from an older API) otherwise. */
+  mode?: "appliance" | "compose";
+  appliance?: ApplianceState | null;
   image: string;
   images: Record<string, string>;
   running: { version: string; label: string };
@@ -107,12 +124,22 @@ export function visibleVersions(versions: PublishedVersion[], running: string, s
 
 export type VersionRow = {
   chips: [string, string][];
-  action: "update" | "rollback" | null;
+  action: "update" | "rollback" | "commands" | null;
   why: string;
 };
 
-/** A version's chips and its one action: Update now (newer), Roll back to this (older), nothing for the running one. */
-export function versionRow(v: PublishedVersion, u: Pick<UpdatesStatus, "running" | "failed" | "updater">): VersionRow {
+/** True in the one-container install (HAWK_APPLIANCE): updates are two commands on the machine, not a click. */
+export const isAppliance = (u: Pick<UpdatesStatus, "mode" | "appliance"> | null | undefined): boolean => Boolean(u && u.mode === "appliance" && u.appliance);
+
+/** The two commands that put the one-container install on `tag` (a version, latest or stable). */
+export function applianceCommands(a: Pick<ApplianceState, "commandTemplate">, tag: string): string[] {
+  const safe = /^[0-9A-Za-z._-]{1,64}$/.test(tag) ? tag : "latest";
+  return a.commandTemplate.map((line) => line.split("{tag}").join(safe));
+}
+
+/** A version's chips and its one action: Update now (newer), Roll back to this (older), nothing for the running one;
+ * in the one-container install, the commands for it. */
+export function versionRow(v: PublishedVersion, u: Pick<UpdatesStatus, "running" | "failed" | "updater"> & Partial<Pick<UpdatesStatus, "mode" | "appliance">>): VersionRow {
   const running = v.version === u.running.version;
   const failed = u.failed.includes(v.version);
   const chips: [string, string][] = [];
@@ -121,6 +148,7 @@ export function versionRow(v: PublishedVersion, u: Pick<UpdatesStatus, "running"
   if (v.tags.includes("stable")) chips.push(["ok", "Stable"]);
   if (failed) chips.push(["bad", "Failed to start"]);
   if (running) return { chips, action: null, why: "" };
+  if (isAppliance(u)) return { chips, action: "commands", why: "" };
   if (!u.updater.connected || !u.updater.manages) return { chips, action: null, why: "not available" };
   return { chips, action: cmpVer(v.version, u.running.version) > 0 ? "update" : "rollback", why: "" };
 }

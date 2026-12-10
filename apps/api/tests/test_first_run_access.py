@@ -877,3 +877,10 @@ def test_a_copy_another_worker_already_sent_is_not_sent_again(env, outbox, monke
         db.commit()
         assert db.scalar(select(TermsCopyEmail.attempts)) == 1
     assert counts["sent"] == 0 and outbox.sent == []
+
+
+def test_the_reset_command_is_the_one_container_installs_own_there():
+    from app.services.first_run_service import RESET_COMMAND, reset_command
+
+    assert reset_command({}) == RESET_COMMAND
+    assert reset_command({"HAWK_APPLIANCE": "1"}) == "docker exec -it hawk-ai hawk python -m app.cli.reset_admin"

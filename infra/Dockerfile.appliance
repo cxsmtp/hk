@@ -1,0 +1,190 @@
+# Hawk AI in one container: ghcr.io/cxsmtp/hk-appliance (/settings/guide/install). The whole install is
+#
+#   docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data \
+#     -e HAWK_HOST=hawk.example.com ghcr.io/cxsmtp/hk-appliance:latest
+#   docker logs hawk-ai          (the first administrator's sign-in, once)
+#
+# and an update is the newer tag on the same volume (the migrations run when it starts):
+#
+#   docker pull ghcr.io/cxsmtp/hk-appliance:latest
+#   docker stop -t 60 hawk-ai && docker rm hawk-ai && docker run -d --name hawk-ai --restart unless-stopped \
+#     -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest
+#
+# One container runs what deploy/compose.yaml runs in eight, under s6-overlay (a small, proper supervisor: PID 1 reaps
+# and forwards signals, every service is restarted when it stops, and a stop brings them down in order):
+#
+#   service   user (uid)        listens on            from
+#   init      root              -                     hawk-appliance init: /data's folders and owners, the secrets
+#                                                     (first start), PostgreSQL's data folder (first start), settings
+#   postgres  postgres (999)    127.0.0.1:5432, socket the postgres:16.16 image (pinned below)
+#   redis     redis (998)       127.0.0.1:6379        the redis:7.4.12 image (pinned below)
+#   migrate   appuser (1000)    -                     the api image: app/cli/prestart.py, once per start, before:
+#   api       appuser (1000)    127.0.0.1:8000        the api image (infra/Dockerfile.api, target runtime)
+#   worker    appuser (1000)    -                     the api image (Celery)
+#   beat      appuser (1000)    -                     the api image (Celery beat)
+#   web       hawkweb (1001)    127.0.0.1:3000        the web image (infra/Dockerfile.web, target runtime)
+#   proxy     hawkproxy (1002)  8443, 8080 (+8081)    the proxy image's Caddy (infra/Dockerfile.proxy)
+#
+# Only Caddy answers outside the container (8443 HTTPS, 8080 plain http; 8081 is its health check, not published).
+# Everything Hawk AI keeps is in the one volume /data (infra/appliance/rootfs/usr/local/bin/hawk-appliance says where).
+# PID 1 is s6-overlay's /init, as root: it needs root to give each service its own user, and nothing else runs as root.
+#
+# Building: the api, web and proxy images are built from their own Dockerfiles, then handed to this one by name, so
+# the appliance carries exactly their files (and their signed file lists):
+#
+#   infra/scripts/build-appliance.sh                  (does the four builds below)
+#   docker build -f infra/Dockerfile.api   --target runtime -t hawk-api:local .
+#   docker build -f infra/Dockerfile.web   --target runtime -t hawk-web:local .
+#   docker build -f infra/Dockerfile.proxy --target runtime -t hawk-proxy:local .
+#   docker build -f infra/Dockerfile.appliance --target runtime \
+#     --build-context hawk-api=docker-image://hawk-api:local --build-context hawk-web=docker-image://hawk-web:local \
+#     --build-context hawk-proxy=docker-image://hawk-proxy:local -t hawk-appliance:local .
+#
+# The release workflow (.github/workflows/release.yml) passes the api, web and proxy images it has just published for
+# this commit, by digest. Third-party images are pinned by digest, as in infra/Dockerfile.api.
+
+# ---- s6-overlay, the supervisor: downloaded on the machine that builds, its pinned SHA-256 checked -------------------
+FROM --platform=$BUILDPLATFORM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c AS s6
+ARG TARGETARCH
+COPY infra/appliance/fetch-s6-overlay.py /tool/fetch-s6-overlay.py
+RUN --mount=type=secret,id=ca,required=false \
+    if [ -s /run/secrets/ca ]; then cat /etc/ssl/certs/ca-certificates.crt /run/secrets/ca > /tmp/ca.pem && export SSL_CERT_FILE=/tmp/ca.pem; fi && \
+    python /tool/fetch-s6-overlay.py 3.2.3.0 "$TARGETARCH" /s6 && rm -f /tmp/ca.pem
+
+# ---- The parts, by name (see above) and by digest --------------------------------------------------------------------
+FROM hawk-api AS api
+FROM hawk-web AS web
+FROM hawk-proxy AS proxy
+FROM postgres:16.16@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8 AS postgres
+FROM redis:7.4.12@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738 AS redis
+# Node.js for the console: the same version as the web image's (node:22-alpine), built for glibc (Debian 13, as here).
+FROM node:22.23.5-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 AS node
+
+# ---- The image: the api image (Python, the API and its packages, pg_dump/pg_restore), with the rest added -----------
+FROM api AS base
+USER root
+# PostgreSQL 16's server needs these libraries beside what the api image has (its client, libpq, comes with
+# postgresql-client-17 there). Debian 13's own packages, so the container scan sees them; plus Debian's security
+# fixes since the api image was built.
+RUN --mount=type=secret,id=ca,required=false \
+    if [ -s /run/secrets/ca ]; then cp /run/secrets/ca /usr/local/share/ca-certificates/build-ca.crt && update-ca-certificates >/dev/null; fi \
+  && apt-get update \
+  && apt-get upgrade -y --no-install-recommends \
+  && apt-get install -y --no-install-recommends libicu76 libxml2 libldap2 libgssapi-krb5-2 \
+  && rm -rf /var/lib/apt/lists/* \
+  && if [ -f /usr/local/share/ca-certificates/build-ca.crt ]; then rm -f /usr/local/share/ca-certificates/build-ca.crt && update-ca-certificates --fresh >/dev/null; fi
+
+# PostgreSQL 16 (server and its tools), from the pinned postgres image; no JIT (its LLVM is not shipped).
+COPY --from=postgres /usr/lib/postgresql/16 /usr/lib/postgresql/16
+COPY --from=postgres /usr/share/postgresql/16 /usr/share/postgresql/16
+# The postgres image keeps its sample configuration one folder up (16/postgresql.conf.sample links to it), edited to
+# listen on every address: here it is put back in its folder as shipped (the appliance listens on 127.0.0.1 only).
+COPY --from=postgres /usr/share/postgresql/postgresql.conf.sample /tmp/postgresql.conf.sample
+RUN rm -f /usr/share/postgresql/16/postgresql.conf.sample \
+  && sed "s/^listen_addresses = '\*'/#listen_addresses = 'localhost'/" /tmp/postgresql.conf.sample > /usr/share/postgresql/16/postgresql.conf.sample \
+  && rm -f /tmp/postgresql.conf.sample \
+  && ! grep -q "^listen_addresses" /usr/share/postgresql/16/postgresql.conf.sample \
+  && rm -rf /usr/lib/postgresql/16/lib/llvmjit* /usr/lib/postgresql/16/lib/bitcode \
+  && /usr/lib/postgresql/16/bin/postgres --version
+# Redis 7 (server and client), from the pinned redis image.
+COPY --from=redis /usr/local/bin/redis-server /usr/local/bin/redis-cli /usr/local/bin/
+RUN ln -s redis-server /usr/local/bin/redis-check-aof && redis-server --version
+# Caddy, as the proxy image ships it (its file capability already dropped: it binds 8443/8080 with none).
+COPY --from=proxy /usr/bin/caddy /usr/bin/caddy
+# Node.js, for the console.
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+RUN node --version && caddy version
+
+# The console as the web image ships it (its node_modules included), under /web; .next/cache is scratch space.
+COPY --from=web --chown=0:0 /workspace /web/workspace
+RUN rm -rf /web/workspace/apps/web/.next/cache && ln -s /run/hawk-web/cache /web/workspace/apps/web/.next/cache
+
+# s6-overlay, then the appliance's own files: the services (etc/s6-overlay/s6-rc.d), hawk-appliance, hawk, migrate.
+COPY --from=s6 /s6/ /
+COPY infra/appliance/rootfs/ /
+
+# A user for each part (the api image's appuser is 1000), with no shell and no home to sign in to.
+RUN groupadd --system --gid 999 postgres && useradd --system --uid 999 --gid 999 --no-create-home --home-dir /data/postgres --shell /usr/sbin/nologin postgres \
+  && groupadd --system --gid 998 redis && useradd --system --uid 998 --gid 998 --no-create-home --home-dir /data/redis --shell /usr/sbin/nologin redis \
+  && groupadd --gid 1001 hawkweb && useradd --uid 1001 --gid 1001 --no-create-home --home-dir /run/hawk-web --shell /usr/sbin/nologin hawkweb \
+  && groupadd --gid 1002 hawkproxy && useradd --uid 1002 --gid 1002 --no-create-home --home-dir /run/caddy --shell /usr/sbin/nologin hawkproxy \
+  && chmod 0755 /usr/local/bin/hawk /usr/local/bin/hawk-appliance /usr/local/lib/hawk-appliance/migrate /etc/s6-overlay/s6-rc.d/*/run \
+  && mkdir -p /data && chmod 0755 /data
+
+# ---- The file list: the appliance's own files, with their SHA-256 (/settings/guide/updates) ---------------------------
+# The api and web parts keep their own lists (/workspace/integrity.json, /web/workspace/integrity.json), byte for byte
+# the ones the release workflow signed for those images; this one covers what the appliance adds. The same on amd64 and
+# arm64 (no platform's binary in it). Signed by the release workflow.
+FROM --platform=$BUILDPLATFORM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c AS integrity
+ARG HAWK_COMMIT=""
+ARG HAWK_REPOSITORY=""
+COPY infra/scripts/integrity.py /tool/infra/scripts/integrity.py
+COPY apps/api/app/services/integrity/manifest.py /tool/apps/api/app/services/integrity/manifest.py
+COPY VERSION /image/VERSION
+# s6-overlay's own two bundle files sit beside the services (etc/s6-overlay/s6-rc.d/user, user2): listed too.
+COPY --from=s6 /s6/etc/s6-overlay/ /image/appliance/etc/s6-overlay/
+COPY infra/appliance/rootfs/ /image/appliance/
+RUN python /tool/infra/scripts/integrity.py write /image/appliance --image appliance --version "$(cat /image/VERSION)" \
+      --commit "$HAWK_COMMIT" --repository "$HAWK_REPOSITORY" \
+      --tree etc/s6-overlay/s6-rc.d --tree usr/local/lib/hawk-appliance --file usr/local/bin/hawk --file usr/local/bin/hawk-appliance
+
+FROM base AS runtime
+# At the root, as its paths are (python /workspace/infra/scripts/integrity.py check /).
+COPY --from=integrity /image/appliance/integrity.json /integrity.json
+
+ENV PATH=/command:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
+    HAWK_APPLIANCE=1 \
+    ENV=production \
+    PYTHONPATH=/workspace/apps/api \
+    DEMO_MODE=false \
+    PILOT_MODE=false \
+    SELF_REGISTRATION_ENABLED=false \
+    DEPLOYMENT_TOPOLOGY=single_node_compose \
+    COMPONENT_VERSION=0.1.0 \
+    COMPONENT_PROTOCOL_VERSION=1.0 \
+    MINIMUM_COMPONENT_VERSIONS_JSON='{"api":"0.1.0","worker":"0.1.0","celery_beat":"0.1.0","web":"0.1.0"}' \
+    MAX_REQUEST_BODY_BYTES=2097152 \
+    CONTROL_PLANE_STRICT_DEPENDENCY_CHECKS=true \
+    CONTROL_PLANE_HEARTBEAT_MAX_AGE_SECONDS=120 \
+    FAIL_SECURE_MODE=true \
+    GOVERNANCE_STRICT_MODE=true \
+    MCP_PERSISTED_SESSIONS_REQUIRED=true \
+    GATEWAY_INTERCEPT_MINIMAL_MODE=false \
+    ARTIFACT_DIR=/data/artifacts \
+    HAWK_DATA_DIR=/data/hawk \
+    BACKUP_DIR=/data/backups \
+    BACKUP_DIR_ON_HOST="the container's volume, /data/backups" \
+    UPDATER_DIR=/data/updater \
+    HAWK_PROXY_DIR=/data/proxy/config \
+    HAWK_PROXY_API_UPSTREAM=127.0.0.1:8000 \
+    HAWK_PROXY_WEB_UPSTREAM=127.0.0.1:3000 \
+    HAWK_PROXY_GROUP_READABLE=1 \
+    SHUTDOWN_BUDGET_SECONDS=6 \
+    SECRET_KEY_LOCK_ENABLED=true \
+    SECRET_KEY_LOCK_FILE=/data/runtime/secret_key.lock \
+    DATABASE_URL_FILE=/data/secrets/database_url \
+    REDIS_URL_FILE=/data/secrets/redis_url \
+    CELERY_BROKER_URL_FILE=/data/secrets/celery_broker_url \
+    CELERY_RESULT_BACKEND_FILE=/data/secrets/celery_result_backend \
+    SECRET_KEY_FILE=/data/secrets/secret_key \
+    SECRET_KEY_LOCK_PEPPER_FILE=/data/secrets/secret_key_lock_pepper \
+    CONNECTOR_SECRETS_KEY_FILE=/data/secrets/connector_secrets_key \
+    CONNECTOR_SECRETS_KDF_SALT_FILE=/data/secrets/connector_secrets_kdf_salt \
+    ENFORCEMENT_PAYLOADS_KEY_FILE=/data/secrets/enforcement_payloads_key \
+    ONPREM_BUNDLE_SIGNING_SECRET_FILE=/data/secrets/onprem_bundle_signing_secret \
+    S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
+    S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0 \
+    S6_SERVICES_GRACETIME=20000 \
+    S6_KILL_GRACETIME=3000 \
+    S6_VERBOSITY=1
+
+WORKDIR /workspace/apps/api
+# Everything kept: the database, Redis's AOF, the secrets, the settings, the backups, the certificates.
+VOLUME ["/data"]
+EXPOSE 8443 8080
+# PID 1 is s6-overlay's init, as root; each service drops to its own user (table above), none keeps root.
+USER root
+ENTRYPOINT ["/init"]
+# Healthy when the API answers /health/ready and Caddy answers (its health port, 8081).
+HEALTHCHECK --interval=30s --timeout=10s --start-period=180s --retries=3 \
+  CMD ["sh", "-c", "python -m app.cli.healthcheck /health/ready && HAWK_API_PORT=8081 python -m app.cli.healthcheck /"]

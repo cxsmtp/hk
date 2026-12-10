@@ -1,0 +1,32 @@
+#!/bin/sh
+# The s6 oneshot "migrate" (deploy/compose.yaml's migrate service), at every start, before api, worker and beat:
+# waits for PostgreSQL and Redis inside this container, then runs app/cli/prestart.py as the application's user
+# (a restore staged from Settings → Backups & health, the backup mailbox on a new server, then the migrations).
+# A failure stops the container (S6_BEHAVIOUR_IF_STAGE2_FAILS=2), so its restart policy tries again.
+set -eu
+exec 2>&1
+. /run/hawk/appliance.env
+
+wait_for() { # what seconds command...
+  what=$1 seconds=$2
+  shift 2
+  i=0
+  until "$@" >/dev/null 2>&1; do
+    i=$((i + 1))
+    if [ "$i" -ge "$seconds" ]; then
+      echo "! [appliance] $what did not answer within $seconds s: see the lines above."
+      exit 1
+    fi
+    sleep 1
+  done
+}
+wait_for PostgreSQL 300 /usr/lib/postgresql/16/bin/pg_isready -q -h 127.0.0.1 -p 5432 -d hawk -U hawk
+REDISCLI_AUTH="$(cat /data/secrets/redis_password)"
+export REDISCLI_AUTH
+wait_for Redis 120 sh -c '/usr/local/bin/redis-cli -h 127.0.0.1 -p 6379 ping | grep -q PONG'
+unset REDISCLI_AUTH
+
+cd /workspace/apps/api
+export HOME=/home/appuser COMPONENT_TYPE=api
+echo "[appliance] Bringing the database up to this version (migrations)."
+exec /command/s6-setuidgid appuser python -m app.cli.prestart

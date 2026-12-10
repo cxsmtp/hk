@@ -45,8 +45,22 @@ _RANGES = {
 }
 
 
+#: Where the proxy finds the API and the console: deploy/compose.yaml's service names. The one-container install
+#: (infra/Dockerfile.appliance) sets HAWK_PROXY_API_UPSTREAM and HAWK_PROXY_WEB_UPSTREAM to 127.0.0.1:8000 and :3000.
+DEFAULT_API_UPSTREAM = "api:8000"
+DEFAULT_WEB_UPSTREAM = "web:3000"
+_UPSTREAM = re.compile(r"^[A-Za-z0-9.-]{1,253}:\d{1,5}$")
+
+
 class ProxySettingError(ValueError):
     pass
+
+
+def _upstream(value: str | None, default: str) -> str:
+    """host:port only (it is written into the Caddyfile): anything else is the default."""
+
+    text = str(value or "").strip()
+    return text if _UPSTREAM.fullmatch(text) else default
 
 
 def trust_proxy_ranges(value: str | None, serving_https: bool) -> list[str]:
@@ -92,8 +106,15 @@ def render_caddyfile(
     trusted: list[str] | None = None,
     https_port: int = 443,
     note: str = "",
+    api_upstream: str = DEFAULT_API_UPSTREAM,
+    web_upstream: str = DEFAULT_WEB_UPSTREAM,
 ) -> str:
-    """The proxy's configuration for one HTTPS state. ``hsts`` is the Strict-Transport-Security value ('' for none)."""
+    """The proxy's configuration for one HTTPS state. ``hsts`` is the Strict-Transport-Security value ('' for none).
+    ``api_upstream`` and ``web_upstream``: where the API and the console answer (their compose service names, or
+    127.0.0.1 in the one-container install)."""
+
+    api = _upstream(api_upstream, DEFAULT_API_UPSTREAM)
+    web = _upstream(web_upstream, DEFAULT_WEB_UPSTREAM)
 
     secure = mode in ("https", "both") and bool(cert_file and key_file)
     trusted = trusted or []
@@ -127,7 +148,7 @@ def render_caddyfile(
         "\t# Let's Encrypt's check (HTTP-01), answered by the API in every mode.",
         f"\t@acme path {CHALLENGE_PREFIX}*",
         "\thandle @acme {",
-        "\t\treverse_proxy api:8000 {",
+        f"\t\treverse_proxy {api} {{",
         "\t\t\theader_up Host api",
         "\t\t}",
         "\t}",
@@ -137,16 +158,16 @@ def render_caddyfile(
         "\timport acme_challenge",
         "\t# The public keys evidence is signed with (app/services/evidence_signing.py), for auditors without an account.",
         f"\thandle {EVIDENCE_KEYS_PATH} {{",
-        "\t\treverse_proxy api:8000",
+        f"\t\treverse_proxy {api}",
         "\t}",
         "\thandle_path /api/* {",
-        "\t\treverse_proxy api:8000 {",
+        f"\t\treverse_proxy {api} {{",
         "\t\t\t# Where the browser reaches the API: the console's refresh cookie is scoped to it (app/core/session_cookies.py).",
         "\t\t\theader_up X-Forwarded-Prefix /api",
         "\t\t}",
         "\t}",
         "\thandle {",
-        "\t\treverse_proxy web:3000",
+        f"\t\treverse_proxy {web}",
         "\t}",
         "\theader {",
         "\t\tX-Content-Type-Options nosniff",
@@ -213,12 +234,29 @@ class ProxyConfig:
     """The folder shared with the proxy (HAWK_PROXY_DIR). Without one (tests, a local run without the proxy) nothing
     is written."""
 
-    def __init__(self, directory: str | Path | None) -> None:
+    def __init__(
+        self,
+        directory: str | Path | None,
+        *,
+        api_upstream: str = DEFAULT_API_UPSTREAM,
+        web_upstream: str = DEFAULT_WEB_UPSTREAM,
+        group_readable: bool = False,
+    ) -> None:
         self.directory = Path(directory) if directory else None
+        self.api_upstream = api_upstream
+        self.web_upstream = web_upstream
+        # The one-container install: the proxy runs as a user of its own, in the folder's group (setgid, 2750), so the
+        # certificate's key is readable by that group (0640) instead of by the API's user only (0600).
+        self.group_readable = group_readable
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> "ProxyConfig":
-        return cls(str(env.get("HAWK_PROXY_DIR") or "").strip() or None)
+        return cls(
+            str(env.get("HAWK_PROXY_DIR") or "").strip() or None,
+            api_upstream=str(env.get("HAWK_PROXY_API_UPSTREAM") or "").strip() or DEFAULT_API_UPSTREAM,
+            web_upstream=str(env.get("HAWK_PROXY_WEB_UPSTREAM") or "").strip() or DEFAULT_WEB_UPSTREAM,
+            group_readable=str(env.get("HAWK_PROXY_GROUP_READABLE") or "").strip().lower() in {"1", "true", "yes", "on"},
+        )
 
     @property
     def enabled(self) -> bool:
@@ -233,7 +271,9 @@ class ProxyConfig:
             stem = f"live-{fingerprint[:16] or 'none'}"
             cert_file, key_file = self.directory / f"{stem}.crt", self.directory / f"{stem}.key"
             write_bytes_atomic(cert_file, pem.cert, mode=0o644)
-            write_bytes_atomic(key_file, pem.key, mode=0o600)
+            write_bytes_atomic(key_file, pem.key, mode=0o640 if self.group_readable else 0o600)
+        options.setdefault("api_upstream", self.api_upstream)
+        options.setdefault("web_upstream", self.web_upstream)
         text = render_caddyfile(mode=mode, cert_file=str(cert_file) if cert_file else None, key_file=str(key_file) if key_file else None, **options)
         write_bytes_atomic(self.directory / CADDYFILE, text.encode("utf-8"), mode=0o644)
         self._tidy(keep={p.name for p in (cert_file, key_file) if p})
