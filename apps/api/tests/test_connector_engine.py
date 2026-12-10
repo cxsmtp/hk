@@ -640,3 +640,59 @@ def test_akamai_reads_configs_policies_and_siem_events_signed_with_edgegrid(fake
     assert counts == {"appsec_configs": 1, "appsec_policies": 1, "appsec_events": 3}
     siem = next(r for r in fake.requests if r.path.startswith("/siem/"))
     assert int(siem.q("from")) >= datetime.now(timezone.utc).timestamp() - 12 * 3600  # SIEM takes 12 hours back at most
+
+
+# ── Purview audit and inventories ──────────────────────────────────────────────────────────────────────────────────
+
+
+def test_purview_reads_every_page_of_a_query_and_asks_the_next_from_where_it_ended(fake: Fake) -> None:
+    _graph_token(fake)
+    for path in ("/v1.0/auditLogs/signIns", "/v1.0/auditLogs/directoryAudits"):
+        _graph_log(fake, path, "createdDateTime" if "signIns" in path else "activityDateTime", [])
+    fake.on("graph.microsoft.com", "/v1.0/sites", lambda r: (200, {}, {"value": []}))
+    end = datetime.now(timezone.utc) - timedelta(minutes=20)
+    queries = [{"id": "q1", "displayName": f"Hawk AI AI interactions {end:%Y-%m-%dT%H:%M:%SZ}", "status": "succeeded", "filterStartDateTime": "2026-12-01T00:00:00Z", "filterEndDateTime": end.strftime("%Y-%m-%dT%H:%M:%SZ")}]
+    created: list[dict[str, Any]] = []
+
+    def listing(r: Request) -> tuple[int, dict[str, str], Any]:
+        if r.method == "POST":
+            body = json.loads(r.body)
+            created.append(body)
+            return 201, {}, {"id": f"q{len(queries) + 1}", "status": "notStarted", **body}
+        if "/records" in r.path:
+            skip = int(r.q("$skiptoken", "0"))
+            rows = [{"id": f"rec-{i}", "operation": "CopilotInteraction", "createdDateTime": end.strftime("%Y-%m-%dT%H:%M:%SZ")} for i in range(skip, min(2500, skip + 1000))]
+            out: dict[str, Any] = {"value": rows}
+            if skip + 1000 < 2500:
+                out["@odata.nextLink"] = f"https://graph.microsoft.com{r.path}?$top=1000&$skiptoken={skip + 1000}"
+            return 200, {}, out
+        return 200, {}, {"value": queries}
+
+    fake.on("graph.microsoft.com", "/v1.0/security/auditLog/queries", listing)
+    result = _pull("microsoft_365", {})
+    assert len([i for i in result.items if i["item_type"] == "purview_audit"]) == 2500  # before: 5,000 max, 1 day
+    first = datetime.strptime(created[0]["filterStartDateTime"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    assert abs(first - (end - timedelta(minutes=15))) < timedelta(minutes=1)  # from where the finished query ended
+    assert result.state["purview"]["done_id"] == "q1"
+    fake.requests.clear()
+    again = _pull("microsoft_365", result.state)
+    assert not [i for i in again.items if i["item_type"] == "purview_audit"]  # q1 is not read twice
+    assert not [r for r in fake.requests if "/records" in r.path]
+
+
+def test_inventories_follow_every_page(fake: Fake) -> None:
+    _graph_token(fake)
+
+    def grants(r: Request) -> tuple[int, dict[str, str], Any]:
+        skip = int(r.q("$skiptoken", "0"))
+        out: dict[str, Any] = {"value": [{"id": f"g{i}", "clientId": "c", "scope": "Mail.Read"} for i in range(skip, min(1500, skip + 100))]}
+        if skip + 100 < 1500:
+            out["@odata.nextLink"] = f"https://graph.microsoft.com/v1.0/oauth2PermissionGrants?$top=999&$skiptoken={skip + 100}"
+        return 200, {}, out
+
+    fake.on("graph.microsoft.com", "/v1.0/oauth2PermissionGrants", grants)
+    provider = ics.PROVIDERS["entra_id"]
+    mapping = next(m for m in provider.signal_mappings if m.signal_key == "oauth_grants")
+    with ics.connector_http_session(_policy(), source="monitoring:entra_id") as http:
+        rows = ics._fetch_records(provider, mapping, url="https://graph.microsoft.com/v1.0/oauth2PermissionGrants?$top=999", headers={}, destination_policy=http.policy)
+    assert len(rows) == 1500  # before: 200
