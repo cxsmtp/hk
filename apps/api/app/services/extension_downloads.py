@@ -385,9 +385,15 @@ BROWSERS = {
 
 def managed_storage(origin: Origin) -> dict[str, Any]:
     """The extension's own policy (chrome.storage.managed, the "3rdparty" policy), with the keys
-    extension/src/policy-sync.ts reads: api_base_url (also read as backendUrl), enterprise_managed, policy_locked."""
+    extension/src/policy-sync.ts reads: api_base_url (also read as backendUrl), enterprise_managed, policy_locked, and
+    block_ai_sites_when_unprotected (written as false: set it to true to block AI sites until protection is active)."""
 
-    return {"api_base_url": origin.api, "enterprise_managed": True, "policy_locked": True}
+    return {
+        "api_base_url": origin.api,
+        "enterprise_managed": True,
+        "policy_locked": True,
+        "block_ai_sites_when_unprotected": False,
+    }
 
 
 def _reg_string(value: str) -> str:

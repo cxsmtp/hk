@@ -30,6 +30,12 @@
       "description": "People cannot change the server in the extension's options.",
       "type": "boolean"
     },
+    "block_ai_sites_when_unprotected": {
+      "title": "Block AI sites until protection is active",
+      "description": "When true, known AI sites show a Hawk AI page instead (\"Hawk AI protection isn't active on this browser yet - sign in or contact IT\") until this browser is signed in or enrolled and has loaded its policy. Default false.",
+      "type": "boolean",
+      "default": false
+    },
     "browser": {
       "title": "Browser",
       "type": "string",

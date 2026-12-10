@@ -540,6 +540,11 @@ export type ExtensionSettings = {
   enterpriseManaged: boolean;
   policyLocked: boolean;
   /**
+   * Managed option block_ai_sites_when_unprotected: known AI sites are blocked until protection is active in this
+   * browser (unprotected-block.ts). Only an administrator's managed policy can turn it on; default false.
+   */
+  blockAiSitesWhenUnprotected: boolean;
+  /**
    * Where backendUrl came from: the administrator's managed policy (chrome.storage.managed api_base_url), saved in this
    * browser (options page or sign-in), the downloaded package (hawk-server.json), or the built-in default.
    */
@@ -841,6 +846,9 @@ export async function getSettings(): Promise<ExtensionSettings> {
   const policyLocked = normalizeManagedBoolean(
     firstManagedValue(managed, ["policy_locked", "policyLocked", "settings_locked", "settingsLocked"]),
   );
+  const blockAiSitesWhenUnprotected = normalizeManagedBoolean(
+    firstManagedValue(managed, ["block_ai_sites_when_unprotected", "blockAiSitesWhenUnprotected"]),
+  );
   let tokens = await readSessionTokens();
   const legacyTokens = {
     accessToken: String(stored[STORAGE_KEYS.accessToken] || ""),
@@ -890,6 +898,7 @@ export async function getSettings(): Promise<ExtensionSettings> {
     pilotOsVersion: String(managedOsVersion || stored[STORAGE_KEYS.pilotOsVersion] || "").trim(),
     enterpriseManaged,
     policyLocked,
+    blockAiSitesWhenUnprotected,
     backendUrlSource,
     ...(device && device.backendUrl === backendUrl ? { deviceToken: device.token, deviceId: device.deviceId } : {}),
   };

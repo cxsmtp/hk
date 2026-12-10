@@ -1,5 +1,6 @@
 import { cleanDomain } from "../blocked-site-rules";
 import { displayPolicyVersion } from "./banner";
+import { UNPROTECTED_BLOCK_MESSAGE, UNPROTECTED_BLOCK_TITLE } from "../unprotected-block";
 
 /**
  * The Hawk AI page shown in a tab in place of an AI site that company policy blocks. Everything taken from the URL
@@ -17,6 +18,13 @@ export type BlockedPageInput = {
   alternatives?: string[];
   /** Set when the organisation's Hawk AI licence is full (licence-state.ts): shown in place of the policy text. */
   licenceMessage?: string;
+  /**
+   * Shown because Hawk AI protection is not active in this browser yet (managed option
+   * block_ai_sites_when_unprotected), not because policy blocks the site.
+   */
+  unprotected?: boolean;
+  /** With `unprotected`: opens the extension's sign-in page. */
+  onSignIn?: () => void;
 };
 
 export function blockedDomainFromSearch(search: string): string {
@@ -54,11 +62,58 @@ function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, classN
   return node;
 }
 
+function renderUnprotectedPage(root: HTMLElement, input: BlockedPageInput): void {
+  const doc = root.ownerDocument;
+  const domain = cleanDomain(input.domain);
+  const card = el(doc, "main", "card");
+  card.setAttribute("data-testid", "hawk-blocked-page");
+  card.setAttribute("data-reason", "unprotected");
+
+  const brand = el(doc, "div", "brand");
+  brand.appendChild(el(doc, "span", "brand-mark", "H"));
+  brand.appendChild(el(doc, "span", "brand-name", "Hawk AI"));
+  const title = el(doc, "h1", "title", UNPROTECTED_BLOCK_TITLE);
+  const lead = el(doc, "p", "lead", UNPROTECTED_BLOCK_MESSAGE);
+  lead.setAttribute("data-testid", "hawk-unprotected-message");
+  card.append(brand, title, lead);
+  if (domain) {
+    const detail = el(doc, "p", "help");
+    const site = el(doc, "strong", "domain", domain);
+    site.setAttribute("data-testid", "hawk-blocked-domain");
+    detail.append("Your company keeps AI sites such as ", site, " closed until Hawk AI is protecting this browser.");
+    card.appendChild(detail);
+  }
+
+  const actions = el(doc, "div", "actions");
+  if (input.onSignIn) {
+    const signIn = el(doc, "button", "alt-link", "Sign in to Hawk AI");
+    signIn.type = "button";
+    signIn.setAttribute("data-testid", "hawk-unprotected-sign-in");
+    signIn.addEventListener("click", () => input.onSignIn?.());
+    actions.appendChild(signIn);
+  }
+  if (domain) {
+    const retry = el(doc, "a", "alt-link", `Try ${domain} again`);
+    retry.href = `https://${domain}/`;
+    retry.rel = "noopener noreferrer";
+    retry.setAttribute("data-testid", "hawk-unprotected-retry");
+    actions.appendChild(retry);
+  }
+  if (actions.childNodes.length) card.appendChild(actions);
+  card.appendChild(el(doc, "p", "meta", "Enforced by Hawk AI on behalf of your company."));
+  root.appendChild(card);
+  doc.title = "Hawk AI protection is not active | Hawk AI";
+}
+
 export function renderBlockedPage(root: HTMLElement, input: BlockedPageInput): void {
   const doc = root.ownerDocument;
   const domain = cleanDomain(input.domain);
   root.replaceChildren();
   root.id = BLOCKED_PAGE_ROOT_ID;
+  if (input.unprotected) {
+    renderUnprotectedPage(root, input);
+    return;
+  }
 
   const card = el(doc, "main", "card");
   card.setAttribute("data-testid", "hawk-blocked-page");

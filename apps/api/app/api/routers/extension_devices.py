@@ -210,7 +210,7 @@ def extension_rollout(
         "scripts": _scripts(values, ctx.tenant.id, None),
         "guides": rollout.guides(api_base_url=values["api_base_url"]),
         "tokens": devices.token_summary(db, tenant_id=ctx.tenant.id),
-        "managedKeys": ["api_base_url", "tenant_id", "enrollment_token", "hostname", "serial_number", "asset_tag", "os_version", "os_user", "enterprise_managed", "policy_locked"],
+        "managedKeys": ["api_base_url", "tenant_id", "enrollment_token", "hostname", "serial_number", "asset_tag", "os_version", "os_user", "enterprise_managed", "policy_locked", "block_ai_sites_when_unprotected"],
         "notes": [] if values["signed"] else [ext.UNSIGNED_MESSAGE + " The scripts name the extension ID as a placeholder until a signed release is installed."],
     }
 

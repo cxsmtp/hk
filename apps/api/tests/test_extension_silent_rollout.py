@@ -8,6 +8,7 @@ import csv
 import io
 import logging
 import os
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -371,3 +372,26 @@ def test_public_script_templates_carry_no_tenant_or_token(test_env) -> None:
 def test_script_values_that_could_break_out_are_refused() -> None:
     with pytest.raises(ValueError):
         rollout.scripts(extension_id="a" * 32, update_url="https://x/u.xml", api_base_url="https://x/api'; rm -rf /", tenant_id="t", token=None)
+
+
+def test_scripts_write_block_ai_sites_when_unprotected_off_by_default() -> None:
+    import json as _json
+
+    kwargs = dict(extension_id="a" * 32, update_url="https://x/u.xml", api_base_url="https://x/api", tenant_id="t", token=None)
+    off = rollout.scripts(**kwargs)
+    assert "Set-ItemProperty -Path $Policy -Name 'block_ai_sites_when_unprotected' -Value $BlockAiSitesWhenUnprotected" in off["windows"]["text"]
+    assert "$BlockAiSitesWhenUnprotected = 0" in off["windows"]["text"]
+    assert 'defaults write "$EXT" block_ai_sites_when_unprotected -bool "$BLOCK_AI_SITES_WHEN_UNPROTECTED"' in off["macos"]["text"]
+    assert "BLOCK_AI_SITES_WHEN_UNPROTECTED=false" in off["macos"]["text"]
+    assert '"block_ai_sites_when_unprotected": $BLOCK_AI_SITES_WHEN_UNPROTECTED' in off["linux"]["text"]
+    assert "BLOCK_AI_SITES_WHEN_UNPROTECTED=false" in off["linux"]["text"]
+    assert _json.loads(off["googleAdmin"]["text"])["block_ai_sites_when_unprotected"] == {"Value": False}
+
+    on = rollout.scripts(**kwargs, block_ai_sites_when_unprotected=True)
+    assert "$BlockAiSitesWhenUnprotected = 1" in on["windows"]["text"]
+    assert "BLOCK_AI_SITES_WHEN_UNPROTECTED=true" in on["macos"]["text"]
+    assert "BLOCK_AI_SITES_WHEN_UNPROTECTED=true" in on["linux"]["text"]
+    assert _json.loads(on["googleAdmin"]["text"])["block_ai_sites_when_unprotected"] == {"Value": True}
+
+    schema = _json.loads((Path(__file__).resolve().parents[3] / "extension" / "managed_schema.json").read_text())
+    assert schema["properties"]["block_ai_sites_when_unprotected"] == {**schema["properties"]["block_ai_sites_when_unprotected"], "type": "boolean", "default": False}

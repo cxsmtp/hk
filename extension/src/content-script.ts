@@ -3429,11 +3429,13 @@ async function reportProtectionInactive(domain: string, isTopFrame: boolean): Pr
     reason = "not_signed_in";
   }
   contextStateMachine.markDisabled("protection_inactive", { reason });
+  const aiSite = isTopFrame && _isKnownAiDomain(domain);
+  // ai_site lets the service worker block this tab when the managed option block_ai_sites_when_unprotected is on.
   void postRuntimeMessage(
-    { type: "PROTECTION_STATE", active: false, reason, domain },
+    { type: "PROTECTION_STATE", active: false, reason, domain, ai_site: aiSite },
     { bestEffortNoAck: true },
   ).catch(() => undefined);
-  if (!isTopFrame || !_isKnownAiDomain(domain)) return;
+  if (!aiSite) return;
   showProtectionInactiveBanner({
     domain,
     reason,

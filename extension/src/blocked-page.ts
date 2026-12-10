@@ -2,6 +2,7 @@ import { getCachedCatalogue, getCachedPolicy, SUPPORTED_AI_DOMAINS } from "./pol
 import { licenceBlockedMessage } from "./licence-state";
 import { resolveConnectorCatalogue } from "./catalogue/connector-catalogue";
 import { approvedAlternatives, blockedDomainFromSearch, renderBlockedPage } from "./ui/blocked-page-view";
+import { isUnprotectedBlockSearch } from "./unprotected-block";
 import { connectorParamsFromSearch, renderConnectorPage, type ConnectorPageParams } from "./ui/connector-page-view";
 
 // Entry point of blocked.html: the page the service worker shows in place of an AI site that policy blocks, or of an
@@ -35,6 +36,17 @@ async function main(): Promise<void> {
     return;
   }
   const domain = blockedDomainFromSearch(window.location.search);
+  if (isUnprotectedBlockSearch(window.location.search)) {
+    // Managed option block_ai_sites_when_unprotected: protection is not active in this browser yet.
+    renderBlockedPage(root, {
+      domain,
+      unprotected: true,
+      onSignIn: () => {
+        chrome.runtime.sendMessage({ type: "OPEN_OPTIONS" }, () => undefined);
+      },
+    });
+    return;
+  }
   renderBlockedPage(root, { domain });
 
   const policy = await getCachedPolicy().catch(() => null);
