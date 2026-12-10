@@ -52,6 +52,18 @@ FIRST_ADMIN_FILE_NAME = "first-admin-password.txt"
 #: The same lock infra/scripts/production_bootstrap.py takes: one first administrator, however many processes start.
 BOOTSTRAP_LOCK_ID = 7_269_001_010
 RESET_COMMAND = "python -m app.cli.reset_admin  (with Docker: docker compose -f deploy/compose.yaml exec api python -m app.cli.reset_admin)"
+
+
+def reset_command(env: Mapping[str, str] | None = None) -> str:
+    """The command that sets a new temporary password, as this installation runs it (the one-container install's own)."""
+
+    from app.services import appliance
+
+    if appliance.is_appliance(env):
+        return appliance.exec_command("python -m app.cli.reset_admin", env)
+    return RESET_COMMAND
+
+
 ADMIN_ROLES = ("owner", "admin")
 #: The first administrator's tenant, until the organisation's name is given (ORGANISATION_NAME, or with the terms).
 DEFAULT_TENANT_NAME = "My organisation"
@@ -271,7 +283,7 @@ def _prepare_access_locked(db: Session, env: Mapping[str, str], log: Callable[[s
         # A database used before: no new sign-in is printed, so say whom to sign in as and how to get back in.
         admin = an_administrator(db)
         named = f"; an administrator is {admin.email}" if admin else ""
-        log(f"[access] Users already set up in this database{named}. Lost the password? Run: {RESET_COMMAND}")
+        log(f"[access] Users already set up in this database{named}. Lost the password? Run: {reset_command(env)}")
         return Outcome(kind="existing", email=admin.email if admin else "")
 
     email = str(env.get("ADMIN_EMAIL") or "").strip()
@@ -313,7 +325,7 @@ def _prepare_access_locked(db: Session, env: Mapping[str, str], log: Callable[[s
     log(f"      Password: {generated}")
     log("  You choose your own password at first sign-in. This is shown only once;")
     log(f"  until then it is also in {path}.")
-    log(f"  Lost it? Run: {RESET_COMMAND}")
+    log(f"  Lost it? Run: {reset_command(env)}")
     log(BANNER)
     log("")
     return Outcome(kind="generated", email=admin.email, password=generated)

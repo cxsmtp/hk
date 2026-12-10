@@ -12,6 +12,7 @@ import { api } from "@/lib/api";
 import { useInstallationAdmin } from "@/lib/settings-console";
 import { errorMessageFrom } from "@/lib/licence";
 import {
+  applianceCommands,
   available,
   changedFiles,
   eventBad,
@@ -19,6 +20,7 @@ import {
   EVENTS,
   HOURS,
   INTEG,
+  isAppliance,
   label,
   serverNow,
   SWITCHING_TEXT,
@@ -66,6 +68,8 @@ export default function UpdatesSettingsPage() {
   const [shown, setShown] = useState(3);
   const [busy, setBusy] = useState("");
   const [switching, setSwitching] = useState<{ to: string; step: string } | null>(null);
+  // The one-container install: the version whose two commands are shown (null: the newest one available, else latest).
+  const [commandsFor, setCommandsFor] = useState<string | null>(null);
   const polling = useRef(false);
 
   const load = useCallback(async () => {
@@ -195,8 +199,20 @@ export default function UpdatesSettingsPage() {
   const avail = u ? available(u) : null;
   const newest = u?.lastCheck?.versions?.[0] ?? null;
   const lastSwitch = u?.events.find((e) => e.type === "switch" && e.to === u.running.version);
-  const callout = u ? updaterCallout(u.updater) : "";
-  const canInstall = Boolean(u?.updater.connected && u.updater.manages);
+  const oneContainer = isAppliance(u);
+  const callout = u && !oneContainer ? updaterCallout(u.updater) : "";
+  const canInstall = Boolean(!oneContainer && u?.updater.connected && u.updater.manages);
+  const commandsTag = commandsFor ?? avail?.version ?? "latest";
+  const commands = oneContainer && u?.appliance ? applianceCommands(u.appliance, commandsTag) : [];
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success("Copied.");
+    } catch {
+      toast.error("Could not copy: select the command and copy it.");
+    }
+  }
   const settings = u?.settings;
   const inWindow = !settings || settings.windowHour === null || u?.serverTime.hour === settings.windowHour;
   const versions = u?.lastCheck?.versions ?? [];
@@ -243,7 +259,7 @@ export default function UpdatesSettingsPage() {
                   <div className="ur-card">
                     <small>Running</small>
                     <b>{u.running.label}</b>
-                    <span>{u.updater.manages ? `Published images (${u.image}-…)` : "Built from this checkout"}</span>
+                    <span>{oneContainer && u.appliance ? `One container (${u.appliance.image})` : u.updater.manages ? `Published images (${u.image}-…)` : "Built from this checkout"}</span>
                     {lastSwitch ? (
                       <span className="faint">
                         Switched to it {dateTime(lastSwitch.at)}
@@ -265,6 +281,13 @@ export default function UpdatesSettingsPage() {
                     ) : null}
                     {u.lastCheck?.error ? <span className="bad-t">Last try: {u.lastCheck.error}</span> : null}
                   </div>
+                  {oneContainer ? (
+                    <div className="ur-card" data-ui="appliance-auto">
+                      <small>Auto-update</small>
+                      <b className="off-t">Not in one container</b>
+                      <span className="faint">The container cannot replace itself: update it with the two commands below, on the machine that runs it.</span>
+                    </div>
+                  ) : (
                   <div className="ur-card">
                     <small>Auto-update</small>
                     <b className={settings.auto ? "ok-t" : "off-t"}>{settings.auto ? `Following ${settings.channel}` : "Off"}</b>
@@ -279,7 +302,29 @@ export default function UpdatesSettingsPage() {
                         : "A minute after start, then every 15 minutes; a version that fails to start is rolled back and never installed again by itself."}
                     </span>
                   </div>
+                  )}
                 </div>
+                {oneContainer && u.appliance ? (
+                  <div className="callout mt" data-ui="appliance-update">
+                    <p>
+                      <b>Hawk AI runs in one container.</b> To update to {commandsTag === "latest" ? "the latest version" : label(commandsTag)} (or roll back), type these two commands on the machine that runs it.
+                      The database, settings, secrets and backups stay in the volume <code>{u.appliance.volume}</code>, and the new version brings the database up to date when it starts.
+                    </p>
+                    {commands.map((line) => (
+                      <div className="flex mt" key={line}>
+                        <code className="small mono" data-command>
+                          {line}
+                        </code>
+                        <button className="sm" type="button" onClick={() => copy(line)}>
+                          Copy
+                        </button>
+                      </div>
+                    ))}
+                    <p className="muted small mt">
+                      Restart it: <code>{u.appliance.restart}</code>. Other names than <code>{u.appliance.container}</code> for the container or the volume? Use yours in the commands.
+                    </p>
+                  </div>
+                ) : null}
                 <form id="stage" className="stage-box" data-nodraft onSubmit={(e) => e.preventDefault()}>
                   <div className="stage-h">
                     <b>This installation follows</b>
@@ -309,7 +354,7 @@ export default function UpdatesSettingsPage() {
                       </>
                     )}
                   </p>
-                  <div className="stage-win">
+                  <div className="stage-win" hidden={oneContainer}>
                     <span>Update by itself only in the hour from</span>
                     <select
                       name="windowHour"
@@ -464,6 +509,10 @@ export default function UpdatesSettingsPage() {
                                       <button className="sm" type="button" data-act="rollback" data-rollback="1" disabled={Boolean(busy)} onClick={() => install(v.version, true)}>
                                         {busy === `v-${v.version}` ? "Switching…" : "Roll back to this"}
                                       </button>
+                                    ) : row.action === "commands" ? (
+                                      <button className="sm" type="button" data-act="commands" onClick={() => setCommandsFor(v.version)}>
+                                        {commandsTag === v.version ? "Commands shown above" : "Show the commands"}
+                                      </button>
                                     ) : row.why ? (
                                       <span className="muted small">{row.why}</span>
                                     ) : null}
@@ -485,11 +534,17 @@ export default function UpdatesSettingsPage() {
                       <b>No versions yet</b>Check for updates.
                     </div>
                   )}
+                  {oneContainer ? (
+                    <p className="muted small mt">
+                      <b>Show the commands</b> puts that version&apos;s two commands above: pull its image, then make the container again on the same volume. A backup is taken when the old container stops; the database is brought to the new version when it starts.
+                    </p>
+                  ) : (
                   <p className="muted small mt">
                     <b>Update now</b> installs a newer release and <b>Roll back to this</b> an older one, the same way: a backup is taken first, every image is checked against what the release workflow
                     signed, and if the version does not come up within 150 s the one before is put back by itself, with its data. A version that failed to start is never installed again by
                     itself.
                   </p>
+                  )}
                 </div>
                 <div className="panel">
                   <h2>Recent events</h2>

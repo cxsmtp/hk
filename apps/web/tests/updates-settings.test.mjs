@@ -111,3 +111,30 @@ test("the page is FTR's Updates page: its panels, controls and words", () => {
   assert.ok(nav.includes('{ href: "/settings/updates", label: "Updates" }'));
   assert.ok(source("components/app-shell.tsx").includes("<IntegrityNotice />"));
 });
+
+test("the one-container install: each version shows the two commands for it, with nothing but a tag put in them", async () => {
+  const { isAppliance, applianceCommands, versionRow } = await loadUpdates();
+  const appliance = {
+    container: "hawk-ai",
+    volume: "hawk-ai",
+    image: "ghcr.io/cxsmtp/hk-appliance",
+    commands: [],
+    commandTemplate: ["docker pull ghcr.io/cxsmtp/hk-appliance:{tag}", "docker stop -t 60 hawk-ai && docker rm hawk-ai && docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:{tag}"],
+    restart: "docker restart -t 60 hawk-ai",
+    running: "0.2.0",
+  };
+  const status = { mode: "appliance", appliance, running: { version: "0.2.0", label: "" }, failed: [], updater: { ...updater, connected: false, manages: false } };
+  assert.equal(isAppliance(status), true);
+  assert.equal(isAppliance({ mode: "compose", appliance: null }), false);
+  assert.equal(isAppliance({}), false);
+  assert.deepEqual(applianceCommands(appliance, "0.3.0"), [
+    "docker pull ghcr.io/cxsmtp/hk-appliance:0.3.0",
+    "docker stop -t 60 hawk-ai && docker rm hawk-ai && docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:0.3.0",
+  ]);
+  assert.ok(applianceCommands(appliance, "0.3.0; echo x").every((line) => line.endsWith(":latest")));
+  assert.equal(versionRow(version("0.3.0"), status).action, "commands");
+  assert.equal(versionRow(version("0.1.0"), status).action, "commands");
+  assert.equal(versionRow(version("0.2.0"), status).action, null);
+  // The installer's installation keeps its buttons.
+  assert.equal(versionRow(version("0.3.0"), { running: status.running, failed: [], updater }).action, "update");
+});

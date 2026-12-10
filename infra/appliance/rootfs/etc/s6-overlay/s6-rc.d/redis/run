@@ -1,0 +1,5 @@
+#!/bin/sh
+# Redis 7 as the redis user (998), on 127.0.0.1 only, its AOF in /data/redis; its settings and password are in
+# /run/redis/redis.conf (written by hawk-appliance init, readable by Redis only).
+exec 2>&1
+exec env -i PATH=/usr/bin:/bin HOME=/data/redis /command/s6-setuidgid redis /usr/local/bin/redis-server /run/redis/redis.conf

@@ -1,0 +1,27 @@
+# infra/Dockerfile.appliance needs only its own files and the file-list tool: the api, web and proxy parts come from
+# their images (named build contexts), never from this folder.
+*
+!VERSION
+!infra/appliance/**
+!infra/scripts/integrity.py
+!apps/api/app/services/integrity/manifest.py
+**/__pycache__
+**/*.pyc
+# Never in an image (CIS Docker 4.10, no secrets in images), whatever is allowed above.
+deploy/.env
+**/.env
+**/.env.*
+!**/.env.example
+secrets
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/id_rsa*
+**/id_ed25519*
+**/.npmrc
+**/.pypirc
+**/.netrc
+**/.git-credentials
+**/.aws
+**/.ssh

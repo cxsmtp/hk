@@ -1,11 +1,82 @@
 import type { GuideTopic } from "../types";
 
-/** deploy/install.sh, deploy/.env.example, deploy/compose.yaml and app/services/first_run_service.py. */
+/** infra/Dockerfile.appliance and deploy/appliance/compose.yaml (one container), deploy/install.sh, deploy/.env.example,
+ * deploy/compose.yaml and app/services/first_run_service.py. */
 export const install: GuideTopic = {
   slug: "install",
   title: "Install on one Linux machine",
-  summary: "What the machine needs, the one command that installs Hawk AI, the settings in deploy/.env and the first administrator's sign-in.",
+  summary: "One command that pulls Hawk AI as one image and runs it, how to update it, and for larger installations the installer, the settings in deploy/.env and the first administrator's sign-in.",
   sections: [
+    {
+      id: "one-command",
+      title: "Install with one command",
+      who: "Whoever runs the server",
+      blocks: [
+        {
+          kind: "p",
+          text: "On any Linux machine with Docker (or Podman), one command pulls Hawk AI as one image and runs it: the database, Redis, the API, the background work, the console and the HTTPS proxy, in one container, with everything they keep in one volume. Put the name people will type in their browser after `HAWK_HOST`:",
+        },
+        {
+          kind: "code",
+          caption: "Install and start:",
+          lines: ["docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data -e HAWK_HOST=hawk.example.com ghcr.io/cxsmtp/hk-appliance:latest"],
+        },
+        {
+          kind: "code",
+          caption: "Then read the first administrator's sign-in (shown once, after a minute or two):",
+          lines: ["docker logs hawk-ai"],
+        },
+        {
+          kind: "list",
+          items: [
+            "Open `https://` and the name you gave, and sign in with the email and password in the log. Until you upload your own certificate (or set `LETSENCRYPT_DOMAIN`), the browser warns about the self-signed one.",
+            "The first start makes the secrets, the database and the first administrator in the volume (`hawk-ai`); later starts bring the database up to the image's version and start. Nothing is lost when the container is removed: only `docker volume rm hawk-ai` deletes the data.",
+            "Settings given with `-e` (`HAWK_HOST`, `PORT`, `TZ`, `LETSENCRYPT_DOMAIN`, the email settings …) are kept in the volume, so later commands need none of them. The first start also reads `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `FIRST_ADMIN`, `ACCEPT_TERMS` and `ORGANISATION_NAME`, as described below.",
+            "Ports 443 (HTTPS) and 80 (plain http, redirected; Let's Encrypt checks the name there) must be free. On other ports, say so with `PORT` and `HTTP_REDIRECT_PORT`, for example `-p 8443:8443 -p 8080:8080 -e PORT=8443 -e HTTP_REDIRECT_PORT=8080`. Podman takes the same command with `podman` in place of `docker` (as an ordinary user, on ports above 1024).",
+            "Lost the first password? `docker exec -it hawk-ai hawk python -m app.cli.reset_admin` sets a new temporary one. Restart with `docker restart -t 60 hawk-ai`.",
+          ],
+        },
+        {
+          kind: "note",
+          tone: "info",
+          text: "Prefer compose? `deploy/appliance/compose.yaml` runs the same container on the same volume, read-only and with only the capabilities it needs: `HAWK_HOST=hawk.example.com docker compose -f deploy/appliance/compose.yaml up -d`, then `docker logs hawk-ai`.",
+        },
+      ],
+    },
+    {
+      id: "one-command-update",
+      title: "Update the one container",
+      who: "Whoever runs the server",
+      blocks: [
+        {
+          kind: "p",
+          text: "Pull the newer image, then make the container again on the same volume. [Settings → Updates](/settings/updates) lists the versions and shows these two commands for the one you choose (in place of a version, `latest` or `stable`); going back to an older version works the same way.",
+        },
+        {
+          kind: "code",
+          caption: "On the machine that runs Hawk AI:",
+          lines: [
+            "docker pull ghcr.io/cxsmtp/hk-appliance:latest",
+            "docker stop -t 60 hawk-ai && docker rm hawk-ai && docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest",
+          ],
+        },
+        {
+          kind: "p",
+          text: "The new container finds the database, the secrets and the settings in the volume, brings the database up to its version and starts; `docker logs hawk-ai` shows it. Make a backup first from [Settings → Backups & health](/settings/backups): backups and restores work as described in [Backups](/settings/guide/backups), and the page shows the one-container commands where they differ.",
+        },
+      ],
+    },
+    {
+      id: "larger-installations",
+      title: "Larger installations: the installer",
+      who: "Whoever runs the server",
+      blocks: [
+        {
+          kind: "p",
+          text: "For larger installations, Hawk AI also runs as separate containers, each with its own memory cap, PostgreSQL over TLS on a network of its own, and the updater, which installs updates from Settings → Updates in one click. The rest of this page describes that installation, made by `deploy/install.sh`.",
+        },
+      ],
+    },
     {
       id: "what-you-need",
       title: "What you need",

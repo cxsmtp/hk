@@ -1,0 +1,10 @@
+#!/command/with-contenv sh
+# Caddy (deploy/compose.yaml's proxy) as its own user (hawkproxy, 1002): HTTPS on 8443, plain http on 8080, its
+# health check on 8081 (unpublished). Its only configuration is the one the API writes (app/services/https_proxy.py,
+# Settings → HTTPS) into /data/proxy/config: it waits for it, then reloads it by itself whenever it changes.
+exec 2>&1
+. /run/hawk/appliance.env
+until [ -s /data/proxy/config/Caddyfile ]; do sleep 1; done
+exec env -i PATH=/usr/bin:/bin HOME=/run/caddy XDG_DATA_HOME=/data/proxy/caddy XDG_CONFIG_HOME=/run/caddy \
+  TZ="${TZ:-UTC}" HAWK_HOST="${HAWK_HOST:-localhost}" \
+  /command/s6-setuidgid hawkproxy caddy run --config /data/proxy/config/Caddyfile --adapter caddyfile --watch

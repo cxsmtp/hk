@@ -28,6 +28,7 @@ import logging
 
 import httpx
 
+from app.services import appliance
 from app.services.integrity.service import IntegrityService, audit_system, offline_allowed
 from app.services.updates import companion
 from app.services.updates.registry import DEFAULT_IMAGE, ImageRegistry, UpdateError, parse_image
@@ -37,6 +38,8 @@ VERSION = re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,4}$")
 #: What may be installed: a version, latest, stable or a commit tag (CxMissionZero's TAG, with the stable channel).
 INSTALLABLE = re.compile(r"^(?:\d{1,4}\.\d{1,4}\.\d{1,4}|latest|stable|sha-[0-9a-f]{7,40})$")
 IMAGES = ("api", "web", "proxy")
+#: Hawk AI in one container (app/services/appliance.py): one image, updated by recreating the container.
+APPLIANCE_IMAGES = ("appliance",)
 CHANNELS = ("latest", "stable")
 VERSION_LABEL = "org.opencontainers.image.version"
 #: Registry reads a check may make for tags it has not seen before; the rest follow on the next check.
@@ -130,6 +133,7 @@ class UpdateService:
         record: Record | None = None,
         offline: bool | None = None,
         zone: dt.tzinfo | None = None,
+        appliance_mode: bool | None = None,
     ) -> None:
         self.running_version = running_version
         prefix = str(image or os.environ.get("UPDATE_IMAGE") or DEFAULT_IMAGE).strip()
@@ -144,13 +148,28 @@ class UpdateService:
         self.record = record or self._record
         self.offline = offline_allowed() if offline is None else offline
         self.zone = zone or server_zone()
+        self.appliance = appliance.is_appliance() if appliance_mode is None else appliance_mode
+        self.kinds = APPLIANCE_IMAGES if self.appliance else IMAGES
+        #: The image whose tags list the versions: the api image, or the appliance's own.
+        self.primary = self.kinds[0]
         self.last_check = _read(self.data_dir / CACHE_FILE, None)
 
     def images(self) -> dict[str, str]:
-        return {kind: f"{self.image}-{kind}" for kind in IMAGES}
+        return {kind: f"{self.image}-{kind}" for kind in self.kinds}
 
-    def registry(self, kind: str = "api") -> ImageRegistry:
-        return ImageRegistry(self.images()[kind], token=self.token, client=self.client, arch=self.arch)
+    def registry(self, kind: str | None = None) -> ImageRegistry:
+        return ImageRegistry(self.images()[kind or self.primary], token=self.token, client=self.client, arch=self.arch)
+
+    def _appliance_env(self) -> dict[str, str]:
+        return {**os.environ, "UPDATE_IMAGE": self.image}
+
+    def appliance_status(self) -> dict[str, Any] | None:
+        """In the one-container install: the commands that update it, as the page shows them ({tag}: a version)."""
+
+        if not self.appliance:
+            return None
+        env = self._appliance_env()
+        return {**appliance.status(self.running_version, env), "commandTemplate": appliance.update_commands("{tag}", env)}
 
     # ---- Settings ----------------------------------------------------------------------------------------------------
 
@@ -205,6 +224,9 @@ class UpdateService:
             "offline": self.offline,
             # The hour auto-update waits for is the server's: say which zone that is, and its time now.
             "serverTime": {"zone": zone_name(self.zone), "hour": now.hour, "minute": now.minute},
+            # The one-container install (HAWK_APPLIANCE): no updater; the page shows the commands instead.
+            "mode": "appliance" if self.appliance else "compose",
+            "appliance": self.appliance_status(),
         }
 
     # ---- Check ---------------------------------------------------------------------------------------------------------
@@ -213,7 +235,7 @@ class UpdateService:
         """The versions published for Hawk AI's images: each version tag's build, newest first, one row per version, with
         which one ``latest`` and ``stable`` point at."""
 
-        registry = self.registry("api")
+        registry = self.registry()
         previous = self.last_check if isinstance(self.last_check, dict) else {}
         try:
             tags = registry.tags()
@@ -317,17 +339,17 @@ class UpdateService:
     def resolve(self, ref: str) -> dict[str, Any]:
         """The digests of ``ref`` for every image, and its version, from the registry."""
 
-        digests = {kind: self.registry(kind).manifest(ref)["digest"] for kind in IMAGES}
+        digests = {kind: self.registry(kind).manifest(ref)["digest"] for kind in self.kinds}
         version = ref if VERSION.match(ref) else ""
         if not version:
-            row = next((v for v in (self.last_check or {}).get("versions") or [] if v.get("digest") == digests["api"]), None)
+            row = next((v for v in (self.last_check or {}).get("versions") or [] if v.get("digest") == digests[self.primary]), None)
             version = row["version"] if row else ""
         if not version:
-            labels = self.registry("api").image(digests["api"])["labels"]
+            labels = self.registry().image(digests[self.primary])["labels"]
             version = str(labels.get(VERSION_LABEL) or "")
         if not VERSION.match(version):
             raise UpdateError(f"{ref} names no version Hawk AI can read.", 422)
-        return {"version": version, "digests": digests, "images": {kind: f"{self.images()[kind]}@{digests[kind]}" for kind in IMAGES}}
+        return {"version": version, "digests": digests, "images": {kind: f"{self.images()[kind]}@{digests[kind]}" for kind in self.kinds}}
 
     def genuine(self, digests: dict[str, str], version: str) -> str:
         """Every image's build attestation checked: anything not signed by the release workflow is refused.
@@ -353,6 +375,10 @@ class UpdateService:
         ref = str(ref or "").strip()
         if not INSTALLABLE.match(ref):
             raise UpdateError("Choose a version: a version (like 0.2.0), latest, stable or a commit tag.", 400)
+        if self.appliance:
+            # One container cannot replace itself: whoever runs the machine types the two commands (the page shows them).
+            first, second = appliance.update_commands(ref, self._appliance_env())
+            raise UpdateError(f"This is the one-container install: update it on the machine that runs it with two commands: {first}   then   {second}", 409)
         state = companion.companion_state(self.updater)
         if state["busy"]:
             raise UpdateError("An update is already under way.", 409)
@@ -386,6 +412,8 @@ class UpdateService:
         return {"requested": sent, "version": target["version"]}
 
     def restart(self, *, by: str = "") -> dict[str, Any]:
+        if self.appliance:
+            raise UpdateError(f"This is the one-container install: restart it on the machine that runs it: {appliance.restart_command()}", 409)
         try:
             sent = companion.request(self.updater, {"action": "restart", "by": by})
         except companion.UpdaterUnavailable as error:
@@ -408,6 +436,10 @@ class UpdateService:
         def say(result: str) -> None:
             logger.info("Auto-update: %s", result)
             self.save_settings({"lastAutoAt": _iso(now), "lastAutoResult": result})
+
+        if self.appliance:
+            say("Cannot install by itself in the one-container install: update it with the two commands on this page")
+            return None
 
         # The updater's heartbeat is fresh or not now, whatever moment this look is for.
         state = companion.companion_state(self.updater)

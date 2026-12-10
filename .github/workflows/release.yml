@@ -5,6 +5,9 @@ name: Release images
 # have passed, it builds every image deploy/compose.yaml runs, for linux/amd64 and linux/arm64, and publishes them to
 # the GitHub container registry:
 #   ghcr.io/<owner>/<repo>-api, -web, -proxy, -updater, -installer   :latest and :<version> (from main), :sha-<commit>, :<semver> (tags)
+#   ghcr.io/<owner>/<repo>-appliance   the same tags: Hawk AI in one container (infra/Dockerfile.appliance), made from
+#                                      the api, web and proxy images this run published for the same commit
+#                                      (by digest), after the appliance's own smoke test (appliance-smoke) passed.
 # Each image carries the list of the files it ships, with their SHA-256 (integrity.json, written by its Dockerfile's
 # integrity stage). The list is read from the amd64 and the arm64 image and must be the same; then the list and the
 # image are signed with a GitHub build attestation (Sigstore, public log). Hawk AI checks its own files and that
@@ -157,11 +160,127 @@ jobs:
           GRYPE_CHECK_FOR_APP_UPDATE: "false"
         run: grype "docker:$IMAGE" --config .grype.yaml
 
+  # Hawk AI in one container (infra/Dockerfile.appliance): built from the api, web and proxy images of this commit, then
+  # installed the way the guide says (one docker run on a fresh volume), and checked: healthy, /health/ready through
+  # Caddy, the console's sign-in page, the first administrator's sign-in printed once in the log; then restarted and
+  # made again on the same volume (an update), each time with the same data. Scanned like the other images.
+  appliance-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      IMAGE: hawk-appliance:test
+      NAME: hawk-smoke
+      VOLUME: hawk-smoke-data
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build (api, web and proxy, then the appliance from them)
+        env:
+          HAWK_COMMIT: ${{ github.sha }}
+          HAWK_REPOSITORY: ${{ github.repository }}
+        run: infra/scripts/build-appliance.sh "$IMAGE"
+      - name: The file lists match the image
+        run: |
+          set -euo pipefail
+          id=$(docker create "$IMAGE")
+          docker cp "$id:/integrity.json" integrity.json
+          docker rm "$id" > /dev/null
+          grep -q '"repository": "${{ github.repository }}"' integrity.json
+          grep -q '"image": "appliance"' integrity.json
+          grep -q "\"version\": \"$(cat VERSION)\"" integrity.json
+          # The appliance's own files, and the api part's (its list is the api image's, byte for byte).
+          docker run --rm --entrypoint sh "$IMAGE" -c 'python /workspace/infra/scripts/integrity.py check / && python /workspace/infra/scripts/integrity.py check /workspace'
+      - name: Install it as the guide says, on a fresh volume
+        run: |
+          set -euo pipefail
+          docker volume create "$VOLUME" > /dev/null
+          docker run -d --name "$NAME" --restart unless-stopped -p 8443:8443 -p 8080:8080 -v "$VOLUME:/data" -e HAWK_HOST=localhost -e PORT=8443 "$IMAGE"
+      - name: It becomes healthy; /health/ready and the console answer through Caddy
+        run: |
+          set -euo pipefail
+          healthy() {
+            for i in $(seq 1 120); do
+              state=$(docker inspect -f '{{.State.Health.Status}}' "$NAME")
+              [ "$state" = healthy ] && return 0
+              [ "$(docker inspect -f '{{.State.Running}}' "$NAME")" = true ] || { echo "the container stopped"; break; }
+              sleep 5
+            done
+            docker logs --tail 300 "$NAME"; return 1
+          }
+          healthy
+          curl -fsSk --retry 5 --retry-delay 2 https://localhost:8443/api/health/ready
+          curl -fsSk -o login.html https://localhost:8443/login
+          grep -qi '<html' login.html
+          # Plain http goes to https (HTTPS only, the default).
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/login)" = 308
+          declare -f healthy > healthy.sh
+      - name: The first administrator's sign-in is in the log, once
+        run: |
+          set -euo pipefail
+          docker logs "$NAME" > first.log 2>&1
+          test "$(grep -c 'First start: an administrator was created' first.log)" = 1
+          email=$(sed -n 's/^ *Email: *//p' first.log | tail -n 1)
+          password=$(sed -n 's/^ *Password: *//p' first.log | tail -n 1)
+          test "$email" = admin@hawk.local
+          echo "$password" | grep -Eq '^[A-Za-z0-9]{5}(-[A-Za-z0-9]{5}){3}$'
+          docker exec "$NAME" test -s /data/hawk/first-admin-password.txt
+          docker exec "$NAME" sh -c 'sha256sum /data/secrets/secret_key /data/secrets/postgres_password' > secrets-before.txt
+          # Every service runs as its own user (root is left to s6's own processes).
+          docker exec "$NAME" python -c 'import os, pwd; [print(pwd.getpwuid(os.stat("/proc/" + p).st_uid).pw_name, open("/proc/" + p + "/comm").read().strip()) for p in os.listdir("/proc") if p.isdigit()]' | sort | uniq | tee ps.txt
+          grep -E '^postgres postgres' ps.txt && grep -E '^redis redis-server' ps.txt && grep -E '^appuser (uvicorn|celery|python)' ps.txt
+          grep -E '^hawkweb (node|next-server)' ps.txt && grep -E '^hawkproxy caddy' ps.txt
+      - name: Restarted, it comes back with the same data
+        run: |
+          set -euo pipefail
+          . ./healthy.sh
+          docker restart -t 60 "$NAME"
+          sleep 10
+          healthy
+          docker logs --since 2m "$NAME" > restart.log 2>&1
+          grep -q 'Users already set up in this database; an administrator is admin@hawk.local' restart.log
+          ! grep -q 'First start: an administrator was created' restart.log
+          docker exec "$NAME" sh -c 'sha256sum /data/secrets/secret_key /data/secrets/postgres_password' | cmp - secrets-before.txt
+          curl -fsSk https://localhost:8443/api/health/ready
+      - name: Made again on the same volume (an update), with no settings given, it keeps its data and settings
+        run: |
+          set -euo pipefail
+          . ./healthy.sh
+          docker stop -t 60 "$NAME" && docker rm "$NAME"
+          docker run -d --name "$NAME" --restart unless-stopped -p 8443:8443 -p 8080:8080 -v "$VOLUME:/data" "$IMAGE"
+          healthy
+          docker logs "$NAME" > again.log 2>&1
+          grep -q 'Users already set up in this database' again.log
+          grep -q 'in one container: https://localhost:8443' again.log
+          curl -fsSk https://localhost:8443/api/health/ready
+      - name: Stopping shuts PostgreSQL down cleanly
+        run: |
+          set -euo pipefail
+          docker stop -t 60 "$NAME"
+          docker logs --tail 80 "$NAME" > stop.log 2>&1
+          grep -q 'database system is shut down' stop.log
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$NAME")" = 0
+      - name: The logs, when something failed
+        if: failure()
+        run: docker logs --tail 400 "$NAME" || true
+      - name: Install grype (checksum verified)
+        run: |
+          set -euo pipefail
+          curl -sSfL -o grype.tgz https://github.com/anchore/grype/releases/download/v0.99.1/grype_0.99.1_linux_amd64.tar.gz
+          echo "7fde4d45fe097daa2554078cd9e81faa43e51266a888337f5446c1ffc42d451f  grype.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin" && tar xzf grype.tgz -C "$RUNNER_TEMP/bin" grype && rm grype.tgz
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: The image has no fixable High or Critical vulnerability
+        env:
+          GRYPE_CHECK_FOR_APP_UPDATE: "false"
+        run: grype "docker:$IMAGE" --config .grype.yaml
+
   publish:
-    needs: [api-tests, component-tests, e2e-tests, smoke-test]
+    needs: [api-tests, component-tests, e2e-tests, smoke-test, appliance-smoke]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # The appliance's leg waits for the api, web and proxy legs first.
+    timeout-minutes: ${{ matrix.image == 'appliance' && 240 || 120 }}
     strategy:
       fail-fast: true
       matrix:
@@ -175,6 +294,10 @@ jobs:
           # The installer: deploy/ and the docker CLI with compose, for machines with only a container engine (Podman on
           # macOS or Windows). Its list holds deploy/, VERSION and its script only, the same on both platforms.
           - { image: installer, dockerfile: infra/Dockerfile.installer, target: runtime, manifest: /app/integrity.json, same: true }
+          # Hawk AI in one container: made from the api, web and proxy images the legs above publish for this commit
+          # (step "The appliance's parts"). Its list holds its own scripts and service definitions only (the api and web
+          # parts keep their own signed lists inside it), the same on both platforms.
+          - { image: appliance, dockerfile: infra/Dockerfile.appliance, target: runtime, manifest: /integrity.json, same: true }
     permissions:
       contents: read
       packages: write
@@ -232,12 +355,35 @@ jobs:
           id=$(openssl pkey -in "$key" -pubout -outform DER | sha256sum | cut -c1-32 | tr '0-9a-f' 'a-p')
           echo "Browser extension ID: $id"
           echo "id=$id" >> "$GITHUB_OUTPUT"
+      # The appliance is made from the api, web and proxy images of this very commit, as published (and signed) by the
+      # other legs of this job: it waits for their sha-<commit> tags, then names them by digest.
+      - id: parts
+        if: matrix.image == 'appliance'
+        run: |
+          set -euo pipefail
+          prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="sha-${GITHUB_SHA::7}"
+          contexts=""
+          for part in api web proxy; do
+            digest=""
+            for attempt in $(seq 1 150); do
+              digest=$(docker buildx imagetools inspect "$prefix-$part:$tag" --format '{{json .Manifest}}' 2>/dev/null | jq -r '.digest // empty' || true)
+              [ -n "$digest" ] && break
+              echo "Waiting for $prefix-$part:$tag ($attempt)…"
+              sleep 60
+            done
+            test -n "$digest"
+            echo "$part: $prefix-$part@$digest"
+            contexts+="hawk-$part=docker-image://$prefix-$part@$digest"$'\n'
+          done
+          { echo "contexts<<EOF"; printf '%s' "$contexts"; echo "EOF"; } >> "$GITHUB_OUTPUT"
       - id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: ${{ matrix.dockerfile }}
           target: ${{ matrix.target }}
+          build-contexts: ${{ steps.parts.outputs.contexts }}
           platforms: linux/amd64,linux/arm64
           build-args: |
             HAWK_COMMIT=${{ github.sha }}
@@ -387,5 +533,5 @@ jobs:
         run: |
           set -euo pipefail
           ls -l sbom
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --notes "Hawk AI $TAG. Images: ghcr.io/${GH_REPO,,}-api, -web, -proxy, -updater (signed; SBOMs attached and attested)."
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --notes "Hawk AI $TAG. Images: ghcr.io/${GH_REPO,,}-appliance (Hawk AI in one container), -api, -web, -proxy, -updater (signed; SBOMs attached and attested)."
           gh release upload "$TAG" sbom/*.cdx.json --clobber
