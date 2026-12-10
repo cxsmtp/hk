@@ -81,6 +81,9 @@ x-hawk-environment: &hawk-environment
   LOG_FORMAT: ${LOG_FORMAT:-json}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
   TZ: ${TZ:-UTC}
+  # Set by the installer image (infra/installer/hawk-install.sh): Settings → Updates shows its command to update.
+  HAWK_INSTALLED_WITH: ${HAWK_INSTALLED_WITH:-}
+  HAWK_INSTALLER_VOLUME: ${HAWK_INSTALLER_VOLUME:-}
   DEMO_MODE: "false"
   PILOT_MODE: "false"
   SELF_REGISTRATION_ENABLED: "false"

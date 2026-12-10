@@ -55,6 +55,8 @@ export type ApplianceState = {
 export type UpdatesStatus = {
   /** "appliance" in the one-container install; "compose" (or absent, from an older API) otherwise. */
   mode?: "appliance" | "compose";
+  /** Installed by the installer image (Podman on macOS or Windows): updated by running it again; null otherwise. */
+  installer?: { commandTemplate: string } | null;
   appliance?: ApplianceState | null;
   image: string;
   images: Record<string, string>;
@@ -159,7 +161,9 @@ export const HOURS: { value: string; text: string }[] = [{ value: "", text: "any
 export const serverNow = (t: UpdatesStatus["serverTime"]): string => `${String(t.hour).padStart(2, "0")}:${String(t.minute).padStart(2, "0")}${t.zone ? ` (${t.zone})` : ""}`;
 
 /** What the updater is doing, or why updates from this page cannot run (FTR's "not started by the launcher" callout). */
-export function updaterCallout(updater: UpdaterState): string {
+export function updaterCallout(updater: UpdaterState, installer?: { commandTemplate: string } | null): string {
+  if (!updater.connected && installer)
+    return "This installation was made with the installer image, so it is updated by running that image again (settings, keys and data are kept): use the command below on the machine that runs Hawk AI.";
   if (!updater.connected)
     return "The updater is not running, so versions are listed here but cannot be installed from this page. It runs with the published images: set HAWK_RELEASE in deploy/.env (latest, stable or a version) and run sudo deploy/install.sh again.";
   if (!updater.manages) return `The updater cannot update this installation: ${updater.heartbeat?.engineError || "it does not look after Hawk AI's services yet."}`;
@@ -187,3 +191,6 @@ export function integrityNoticeText(notice: { state: IntegrityState; summary: st
   if (!notice) return "";
   return `Software integrity: ${INTEG[notice.state]?.[1] ?? notice.state}. ${notice.summary}`;
 }
+
+/** The installer image's command for a version (Settings → Updates, installer installs). */
+export const installerCommand = (i: { commandTemplate: string }, tag: string): string => i.commandTemplate.split("{tag}").join(tag);

@@ -537,3 +537,19 @@ def test_appliance_commands_keep_the_chosen_names_and_ports_and_refuse_anything_
     bad = {"HAWK_APPLIANCE_CONTAINER": "x; rm -rf /", "HAWK_APPLIANCE_VOLUME": "$(id)", "PORT": "99999", "UPDATE_IMAGE": "evil image`"}
     assert appliance.run_command("latest", bad) == "docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
     assert appliance.exec_command("python -m app.cli.reset_admin", env) == "docker exec -it hawk-prod hawk python -m app.cli.reset_admin"
+
+
+def test_an_installation_made_by_the_installer_image_is_given_its_command(tmp_path, monkeypatch):
+    from app.services import appliance
+
+    service = make_service(tmp_path, FakeGhcr())
+    monkeypatch.delenv("HAWK_INSTALLED_WITH", raising=False)
+    assert service.status()["installer"] is None
+    monkeypatch.setenv("HAWK_INSTALLED_WITH", "installer")
+    monkeypatch.setenv("HAWK_INSTALLER_VOLUME", "hawk-ai")
+    template = service.status()["installer"]["commandTemplate"]
+    assert template.startswith("podman run --rm -it -v /run/podman/podman.sock:/var/run/docker.sock -v hawk-ai:/hawk ")
+    assert template.endswith("-installer:{tag}")
+    # A volume name that is not one is never pasted into the command.
+    monkeypatch.setenv("HAWK_INSTALLER_VOLUME", "x; rm -rf /")
+    assert "-v hawk-ai:/hawk" in appliance.installer_command("1.2.3")

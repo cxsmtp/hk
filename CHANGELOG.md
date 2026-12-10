@@ -2,6 +2,10 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.24 — pending · [#33](https://github.com/cxsmtp/hk/pull/33)
+
+- **Settings → Updates tells a Podman install how to update.** An installation made with the installer image (Podman on macOS or Windows) has no one-click updater, and the page used to tell it to edit deploy/.env and run deploy/install.sh, which such an installation doesn't have. It now says to run the installer image again and shows that exact command, with your volume's name and a Copy button. Settings, keys and data are kept. The page knows this from the next time the installer runs.
+
 ## HK-00.03.23 — 2026-12-10 05:05 UTC · [#32](https://github.com/cxsmtp/hk/pull/32)
 
 - **Install with one command.** Hawk AI now also comes as a single image that holds everything: the database, cache, API, background workers, console and HTTPS. Install it with one `docker run` (or a one-service compose file) and a single data volume: `docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data -e HAWK_HOST=hawk.example.com ghcr.io/cxsmtp/hk-appliance:latest`, then `docker logs hawk-ai` shows the first administrator's sign-in. Keys are made on first start, every part runs as its own user and only the web ports are reachable. To update, pull the newer version and start it again on the same volume; Settings → Updates shows the two commands. The multi-container install stays for larger installations. Podman works too.

@@ -113,3 +113,23 @@ def status(running_version: str, env: Mapping[str, str] | None = None) -> dict[s
         "restart": restart_command(env),
         "running": running_version,
     }
+
+
+def installed_with_installer(env: Mapping[str, str] | None = None) -> bool:
+    """Installed by the installer image (infra/installer/hawk-install.sh, which sets HAWK_INSTALLED_WITH=installer):
+    it keeps the updater off, so Hawk AI is updated by running that image again."""
+
+    return str(_env(env).get("HAWK_INSTALLED_WITH") or "").strip().lower() == "installer"
+
+
+def installer_command(tag: str = "latest", env: Mapping[str, str] | None = None) -> str:
+    """The installer image run again on its volume (Podman's socket; Docker's is /var/run/docker.sock)."""
+
+    env = _env(env)
+    prefix = str(env.get("UPDATE_IMAGE") or "").strip().lower()
+    prefix = prefix if _IMAGE.match(prefix) else DEFAULT_IMAGE_PREFIX
+    volume = _name(env.get("HAWK_INSTALLER_VOLUME"), "hawk-ai")
+    return (
+        "podman run --rm -it -v /run/podman/podman.sock:/var/run/docker.sock "
+        f"-v {volume}:/hawk {prefix}-installer:{tag}"
+    )

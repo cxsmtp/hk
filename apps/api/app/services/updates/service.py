@@ -227,6 +227,12 @@ class UpdateService:
             # The one-container install (HAWK_APPLIANCE): no updater; the page shows the commands instead.
             "mode": "appliance" if self.appliance else "compose",
             "appliance": self.appliance_status(),
+            # Installed by the installer image (Podman on macOS or Windows): no updater; run the installer again.
+            "installer": (
+                {"commandTemplate": appliance.installer_command("{tag}")}
+                if not self.appliance and appliance.installed_with_installer()
+                else None
+            ),
         }
 
     # ---- Check ---------------------------------------------------------------------------------------------------------

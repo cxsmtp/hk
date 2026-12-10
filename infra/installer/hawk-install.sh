@@ -63,6 +63,10 @@ if [ ! -f "$env_file" ]; then
   set_setting HTTP_REDIRECT_PORT "${HAWK_HTTP_PORT:-3080}"
   say "Settings written to $env_file (in the volume)."
 fi
+# Settings → Updates shows how to update an installation made by this image: run it again on the same volume.
+set_setting HAWK_INSTALLED_WITH installer
+volume_name="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/hawk"}}{{.Name}}{{end}}{{end}}' "$self" 2>/dev/null || true)"
+if [ -n "$volume_name" ]; then set_setting HAWK_INSTALLER_VOLUME "$volume_name"; fi
 # The version this image installs: a first install or an update to it.
 set_setting HAWK_RELEASE "${HAWK_RELEASE:-$version}"
 

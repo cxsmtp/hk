@@ -20,6 +20,7 @@ import {
   EVENTS,
   HOURS,
   INTEG,
+  installerCommand,
   isAppliance,
   label,
   serverNow,
@@ -200,7 +201,8 @@ export default function UpdatesSettingsPage() {
   const newest = u?.lastCheck?.versions?.[0] ?? null;
   const lastSwitch = u?.events.find((e) => e.type === "switch" && e.to === u.running.version);
   const oneContainer = isAppliance(u);
-  const callout = u && !oneContainer ? updaterCallout(u.updater) : "";
+  const callout = u && !oneContainer ? updaterCallout(u.updater, u.installer) : "";
+  const installerLine = u && !oneContainer && !u.updater.connected && u.installer ? installerCommand(u.installer, commandsFor ?? available(u)?.version ?? "latest") : "";
   const canInstall = Boolean(!oneContainer && u?.updater.connected && u.updater.manages);
   const commandsTag = commandsFor ?? avail?.version ?? "latest";
   const commands = oneContainer && u?.appliance ? applianceCommands(u.appliance, commandsTag) : [];
@@ -438,6 +440,16 @@ export default function UpdatesSettingsPage() {
                   {changed ? <p className="small bad-t">{changed}</p> : null}
                 </div>
                 {callout ? <div className="callout warn mt">{callout}</div> : null}
+                {installerLine ? (
+                  <div className="flex mt" data-ui="installer-update">
+                    <code className="small mono" data-command>
+                      {installerLine}
+                    </code>
+                    <button className="sm" type="button" onClick={() => copy(installerLine)}>
+                      Copy
+                    </button>
+                  </div>
+                ) : null}
                 {u.updater.busy && u.updater.status?.state === "running" ? <div className="callout mt">An update is under way: {u.updater.status.step}</div> : null}
                 {u.lastCheck?.warning ? <div className="callout warn mt">{u.lastCheck.warning}</div> : null}
                 <div className="flex mt">
