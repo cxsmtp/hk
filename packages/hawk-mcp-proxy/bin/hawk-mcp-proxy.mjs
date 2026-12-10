@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 
+import { installConnection } from "../src/client-install.mjs";
 import {
   buildClientConfig,
   configFileLocation,
@@ -17,6 +19,12 @@ import { HawkMcpProxy } from "../src/proxy.mjs";
 const VERSION = typeof __HAWK_MCP_PROXY_VERSION__ === "string" ? __HAWK_MCP_PROXY_VERSION__ : packageVersion();
 
 const argv = process.argv.slice(2);
+if (argv[0] === "install") {
+  // The console's one-file installer runs this with the connection as JSON on standard input (src/client-install.mjs).
+  const code = await runInstall(parseArgs(argv.slice(1)).options);
+  await flushStdout();
+  process.exit(code);
+}
 if (argv[0] === "config") {
   const code = printClientConfig(parseArgs(argv.slice(1)).options);
   await flushStdout();
@@ -34,6 +42,7 @@ if (parsed.options.help || !parsed.childCommand) {
     `hawk-mcp-proxy ${VERSION}`,
     "Usage: hawk-mcp-proxy [--endpoint-socket PATH --endpoint-device-thumbprint SHA256 | --gateway URL (--app-key hk_app_... | --tenant ID --token TOKEN) | --credentials-file PATH] [--agent-id ID --capability-token TOKEN] [--ai-system-id ID] [--actor-id USER] [--session-id ID] [--server-id ID] [--server-url HTTP(S)-URL] [--repository-scope github.com/owner/repository] [--client-app NAME] [--stdio-framing ndjson|content-length] [--allowed-tools comma,separated,names] [--result-inspection-mode(s) ...] [--pass-env NAME[,NAME]] -- <mcp command> [args...]",
     "       hawk-mcp-proxy config --gateway URL [--client claude-desktop|cursor] [--os macos|windows] [--directory DIR] [--proxy-path PATH] [--agent-id ID] [--credentials-file PATH] [--node PATH] [--npx PATH]",
+    "       hawk-mcp-proxy install [--proxy-path PATH] < connection.json   (set up Claude Desktop / Cursor on this computer)",
     "Keys: --app-key or HAWK_APP_KEY (an application key with the \"mcp\" scope; the tenant and AI system are the key's), or",
     "--token/HAWK_ACCESS_TOKEN with --tenant/HAWK_TENANT_ID, or a credentials file (JSON, chmod 600) with app_key,",
     "capability_token, agent_id. With --agent-id and no --session-id the proxy opens its own MCP session.",
@@ -175,6 +184,44 @@ function printClientConfig(options) {
     setupSteps({ client, platform, credentialsFile: options["credentials-file"] })
       .forEach((step, index) => console.error(`# ${index + 1}. ${step}`));
     return 0;
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    return 2;
+  }
+}
+
+async function runInstall(options) {
+  if (options.help) {
+    console.error("Usage: hawk-mcp-proxy install < connection.json   (the console's \"Connect an MCP client\" installer runs this)");
+    return 0;
+  }
+  let payload;
+  try {
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of process.stdin) {
+      size += chunk.length;
+      if (size > 64 * 1024) throw new Error("too large");
+      chunks.push(chunk);
+    }
+    payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    console.error("hawk-mcp-proxy install reads the connection as JSON on standard input; none was given.");
+    return 2;
+  }
+  try {
+    const { results } = installConnection(payload, {
+      proxyPath: options["proxy-path"] || fileURLToPath(import.meta.url),
+      log: (line) => console.log(line),
+    });
+    const configured = results.filter((item) => item.status === "configured" || item.status === "unchanged");
+    if (!configured.length) {
+      console.log("No client was set up: neither Claude Desktop nor Cursor was found, or its file could not be changed.");
+      return 1;
+    }
+    const names = configured.map((item) => (item.client === "cursor" ? "Cursor" : "Claude Desktop")).join(" and ");
+    console.log(`Done. Quit ${names} completely and start ${configured.length > 1 ? "them" : "it"} again: the files server appears as "hawk-filesystem", and Hawk AI decides each of its tool calls.`);
+    return results.some((item) => item.status === "failed") ? 1 : 0;
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     return 2;

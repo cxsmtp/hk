@@ -27,6 +27,7 @@ import type { IamJoinSettings, IamRole, IamView, JoinLink } from "@/lib/iam";
 import type { AdminLicence, LicenceImported, LicenceModules, LicenceStatus, LicenceUsageView, LicenceView } from "@/lib/licence";
 import { mcpConfigQuery } from "@/lib/downloads";
 import type { ChromePolicy, DownloadsList, McpConfig, McpConfigParams } from "@/lib/downloads";
+import type { McpConnection, McpConnectionList, McpToolFingerprint } from "@/lib/mcp-connect-installer";
 import type { QuickScanComparison, QuickScanFix, QuickScanFixPreview, QuickScanRun, QuickScanRunList } from "@/lib/quickscan";
 import type {
   AIDiscoveryAnomalyEvent,
@@ -1046,6 +1047,27 @@ export const api = {
   ) => request<AppKeyCreated>(`/ai-systems/${encodeURIComponent(aiSystemId)}/app-keys`, { method: "POST", body: JSON.stringify(payload) }),
   revokeAppKey: (aiSystemId: string, keyId: string) =>
     request<AppKey>(`/ai-systems/${encodeURIComponent(aiSystemId)}/app-keys/${encodeURIComponent(keyId)}/revoke`, { method: "POST" }),
+  // Connect an MCP client (Claude Desktop / Cursor) in one step: app/services/mcp_connection_service.py.
+  listMcpConnections: (aiSystemId: string) => request<McpConnectionList>(`/ai-systems/${encodeURIComponent(aiSystemId)}/mcp-connections`),
+  createMcpConnection: (
+    aiSystemId: string,
+    payload: {
+      name: string;
+      access: "read" | "read_write";
+      clients: string[];
+      token_days?: number;
+      attestation_minutes?: number;
+      agent_id?: string | null;
+      approval_request_id?: string | null;
+    },
+  ) => request<McpConnection>(`/ai-systems/${encodeURIComponent(aiSystemId)}/mcp-connections`, { method: "POST", body: JSON.stringify(payload) }),
+  renewMcpConnection: (aiSystemId: string, agentId: string, payload: { attestation_minutes?: number }) =>
+    request<{ agent_id: string; owner_attestation_expires_at: string; app_key_prefixes: string[] }>(
+      `/ai-systems/${encodeURIComponent(aiSystemId)}/mcp-connections/${encodeURIComponent(agentId)}/renew`, { method: "POST", body: JSON.stringify(payload) },
+    ),
+  listMcpToolFingerprints: () => request<{ items: McpToolFingerprint[]; count: number }>("/gateway/mcp/tools/fingerprints?limit=100"),
+  decideMcpToolFingerprint: (fingerprintId: string, payload: { decision: "approve" | "block"; expected_manifest_hash: string; reason: string }) =>
+    request<Record<string, unknown>>(`/gateway/mcp/tools/fingerprints/${encodeURIComponent(fingerprintId)}/decision`, { method: "POST", body: JSON.stringify(payload) }),
   listPolicyPacks: () => request<ListEnvelope<PolicyPack>>("/policies/packs"),
   listPolicyPackPlatformCatalog: (params?: { vertical?: string; department_persona?: string; surface?: string; package_tier?: string }) => {
     const query = new URLSearchParams();
@@ -1249,8 +1271,16 @@ export const api = {
   },
   getAgent: (agentId: string) => request<AgentDetail>(`/agents/${encodeURIComponent(agentId)}`),
   createAgent: (payload: Record<string, unknown>) => request("/ai-iam/agents", { method: "POST", body: JSON.stringify(payload) }),
-  mintAgentToken: (agentId: string, payload: Record<string, unknown>) =>
-    request(`/ai-iam/agents/${agentId}/tokens`, { method: "POST", body: JSON.stringify(payload) }),
+  // The owner's attestation (server-issued, at most 60 minutes): MCP sessions and tool calls need it.
+  refreshOwnerAttestation: (agentId: string, expiresMinutes = 60) =>
+    request<AgentIdentity>(`/ai-iam/agents/${encodeURIComponent(agentId)}/owner-attestation/refresh`, {
+      method: "POST",
+      body: JSON.stringify({ expires_minutes: expiresMinutes }),
+    }),
+  mintAgentToken: (agentId: string, payload: { ai_system_id: string; scopes: string[]; expires_minutes: number; chain_depth?: number; approval_request_id?: string | null }) =>
+    request<{ token_id: string; capability_token: string; scopes: string[]; expires_at: string; approval_request_id: string | null }>(
+      `/ai-iam/agents/${encodeURIComponent(agentId)}/tokens`, { method: "POST", body: JSON.stringify(payload) },
+    ),
   killSwitch: (agentId: string) => request(`/ai-iam/agents/${agentId}/kill-switch`, { method: "POST" }),
   disableAgent: (agentId: string) => request(`/ai-iam/agents/${agentId}/disable`, { method: "POST" }),
   revokeAgentToken: (tokenId: string) =>

@@ -28,6 +28,24 @@ import {
   type ModelEndpointInput,
   type ProviderKind,
 } from "@/lib/ai-system-connectivity";
+import {
+  DEFAULT_FOLDER,
+  INSTALLER_OS_LABELS,
+  InstallerRefused,
+  MCP_CLIENT_LABELS,
+  MIN_NODE_MAJOR,
+  attestationNote,
+  buildInstaller,
+  connectionRefusal,
+  gatewayOf,
+  runInstructions,
+  type InstallerFile,
+  type InstallerOs,
+  type McpClient,
+  type McpConnection,
+  type McpConnectionList,
+  type McpToolFingerprint,
+} from "@/lib/mcp-connect-installer";
 
 const PROVIDER_KINDS = Object.keys(PROVIDER_KIND_LABELS) as ProviderKind[];
 const ALL_SCOPES = Object.keys(SCOPE_LABELS) as AppKeyScope[];
@@ -48,7 +66,354 @@ export function AISystemConnectivityPanel({ aiSystemId, aiSystemName }: { aiSyst
     <div className="space-y-6" data-ui="ai-system-connectivity">
       <ModelEndpointSection aiSystemId={aiSystemId} aiSystemName={aiSystemName} />
       <AppKeysSection aiSystemId={aiSystemId} aiSystemName={aiSystemName} />
+      <McpConnectSection aiSystemId={aiSystemId} aiSystemName={aiSystemName} />
     </div>
+  );
+}
+
+function downloadText(file: InstallerFile) {
+  const blob = new Blob([file.text], { type: file.mimeType });
+  const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: file.fileName });
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function formatWhen(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString();
+}
+
+/**
+ * "Connect an MCP client": one button makes everything Claude Desktop or Cursor needs to use this AI system through
+ * Hawk AI's MCP proxy (POST /ai-systems/{id}/mcp-connections), and one downloaded file sets that computer up
+ * (src/lib/mcp-connect-installer.ts). The keys are shown once, here and in that file only.
+ */
+function McpConnectSection({ aiSystemId, aiSystemName }: { aiSystemId: string; aiSystemName: string }) {
+  const [list, setList] = useState<McpConnectionList | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState("");
+  const [clients, setClients] = useState<McpClient[]>(["claude-desktop", "cursor"]);
+  const [os, setOs] = useState<InstallerOs>("macos");
+  const [folder, setFolder] = useState("");
+  const [access, setAccess] = useState<"read" | "read_write">("read");
+  const [tokenDays, setTokenDays] = useState("90");
+  const [attestationMinutes, setAttestationMinutes] = useState("");
+  const [selfSigned, setSelfSigned] = useState(false);
+  const [waiting, setWaiting] = useState<{ approvalRequestId: string; agentId: string; message: string } | null>(null);
+  const [made, setMade] = useState<McpConnection | null>(null);
+  const [madeFor, setMadeFor] = useState<{ os: InstallerOs; clients: McpClient[]; folder: string; selfSigned: boolean } | null>(null);
+  const [copied, setCopied] = useState("");
+  const [tools, setTools] = useState<McpToolFingerprint[]>([]);
+
+  const load = useCallback(async () => {
+    try {
+      const response = await api.listMcpConnections(aiSystemId);
+      setList(response);
+      setLoadError("");
+    } catch (error) {
+      setLoadError(connectionRefusal(error).message || "Could not load the MCP client connections");
+    }
+    try {
+      const response = await api.listMcpToolFingerprints();
+      setTools(response.items.filter((item) => item.trust_status !== "approved" && item.trust_status !== "blocked"));
+    } catch {
+      setTools([]);
+    }
+  }, [aiSystemId]);
+
+  useEffect(() => {
+    setMade(null);
+    setWaiting(null);
+    void load();
+  }, [load]);
+
+  const limits = list?.limits;
+  const attestationMax = limits?.attestation_minutes.max ?? 60;
+
+  async function connect(finish?: { approvalRequestId: string; agentId: string }) {
+    setBusy(true);
+    try {
+      const response = await api.createMcpConnection(aiSystemId, {
+        name: name.trim(),
+        access,
+        clients,
+        token_days: Number(tokenDays) || 90,
+        ...(attestationMinutes.trim() ? { attestation_minutes: Number(attestationMinutes) } : {}),
+        agent_id: finish?.agentId || null,
+        approval_request_id: finish?.approvalRequestId || null,
+      });
+      setMade(response);
+      setMadeFor({ os, clients: [...clients], folder, selfSigned });
+      setWaiting(null);
+      setCopied("");
+      toast.success("Connection made. Download the installer and copy anything you need now: the keys are shown only once.");
+      await load();
+    } catch (error) {
+      const refusal = connectionRefusal(error);
+      if (refusal.code === "jit_approval_required" && refusal.approvalRequestId) {
+        setWaiting({ approvalRequestId: refusal.approvalRequestId, agentId: refusal.agentId, message: refusal.message });
+      }
+      toast.error(refusal.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function download(target: InstallerOs) {
+    if (!made || !madeFor) return;
+    try {
+      downloadText(buildInstaller({
+        os: target,
+        clients: madeFor.clients,
+        directory: target === madeFor.os ? madeFor.folder : "",
+        trustServerCertificate: madeFor.selfSigned,
+        connection: made,
+      }));
+    } catch (error) {
+      toast.error(error instanceof InstallerRefused ? error.message : "Could not make the installer");
+    }
+  }
+
+  async function copy(label: string, value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(`${label} copied.`);
+    } catch {
+      setCopied("Could not copy: select the text and copy it.");
+    }
+  }
+
+  async function renew(agentId: string) {
+    setBusy(true);
+    try {
+      const response = await api.renewMcpConnection(aiSystemId, agentId, attestationMinutes.trim() ? { attestation_minutes: Number(attestationMinutes) } : {});
+      toast.success(`Renewed: ${attestationNote(response.owner_attestation_expires_at)} Nothing changes on the computer.`);
+      await load();
+    } catch (error) {
+      toast.error(connectionRefusal(error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function decide(tool: McpToolFingerprint, decision: "approve" | "block") {
+    setBusy(true);
+    try {
+      await api.decideMcpToolFingerprint(tool.id, {
+        decision,
+        expected_manifest_hash: tool.manifest_hash,
+        reason: `${decision === "approve" ? "Approved" : "Blocked"} from Connect an MCP client (${aiSystemName})`,
+      });
+      toast.success(`${tool.tool_name}: ${decision === "approve" ? "approved" : "blocked"}.`);
+      await load();
+    } catch (error) {
+      toast.error(connectionRefusal(error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const secrets = made
+    ? [
+        ["Application key", made.app_key],
+        ["Capability token", made.capability_token],
+        ["Agent ID", made.agent_id],
+        ["AI system ID", made.ai_system_id],
+        ["Server address", gatewayOf(made)],
+      ]
+    : [];
+
+  return (
+    <PageSection
+      title={`Connect an MCP client · ${aiSystemName}`}
+      description="Let Claude Desktop or Cursor on someone's computer use a files server through Hawk AI. Press Connect, download one file and run it on that computer: it installs Hawk AI's MCP proxy and sets the app up, with no files to edit. Hawk AI then decides every tool call, and secrets in results are hidden."
+    >
+      <div className="grid gap-4" data-ui="mcp-connect">
+        {loadError ? <p className="text-sm text-red-300">{loadError}</p> : null}
+        {list && !list.ai_system_active ? (
+          <p className="text-sm text-amber-200">{aiSystemName} is not active yet: Hawk AI refuses its MCP sessions. Approve it and make it active first.</p>
+        ) : null}
+        {list?.jit_approval_required ? (
+          <p className="text-sm text-slate-400">This is a high-risk AI system: an owner or administrator approves the connection&apos;s capability token under Approvals before it is made.</p>
+        ) : null}
+
+        <div className="grid gap-3 md:grid-cols-2">
+          <label className={FIELD}>
+            Name
+            <Input aria-label="Connection name" value={name} placeholder="e.g. Ana's laptop" onChange={(event) => setName(event.target.value)} />
+          </label>
+          <label className={FIELD}>
+            Computer
+            <select aria-label="Computer's operating system" className={SELECT} value={os} onChange={(event) => setOs(event.target.value as InstallerOs)}>
+              {(Object.keys(INSTALLER_OS_LABELS) as InstallerOs[]).map((value) => (
+                <option key={value} value={value}>{INSTALLER_OS_LABELS[value]}</option>
+              ))}
+            </select>
+          </label>
+          <label className={FIELD}>
+            Folder the files server may use
+            <Input aria-label="Folder for the files server" value={folder} placeholder={DEFAULT_FOLDER[os]} onChange={(event) => setFolder(event.target.value)} />
+            <span className="text-xs text-slate-500">On that computer. It is made if it is missing. Empty: {DEFAULT_FOLDER[os]}.</span>
+          </label>
+          <label className={FIELD}>
+            What it may do with the files
+            <select aria-label="File access" className={SELECT} value={access} onChange={(event) => setAccess(event.target.value as "read" | "read_write")}>
+              <option value="read">Read files only</option>
+              <option value="read_write">Read and change files (each change is still checked, and risky ones are blocked)</option>
+            </select>
+          </label>
+          <label className={FIELD}>
+            Keys last (days)
+            <Input aria-label="Days the keys last" type="number" min={1} max={limits?.token_days.max ?? 365} value={tokenDays} onChange={(event) => setTokenDays(event.target.value)} />
+            <span className="text-xs text-slate-500">The application key and the capability token expire together. Default 90 days, at most {limits?.token_days.max ?? 365}.</span>
+          </label>
+          <label className={FIELD}>
+            Your owner attestation lasts (minutes)
+            <Input
+              aria-label="Owner attestation minutes"
+              type="number"
+              min={1}
+              max={attestationMax}
+              value={attestationMinutes}
+              placeholder={String(limits?.attestation_minutes.default ?? 60)}
+              onChange={(event) => setAttestationMinutes(event.target.value)}
+            />
+            <span className="text-xs text-slate-500">
+              You attest that you own this connection. Every tool call checks it, so when it runs out the client&apos;s tool calls stop until you press
+              Renew below (nothing changes on the computer). At most {attestationMax} minutes on this server.
+            </span>
+          </label>
+        </div>
+        <fieldset className="grid gap-1 text-sm text-slate-300">
+          <legend className="mb-1">Set up</legend>
+          {(Object.keys(MCP_CLIENT_LABELS) as McpClient[]).map((client) => (
+            <label key={client} className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={clients.includes(client)}
+                onChange={(event) => setClients(event.target.checked ? [...clients, client] : clients.filter((item) => item !== client))}
+              />
+              {MCP_CLIENT_LABELS[client]} (where it is installed)
+            </label>
+          ))}
+        </fieldset>
+        <label className="flex items-start gap-2 text-sm text-slate-300">
+          <input type="checkbox" className="mt-1" checked={selfSigned} onChange={(event) => setSelfSigned(event.target.checked)} />
+          <span>
+            This server uses a self-signed HTTPS certificate: trust it on that computer, for Hawk AI&apos;s MCP proxy only.
+            {list?.server_certificate_self_signed ? " This server's certificate is self-signed." : " Leave this off when the certificate is from a trusted authority."}
+          </span>
+        </label>
+        <div>
+          <Button disabled={busy || !name.trim() || clients.length === 0} onClick={() => void connect()}>
+            {busy ? "Working…" : "Connect"}
+          </Button>
+        </div>
+
+        {waiting ? (
+          <div className="grid gap-2 rounded-lg border border-indigo-500/40 bg-indigo-500/[0.08] p-3 text-sm text-slate-200">
+            <p>{waiting.message}</p>
+            <p className="text-xs text-slate-400">Approval request {waiting.approvalRequestId}</p>
+            <div>
+              <Button size="sm" disabled={busy} onClick={() => void connect({ approvalRequestId: waiting.approvalRequestId, agentId: waiting.agentId })}>
+                It is approved: finish the connection
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {made && madeFor ? (
+          <div className="grid gap-3 rounded-lg border border-amber-500/40 bg-amber-500/[0.08] p-3" data-ui="mcp-connection-created">
+            <p className="text-sm font-semibold text-amber-100">
+              These keys are shown only once. Download the installer now; it holds them, so keep it private and delete it once it has run.
+            </p>
+            {made.proxy ? (
+              <div className="grid gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => download(madeFor.os)}>Download installer for {INSTALLER_OS_LABELS[madeFor.os]}</Button>
+                  {(Object.keys(INSTALLER_OS_LABELS) as InstallerOs[]).filter((value) => value !== madeFor.os).map((value) => (
+                    <Button key={value} size="sm" variant="outline" onClick={() => download(value)}>{INSTALLER_OS_LABELS[value]}</Button>
+                  ))}
+                </div>
+                <ol className="list-decimal space-y-1 pl-5 text-xs text-slate-300">
+                  {runInstructions(madeFor.os).map((step) => <li key={step}>{step}</li>)}
+                  <li>It needs Node.js {MIN_NODE_MAJOR} or later on that computer, and checks the MCP proxy it downloads (SHA-256 {made.proxy.sha256.slice(0, 12)}…).</li>
+                </ol>
+                {madeFor.selfSigned ? (
+                  <p className="text-xs text-amber-200">
+                    The installer trusts this server&apos;s self-signed certificate ({made.server_certificate_pem ? "the one this server reported" : "the one it presents when the installer runs"}), for Hawk AI&apos;s MCP proxy only.
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <p className="text-sm text-amber-200">This server has no MCP proxy package, so no installer can be made. Use the values below with the Downloads page&apos;s configuration.</p>
+            )}
+            <div className="grid gap-2">
+              {secrets.map(([label, value]) => (
+                <div key={label} className="grid gap-1">
+                  <span className="text-xs text-slate-400">{label}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="min-w-0 flex-1 break-all rounded-md bg-black/40 px-2 py-1.5 font-mono text-xs text-slate-100" translate="no">{value}</code>
+                    <Button size="sm" variant="outline" onClick={() => void copy(label, value)}>Copy</Button>
+                  </div>
+                </div>
+              ))}
+              {copied ? <span className="text-xs text-slate-400">{copied}</span> : null}
+            </div>
+            <p className="text-xs text-slate-400">
+              The keys expire {formatWhen(made.token_expires_at)}. {attestationNote(made.owner_attestation_expires_at)} The first time the app lists the
+              files server&apos;s tools, approve them below.
+            </p>
+            <div>
+              <Button size="sm" variant="outline" onClick={() => setMade(null)}>Done</Button>
+            </div>
+          </div>
+        ) : null}
+
+        <SimpleTable
+          columns={["Connection", "Files", "Owner attestation", "Keys expire", "Keys", "Actions"]}
+          rows={(list?.items ?? []).map((item) => [
+            item.name,
+            item.access === "read_write" ? "Read and change" : "Read only",
+            attestationNote(item.owner_attestation_expires_at),
+            formatWhen(item.token_expires_at),
+            item.app_key_prefixes.length ? item.app_key_prefixes.map((prefix) => `${prefix}…`).join(", ") : "None live",
+            <Button key={`renew-${item.agent_id}`} size="sm" variant="outline" disabled={busy || !item.live_tokens} onClick={() => void renew(item.agent_id)}>
+              Renew
+            </Button>,
+          ])}
+          emptyLabel="No MCP clients connected to this AI system."
+        />
+
+        {tools.length ? (
+          <div className="grid gap-2">
+            <p className="text-sm text-slate-300">Tool descriptions waiting for you. Hawk AI refuses a tool until a person approves what it says it does.</p>
+            <SimpleTable
+              columns={["Server", "Tool", "Status", "Risks", "Actions"]}
+              rows={tools.map((tool) => [
+                tool.mcp_server_id,
+                <code key={`tool-${tool.id}`} className="font-mono text-xs" translate="no">{tool.tool_name}</code>,
+                tool.trust_status === "changed" ? "Changed since approved" : "New",
+                tool.risk_factors.length ? tool.risk_factors.join(", ") : "None found",
+                <div key={`decide-${tool.id}`} className="flex gap-2">
+                  <Button size="sm" disabled={busy} onClick={() => void decide(tool, "approve")}>Approve</Button>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => void decide(tool, "block")}>Block</Button>
+                </div>,
+              ])}
+              emptyLabel=""
+            />
+          </div>
+        ) : null}
+        <p className="text-xs text-slate-500">
+          To disconnect a computer, revoke its key under Application keys. Making, renewing and approving are recorded in the audit log; the keys are
+          stored only as hashes.
+        </p>
+      </div>
+    </PageSection>
   );
 }
 
