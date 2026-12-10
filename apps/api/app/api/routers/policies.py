@@ -1625,16 +1625,20 @@ def scan_agentic_approval(
     ctx: TenantContext = Depends(require_permission("policies.operate")),
     db: Session = Depends(get_db),
 ):
-    return scan_approval_request(
-        db,
-        tenant_id=ctx.tenant.id,
-        chain_id=payload.chain_id,
-        canonical_action=payload.canonical_action,
-        original_user_intent=payload.original_user_intent,
-        agent_summary=payload.agent_summary,
-        source_context_type=payload.source_context_type,
-        source_trust_level=payload.source_trust_level,
-    )
+    try:
+        return scan_approval_request(
+            db,
+            tenant_id=ctx.tenant.id,
+            chain_id=payload.chain_id,
+            canonical_action=payload.canonical_action,
+            original_user_intent=payload.original_user_intent,
+            agent_summary=payload.agent_summary,
+            source_context_type=payload.source_context_type,
+            source_trust_level=payload.source_trust_level,
+        )
+    except ValueError as exc:
+        # The canonical action's shape is checked in the service ("arguments must be an object"): bad input, a 422.
+        raise HTTPException(status_code=422, detail={"code": "invalid_canonical_action", "message": str(exc)[:300]}) from None
 
 
 @router.post("/approvals/bind")

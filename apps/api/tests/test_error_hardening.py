@@ -243,3 +243,11 @@ def test_the_daily_snapshot_pack_goes_on_past_a_failing_tenant(env, monkeypatch)
     result = auditor_jobs.run_daily_snapshot_pack()
     assert result["tenants_failed"] == 1
     assert {row["tenant_id"]: row["snapshot_id"] for row in result["results"]} == {"t-bad": None, "t-good": "snap-t-good"}
+
+
+def test_an_approval_scan_with_a_malformed_canonical_action_is_a_422(env) -> None:
+    client = env["client"]
+    headers = _owner(client)
+    for action in ({"arguments": "x" * 300}, {"arguments": {}, "action_id": "a" * 300}):
+        response = client.post("/policies/approvals/scan", headers=headers, json={"chain_id": "chain-1", "canonical_action": action})
+        assert response.status_code == 422, response.text
