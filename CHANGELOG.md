@@ -2,6 +2,10 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.25 — 2026-12-10 14:33 UTC · [#34](https://github.com/cxsmtp/hk/pull/34)
+
+- **The Podman fixes from HK-00.03.24 are published.** HK-00.03.24's images were not released, because one automated test mistook a random record id for a card number. That test is fixed, and this version carries everything from HK-00.03.24. Nothing else changes.
+
 ## HK-00.03.24 — 2026-12-10 13:32 UTC · [#33](https://github.com/cxsmtp/hk/pull/33)
 
 - **Settings → Updates tells a Podman install how to update.** An installation made with the installer image (Podman on macOS or Windows) has no one-click updater, and the page used to tell it to edit deploy/.env and run deploy/install.sh, which such an installation doesn't have. It now says to run the installer image again and shows that exact command, with your volume's name and a Copy button. Settings, keys and data are kept. The page knows this from the next time the installer runs.

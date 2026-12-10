@@ -123,9 +123,18 @@ def _pan_hits(text: str) -> list[str]:
         for name, number in PANS.items():
             if number in digits:
                 hits.append(f"{name}:{run.group(0)[:40]}")
-        if 13 <= len(digits) <= 19 and _luhn(digits) and _brand(digits) and len(set(digits)) > 1:
+        # A run glued to letters is a piece of a hex identifier (a random id can hold a Luhn-valid stretch with a
+        # card prefix); a card number written anywhere is still caught by the exact-number check above.
+        glued = text[run.start() - 1 : run.start()].isalpha() or text[run.end() : run.end() + 1].isalpha()
+        if 13 <= len(digits) <= 19 and not glued and _luhn(digits) and _brand(digits) and len(set(digits)) > 1:
             hits.append(f"luhn:{run.group(0)[:40]}")
     return hits
+
+
+def test_the_scanner_ignores_digits_inside_an_identifier_but_not_a_card_number() -> None:
+    assert not _pan_hits("ref a1f548 3299 4861 9818 0be7")
+    assert _pan_hits("card 5483 2994 8619 8180 today")
+    assert _pan_hits(f"x{PANS['visa']}y")
 
 
 def _decoded_segments(text: str) -> list[str]:
