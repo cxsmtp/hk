@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.32 — pending · [#41](https://github.com/cxsmtp/hk/pull/41)
+## HK-00.03.32 — 2026-12-10 22:12 UTC · [#41](https://github.com/cxsmtp/hk/pull/41)
 
 - **Files with sensitive data are blocked in Block mode, large PDFs included.** A PDF over about 350 KB, and every Word, PowerPoint and Excel file, was checked only by its name, so the server let it through with a warning that could be dismissed. PDF, Word, PowerPoint and Excel files are now checked for sensitive data in their content, not only by their name.
 - Mask mode now keeps a file upload blocked when a rule blocks it, because a file can't be masked.
