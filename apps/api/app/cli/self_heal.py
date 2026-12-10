@@ -16,7 +16,7 @@ import re
 import signal
 from pathlib import Path
 
-STATE_DIR = Path(os.environ.get("HAWK_SELF_HEAL_DIR") or "/tmp")
+STATE_DIR = Path(os.environ.get("HAWK_SELF_HEAL_DIR") or "/tmp")  # nosec B108 - the container's own tmpfs (compose tmpfs: /tmp)
 DEFAULT_GRACE_SECONDS = 300.0
 
 
