@@ -85,7 +85,7 @@ from app.db.models.agent_access import AgentAccessAction, AgentAccessGrant
 from app.db.models.m365_agent_access import M365AgentAccessConnection
 from app.db.models.audit import AuditChainHead, AuditLog
 from app.db.models.platform_records import ConnectorCall, SupportCounter, SupportSettings, SupportTicket, UserActivity
-from app.db.models.detection import DetectionSettings
+from app.db.models.detection import DetectionSettings, EdmDataset, EdmFingerprint
 from app.db.models.control_coverage import (
     ControlCoverageAssessment,
     ControlCoverageAssertion,
@@ -382,6 +382,8 @@ __all__ = [
     "SupportCounter",
     "SupportSettings",
     "DetectionSettings",
+    "EdmDataset",
+    "EdmFingerprint",
     "SupportTicket",
     "UserActivity",
     "AuditLog",

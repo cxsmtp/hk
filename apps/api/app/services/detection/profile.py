@@ -7,6 +7,7 @@ A tenant with no saved settings gets ``DEFAULT_PROFILE``, which is what every te
 from __future__ import annotations
 
 import contextvars
+import dataclasses
 import functools
 import re
 import threading
@@ -65,6 +66,8 @@ class DetectionProfile:
     fingerprint_sets: tuple[FingerprintSet, ...] = ()
     injection_enabled: bool = True
     injection_thresholds: dict[str, float | None] = field(default_factory=lambda: dict(DEFAULT_INJECTION_THRESHOLDS))
+    #: Exact data match by record (edm_rows.EdmIndex): the tenant's enabled datasets, or None.
+    edm_index: Any = field(default=None, compare=False, repr=False)
 
     def enabled(self, key: str) -> bool:
         return key not in self.disabled
@@ -304,9 +307,23 @@ def load_profile(db: Any, tenant_id: str | None) -> DetectionProfile:
             fingerprint_salt=str(row.fingerprint_salt or ""),
             fingerprints=list(row.fingerprints or []),
         )
+        profile = dataclasses.replace(profile, edm_index=_load_edm_index(db, key, str(row.fingerprint_salt or "")))
     with _cache_lock:
         _cache[key] = (now, profile)
     return profile
+
+
+def _load_edm_index(db: Any, tenant_id: str, salt: str) -> Any:
+    try:
+        from app.services.detection import edm_rows
+
+        no_autoflush = getattr(db, "no_autoflush", None)
+        if no_autoflush is not None:
+            with no_autoflush:
+                return edm_rows.load_index(db, tenant_id, salt)
+        return edm_rows.load_index(db, tenant_id, salt)
+    except Exception:  # noqa: BLE001 - an older database without the EDM tables: no record matching
+        return None
 
 
 _ACTIVE: contextvars.ContextVar[DetectionProfile | None] = contextvars.ContextVar("hawk_detection_profile", default=None)

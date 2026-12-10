@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.detection import edm_rows
 from app.services.detection import fingerprints as edm
 from app.services.detection.categories import CATEGORY_RULESET_VERSION, CategoryResult, classify_document
 from app.services.detection.identifiers import IDENTIFIER_TYPES
@@ -83,11 +84,13 @@ def scan(text: str, *, profile: DetectionProfile | None = None) -> DLPScan:
         structured_types=[f.entity_type for f in findings if f.confidence >= REPORT_MIN_CONFIDENCE],
     )
     edm_matches: list[dict[str, Any]] = []
-    if profile.fingerprint_sets and profile.enabled("exact_data_match"):
+    if (profile.fingerprint_sets or profile.edm_index is not None) and profile.enabled("exact_data_match"):
         pool = edm.candidates(norm.folded)
         for _kind, segment in norm.decoded:
             pool |= edm.candidates(segment)
-        edm_matches = edm.match(norm.folded, salt=profile.fingerprint_salt, sets=profile.fingerprint_sets, candidate_set=pool)
+        if profile.fingerprint_sets:
+            edm_matches = edm.match(norm.folded, salt=profile.fingerprint_salt, sets=profile.fingerprint_sets, candidate_set=pool)
+        edm_matches.extend(edm_rows.match(pool, profile.edm_index))
         for hit in edm_matches:
             category = str(hit.get("category") or "custom")
             key = f"edm:{hit['set_id']}"
