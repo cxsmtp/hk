@@ -58,3 +58,7 @@ class LicenceUsageState(Base):
     ended_noted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     refused: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     last_refused_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# Tenant-scoped reads of these tables filter on tenant_id first (migration 0129_error_hardening_indexes).
+Index("idx_licence_users_tenant", LicenceUser.tenant_id)

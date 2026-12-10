@@ -189,3 +189,7 @@ class SignInPolicy(Base):
     # The notice shown on the sign-in page before anyone signs in (authorised use only, monitoring); "" for none.
     banner_text: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+# Tenant-scoped reads of these tables filter on tenant_id first (migration 0129_error_hardening_indexes).
+Index("idx_terms_acceptances_tenant", TermsAcceptance.tenant_id)

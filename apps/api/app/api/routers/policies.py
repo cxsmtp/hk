@@ -8,6 +8,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
@@ -600,8 +601,12 @@ def get_business_purpose_profile(
         .order_by(TenantSectorProfile.updated_at.desc())
     )
     if row is None:
-        ensure_business_purpose_defaults(db, tenant_id=ctx.tenant.id)
-        db.commit()
+        try:
+            ensure_business_purpose_defaults(db, tenant_id=ctx.tenant.id)
+            db.commit()
+        except IntegrityError:
+            # Another first read seeded the profile at the same time (one per tenant, migration 0129): read that one.
+            db.rollback()
         row = db.scalar(
             select(TenantSectorProfile)
             .where(TenantSectorProfile.tenant_id == ctx.tenant.id)
@@ -626,7 +631,15 @@ def upsert_business_purpose_profile(
     )
     if row is None:
         row = TenantSectorProfile(tenant_id=ctx.tenant.id, sector=payload.sector)
-        db.add(row)
+        try:
+            with db.begin_nested():
+                db.add(row)
+                db.flush()
+        except IntegrityError:
+            # Seeded at the same time by a first read (one profile per tenant): this save updates that one.
+            row = db.scalar(select(TenantSectorProfile).where(TenantSectorProfile.tenant_id == ctx.tenant.id))
+            if row is None:
+                raise
     for field, value in payload.model_dump().items():
         setattr(row, field, value)
     db.flush()  # the new row's id, for the audit record
@@ -899,6 +912,12 @@ def import_business_purpose_mappings_csv(
         for field, value in values.items():
             setattr(target, field, value)
         target.enabled = True
+    try:
+        db.flush()
+    except IntegrityError:
+        # Another import of the same emails at the same time (one imported mapping per email, migration 0129).
+        db.rollback()
+        raise HTTPException(status_code=409, detail={"code": "csv_import_conflict", "message": "Another import of these emails ran at the same time. Import the file again."}) from None
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,

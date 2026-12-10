@@ -97,3 +97,7 @@ class DataSubjectRequestSettings(Base):
     grievance_contact: Mapped[str] = mapped_column(String(320), nullable=False, default="", server_default="")
     updated_by_email: Mapped[str] = mapped_column(String(320), nullable=False, default="", server_default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+# Tenant-scoped reads of these tables filter on tenant_id first (migration 0129_error_hardening_indexes).
+Index("idx_dsr_events_tenant", DataSubjectRequestEvent.tenant_id)

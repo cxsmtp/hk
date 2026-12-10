@@ -819,3 +819,11 @@ class OutcomeVerificationV2(Base):
     signing_key_id: Mapped[str] = mapped_column(String(64), nullable=False)
     signature: Mapped[str] = mapped_column(String(128), nullable=False)
     signed_envelope: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+
+
+# Tenant-scoped reads of these tables filter on tenant_id first (migration 0129_error_hardening_indexes).
+Index("idx_action_plans_v2_tenant", ActionPlanV2.tenant_id)
+Index("idx_action_plan_steps_v2_tenant", ActionPlanStepV2.tenant_id)
+Index("idx_execution_receipt_v2_ext_tenant", ExecutionReceiptV2Extension.tenant_id)
+Index("idx_expected_outcomes_v2_tenant", ExpectedOutcomeV2.tenant_id)
+Index("idx_outcome_verifications_v2_tenant", OutcomeVerificationV2.tenant_id)
