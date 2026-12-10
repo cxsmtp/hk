@@ -22,8 +22,10 @@ import {
   documentKind,
   extractDocumentText,
   readZipEntries,
+  serverExtractedKind,
   xmlToText,
 } from "./document-text";
+import { isTextLikeFile, textFileEntryFields, textPreviewFields } from "./text-file-scan";
 
 type DataTransferWarnInput = {
   domain: string;
@@ -243,9 +245,11 @@ const DROP_OVERLAY_RELEASE_DELAYS_MS = [0, 50, 150, 500];
 const OCR_INLINE_FILE_MAX_BYTES = 1_300_000;
 const INLINE_FILE_BYTES_TOTAL_MAX = 1_300_000;
 const OFFICE_BYTES_FALLBACK_MAX = 300_000;
-const TEXT_INLINE_FILE_MAX_BYTES = 64_000;
 const SPREADSHEET_INLINE_FILE_MAX_BYTES = 500_000;
-const TEXT_INLINE_PREVIEW_MAX_CHARS = 16_000;
+// Text sent as it is to the server check, over all files of one request (the API accepts bodies up to 2 MiB). Past
+// it, a file's head is shorter; the rest of every text is scanned here in chunks (text-file-scan.ts) either way.
+const TEXT_PREVIEW_TOTAL_MAX_CHARS = 400_000;
+const TEXT_PREVIEW_MIN_HEAD_CHARS = 4_000;
 const BUSINESS_EMAIL_PATTERN = /\b[\w.+-]+@([\w.-]+\.\w+)\b/gi;
 const PUBLIC_EMAIL_DOMAINS = new Set(["gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "proton.me", "protonmail.com"]);
 const HIGH_CONFIDENCE_SECRET_PATTERNS = [
@@ -1199,22 +1203,6 @@ function shouldIncludeInlineOcrPayload(file: File): boolean {
   return ocrCandidate && Number(file.size || 0) > 0 && Number(file.size || 0) <= OCR_INLINE_FILE_MAX_BYTES;
 }
 
-function shouldIncludeInlineTextPreview(file: File): boolean {
-  const type = toLower(file.type || "");
-  const name = toLower(file.name || "");
-  const textCandidate = (
-    type.startsWith("text/")
-    || type.includes("csv")
-    || type.includes("json")
-    || name.endsWith(".csv")
-    || name.endsWith(".tsv")
-    || name.endsWith(".txt")
-    || name.endsWith(".json")
-    || name.endsWith(".md")
-  );
-  return textCandidate && Number(file.size || 0) > 0 && Number(file.size || 0) <= TEXT_INLINE_FILE_MAX_BYTES;
-}
-
 function isVisualUploadMeta(item: Record<string, unknown>): boolean {
   const name = toLower(String(item.name || ""));
   const type = toLower(String(item.mime_type || item.type || ""));
@@ -1484,17 +1472,35 @@ async function extractSpreadsheetTextPreview(file: File): Promise<string> {
     if (!/^xl\/worksheets\/sheet\d+\.xml$/i.test(entryName)) continue;
     parts.push(xmlToText(decoder.decode(value)));
   }
-  return parts.join(" ").replace(/\s+/g, " ").trim().slice(0, TEXT_INLINE_PREVIEW_MAX_CHARS);
+  return parts.join(" ").replace(/\s+/g, " ").trim();
 }
 
-export async function buildRuntimeControlFileMeta(files: File[]): Promise<Array<Record<string, unknown>>> {
-  // Which files go to the server as bytes: images and PDFs, in order, while they fit in one request.
+/**
+ * The text fields of a file entry, shared by every way a file's text is read here: the whole text is checked, its
+ * head by the server and the rest by the local chunked scan (text-file-scan.ts). Takes its head from the request's
+ * text budget.
+ */
+function takeTextHead(budget: { chars: number }): number {
+  const head = Math.max(TEXT_PREVIEW_MIN_HEAD_CHARS, Math.min(DOCUMENT_TEXT_MAX_CHARS, budget.chars));
+  budget.chars = Math.max(0, budget.chars - head);
+  return head;
+}
+
+export async function buildRuntimeControlFileMeta(
+  files: File[],
+  options: { policyPatterns?: string[] } = {},
+): Promise<Array<Record<string, unknown>>> {
+  const policyPatterns = Array.isArray(options.policyPatterns) ? options.policyPatterns : [];
+  // Which files go to the server as bytes, in order, while they fit in one request: images and PDFs (text extraction
+  // / OCR there), and archives and the formats only the server reads (.zip, .doc, .xls, .ppt, .odt, .rtf...).
   let inlineBudget = INLINE_FILE_BYTES_TOTAL_MAX;
   const sendsBytes = files.map((file) => {
-    if (!shouldIncludeInlineOcrPayload(file) || Number(file.size || 0) > inlineBudget) return false;
+    const wanted = shouldIncludeInlineOcrPayload(file) || serverExtractedKind(file.name, file.type) !== "";
+    if (!wanted || Number(file.size || 0) <= 0 || Number(file.size || 0) > inlineBudget) return false;
     inlineBudget -= Number(file.size || 0);
     return true;
   });
+  const textBudget = { chars: TEXT_PREVIEW_TOTAL_MAX_CHARS };
   const mapped = await Promise.all(files.map(async (file, index) => {
     const entry: Record<string, unknown> = {
       name: file.name,
@@ -1510,22 +1516,15 @@ export async function buildRuntimeControlFileMeta(files: File[]): Promise<Array<
     } catch {
       // The hash is evidence only; the file is still evaluated without it.
     }
-    if (shouldIncludeInlineTextPreview(file)) {
-      try {
-        const text = await file.text();
-        entry.text_preview = String(text || "").slice(0, TEXT_INLINE_PREVIEW_MAX_CHARS);
-        entry.text_preview_truncated = String(text || "").length > TEXT_INLINE_PREVIEW_MAX_CHARS;
-        entry.inline_text_preview = true;
-      } catch {
-        // Fall through with metadata-only payload.
-      }
+    if (isTextLikeFile(file.name, file.type) && Number(file.size || 0) > 0) {
+      // A text file (.env, a key, code, configuration, a log, CSV...), by MIME type or by name: read in full.
+      Object.assign(entry, await textFileEntryFields(file, takeTextHead(textBudget), policyPatterns));
       return entry;
     }
     try {
       const spreadsheetText = await extractSpreadsheetTextPreview(file);
       if (spreadsheetText) {
-        entry.text_preview = spreadsheetText;
-        entry.text_preview_truncated = spreadsheetText.length >= TEXT_INLINE_PREVIEW_MAX_CHARS;
+        Object.assign(entry, textPreviewFields(spreadsheetText, takeTextHead(textBudget), policyPatterns));
         entry.inline_text_preview = true;
         entry.inline_text_source = "xlsx";
         return entry;
@@ -1539,8 +1538,7 @@ export async function buildRuntimeControlFileMeta(files: File[]): Promise<Array<
       // content (customer records, card numbers...) and not only the file name.
       const document = await extractDocumentText(file);
       if (document.text) {
-        entry.text_preview = document.text.slice(0, DOCUMENT_TEXT_MAX_CHARS);
-        entry.text_preview_truncated = document.text.length > DOCUMENT_TEXT_MAX_CHARS;
+        Object.assign(entry, textPreviewFields(document.text, takeTextHead(textBudget), policyPatterns));
         entry.inline_text_preview = true;
         entry.inline_text_source = `${kind}_local`;
         return entry;
@@ -1551,7 +1549,10 @@ export async function buildRuntimeControlFileMeta(files: File[]): Promise<Array<
     const officeFallback = kind !== "" && kind !== "pdf" && Number(file.size || 0) > 0
       && Number(file.size || 0) <= OFFICE_BYTES_FALLBACK_MAX;
     if (!sendsBytes[index] && !officeFallback) {
-      if (kind || isVisualRuntimeControlFile(file)) entry.content_not_sent_reason = "too_large_or_unreadable_in_browser";
+      // Not read here and too large to send: content that could not be checked (the server marks it unverified).
+      entry.content_not_sent_reason = kind || isVisualRuntimeControlFile(file) || serverExtractedKind(file.name, file.type)
+        ? "too_large_or_unreadable_in_browser"
+        : "unsupported_file_type";
       return entry;
     }
     try {
@@ -2281,7 +2282,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
     const pointer = event as Partial<MouseEvent>;
 
     void (async () => {
-      const fileMetaItems = await buildRuntimeControlFileMeta(files);
+      const fileMetaItems = await buildRuntimeControlFileMeta(files, { policyPatterns: options.policy?.interaction_rules?.sensitive_patterns });
       const visualUploadDecision = classifyVisualUploadControl(fileMetaItems, options.policy, destinationSurface);
       const fileMetaWithVisualEvidence = attachVisualClassificationEvidence(fileMetaItems, visualUploadDecision);
       const sourceDomain = normalizeDomain(location.hostname);
@@ -3316,7 +3317,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
     const clientY = pointer.clientY;
 
     void (async () => {
-      const files = await buildRuntimeControlFileMeta(droppedFiles);
+      const files = await buildRuntimeControlFileMeta(droppedFiles, { policyPatterns: options.policy?.interaction_rules?.sensitive_patterns });
       const sourceDomain = normalizeDomain(location.hostname);
       const sourceSurface = inferSourceSurface(sourceDomain);
       const sourceContext: CopyContextPayload = {
@@ -3510,7 +3511,7 @@ export function installDataTransferHooks(options: DataTransferHookOptions): () =
     const allowUpload = (): void => releaseHeldInput(target, domainForRelease);
 
     void (async () => {
-      const files = await buildRuntimeControlFileMeta(selectedFiles);
+      const files = await buildRuntimeControlFileMeta(selectedFiles, { policyPatterns: options.policy?.interaction_rules?.sensitive_patterns });
       if (!files.length) {
         dropHeldInputFiles(target);
         scheduleBlockedArtifactCleanup(target);
