@@ -520,6 +520,16 @@ def secrets_instructions(result: Mapping[str, Any]) -> list[str]:
     names = [str(n).lower() for n in result.get("secretsDiffer") or []]
     if not names:
         return []
+    from app.services import appliance
+
+    if appliance.is_appliance():
+        # The one-container install (infra/appliance): its own command puts them in place in the volume's secrets.
+        return [
+            f"The backup was made with other application keys than this server's ({', '.join(names)}): the restored database needs them.",
+            "They are in the data folder, under restored-secrets/. On the machine that runs Hawk AI, put them in place and restart:",
+            f"  docker exec {appliance.container_name()} hawk-appliance use-restored-keys",
+            f"  {appliance.restart_command()}",
+        ]
     return [
         f"The backup was made with other application keys than this server's ({', '.join(names)}): the restored database needs them.",
         "They are in the data folder, under restored-secrets/. On the server (HAWK_DATA_DIR is /var/lib/hawk-ai unless deploy/.env says otherwise), copy them over the deployment's own and start again:",

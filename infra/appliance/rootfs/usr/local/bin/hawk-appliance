@@ -1,0 +1,427 @@
+#!/usr/local/bin/python3 -I
+"""Hawk AI in one container (infra/Dockerfile.appliance): what runs as root before any service starts, and the few
+maintenance commands an administrator types.
+
+    hawk-appliance init                 the s6 oneshot "init", at every start (never by hand)
+    hawk-appliance use-restored-keys    after a restore made with other application keys (the log says when):
+                                        docker exec hawk-ai hawk-appliance use-restored-keys; docker restart -t 60 hawk-ai
+
+Everything Hawk AI keeps is in one volume, /data:
+
+    /data/settings.json   the settings given with -e at a start (HAWK_HOST, PORT, TZ, …), kept for the next ones, so
+                          a container made again from a newer image needs only the volume (root, 0600)
+    /data/secrets/        the database and Redis passwords and the application keys, made at the first start
+                          (folder 0711, each file 0600 and owned by the one user that reads it)
+    /data/postgres/       PostgreSQL 16's data (postgres, 999)        /data/redis/      Redis's AOF (redis, 998)
+    /data/hawk/           the API's data folder, HAWK_DATA_DIR (1000): HTTPS choices and certificates, the backup key,
+                          the first administrator's one-time password file
+    /data/backups/        BACKUP_DIR (1000)                            /data/artifacts/  ARTIFACT_DIR (1000)
+    /data/certs/          your own certificate files for TLS_CERT_FILE… (given to the API's user at every start)
+    /data/proxy/config/   the Caddyfile and certificate the API writes for Caddy (1000, group hawkproxy, 2750)
+    /data/proxy/caddy/    Caddy's own data (hawkproxy, 1002)
+    /data/runtime/        the SECRET_KEY lock (1000)                   /data/updater/    UPDATER_DIR (1000)
+
+Standard library only; run with -I (nothing from the working directory or PYTHON* variables is imported).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shlex
+import shutil
+import string
+import subprocess
+import sys
+from pathlib import Path
+
+DATA = Path("/data")
+SECRETS = DATA / "secrets"
+SETTINGS = DATA / "settings.json"
+PGDATA = DATA / "postgres"
+PROXY_CONFIG = DATA / "proxy" / "config"
+APP_ENV = Path("/run/hawk/appliance.env")
+REDIS_CONF = Path("/run/redis/redis.conf")
+PG_MAJOR = "16"
+PG_BIN = Path(f"/usr/lib/postgresql/{PG_MAJOR}/bin")
+
+ROOT = (0, 0)
+POSTGRES = (999, 999)
+REDIS = (998, 998)
+APP = (1000, 1000)
+WEB = (1001, 1001)
+PROXY = (1002, 1002)
+
+#: (path, owner, mode): made at every start; a folder owned by someone else is given back to its owner (recursively).
+LAYOUT: list[tuple[Path, tuple[int, int], int]] = [
+    (DATA, ROOT, 0o755),
+    (SECRETS, ROOT, 0o711),
+    (PGDATA, POSTGRES, 0o700),
+    (DATA / "redis", REDIS, 0o700),
+    (DATA / "hawk", APP, 0o700),
+    (DATA / "backups", APP, 0o700),
+    (DATA / "artifacts", APP, 0o700),
+    (DATA / "updater", APP, 0o700),
+    (DATA / "runtime", APP, 0o700),
+    (DATA / "certs", APP, 0o700),
+    (DATA / "proxy", ROOT, 0o755),
+    (PROXY_CONFIG, (APP[0], PROXY[1]), 0o2750),
+    (DATA / "proxy" / "caddy", PROXY, 0o700),
+    (Path("/run/postgresql"), POSTGRES, 0o2775),
+    (Path("/run/redis"), REDIS, 0o700),
+    (Path("/run/hawk"), (0, APP[1]), 0o750),
+    (Path("/run/hawk-web"), WEB, 0o700),
+    (Path("/run/hawk-web/cache"), WEB, 0o700),
+    (Path("/run/caddy"), PROXY, 0o700),
+]
+
+#: The settings a start remembers in /data/settings.json: given with -e once, kept until given again (an empty value
+#: given with -e clears one). Not the first-start ones (ADMIN_EMAIL, ADMIN_PASSWORD, FIRST_ADMIN, ACCEPT_TERMS,
+#: ORGANISATION_NAME) nor the one-off RESET_TWO_STEP: those are read from the container's own settings only.
+REMEMBER = (
+    "HAWK_HOST", "PUBLIC_URL", "PORT", "HTTP_REDIRECT_PORT", "HTTPS", "TZ", "LOG_LEVEL", "LOG_FORMAT",
+    "DEPLOYMENT_ID", "DEPLOYMENT_REGION", "DEPLOYMENT_DATA_LOCATION", "TIME_SYNC_NTP_SERVER", "DISK_ENCRYPTION_CONFIRMED",
+    "SUPPORT_MODE", "SUPPORT_EMAIL", "HTTPS_PROXY", "NO_PROXY",
+    "TLS_CERT_FILE", "TLS_KEY_FILE", "TLS_KEY_PASSPHRASE", "TLS_PFX_FILE", "TLS_PFX_PASSPHRASE", "TLS_HOSTNAMES",
+    "LETSENCRYPT_DOMAIN", "LETSENCRYPT_EMAIL", "LETSENCRYPT_STAGING", "LETSENCRYPT_SKIP_CHECK", "ACME_DIRECTORY_URL", "TRUST_PROXY",
+    "BACKUP_KEEP", "BACKUP_INTERVAL_HOURS", "BACKUP_PASSPHRASE", "BACKUP_ENCRYPTION",
+    "BACKUP_EMAIL", "BACKUP_EMAIL_PASSWORD", "BACKUP_EMAIL_IMAP_HOST", "BACKUP_EMAIL_IMAP_PORT", "BACKUP_EMAIL_USER",
+    "EVIDENCE_SIGNING_BACKEND", "EVIDENCE_SIGNING_AWS_KMS_KEY_ID", "EVIDENCE_SIGNING_AWS_REGION", "EVIDENCE_SIGNING_AWS_ACCESS_KEY_ID",
+    "EVIDENCE_SIGNING_AWS_SECRET_ACCESS_KEY", "EVIDENCE_SIGNING_AZURE_KEY_ID", "EVIDENCE_SIGNING_AZURE_TENANT_ID",
+    "EVIDENCE_SIGNING_AZURE_CLIENT_ID", "EVIDENCE_SIGNING_AZURE_CLIENT_SECRET", "EVIDENCE_SIGNING_GCP_KEY_VERSION",
+    "EVIDENCE_SIGNING_GCP_CREDENTIALS_JSON", "LAST_WORDS_EVERY_HOURS",
+    "SMTP_HOST", "SMTP_PORT", "SMTP_SECURE", "SMTP_USER", "SMTP_PASS", "SMTP_FROM", "SMTP_FROM_NAME", "SMTP_REQUIRE_AUTH", "SMTP_REJECT_UNAUTHORIZED",
+    "LICENSOR_LEGAL_NAME", "LICENSOR_ADDRESS", "LICENSOR_NOTICE_EMAIL", "GOVERNING_LAW", "DISPUTE_FORUM", "LIABILITY_CAP_NO_FEES",
+    "UPDATE_IMAGE", "UPDATE_REGISTRY_TOKEN", "INTEGRITY_CHECK_HOURS", "INTEGRITY_OFFLINE", "INTEGRITY_GITHUB_TOKEN",
+    "WATCHDOG_EVERY_SECONDS", "INBOX_EVERY_SECONDS", "SELF_RECOVERY_EVERY_SECONDS", "MAINTAINER_EMAIL",
+    "SESSION_IDLE_MINUTES", "COMPANY_SSO_ENABLED", "OIDC_PROVIDERS_JSON", "OIDC_PROVIDER_SECRETS_JSON", "OIDC_BINDINGS_JSON",
+    "OIDC_CALLBACK_URL", "OIDC_FRONTEND_URL", "CELERY_WORKER_CONCURRENCY",
+    "HAWK_APPLIANCE_CONTAINER", "HAWK_APPLIANCE_VOLUME",
+)
+
+#: deploy/compose.yaml's defaults for the settings above (never ENV in the Dockerfile: that would count as given).
+DEFAULTS = {
+    "LOG_FORMAT": "json",
+    "LOG_LEVEL": "INFO",
+    "DEPLOYMENT_ID": "hawk",
+    "DEPLOYMENT_REGION": "on-premise",
+    "DEPLOYMENT_DATA_LOCATION": "on-premise",
+    "DISK_ENCRYPTION_CONFIRMED": "false",
+    "BACKUP_KEEP": "14",
+    "BACKUP_INTERVAL_HOURS": "24",
+    "BACKUP_EMAIL_IMAP_PORT": "993",
+    "EVIDENCE_SIGNING_BACKEND": "local",
+    "LAST_WORDS_EVERY_HOURS": "6",
+    "UPDATE_IMAGE": "ghcr.io/cxsmtp/hk",
+    "INTEGRITY_CHECK_HOURS": "6",
+    "WATCHDOG_EVERY_SECONDS": "300",
+    "INBOX_EVERY_SECONDS": "120",
+    "SELF_RECOVERY_EVERY_SECONDS": "300",
+    "SESSION_IDLE_MINUTES": "480",
+    "COMPANY_SSO_ENABLED": "false",
+    "OIDC_PROVIDERS_JSON": "[]",
+    "OIDC_BINDINGS_JSON": "[]",
+    "CELERY_WORKER_CONCURRENCY": "4",
+}
+
+#: The application's keys (deploy/install.sh makes the same ones): 64 letters and digits each, for the API's user.
+APP_KEYS = (
+    "secret_key", "secret_key_lock_pepper", "connector_secrets_key", "connector_secrets_kdf_salt",
+    "enforcement_payloads_key", "onprem_bundle_signing_secret",
+)
+
+
+def say(line: str) -> None:
+    print(f"[appliance] {line}", flush=True)
+
+
+def fail(line: str) -> None:
+    print(f"! [appliance] {line}", file=sys.stderr, flush=True)
+    raise SystemExit(1)
+
+
+def random_text(length: int) -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+def own(path: Path, owner: tuple[int, int], mode: int) -> None:
+    # The mode is set while root owns the folder: without CAP_FSETID (compose.yaml drops it) a set-group-ID bit given to
+    # a folder of another group is silently dropped; a folder's owner change keeps it.
+    os.chown(path, 0, 0, follow_symlinks=False)
+    os.chmod(path, mode)
+    os.chown(path, *owner, follow_symlinks=False)
+    if path.stat().st_mode & 0o7777 != mode:
+        fail(f"{path} could not be given mode {mode:o}.")
+
+
+def make_layout() -> None:
+    for path, owner, mode in LAYOUT:
+        if path.is_symlink():
+            fail(f"{path} is a link: refusing to use it.")
+        path.mkdir(parents=True, exist_ok=True)
+        info = path.stat()
+        if (info.st_uid, info.st_gid) != owner and path not in (DATA, SECRETS, DATA / "proxy") and str(path).startswith("/data/"):
+            # A folder copied in or restored by someone else: its files go back to the user that reads them.
+            for current, dirs, files in os.walk(path):
+                for name in dirs + files:
+                    os.chown(os.path.join(current, name), *owner, follow_symlinks=False)
+        own(path, owner, mode)
+    # The proxy's configuration and certificates: written by the API, read by the proxy's group (2750, 0640 keys).
+    for item in PROXY_CONFIG.iterdir():
+        if not item.is_symlink():
+            os.chown(item, APP[0], PROXY[1], follow_symlinks=False)
+    # Your own certificates (TLS_CERT_FILE…), copied in with docker cp: readable by the API's user only.
+    for item in (DATA / "certs").rglob("*"):
+        if not item.is_symlink():
+            os.chown(item, *APP, follow_symlinks=False)
+            os.chmod(item, 0o700 if item.is_dir() else 0o600)
+
+
+def settings() -> dict[str, str]:
+    """The settings of this start: those given now, else those kept from an earlier start."""
+
+    kept: dict[str, str] = {}
+    if SETTINGS.exists():
+        try:
+            value = json.loads(SETTINGS.read_text(encoding="utf-8"))
+            kept = {k: str(v) for k, v in value.items() if k in REMEMBER} if isinstance(value, dict) else {}
+        except (OSError, ValueError) as error:
+            say(f"{SETTINGS} could not be read ({error}): using only the settings given now.")
+    given = {name: os.environ[name] for name in REMEMBER if name in os.environ}
+    merged = {**kept, **given}
+    merged = {k: v for k, v in merged.items() if v != ""}
+    if merged != kept or not SETTINGS.exists():
+        tmp = SETTINGS.with_name(".settings.json.tmp")
+        tmp.write_text(json.dumps(merged, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, SETTINGS)
+        changed = sorted(set(merged.items()) ^ set(kept.items()))
+        if kept and changed:
+            say(f"Settings kept for the next starts: {', '.join(sorted({k for k, _ in changed}))} changed.")
+    return merged
+
+
+def _port(value: str | None, default: int) -> int:
+    try:
+        port = int(str(value or "").strip() or default)
+    except ValueError:
+        return default
+    return port if 0 < port < 65536 else default
+
+
+def environment(effective: dict[str, str]) -> dict[str, str]:
+    """What every Hawk AI process (migrate, api, worker, beat, and `hawk` by hand) runs with, on top of the image's
+    own settings (the Dockerfile's ENV): the settings kept and given, and the addresses made from them."""
+
+    env = {**DEFAULTS, **effective}
+    host = (env.get("HAWK_HOST") or "localhost").strip()
+    https_port = _port(env.get("PORT"), 443)
+    http_port = _port(env.get("HTTP_REDIRECT_PORT"), 80)
+    public = (env.get("PUBLIC_URL") or "").strip().rstrip("/")
+    base = public or (f"https://{host}" if https_port == 443 else f"https://{host}:{https_port}")
+    env.update(
+        {
+            "HAWK_HOST": host,
+            "PORT": str(https_port),
+            "HTTPS_PUBLIC_PORT": str(https_port),
+            "HTTP_REDIRECT_PORT": str(http_port),
+            "HTTPS": env.get("HTTPS") or "on",
+            "TZ": env.get("TZ") or "UTC",
+            "WEB_ORIGIN": base,
+            "API_BASE_URL": f"{base}/api",
+            "CORS_ORIGINS": base,
+            "TRUSTED_HOSTS": ",".join(dict.fromkeys([host, "localhost", "127.0.0.1", "api"])),
+        }
+    )
+    if "INTEGRITY_GITHUB_TOKEN" in env:
+        env["GITHUB_TOKEN"] = env.pop("INTEGRITY_GITHUB_TOKEN")
+    return env
+
+
+def write_environment(env: dict[str, str]) -> None:
+    lines = ["# Written by hawk-appliance init at every start (infra/appliance): Hawk AI's settings. Do not edit."]
+    for name in sorted(env):
+        lines.append(f"export {name}={shlex.quote(env[name])}")
+    tmp = APP_ENV.with_name(".appliance.env.tmp")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    own(tmp, (0, APP[1]), 0o640)
+    os.replace(tmp, APP_ENV)
+
+
+def write_secret(name: str, value: str, owner: tuple[int, int]) -> bool:
+    """Only when it is not there yet (never made again); its owner and mode are put right at every start."""
+
+    path = SECRETS / name
+    if path.is_symlink():
+        fail(f"{path} is a link: refusing to use it.")
+    made = False
+    if not path.exists() or path.stat().st_size == 0:
+        tmp = SECRETS / f".{name}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(value)
+        os.replace(tmp, path)
+        made = True
+    own(path, owner, 0o600)
+    return made
+
+
+def read_secret(name: str) -> str:
+    return (SECRETS / name).read_text(encoding="utf-8").strip()
+
+
+def make_secrets() -> int:
+    made = 0
+    made += write_secret("postgres_password", random_text(48), POSTGRES)
+    made += write_secret("redis_password", random_text(48), REDIS)
+    pg, rd = read_secret("postgres_password"), read_secret("redis_password")
+    # PostgreSQL and Redis answer on 127.0.0.1 inside this container only (nothing publishes them).
+    made += write_secret("database_url", f"postgresql+psycopg2://hawk:{pg}@127.0.0.1:5432/hawk", APP)
+    made += write_secret("redis_url", f"redis://:{rd}@127.0.0.1:6379/0", APP)
+    made += write_secret("celery_broker_url", f"redis://:{rd}@127.0.0.1:6379/1", APP)
+    made += write_secret("celery_result_backend", f"redis://:{rd}@127.0.0.1:6379/2", APP)
+    for name in APP_KEYS:
+        made += write_secret(name, random_text(64), APP)
+    return made
+
+
+def write_redis_conf() -> None:
+    """Redis's settings with its password, readable by Redis only (never on a command line, which ps shows)."""
+
+    password = read_secret("redis_password")
+    conf = "\n".join(
+        [
+            "# Written by hawk-appliance init at every start. Redis listens on 127.0.0.1 inside the container only.",
+            "bind 127.0.0.1",
+            "port 6379",
+            "protected-mode yes",
+            "daemonize no",
+            'logfile ""',
+            "dir /data/redis",
+            "appendonly yes",
+            "appendfsync everysec",
+            f"requirepass {password}",
+            # As deploy/compose.yaml: the commands Hawk AI never uses that would wipe, reconfigure or walk the store.
+            'rename-command FLUSHALL ""',
+            'rename-command FLUSHDB ""',
+            'rename-command CONFIG ""',
+            'rename-command DEBUG ""',
+            'rename-command KEYS ""',
+            "",
+        ]
+    )
+    tmp = REDIS_CONF.with_name(".redis.conf.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(conf)
+    own(tmp, REDIS, 0o600)
+    os.replace(tmp, REDIS_CONF)
+
+
+def as_postgres(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+    env = {"PATH": f"{PG_BIN}:/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "HOME": str(PGDATA)}
+    return subprocess.run(args, user=POSTGRES[0], group=POSTGRES[1], extra_groups=[], env=env, cwd="/", check=False, **kwargs)
+
+
+def init_database() -> bool:
+    """PostgreSQL 16's data folder, made once: SCRAM-SHA-256 sign-in for everyone, the `hawk` owner and database."""
+
+    version_file = PGDATA / "PG_VERSION"
+    if version_file.exists():
+        found = version_file.read_text(encoding="utf-8").strip()
+        if found != PG_MAJOR:
+            fail(f"The database in {PGDATA} is PostgreSQL {found}; this image runs PostgreSQL {PG_MAJOR}. Use the image of the version that made it.")
+        return False
+    if any(PGDATA.iterdir()):
+        fail(f"{PGDATA} is not empty but holds no database (no PG_VERSION): move its files away, then start again.")
+    say("First start: making the database (PostgreSQL 16).")
+    result = as_postgres(
+        [
+            str(PG_BIN / "initdb"), "-D", str(PGDATA), "-U", "hawk", f"--pwfile={SECRETS / 'postgres_password'}",
+            "--auth-local=scram-sha-256", "--auth-host=scram-sha-256", "--encoding=UTF8", "--locale=C.UTF-8",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        fail(f"initdb failed: {(result.stderr or result.stdout).strip()[-800:]}")
+    # The application's database, made in single-user mode: nothing listens while it is made.
+    result = as_postgres(
+        [str(PG_BIN / "postgres"), "--single", "-D", str(PGDATA), "-c", "listen_addresses=", "postgres"],
+        input="CREATE DATABASE hawk OWNER hawk;\n",
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0 or "ERROR" in (result.stdout + result.stderr):
+        fail(f"Could not create the database: {(result.stderr or result.stdout).strip()[-800:]}")
+    return True
+
+
+def label(semver: str) -> str:
+    """0.3.22 → HK-00.03.22, as the console and the API's log show the version (app/version.py)."""
+
+    parts = [int(p) for p in semver.split(".")[:3] if p.isdigit()]
+    return "HK-" + ".".join(f"{p:02d}" for p in parts) if len(parts) == 3 else (semver or "?")
+
+
+def init() -> int:
+    version = label(Path("/workspace/VERSION").read_text(encoding="utf-8").strip() if Path("/workspace/VERSION").exists() else "")
+    make_layout()
+    effective = settings()
+    first = not (PGDATA / "PG_VERSION").exists()
+    made = make_secrets()
+    if made and not first:
+        say(f"Made {made} missing secret(s) in {SECRETS} although the database was there: if Hawk AI cannot sign in to it, restore the secrets folder from a backup.")
+    write_redis_conf()
+    init_database()
+    env = environment(effective)
+    write_environment(env)
+    say(
+        f"Hawk AI {version} in one container: {env['WEB_ORIGIN']} "
+        f"({'first start: the administrator’s sign-in follows in this log' if first else 'starting'})."
+    )
+    if not str(effective.get("HAWK_HOST") or "").strip() and not str(effective.get("PUBLIC_URL") or "").strip():
+        say("HAWK_HOST is not set: Hawk AI answers as https://localhost. Give the name people type with -e HAWK_HOST=… (it is kept for the next starts).")
+    return 0
+
+
+def use_restored_keys() -> int:
+    """After a restore from a backup made with other application keys: they replace this server's (/settings/guide/backups)."""
+
+    folder = DATA / "hawk" / "restored-secrets"
+    if not folder.is_dir():
+        say(f"Nothing to do: {folder} is not there (the restore used this server's own keys).")
+        return 0
+    used = []
+    for item in sorted(folder.iterdir()):
+        if item.name in APP_KEYS and item.is_file() and not item.is_symlink():
+            target = SECRETS / item.name
+            tmp = SECRETS / f".{item.name}.tmp"
+            shutil.copyfile(item, tmp)
+            own(tmp, APP, 0o600)
+            os.replace(tmp, target)
+            used.append(item.name)
+    shutil.rmtree(folder)
+    lock = DATA / "runtime" / "secret_key.lock"
+    if lock.exists():
+        lock.unlink()
+    say(f"The restored keys are in place ({', '.join(used) or 'none'}). Restart the container now: docker restart -t 60 <container>")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    command = argv[1] if len(argv) > 1 else ""
+    if os.geteuid() != 0:
+        fail("Run this as root (docker exec runs as root unless told otherwise).")
+    if command == "init":
+        return init()
+    if command == "use-restored-keys":
+        return use_restored_keys()
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

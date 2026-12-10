@@ -1,0 +1,8 @@
+#!/command/with-contenv sh
+# The Celery worker (deploy/compose.yaml's worker) as the application's user (1000).
+exec 2>&1
+. /run/hawk/appliance.env
+cd /workspace/apps/api
+export HOME=/home/appuser COMPONENT_TYPE=worker
+exec /command/s6-setuidgid appuser celery -A app.jobs.celery_app.celery_app worker --loglevel=info \
+  --concurrency "${CELERY_WORKER_CONCURRENCY:-4}" --prefetch-multiplier 1 -Q default,monitoring,auditor,discovery

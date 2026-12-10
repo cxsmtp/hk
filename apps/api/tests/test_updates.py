@@ -32,13 +32,13 @@ class FakeGhcr:
     """ghcr.io as the registry API answers: an anonymous token, tags, image indexes, configs; and api.github.com's
     attestations for each image's digest."""
 
-    def __init__(self, world=None, *, versions=("0.1.0", "0.2.0", "0.3.0"), latest="0.3.0", stable=None, blob_status=200, signed=True, reachable=True):
+    def __init__(self, world=None, *, versions=("0.1.0", "0.2.0", "0.3.0"), latest="0.3.0", stable=None, blob_status=200, signed=True, reachable=True, kinds=("api", "web", "proxy")):
         self.calls: list[str] = []
         self.world = world
         self.blob_status = blob_status
         self.signed = signed
         self.reachable = reachable
-        self.tags = {kind: {} for kind in ("api", "web", "proxy")}
+        self.tags = {kind: {} for kind in kinds}
         self.blobs: dict[str, bytes] = {}
         self.manifests: dict[str, dict] = {}
         for version in versions:
@@ -82,7 +82,7 @@ class FakeGhcr:
             return httpx.Response(200, json={"token": "anon"})
         if request.headers.get("authorization") != "Bearer anon":
             return httpx.Response(401, headers={"www-authenticate": 'Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:cxsmtp/hk-api:pull"'})
-        match = re.match(r"^/v2/cxsmtp/hk-(api|web|proxy)/(tags/list|manifests/(.+)|blobs/(.+))$", request.url.path)
+        match = re.match(r"^/v2/cxsmtp/hk-(api|web|proxy|appliance)/(tags/list|manifests/(.+)|blobs/(.+))$", request.url.path)
         assert match, url
         kind = match.group(1)
         if match.group(2) == "tags/list":
@@ -105,7 +105,7 @@ def heartbeat(updater: Path, *, manages=True, at=None, error=""):
     companion.write_json(updater / "updater.json", {"at": (at or dt.datetime.now(UTC)).isoformat().replace("+00:00", "Z"), "project": "hawk", "image": "ghcr.io/cxsmtp/hk", "engine": "ok", "engineError": error, "services": {}, "manages": manages})
 
 
-def make_service(tmp_path, ghcr: FakeGhcr, *, running="0.2.0", offline=False, zone=UTC, records=None) -> UpdateService:
+def make_service(tmp_path, ghcr: FakeGhcr, *, running="0.2.0", offline=False, zone=UTC, records=None, appliance_mode=False) -> UpdateService:
     client = ghcr.client()
     world = ghcr.world
     integrity = IntegrityService(app_dir=tmp_path / "image", data_dir=tmp_path / "data", repository="cxsmtp/hk", client=client, trusted=world.trusted_root if world else {}, record=lambda **kw: None, api="https://api.github.com", token="")
@@ -121,6 +121,7 @@ def make_service(tmp_path, ghcr: FakeGhcr, *, running="0.2.0", offline=False, zo
         record=(lambda **kw: records.append(kw)) if records is not None else (lambda **kw: None),
         offline=offline,
         zone=zone,
+        appliance_mode=appliance_mode,
     )
 
 
@@ -482,3 +483,57 @@ def test_the_page_checks_installs_saves_settings_and_reports(api):
     assert json.loads((api["tmp"] / "updater" / "request.json").read_text())["action"] == "restart"
     checked = c.post("/integrity/check", headers=headers).json()
     assert checked["state"] == "unsigned" and checked["repository"] == "cxsmtp/hk"
+
+
+# ---- The one-container install (infra/Dockerfile.appliance) ---------------------------------------------------------------
+
+
+def test_the_one_container_install_lists_its_own_image_and_shows_the_two_commands_instead_of_installing(tmp_path, monkeypatch):
+    for name in ("HAWK_APPLIANCE_CONTAINER", "HAWK_APPLIANCE_VOLUME", "PORT", "HTTP_REDIRECT_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    ghcr = FakeGhcr(make_world(), kinds=("appliance",))
+    records: list[dict] = []
+    service = make_service(tmp_path, ghcr, appliance_mode=True, records=records)
+    assert service.images() == {"appliance": "ghcr.io/cxsmtp/hk-appliance"}
+    checked = service.check()
+    assert [v["version"] for v in checked["lastCheck"]["versions"]] == ["0.3.0", "0.2.0", "0.1.0"]
+    assert all("/hk-appliance/" in call for call in ghcr.calls if "ghcr.io/v2/" in call)
+
+    status = service.status()
+    assert status["mode"] == "appliance" and status["updateAvailable"] is True
+    assert status["appliance"]["commandTemplate"] == [
+        "docker pull ghcr.io/cxsmtp/hk-appliance:{tag}",
+        "docker stop -t 60 hawk-ai && docker rm hawk-ai && docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:{tag}",
+    ]
+    assert status["appliance"]["restart"] == "docker restart -t 60 hawk-ai"
+
+    with pytest.raises(UpdateError) as error:
+        service.install("0.3.0")
+    assert error.value.status == 409 and "docker pull ghcr.io/cxsmtp/hk-appliance:0.3.0" in str(error.value)
+    with pytest.raises(UpdateError, match="docker restart -t 60 hawk-ai"):
+        service.restart()
+    assert not (tmp_path / "updater").exists() or not any((tmp_path / "updater").rglob("request*"))
+
+    service.save_settings({"auto": True})
+    assert service.auto_update() is None
+    assert "one-container" in service.settings()["lastAutoResult"]
+
+
+def test_the_compose_install_says_so_and_has_no_appliance_commands(tmp_path):
+    status = make_service(tmp_path, FakeGhcr()).status()
+    assert status["mode"] == "compose" and status["appliance"] is None
+    assert set(status["images"]) == {"api", "web", "proxy"}
+
+
+def test_appliance_commands_keep_the_chosen_names_and_ports_and_refuse_anything_else():
+    from app.services import appliance
+
+    env = {"HAWK_APPLIANCE": "1", "HAWK_APPLIANCE_CONTAINER": "hawk-prod", "HAWK_APPLIANCE_VOLUME": "hawk_data", "PORT": "8443", "HTTP_REDIRECT_PORT": "8080", "UPDATE_IMAGE": "registry.example.com/hawk/hk"}
+    assert appliance.is_appliance(env) and not appliance.is_appliance({})
+    assert appliance.update_commands("0.4.0", env) == [
+        "docker pull registry.example.com/hawk/hk-appliance:0.4.0",
+        "docker stop -t 60 hawk-prod && docker rm hawk-prod && docker run -d --name hawk-prod --restart unless-stopped -p 8443:8443 -p 8080:8080 -v hawk_data:/data registry.example.com/hawk/hk-appliance:0.4.0",
+    ]
+    bad = {"HAWK_APPLIANCE_CONTAINER": "x; rm -rf /", "HAWK_APPLIANCE_VOLUME": "$(id)", "PORT": "99999", "UPDATE_IMAGE": "evil image`"}
+    assert appliance.run_command("latest", bad) == "docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
+    assert appliance.exec_command("python -m app.cli.reset_admin", env) == "docker exec -it hawk-prod hawk python -m app.cli.reset_admin"

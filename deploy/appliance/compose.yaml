@@ -1,0 +1,86 @@
+# Hawk AI in one container, with compose (/settings/guide/install). The same as
+#
+#   docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data \
+#     -e HAWK_HOST=hawk.example.com ghcr.io/cxsmtp/hk-appliance:latest
+#
+# Start:    HAWK_HOST=hawk.example.com docker compose -f deploy/appliance/compose.yaml up -d
+# Sign-in:  docker compose -f deploy/appliance/compose.yaml logs hawk-ai     (the first start prints it once)
+# Update:   docker compose -f deploy/appliance/compose.yaml pull && docker compose -f deploy/appliance/compose.yaml up -d
+# Podman:   podman compose -f deploy/appliance/compose.yaml up -d            (or podman run with the command above)
+#
+# Everything Hawk AI keeps is in the one volume `hawk-ai` (/data): the database, Redis, the secrets made at the first
+# start, the settings, the backups and the certificates. `docker compose down` keeps it; `down -v` deletes it.
+# Settings given here (HAWK_HOST, TZ, …) are kept in the volume, so leaving them out later changes nothing; give one
+# again to change it. A setting is only passed on when it is set where compose runs (environment: NAME, no value).
+#
+# For larger installations (each service in its own container, scaled out): deploy/compose.yaml and deploy/install.sh.
+
+name: hawk-ai
+
+services:
+  hawk-ai:
+    image: ${HAWK_APPLIANCE_IMAGE:-ghcr.io/cxsmtp/hk-appliance:latest}
+    container_name: hawk-ai
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-443}:8443"
+      - "${BIND_ADDRESS:-0.0.0.0}:${HTTP_REDIRECT_PORT:-80}:8080"
+    environment:
+      - HAWK_HOST
+      - PUBLIC_URL
+      - PORT
+      - HTTP_REDIRECT_PORT
+      - TZ
+      - HTTPS
+      - ADMIN_EMAIL
+      - ADMIN_PASSWORD
+      - FIRST_ADMIN
+      - ACCEPT_TERMS
+      - ORGANISATION_NAME
+      - LETSENCRYPT_DOMAIN
+      - LETSENCRYPT_EMAIL
+      - TLS_CERT_FILE
+      - TLS_KEY_FILE
+      - SMTP_HOST
+      - SMTP_PORT
+      - SMTP_USER
+      - SMTP_PASS
+      - SMTP_FROM
+      - BACKUP_PASSPHRASE
+      - HTTPS_PROXY
+      - NO_PROXY
+    volumes:
+      - hawk-ai:/data
+    # PID 1 (s6-overlay) starts as root only to give each service its own user; these are the only capabilities it
+    # keeps for that: owning /data's folders (CHOWN, FOWNER, DAC_OVERRIDE), switching user (SETUID, SETGID) and
+    # stopping them (KILL). No privilege escalation; the root file system is read-only (s6 works in /run).
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETUID
+      - SETGID
+      - KILL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /run:exec,mode=0755
+      - /tmp
+    shm_size: 256m
+    pids_limit: 1024
+    # Time for every service to stop in order and PostgreSQL to shut down cleanly (a backup is taken first).
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+volumes:
+  # Named as the docker run command names it: the container and the volume are the same either way, so this file and
+  # the two update commands under Settings → Updates can be used on the same installation.
+  hawk-ai:
+    name: hawk-ai

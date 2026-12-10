@@ -839,7 +839,7 @@ export const api = {
       body: file,
       headers: { "Content-Type": "application/octet-stream", ...(passphrase ? { "X-Backup-Passphrase": passphrase } : {}) },
     });
-    return JSON.parse(await blob.text()) as { backup: BackupInfo; staged?: boolean; restartRequired?: boolean };
+    return JSON.parse(await blob.text()) as { backup: BackupInfo; staged?: boolean; restartRequired?: boolean; restart?: string };
   },
   cancelRestore: () => request<{ pendingRestore: boolean }>("/backups/restore", { method: "DELETE" }),
   getReadiness: () => request<Readiness>("/backups/readiness"),

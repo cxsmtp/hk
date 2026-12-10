@@ -1,0 +1,20 @@
+#!/bin/sh
+# Hawk AI in one container: run a command as the application's user (uid 1000), with Hawk AI's settings, in the API's
+# folder. What `docker compose exec api …` is for deploy/compose.yaml:
+#
+#   docker exec -it hawk-ai hawk python -m app.cli.reset_admin
+#   docker exec -it hawk-ai hawk python -m app.cli.https status
+#   docker exec -it hawk-ai hawk                      (a shell)
+set -eu
+if [ ! -r /run/hawk/appliance.env ]; then
+  echo "! Hawk AI has not finished starting (no /run/hawk/appliance.env yet): try again in a few seconds." >&2
+  exit 1
+fi
+. /run/hawk/appliance.env
+cd /workspace/apps/api
+export HOME=/home/appuser COMPONENT_TYPE="${COMPONENT_TYPE:-api}"
+[ "$#" -gt 0 ] || set -- sh
+if [ "$(id -u)" = 0 ]; then
+  exec /command/s6-setuidgid appuser "$@"
+fi
+exec "$@"

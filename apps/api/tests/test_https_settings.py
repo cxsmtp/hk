@@ -369,6 +369,26 @@ def test_the_caddyfile_for_each_mode():
     assert "http://:8443 {\n\timport hawk" in plain and "http_redirect" not in plain
 
 
+def test_the_one_container_install_proxies_to_loopback_and_lets_the_proxy_group_read_the_key(tmp_path):
+    plain = render_caddyfile(mode="http", cert_file=None, key_file=None)
+    assert "reverse_proxy api:8000" in plain and "reverse_proxy web:3000" in plain
+    inside = render_caddyfile(mode="http", cert_file=None, key_file=None, api_upstream="127.0.0.1:8000", web_upstream="127.0.0.1:3000")
+    assert "reverse_proxy 127.0.0.1:8000" in inside and "reverse_proxy 127.0.0.1:3000" in inside and "api:8000" not in inside
+    # Only host:port is ever written into the Caddyfile.
+    odd = render_caddyfile(mode="http", cert_file=None, key_file=None, api_upstream="x {\n}", web_upstream="a b:1")
+    assert "reverse_proxy api:8000" in odd and "reverse_proxy web:3000" in odd
+
+    env = {"HAWK_PROXY_DIR": str(tmp_path / "proxy"), "HAWK_PROXY_API_UPSTREAM": "127.0.0.1:8000", "HAWK_PROXY_WEB_UPSTREAM": "127.0.0.1:3000", "HAWK_PROXY_GROUP_READABLE": "1"}
+    proxy = ProxyConfig.from_env(env)
+    cert, key = self_signed(["localhost"])
+    proxy.write(mode="https", pem=Pem(cert, key), fingerprint="ab" * 32)
+    key_file = next((tmp_path / "proxy").glob("live-*.key"))
+    assert key_file.stat().st_mode & 0o777 == 0o640
+    assert "reverse_proxy 127.0.0.1:8000" in proxy.caddyfile()
+    ProxyConfig.from_env({"HAWK_PROXY_DIR": str(tmp_path / "compose")}).write(mode="https", pem=Pem(cert, key), fingerprint="cd" * 32)
+    assert next((tmp_path / "compose").glob("live-*.key")).stat().st_mode & 0o777 == 0o600
+
+
 def test_trust_proxy_reads_as_cxmissionzero_reads_it():
     assert trust_proxy_ranges("", serving_https=True) == []
     assert trust_proxy_ranges("", serving_https=False) == ["127.0.0.0/8", "::1/128"]

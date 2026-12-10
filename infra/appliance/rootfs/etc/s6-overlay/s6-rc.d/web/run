@@ -1,0 +1,9 @@
+#!/command/with-contenv sh
+# The console (deploy/compose.yaml's web: Next.js) as its own user (hawkweb, 1001), on 127.0.0.1:3000: only Caddy
+# reaches it. It is given nothing of Hawk AI's settings but the time zone.
+exec 2>&1
+. /run/hawk/appliance.env
+cd /web/workspace/apps/web
+exec env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/run/hawk-web TZ="${TZ:-UTC}" NODE_ENV=production \
+  NEXT_TELEMETRY_DISABLED=1 HOSTNAME=127.0.0.1 PORT=3000 COMPONENT_TYPE=web \
+  /command/s6-setuidgid hawkweb node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000
