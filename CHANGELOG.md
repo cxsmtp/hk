@@ -2,6 +2,14 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.36 — pending · [#45](https://github.com/cxsmtp/hk/pull/45)
+
+- **Mask mode still stops attacks.** Mask now replaces only sensitive data with placeholders. Prompt injection, jailbreaks, blocked topics, answer checks and agent or MCP tools that are not allowed are blocked in Mask as in Block; before, they were only a warning. Card numbers sent through the gateway in Mask are now masked rather than only warned about.
+- **Text files are checked in full.** .env files, keys, YAML, JSON, SQL, code, notebooks, Terraform, configuration files, logs, CSV, Markdown and plain text are now read even when the browser doesn't call them text, and the whole file is checked up to 20 MB, not only the first 16,000 characters of files under 64 KB.
+- **More file types are read.** ZIP archives, old Word, Excel and PowerPoint files (.doc, .xls, .ppt), OpenDocument files and RTF are now checked for sensitive data, with limits that stop oversized "zip bomb" archives.
+- **Files that can't be fully checked ask for a reason.** In Mask and Block mode, a file that is too large, encrypted, cut off, or an archive with parts that can't be read needs a business reason before upload, even when it would otherwise only have shown a warning.
+- **Licence terms:** endpoint agents and the desktop guard are now marked as Preview in the feature list.
+
 ## HK-00.03.35 — 2026-12-11 00:26 UTC · [#44](https://github.com/cxsmtp/hk/pull/44)
 
 - **The one-container install can now update itself.** Update now and automatic updates work once you start it with access to your container engine (rootless Podman recommended). Only Hawk AI's own signed image, pulled by its exact digest, can be started, with no more access than the container it replaces.
