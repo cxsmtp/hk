@@ -86,6 +86,13 @@ def governance_payload_dependency(
             body = {}
 
         ai_system_id = body.get("ai_system_id")
+        if ai_system_id is not None and (not isinstance(ai_system_id, str) or len(ai_system_id) > 128):
+            # Looked up before the route's own model is read: a number or an over-long id is the caller's mistake
+            # (422 like the model would say), never a database error.
+            raise HTTPException(
+                status_code=422,
+                detail=[{"type": "string_type", "loc": ["body", "ai_system_id"], "msg": "ai_system_id must be text of at most 128 characters"}],
+            )
         if getattr(ctx, "app_key", None) is not None:
             # An application key's calls belong to its AI system: values sent must match it (403 otherwise).
             from app.services.gateway_app_key_service import bind_ids, check_body_binding

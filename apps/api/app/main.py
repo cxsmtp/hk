@@ -27,6 +27,7 @@ from app.api.routers import extension_devices
 from app.api.routers import value_reports
 from app.core.access_gate import AccessRequired, access_required_response
 from app.core.config import configured_secret_sources, settings
+from app.core.input_guard import INVALID_INPUT_MESSAGE, NUL_DETAIL, is_input_data_error, nul_refusal
 from app.core.licence_gate import licence_gate
 from app.core.module_gate import module_gate
 from app.core.app_key_fence import app_key_route_fence
@@ -474,6 +475,25 @@ async def correlation_and_request_logging_middleware(request, call_next):
         try:
             response = await call_next(request)
         except SQLAlchemyError as exc:
+            if is_input_data_error(exc):
+                # A value the column cannot hold (too long, out of range, wrong form): the caller's to fix, not ours.
+                status_code = 422
+                log_structured(
+                    "http_invalid_input",
+                    level="warning",
+                    correlation_id=correlation_id,
+                    method=request.method,
+                    path=request.url.path,
+                    error_type=exc.__class__.__name__,
+                    tenant_id=request.headers.get("x-tenant-id"),
+                )
+                response = JSONResponse(
+                    status_code=422,
+                    content={"detail": {"code": "invalid_input", "message": INVALID_INPUT_MESSAGE, "correlation_id": correlation_id}},
+                )
+                response.headers["X-Correlation-Id"] = correlation_id
+                response.headers["X-Request-ID"] = correlation_id
+                return response
             # Counted for the self-check (more than 30 errors in 15 minutes, app/services/error_counter.py).
             await run_in_threadpool(error_counter.note)
             if not request.url.path.startswith("/gateway/"):
@@ -543,6 +563,15 @@ async def correlation_and_request_logging_middleware(request, call_next):
                 },
             )
         except Exception as exc:  # noqa: BLE001
+            if is_input_data_error(exc) or (isinstance(exc, ValueError) and "NUL (0x00)" in str(exc)):
+                status_code = 422
+                response = JSONResponse(
+                    status_code=422,
+                    content={"detail": {"code": "invalid_input", "message": INVALID_INPUT_MESSAGE, "correlation_id": correlation_id}},
+                )
+                response.headers["X-Correlation-Id"] = correlation_id
+                response.headers["X-Request-ID"] = correlation_id
+                return response
             status_code = 500
             await run_in_threadpool(error_counter.note)
             event_name = "http_unhandled_error"
@@ -662,6 +691,15 @@ async def production_security_headers_and_size_middleware(request, call_next):
                 return JSONResponse(status_code=413, content=too_large)
             bounded_body.extend(chunk)
         request._body = bytes(bounded_body)
+    if nul_refusal(
+        method=request.method,
+        raw_path=request.scope.get("raw_path") or request.url.path,
+        query=request.scope.get("query_string") or b"",
+        body=getattr(request, "_body", b"") or b"",
+        content_type=request.headers.get("content-type", ""),
+    ):
+        # PostgreSQL cannot hold U+0000 (app/core/input_guard.py): refused here, never a 500 further in.
+        return JSONResponse(status_code=422, content={"detail": NUL_DETAIL})
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
