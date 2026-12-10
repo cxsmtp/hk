@@ -2,6 +2,13 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.40 — pending · [#49](https://github.com/cxsmtp/hk/pull/49)
+
+- **Text in screenshots, photos and scanned PDFs is now checked.** The server reads the text in images and in scanned PDF pages (English, Arabic, Hindi, Urdu, Persian, Marathi, Bengali, Gujarati, Tamil, Telugu and Malayalam automatically; French, German, Spanish, Italian, Portuguese and Dutch when switched on) and checks it for card numbers, keys and customer data like any other file. Before, the shipped server could not read text in images at all.
+- **A file that can't be read in full says why.** When text recognition is missing, runs out of time or a picture is too large, the file is marked as not checked with the reason, and in Block and Mask mode it still needs a business reason.
+- **Settings → About shows whether text in images can be read** on this server; the guide explains what to do when it can't, and the settings (OCR_ENABLED, OCR_LANGUAGES, OCR_TIME_BUDGET_SECONDS).
+- The extension now waits up to 10 seconds for a file check, so a screenshot is checked rather than let through or refused for lack of time. The server image drops an image library it no longer uses, so it stays about the same size.
+
 ## HK-00.03.39 — 2026-12-11 05:15 UTC · [#48](https://github.com/cxsmtp/hk/pull/48)
 
 - **The browser extension inspects many more AI sites.** DeepSeek, Mistral Le Chat, Meta AI, Character.AI, HuggingChat, Copilot (including bing.com/chat), Google AI Studio, Qwen, Kimi, Cursor web, Phind, Pi, Groq, OpenRouter chat, Poe and Grok: prompts, paste, drag and drop and file uploads are checked before the site receives them.
