@@ -156,3 +156,15 @@ def test_exact_data_match_switched_off_skips_records() -> None:
     client.put("/detection/settings", json={"dlp": {"categories": {"exact_data_match": False}}})
     profile = load_profile(db, "tenant-a")
     assert not scan("Layla Haddad CUST-0001234", profile=profile).edm_matches
+
+
+def test_an_import_may_send_more_than_the_usual_request_limit(monkeypatch) -> None:
+    from app import main
+
+    monkeypatch.setattr(main.settings, "max_request_body_bytes", 8)
+    client = TestClient(main.app)
+    body = {"content": b"x" * 64, "headers": {"content-type": "application/json"}}
+    assert client.post("/auth/login", **body).status_code == 413
+    # Past the size check (then refused for want of a session, not for its size).
+    assert client.post("/detection/edm/datasets", **body).status_code != 413
+    assert edm_rows.MAX_UPLOAD_BYTES > edm_rows.MAX_CSV_CHARS

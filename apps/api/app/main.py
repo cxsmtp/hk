@@ -61,6 +61,7 @@ from app.services.production_hardening import (
 )
 from app.services.snapshot_service import ensure_artifact_storage_writable
 from app.services import activation_service, backup_service, error_counter, first_run_service, https_runtime, network_proxy, terms_service, user_activity
+from app.services.detection import edm_rows
 from app.services.pg_tools import InstanceLock, is_postgres
 from app.services.integrity import service as integrity_service
 from app.services.updates.companion import acknowledge_start
@@ -674,6 +675,9 @@ async def production_security_headers_and_size_middleware(request, call_next):
     restore_upload = request.method == "POST" and request.url.path == "/backups/restore"
     if restore_upload:
         maximum_bytes = backups.MAX_RESTORE_UPLOAD_BYTES
+    # An exact data match import (app/services/detection/edm_rows.py): the records' CSV, up to its own limit.
+    elif request.method == "POST" and request.url.path == "/detection/edm/datasets":
+        maximum_bytes = max(maximum_bytes, edm_rows.MAX_UPLOAD_BYTES)
     too_large = (
         {"error": backups.TOO_LARGE, "detail": backups.TOO_LARGE} if restore_upload else {"detail": "Request body exceeds configured limit."}
     )

@@ -42,6 +42,8 @@ MAX_COLUMNS = 8
 MAX_ROWS_PER_DATASET = 100_000
 MAX_CELLS_PER_TENANT = 400_000
 MAX_CSV_CHARS = 30_000_000
+# The request body an import may send (app/main.py lets this one path past the usual 2 MB): the CSV in JSON, with room.
+MAX_UPLOAD_BYTES = 40 * 1024 * 1024
 MIN_CELL_CHARS = edm.MIN_VALUE_CHARS
 _DIGEST_HEX = 32
 _INSERT_CHUNK = 5_000
