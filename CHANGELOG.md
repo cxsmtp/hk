@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.34 — pending · [#43](https://github.com/cxsmtp/hk/pull/43)
+## HK-00.03.34 — 2026-12-10 23:18 UTC · [#43](https://github.com/cxsmtp/hk/pull/43)
 
 - **The Microsoft Defender connector now also reads Defender for Endpoint:** devices, the AI applications installed on them (desktop apps and browser extensions), the vulnerabilities in those apps and endpoint alerts.
 - AI applications found on company devices appear in Shadow AI discovery automatically, and, when advanced hunting is granted, so do the AI services those devices connect to.
