@@ -15,6 +15,20 @@ from app.services.detection.profile import REPORT_MIN_CONFIDENCE, DetectionProfi
 
 
 MAX_OCR_FILE_BYTES = 10 * 1024 * 1024
+#: Text checked per request at most (prompt and files together), and how much of it name recognition (NER) reads.
+SCAN_MAX_CHARS = 4_000_000
+NER_MAX_CHARS = 60_000
+#: Window size and overlap of the scan (dlp_engine reads at most 60,000 characters at a time; a value cut at a window
+#: edge is found whole in the overlap).
+SCAN_WINDOW_CHARS = 50_000
+SCAN_WINDOW_OVERLAP_CHARS = 1_000
+
+
+def _scan_windows(text: str) -> list[str]:
+    if len(text) <= SCAN_WINDOW_CHARS:
+        return [text]
+    step = SCAN_WINDOW_CHARS - SCAN_WINDOW_OVERLAP_CHARS
+    return [text[start : start + SCAN_WINDOW_CHARS] for start in range(0, len(text) - SCAN_WINDOW_OVERLAP_CHARS, step)]
 
 EMAIL_PATTERN = re.compile(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")
 PHONE_PATTERN = re.compile(r"(?<!\d)(?:\+?\d[\d\-\s().]{7,}\d)(?!\d)")
@@ -511,32 +525,9 @@ def _office_kind(file_meta: dict[str, Any]) -> str:
 def _extract_text_from_office_zip(file_bytes: bytes, kind: str) -> str:
     """The text of a Word / PowerPoint / Excel file (its XML parts), so their content is checked like a PDF's."""
 
-    import zipfile
+    from app.services.file_text_extraction import office_zip_text
 
-    pattern = _OFFICE_TEXT_PARTS.get(kind)
-    if pattern is None:
-        return ""
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(file_bytes))
-    except Exception:
-        return ""
-    parts: list[str] = []
-    budget = _OFFICE_TEXT_MAX_XML_BYTES
-    with archive:
-        for info in sorted(archive.infolist(), key=lambda item: item.filename):
-            if not pattern.match(info.filename) or info.file_size > budget:
-                continue
-            budget -= info.file_size
-            try:
-                xml = archive.read(info).decode("utf-8", errors="ignore")
-            except Exception:
-                continue
-            xml = re.sub(r"</(?:w:p|a:p|row|si)>", "\n", xml)
-            text = re.sub(r"<[^>]+>", " ", xml)
-            for entity, char in (("&lt;", "<"), ("&gt;", ">"), ("&quot;", '"'), ("&apos;", "'"), ("&amp;", "&")):
-                text = text.replace(entity, char)
-            parts.append(re.sub(r"[ \t]+", " ", text))
-    return "\n".join(part.strip() for part in parts if part.strip())
+    return office_zip_text(file_bytes, kind).text
 
 
 def _extract_text_with_pdf_libs(file_bytes: bytes) -> str:
@@ -590,18 +581,22 @@ def extract_text_from_binary_for_ocr_task(
     mime_type: str | None,
     content_bytes: bytes,
 ) -> str:
-    meta = {"name": file_name, "mime_type": mime_type}
-    if _looks_like_pdf(meta):
-        text = _extract_text_with_pdf_libs(content_bytes)
-        if text.strip():
-            return text
-        return _extract_text_with_tesseract(content_bytes)
-    if _looks_like_image(meta):
-        return _extract_text_with_tesseract(content_bytes)
-    office_kind = _office_kind(meta)
-    if office_kind:
-        return _extract_text_from_office_zip(content_bytes, office_kind)
-    return ""
+    """The text of a file's bytes (PDF, image, Office, OpenDocument, RTF, legacy Office, ZIP, text files)."""
+
+    return _extract_binary(file_name, mime_type, content_bytes).text
+
+
+def _extract_binary(file_name: str | None, mime_type: str | None, content_bytes: bytes):
+    from app.services.file_text_extraction import extract_file_text
+
+    return extract_file_text(file_name, mime_type, content_bytes)
+
+
+def _local_scan_complete(file_meta: dict[str, Any]) -> bool:
+    """Whether the client scanned the whole text past the head it sent (extension text-file-scan.ts)."""
+
+    scan = file_meta.get("local_scan")
+    return isinstance(scan, dict) and scan.get("complete") is True
 
 
 def _extract_file_text(file_meta: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -611,17 +606,25 @@ def _extract_file_text(file_meta: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     for field in ("ocr_text", "extracted_text", "text", "text_preview"):
         value = _normalize_text(file_meta.get(field))
         if value:
-            return value, {"engine": "provided_metadata", "field": field}
+            detail: dict[str, Any] = {"engine": "provided_metadata", "field": field}
+            if file_meta.get("text_preview_truncated") and not _local_scan_complete(file_meta):
+                # Only part of the text came, and nothing says the rest was checked: unknown content.
+                detail.update({"truncated": True, "unverified": True, "reason": "text_truncated"})
+            elif file_meta.get("text_preview_truncated"):
+                detail["rest_checked_by"] = "client_chunked_scan"
+            return value, detail
 
     content = _decode_file_bytes(file_meta)
     if content is None:
-        return "", {"error": "missing_file_content"}
+        reason = _normalize_text(file_meta.get("content_not_sent_reason"))
+        return "", {"error": "missing_file_content", **({"reason": reason[:80]} if reason else {})}
     if len(content) > MAX_OCR_FILE_BYTES:
         return "", {"error": "file_too_large", "size": len(content)}
 
-    # Async OCR for larger files when explicitly enabled.
+    # Async OCR for larger files when explicitly enabled (images and PDFs; other formats are read here).
     if (
-        bool(getattr(settings, "sensitive_detection_async_ocr_enabled", False))
+        (_looks_like_pdf(file_meta) or _looks_like_image(file_meta))
+        and bool(getattr(settings, "sensitive_detection_async_ocr_enabled", False))
         and len(content) >= int(getattr(settings, "sensitive_detection_async_ocr_min_bytes", 400_000))
     ):
         try:
@@ -655,14 +658,22 @@ def _extract_file_text(file_meta: dict[str, Any]) -> tuple[str, dict[str, Any]]:
             # Fall back to deterministic local OCR.
             pass
 
-    extracted = extract_text_from_binary_for_ocr_task(
-        file_name=_normalize_text(file_meta.get("name")) or None,
-        mime_type=_normalize_text(file_meta.get("mime_type") or file_meta.get("content_type")) or None,
-        content_bytes=content,
-    )
-    if extracted.strip():
-        return extracted, {"engine": "local_ocr", "async": False}
-    return "", {"error": "ocr_no_text"}
+    file_name = _normalize_text(file_meta.get("name")) or None
+    mime_type = _normalize_text(file_meta.get("mime_type") or file_meta.get("content_type")) or None
+    if _looks_like_pdf(file_meta) or _looks_like_image(file_meta):
+        # PDF text / OCR: what it reads is the whole of what can be read.
+        extracted = extract_text_from_binary_for_ocr_task(file_name=file_name, mime_type=mime_type, content_bytes=content)
+        if extracted.strip():
+            return extracted, {"engine": "local_ocr", "async": False}
+        return "", {"error": "ocr_no_text"}
+    extraction = _extract_binary(file_name, mime_type, content)
+    if extraction.text.strip():
+        detail = {"engine": "local_ocr", "async": False, "kind": extraction.kind}
+        if not extraction.complete:
+            # Part of the file could not be read (an encrypted or unsupported archive entry, a limit reached).
+            detail.update({"unverified": True, "reason": "partly_unreadable", "notes": list(extraction.notes)[:10]})
+        return extraction.text, detail
+    return "", {"error": "ocr_no_text", "kind": extraction.kind, **({"notes": list(extraction.notes)[:10]} if extraction.notes else {})}
 
 
 def _dedupe_entities(entities: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -742,6 +753,7 @@ def detect_sensitive_data(
     ocr_details: list[dict[str, Any]] = []
     file_text_chunks: list[str] = []
 
+    file_text_owner: list[int] = []
     for entry in (file_meta or []):
         text, detail = _extract_file_text(entry if isinstance(entry, dict) else {})
         ocr_details.append(
@@ -753,27 +765,41 @@ def detect_sensitive_data(
         normalized = _normalize_text(text)
         if normalized:
             file_text_chunks.append(normalized)
+            file_text_owner.append(len(ocr_details) - 1)
 
+    # Every input is checked in full, in overlapping windows the detectors can take (dlp_engine reads 60,000 characters
+    # at a time), up to SCAN_MAX_CHARS in all. Name / organisation recognition (NER, the slowest) reads the first
+    # NER_MAX_CHARS. A file whose text is cut by the overall limit counts as content that could not be checked.
     bounded_chunks: list[str] = []
-    remaining_chars = 60_000
-    for chunk in [*text_chunks, *file_text_chunks]:
+    ner_chunks: set[int] = set()
+    remaining_chars = SCAN_MAX_CHARS
+    ner_remaining = NER_MAX_CHARS
+    owners: list[int | None] = [*([None] * len(text_chunks)), *file_text_owner]
+    for chunk, owner in zip([*text_chunks, *file_text_chunks], owners):
         if remaining_chars <= 0:
-            break
-        bounded = chunk[:remaining_chars]
-        if bounded:
-            bounded_chunks.append(bounded)
-            remaining_chars -= len(bounded)
+            if owner is not None:
+                ocr_details[owner].update({"truncated": True, "unverified": True, "reason": "scan_limit"})
+            continue
+        if len(chunk) > remaining_chars and owner is not None:
+            ocr_details[owner].update({"truncated": True, "unverified": True, "reason": "scan_limit"})
+        chunk = chunk[:remaining_chars]
+        remaining_chars -= len(chunk)
+        for window in _scan_windows(chunk):
+            if ner_remaining > 0:
+                ner_chunks.add(len(bounded_chunks))
+                ner_remaining -= len(window)
+            bounded_chunks.append(window)
 
-    combined = "\n".join(bounded_chunks).strip()
+    combined = "\n".join(bounded_chunks[:2]).strip()
     entities: list[dict[str, Any]] = []
     # Inputs are separate trust/content fields. Scan them independently so a
     # trailing keyword in one field cannot consume a value from the next.
     categories: dict[str, dict[str, Any]] = {}
     obfuscation: set[str] = set()
     engine_error: str | None = None
-    for chunk in bounded_chunks:
+    for index, chunk in enumerate(bounded_chunks):
         entities.extend(_regex_entities(chunk))
-        if profile.ner_enabled:
+        if profile.ner_enabled and index in ner_chunks:
             entities.extend(_presidio_entities(chunk))
             entities.extend(_spacy_entities(chunk))
         try:
@@ -875,10 +901,13 @@ def detection_signal_types(detection_result: dict[str, Any]) -> list[str]:
 
 
 def file_content_unverified(detection_result: dict[str, Any]) -> bool:
-    """True when a file was sent but its text could not be read (no OCR text, not sent, too large)."""
+    """True when a file was sent but its text could not be read, or not all of it (no OCR text, not sent, too large,
+    cut off without the rest checked, an encrypted or unsupported part of an archive)."""
 
     ocr = (detection_result or {}).get("ocr") or {}
-    return int(ocr.get("files_processed") or 0) > int(ocr.get("files_with_text") or 0)
+    if int(ocr.get("files_processed") or 0) > int(ocr.get("files_with_text") or 0):
+        return True
+    return any(isinstance(row, dict) and row.get("unverified") for row in (ocr.get("details") or []))
 
 
 #: Entity types a client can find and replace deterministically. Contextual types (person, organization, address,

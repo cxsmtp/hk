@@ -27,3 +27,5 @@ spacy==3.8.7
 presidio-analyzer==2.2.360
 python-docx==1.2.0
 python-pptx==1.0.2
+olefile==0.47
+xlrd==2.0.1
