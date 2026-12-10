@@ -117,7 +117,7 @@ class LLMInterceptRequest(BaseModel):
     chain_depth: int | None = None
     parent_action_id: str | None = None
     parent_agent_id: str | None = None
-    # Answer checking of response_text (app/services/output_guardrails; runs when the AI system has a profile).
+    # Answer checking of response_text (app/services/output_guardrails; the saved profile, else the built-in defaults).
     passages: list[dict[str, Any]] | None = Field(default=None, max_length=100)
     tool_outputs: list[dict[str, Any] | str] | None = Field(default=None, max_length=64)
     canary_tokens: list[str] | None = Field(default=None, max_length=32)

@@ -803,8 +803,9 @@ def _inline_output_guardrails(
     source: str,
     streaming: bool = False,
 ) -> OutputGuardrailsOutcome | None:
-    """Answer checking (app/services/output_guardrails) on a gateway path: runs only when the AI system has an enabled
-    application profile; results are recorded once the enforcement event exists (``outcome.record``)."""
+    """Answer checking (app/services/output_guardrails) on a gateway path: the AI system's saved profile, or the
+    built-in default checks when none is saved (None only when a saved profile is switched off); results are recorded
+    once the enforcement event exists (``outcome.record``)."""
 
     context = dict(output_context or {})
     return run_output_guardrails(

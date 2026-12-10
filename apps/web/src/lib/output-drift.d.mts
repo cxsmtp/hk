@@ -86,3 +86,5 @@ export function checkRequestBody(input: { aiSystemId: string; prompt: string; an
   passages?: Array<{ source_id: string; text: string }>;
   tool_outputs?: Array<{ name: string; text: string }>;
 };
+
+export function profileStatus(profile: { stored: boolean; enabled: boolean; revision: number } | null | undefined): { label: string; detail: string };

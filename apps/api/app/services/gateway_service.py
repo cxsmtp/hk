@@ -2273,8 +2273,9 @@ def llm_intercept(
         prompt=prompt,
     )
 
-    # Answer checking (app/services/output_guardrails) of the model's answer the caller reports, when the AI system has
-    # an enabled application profile. The caller shows ``output_guardrails.answer`` (redacted or replaced text).
+    # Answer checking (app/services/output_guardrails) of the model's answer the caller reports: the AI system's saved
+    # profile, or the built-in default checks when none is saved. The caller shows ``output_guardrails.answer``
+    # (redacted or replaced text).
     output_guardrails = None
     if response_text is not None and str(response_text).strip():
         from app.services.output_guardrails import run_output_guardrails
