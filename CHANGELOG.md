@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.30 — pending · [#39](https://github.com/cxsmtp/hk/pull/39)
+## HK-00.03.30 — 2026-12-10 20:49 UTC · [#39](https://github.com/cxsmtp/hk/pull/39)
 
 - **Checkmarx One fetches again.** The connector never got any data. It used the API key as if it were a sign-in token, never asked for the tenant name or region, and asked Checkmarx for results without naming a scan, which Checkmarx always refuses. Now the form asks for the region, tenant name and an API key (or an OAuth client ID and secret), signs in at your region's Checkmarx IAM, and fetches your projects, the latest completed scan of each, and that scan's findings, page by page. Connectors saved by the old form still work: the region and tenant are read from the API key itself. The region list now matches Checkmarx's published addresses (EU 2 is eu-2, Singapore is sng, Germany was missing), and an unknown region is named instead of quietly using the US.
 - **Microsoft Defender fetches again.** It asked Microsoft Graph for addresses that do not exist (/v1.0/alerts) and for the old alerts API that Microsoft has retired. It now reads alerts from /security/alerts_v2, following every page, and incidents from /security/incidents. It asks only for the two permissions it needs, SecurityAlert.Read.All and SecurityIncident.Read.All (application permissions, with admin consent), instead of mail, files and chats. Alert titles, severity, status and the link to the Defender portal are kept; evidence, comments and descriptions are not.
