@@ -37,6 +37,11 @@ export const protectionModes: GuideTopic = {
         {
           kind: "note",
           tone: "info",
+          text: "**Files are checked in full.** Text files are read by type or by name (.env, keys and certificates, YAML, JSON, SQL, code, notebooks, Terraform, configuration files, logs, CSV, Markdown and plain text), up to 20 MB each. ZIP archives, Word, Excel and PowerPoint (including the old .doc, .xls and .ppt), OpenDocument, RTF and PDF files are read too. A file that can't be read in full (too large, encrypted, cut off, or an archive with pictures or programs in it) counts as content that could not be checked: in Mask and Block mode the person gives a business reason before it is uploaded, unless the server setting EXTENSION_UNKNOWN_CONTENT_ACTION is allow or block.",
+        },
+        {
+          kind: "note",
+          tone: "info",
           text: "In every mode, the sites you blocked, AI apps set to **Block entirely** and the emergency kill switch still block. Rules you already have keep their block, redact and warn decisions; the mode decides how much of them applies.",
         },
         {

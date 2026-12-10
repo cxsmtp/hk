@@ -1330,10 +1330,13 @@ export function resolveUnverifiedContentDecision<T extends { decision: string; r
   decision: T,
   policy: ExtensionPolicy,
 ): T {
-  if (decision.decision !== "allow" || !decision.content_unverified) return decision;
+  // A warning does not let unchecked content through either: it is raised like an allow (to a justification in Block
+  // and Mask mode). A block or justification already stops it.
+  if ((decision.decision !== "allow" && decision.decision !== "warn") || !decision.content_unverified) return decision;
   const action = unknownContentAction(policy);
-  const base = "Hawk AI could not read the text in this file, so it was not checked for sensitive data.";
+  const base = "Hawk AI could not read the text in this file, or not all of it (unreadable, cut off or too large), so it was not fully checked for sensitive data.";
   if (action === "allow") {
+    if (decision.decision === "warn") return decision;
     return { ...decision, reason_code: "unverified_file_content_allowed", explanation: `${base} Your policy allows unreadable content.` };
   }
   if (action === "block") {
