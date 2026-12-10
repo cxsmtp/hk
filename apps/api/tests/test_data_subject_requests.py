@@ -331,7 +331,9 @@ def test_the_access_export_holds_what_hawk_ai_keeps_and_never_secrets_or_raw_pro
     assert holds["endpoints"][0]["hostname"] == "priya-laptop"
     assert body["counts"]["auditEntries"] == 1 and body["counts"]["aiActivity"] == 1
     # Never the raw prompt, a password hash or anyone else's account.
-    assert "4111" not in text and "Priya Raman" not in json.dumps(holds["aiActivity"])
+    # The card number in any form (a random UUID can contain "4111" by chance, so look for the number itself).
+    assert "4111 1111 1111 1111" not in text and "4111111111111111" not in text
+    assert "Priya Raman" not in json.dumps(holds["aiActivity"])
     assert "$2b$" not in text and "hashed_password" not in text and "owner@acme.test" not in json.dumps(holds)
     detail = c.get(f"/compliance/data-requests/{rid}", headers=owner["h"]).json()
     assert detail["events"][-1]["kind"] == "exported" and detail["events"][-1]["details"]["counts"]["aiActivity"] == 1
