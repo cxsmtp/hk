@@ -148,3 +148,53 @@ test("an installation made by the installer image is told to run that image agai
   assert.equal(installerCommand(installer, "0.3.24"), "podman run --rm -it --pull=always --security-opt label=disable -v /run/podman/podman.sock:/var/run/docker.sock -v hawk-ai:/hawk ghcr.io/cxsmtp/hk-installer:0.3.24");
   assert.match(updaterCallout(updater, null), /set HAWK_RELEASE in deploy\/.env/);
 });
+
+test("the one-container install: the commands come for Podman first and Docker second, and self-update turns them into Update now", async () => {
+  const { applianceCommandVariants, selfUpdates, selfUpdateReason, versionRow, installerVariants } = await loadUpdates();
+  const appliance = {
+    container: "hawk-ai",
+    volume: "hawk-ai",
+    image: "ghcr.io/cxsmtp/hk-appliance",
+    commands: [],
+    commandTemplate: ["docker pull ghcr.io/cxsmtp/hk-appliance:{tag}", "docker stop -t 60 hawk-ai && docker rm hawk-ai && docker run -d --name hawk-ai ghcr.io/cxsmtp/hk-appliance:{tag}"],
+    commandTemplates: {
+      podman: ["podman pull ghcr.io/cxsmtp/hk-appliance:{tag}", "podman stop -t 60 hawk-ai && podman rm hawk-ai && podman run -d --name hawk-ai ghcr.io/cxsmtp/hk-appliance:{tag}"],
+      docker: ["docker pull ghcr.io/cxsmtp/hk-appliance:{tag}", "docker stop -t 60 hawk-ai && docker rm hawk-ai && docker run -d --name hawk-ai ghcr.io/cxsmtp/hk-appliance:{tag}"],
+    },
+    restart: "docker restart -t 60 hawk-ai",
+    running: "0.2.0",
+    selfUpdate: { available: false, reason: "Hawk AI can't reach the container engine on this machine: the container was started without the engine's socket (/run/hawk/engine.sock).", engine: "", enable: [], hostAutomation: [] },
+  };
+  const variants = applianceCommandVariants(appliance, "0.3.0");
+  assert.deepEqual(variants.map((v) => v.label), ["Podman", "Docker"]);
+  assert.equal(variants[0].lines[0], "podman pull ghcr.io/cxsmtp/hk-appliance:0.3.0");
+  assert.equal(variants[1].lines[0], "docker pull ghcr.io/cxsmtp/hk-appliance:0.3.0");
+  assert.ok(applianceCommandVariants(appliance, "$(id)").every((v) => v.lines.every((l) => !l.includes("$(id)"))));
+  // An older API sends Docker's only: Podman's are the same words.
+  const older = applianceCommandVariants({ commandTemplate: appliance.commandTemplate }, "latest");
+  assert.equal(older[0].lines[0], "podman pull ghcr.io/cxsmtp/hk-appliance:latest");
+  const off = { mode: "appliance", appliance, running: { version: "0.2.0", label: "" }, failed: [], updater: { ...updater, connected: true, manages: false } };
+  assert.equal(selfUpdates(off), false);
+  assert.match(selfUpdateReason(appliance), /^Hawk AI can't reach the container engine on this machine/);
+  assert.match(selfUpdateReason(null), /can't reach the container engine/);
+  assert.equal(versionRow(version("0.3.0"), off).action, "commands");
+  const on = { ...off, appliance: { ...appliance, selfUpdate: { ...appliance.selfUpdate, available: true, reason: "" } }, updater };
+  assert.equal(selfUpdates(on), true);
+  assert.equal(versionRow(version("0.3.0"), on).action, "update");
+  assert.equal(versionRow(version("0.1.0"), on).action, "rollback");
+  const installer = { commandTemplate: "podman run x:{tag}", commandTemplates: { podman: "podman run x:{tag}", docker: "docker run x:{tag}" } };
+  assert.deepEqual(installerVariants(installer, "1.2.3").map((v) => [v.label, v.lines[0]]), [["Podman", "podman run x:1.2.3"], ["Docker", "docker run x:1.2.3"]]);
+});
+
+test("the page shows every host command in tabs, Podman first, each line with a Copy button, and why self-update is off", () => {
+  const page = source("app/settings/updates/page.tsx");
+  assert.match(page, /import \{ CommandTabs \} from "@\/components\/command-tabs"/);
+  for (const ui of ["appliance-commands", "self-update-commands", "host-automation-commands", "installer-update"]) assert.ok(page.includes(`ui="${ui}"`), ui);
+  assert.match(page, /data-ui="self-update-reason"/);
+  assert.match(page, /rootless Podman/);
+  assert.doesNotMatch(page, /Not in one container/);
+  const tabs = source("components/command-tabs.tsx");
+  assert.match(tabs, /<CopyButton text=\{line\}/);
+  assert.match(tabs, /role="tablist"/);
+  assert.match(source("components/copy-button.tsx"), /export function CopyButton/);
+});

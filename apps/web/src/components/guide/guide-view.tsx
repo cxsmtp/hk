@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Fragment } from "react";
 
+import { CommandTabs } from "@/components/command-tabs";
 import { GUIDE_HREF, GUIDE_INTRO, GUIDE_TOPICS, guideNeighbours, guideTopicHref, inlineParts, plainText } from "@/lib/guide";
 import type { GuideBlock, GuideTopic } from "@/lib/guide";
 
@@ -56,6 +57,15 @@ export function GuideBlockView({ block }: { block: GuideBlock }) {
           <pre className="code">
             <code>{block.lines.join("\n")}</code>
           </pre>
+        </figure>
+      );
+    case "commands":
+      return (
+        <figure className="guide-cmd">
+          <CommandTabs
+            caption={block.caption ? <GuideText text={block.caption} /> : undefined}
+            variants={block.variants.map((v) => ({ label: v.label, lines: v.lines, note: v.note ? plainText(v.note) : undefined }))}
+          />
         </figure>
       );
     case "table":

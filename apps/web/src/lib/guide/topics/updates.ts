@@ -30,6 +30,11 @@ export const updates: GuideTopic = {
             "`HAWK_UPDATER=off` runs the published images without the updater.",
           ],
         },
+        {
+          kind: "note",
+          tone: "info",
+          text: "Hawk AI in one container (`ghcr.io/cxsmtp/hk-appliance`) has no updater: started with the container engine's socket it updates itself, with the same Update now, auto-update, backup and rollback within 150 s ([Let it update itself](/settings/guide/install#self-update)); without it, Settings → Updates shows the two commands for Podman and Docker, and how the machine can update it every night instead ([Or let the machine update it](/settings/guide/install#host-auto-update)).",
+        },
       ],
     },
     {

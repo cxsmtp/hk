@@ -6,13 +6,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";
+import { CommandTabs } from "@/components/command-tabs";
 import { ServerSettingNote } from "@/components/server-setting-note";
 import { INTEGRITY_NOTICE_CHANGED_EVENT } from "@/components/integrity-notice";
 import { api } from "@/lib/api";
 import { useInstallationAdmin } from "@/lib/settings-console";
 import { errorMessageFrom } from "@/lib/licence";
 import {
-  applianceCommands,
+  applianceCommandVariants,
   available,
   changedFiles,
   eventBad,
@@ -20,9 +21,11 @@ import {
   EVENTS,
   HOURS,
   INTEG,
-  installerCommand,
+  installerVariants,
   isAppliance,
   label,
+  selfUpdateReason,
+  selfUpdates,
   serverNow,
   SWITCHING_TEXT,
   updaterCallout,
@@ -201,20 +204,15 @@ export default function UpdatesSettingsPage() {
   const newest = u?.lastCheck?.versions?.[0] ?? null;
   const lastSwitch = u?.events.find((e) => e.type === "switch" && e.to === u.running.version);
   const oneContainer = isAppliance(u);
+  // The one container updates itself when it was started with the container engine's socket (self-update, opt-in).
+  const selfUp = selfUpdates(u);
+  const byCommands = oneContainer && !selfUp;
   const callout = u && !oneContainer ? updaterCallout(u.updater, u.installer) : "";
-  const installerLine = u && !oneContainer && !u.updater.connected && u.installer ? installerCommand(u.installer, commandsFor ?? available(u)?.version ?? "latest") : "";
-  const canInstall = Boolean(!oneContainer && u?.updater.connected && u.updater.manages);
+  const installerLines = u && !oneContainer && !u.updater.connected && u.installer ? installerVariants(u.installer, commandsFor ?? available(u)?.version ?? "latest") : [];
+  const canInstall = Boolean((!oneContainer || selfUp) && u?.updater.connected && u.updater.manages);
   const commandsTag = commandsFor ?? avail?.version ?? "latest";
-  const commands = oneContainer && u?.appliance ? applianceCommands(u.appliance, commandsTag) : [];
-
-  async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast.success("Copied.");
-    } catch {
-      toast.error("Could not copy: select the command and copy it.");
-    }
-  }
+  const commands = oneContainer && u?.appliance ? applianceCommandVariants(u.appliance, commandsTag) : [];
+  const selfUpdate = u?.appliance?.selfUpdate;
   const settings = u?.settings;
   const inWindow = !settings || settings.windowHour === null || u?.serverTime.hour === settings.windowHour;
   const versions = u?.lastCheck?.versions ?? [];
@@ -283,11 +281,12 @@ export default function UpdatesSettingsPage() {
                     ) : null}
                     {u.lastCheck?.error ? <span className="bad-t">Last try: {u.lastCheck.error}</span> : null}
                   </div>
-                  {oneContainer ? (
+                  {byCommands ? (
                     <div className="ur-card" data-ui="appliance-auto">
                       <small>Auto-update</small>
-                      <b className="off-t">Not in one container</b>
-                      <span className="faint">The container cannot replace itself: update it with the two commands below, on the machine that runs it.</span>
+                      <b className="off-t">Not turned on for this container</b>
+                      <span className="faint" data-ui="self-update-reason">{selfUpdateReason(u.appliance)}</span>
+                      <span className="faint">Turn self-update on, or let the machine update it: both are below. Meanwhile, update it with the two commands.</span>
                     </div>
                   ) : (
                   <div className="ur-card">
@@ -303,28 +302,43 @@ export default function UpdatesSettingsPage() {
                         ? `${settings.lastAutoAt ? `${dateTime(settings.lastAutoAt)}: ` : ""}${settings.lastAutoResult}.`
                         : "A minute after start, then every 15 minutes; a version that fails to start is rolled back and never installed again by itself."}
                     </span>
+                    {selfUp ? <span className="faint" data-ui="self-update-on">This container updates itself through {selfUpdate?.engine || "the container engine"}: a helper container of the new version replaces it.</span> : null}
                   </div>
                   )}
                 </div>
-                {oneContainer && u.appliance ? (
+                {byCommands && u.appliance ? (
                   <div className="callout mt" data-ui="appliance-update">
                     <p>
                       <b>Hawk AI runs in one container.</b> To update to {commandsTag === "latest" ? "the latest version" : label(commandsTag)} (or roll back), type these two commands on the machine that runs it.
                       The database, settings, secrets and backups stay in the volume <code>{u.appliance.volume}</code>, and the new version brings the database up to date when it starts.
                     </p>
-                    {commands.map((line) => (
-                      <div className="flex mt" key={line}>
-                        <code className="small mono" data-command>
-                          {line}
-                        </code>
-                        <button className="sm" type="button" onClick={() => copy(line)}>
-                          Copy
-                        </button>
-                      </div>
-                    ))}
+                    <CommandTabs variants={commands} ui="appliance-commands" />
                     <p className="muted small mt">
-                      Restart it: <code>{u.appliance.restart}</code>. Other names than <code>{u.appliance.container}</code> for the container or the volume? Use yours in the commands.
+                      Restart it: <code>{u.appliance.restartCommands?.podman ?? u.appliance.restart.replace(/^docker /, "podman ")}</code> or <code>{u.appliance.restartCommands?.docker ?? u.appliance.restart}</code>. Other names than <code>{u.appliance.container}</code> for the container or the volume? Use yours in the commands.
                     </p>
+                  </div>
+                ) : null}
+                {byCommands && selfUpdate ? (
+                  <div className="callout mt" data-ui="self-update-enable">
+                    <p>
+                      <b>Let Hawk AI update itself.</b> {selfUpdateReason(u.appliance)} Make the container again with the engine&apos;s socket (the same volume: nothing is lost), and Update now
+                      and auto-update work here as they do with the updater: a backup first, the new version checked, and the version before put back by itself if it does not start within 150 s.
+                    </p>
+                    <p className="muted small">
+                      The socket lets Hawk AI make and replace its own container, and nothing else (it only ever touches containers labelled for it). Prefer <b>rootless Podman</b>: its socket gives no
+                      more than your own user has. Docker&apos;s and rootful Podman&apos;s are as powerful as root on the machine.
+                    </p>
+                    <CommandTabs variants={selfUpdate.enable} ui="self-update-commands" />
+                  </div>
+                ) : null}
+                {byCommands && selfUpdate?.hostAutomation?.length ? (
+                  <div className="callout mt" data-ui="host-automation">
+                    <p>
+                      <b>Or let the machine update it.</b> Without giving Hawk AI the socket, the machine can install the newest <code>{settings.channel}</code> every night
+                      {settings.windowHour !== null ? ` at ${String(settings.windowHour).padStart(2, "0")}:15` : " at 03:15"}: on Linux with Podman&apos;s own auto-update (a Quadlet unit), else with a small script run by cron, a
+                      LaunchAgent (macOS) or a Scheduled Task (Windows). It installs what the registry serves under that tag: unlike Update now, it does not check the release workflow&apos;s signature.
+                    </p>
+                    <CommandTabs variants={selfUpdate.hostAutomation} ui="host-automation-commands" />
                   </div>
                 ) : null}
                 <form id="stage" className="stage-box" data-nodraft onSubmit={(e) => e.preventDefault()}>
@@ -356,7 +370,7 @@ export default function UpdatesSettingsPage() {
                       </>
                     )}
                   </p>
-                  <div className="stage-win" hidden={oneContainer}>
+                  <div className="stage-win" hidden={byCommands}>
                     <span>Update by itself only in the hour from</span>
                     <select
                       name="windowHour"
@@ -440,16 +454,7 @@ export default function UpdatesSettingsPage() {
                   {changed ? <p className="small bad-t">{changed}</p> : null}
                 </div>
                 {callout ? <div className="callout warn mt">{callout}</div> : null}
-                {installerLine ? (
-                  <div className="flex mt" data-ui="installer-update">
-                    <code className="small mono" data-command>
-                      {installerLine}
-                    </code>
-                    <button className="sm" type="button" onClick={() => copy(installerLine)}>
-                      Copy
-                    </button>
-                  </div>
-                ) : null}
+                {installerLines.length ? <CommandTabs variants={installerLines} ui="installer-update" /> : null}
                 {u.updater.busy && u.updater.status?.state === "running" ? <div className="callout mt">An update is under way: {u.updater.status.step}</div> : null}
                 {u.lastCheck?.warning ? <div className="callout warn mt">{u.lastCheck.warning}</div> : null}
                 <div className="flex mt">
@@ -457,7 +462,7 @@ export default function UpdatesSettingsPage() {
                     {busy === "check" ? <span className="spinner" /> : null}
                     {busy === "check" ? "Checking…" : "Check for updates"}
                   </button>
-                  {canInstall ? (
+                  {canInstall && !oneContainer ? (
                     <button type="button" id="restart" onClick={restart}>
                       Restart Hawk AI
                     </button>
@@ -546,7 +551,7 @@ export default function UpdatesSettingsPage() {
                       <b>No versions yet</b>Check for updates.
                     </div>
                   )}
-                  {oneContainer ? (
+                  {byCommands ? (
                     <p className="muted small mt">
                       <b>Show the commands</b> puts that version&apos;s two commands above: pull its image, then make the container again on the same volume. A backup is taken when the old container stops; the database is brought to the new version when it starts.
                     </p>
