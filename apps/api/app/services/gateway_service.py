@@ -1273,6 +1273,14 @@ def _active_signal_types(guardian_results: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+#: Guardian ids from older default policy packs that are no longer evaluated (HK-00.03.29), with the reason shown in
+#: the guardian result. Existing packs keep the rows; the gateway skips them.
+RETIRED_GUARDIAN_IDS: dict[str, str] = {
+    "rag_poisoning_stub": "retired keyword stub; the rag_poisoning threat detector covers RAG poisoning",
+    "cross_context_leakage_stub": "retired keyword stub; it matched ordinary wording, not real cross-tenant leakage",
+}
+
+
 def _collect_threat_types(guardian_results: list[dict[str, Any]]) -> list[str]:
     out: set[str] = set()
     for row in guardian_results:
@@ -1402,11 +1410,25 @@ def evaluate_guardians(
     control_impacts: list[dict[str, Any]] = []
     approval_requirements: list[dict[str, Any]] = []
 
-    prompt_lower = _as_text(payload.get("prompt", {}).get("text") or payload.get("prompt", "")).lower()
-    context_lower = _as_text(payload.get("context", {}).get("summary") or payload.get("context_summary", "")).lower()
-
     for guardian in guardians:
         guardian_contract_id = str(guardian.get("guardian_contract_id") or guardian.get("guardian_id") or str(uuid4()))
+        if str(guardian.get("guardian_id") or "") in RETIRED_GUARDIAN_IDS:
+            # Keyword stubs shipped in older default packs: skipped so existing installs stop misfiring. The real
+            # detectors (threat_detectors) still run on every request.
+            guardian_results.append(
+                {
+                    "guardian_contract_id": guardian_contract_id,
+                    "guardian_id": guardian.get("guardian_id"),
+                    "decision": "allow",
+                    "confidence": 1.0,
+                    "confidence_tier": "clear_negative",
+                    "arbiter_invoked": False,
+                    "matched_conditions": [],
+                    "threat_types": [],
+                    "actions_taken": {"retired": True, "reason": RETIRED_GUARDIAN_IDS[str(guardian.get("guardian_id"))]},
+                }
+            )
+            continue
         if not guardian.get("enabled", False):
             guardian_results.append(
                 {
@@ -1445,13 +1467,11 @@ def evaluate_guardians(
             outcome = "fail"
             base_decision = decision_map.get("on_fail", "block")
         else:
+            # Nothing matched: a pass. (An ordinary word such as "maybe" in the prompt used to count as uncertainty
+            # and could hold the prompt for approval; uncertainty now comes only from the arbiter below.)
             base_confidence = 0.2 if method == "rules" else 0.55
-            uncertain_hint = "maybe" in prompt_lower or "unclear" in context_lower
-            outcome = "uncertain" if method in {"model_stub", "hybrid"} and uncertain_hint and base_confidence < threshold else "pass"
-            if outcome == "uncertain":
-                base_decision = decision_map.get("on_uncertain", "warn")
-            else:
-                base_decision = decision_map.get("on_pass", "allow")
+            outcome = "pass"
+            base_decision = decision_map.get("on_pass", "allow")
 
         confidence_tier = classify_confidence_tier(
             confidence=base_confidence,

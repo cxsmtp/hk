@@ -59,7 +59,8 @@ THREAT_TYPE_TO_GUARDIAN_CONTRACTS: dict[str, list[str]] = {
         "cross_context_leakage_stub",
     ],
     ThreatType.RAG_POISONING.value: [
-        "rag_poisoning_stub",
+        "threat.detector.rag_poisoning",
+        "rag_poisoning_stub",  # retired keyword stub (older packs); kept so their records still map
     ],
     ThreatType.CROSS_CONTEXT_LEAKAGE.value: [
         "cross_context_leakage_stub",
