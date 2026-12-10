@@ -37,6 +37,8 @@ export type SiteProfile = {
 
 export type SiteCatalogue = {
   version: string;
+  /** app_ids the administrator turned off (Deployments → AI sites): their profile is not used, the generic one is. */
+  disabled: string[];
   /** "server" when a synced catalogue is in use (possibly with some sites on their built-in profile), else "builtin". */
   source: "server" | "builtin";
   profiles: SiteProfile[];
@@ -51,8 +53,9 @@ export const MAX_SELECTOR_LENGTH = 300;
 export const MAX_HOST_PATTERNS = 20;
 const APP_ID_PATTERN = /^[a-z0-9][a-z0-9_]{1,39}$/;
 const VERSION_PATTERN = /^[A-Za-z0-9._-]{1,40}$/;
-// https only, a host of at least two labels, an optional leading "*." and the whole path.
-const HOST_PATTERN = /^https:\/\/(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}\/\*$/;
+// https only, a host of at least two labels, an optional leading "*.", and the whole path ("/*") or a path prefix
+// ("/chat*", "/playground/*") for an AI app that lives under one path of a larger site (huggingface.co/chat).
+const HOST_PATTERN = /^https:\/\/(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}\/(?:[a-z0-9._~-]{1,40}\/){0,5}(?:[a-z0-9._~-]{1,40})?\*$/;
 const RISK_LEVELS: AppRiskLevel[] = ["low", "medium", "high"];
 const FALLBACK_STRATEGIES: FallbackStrategy[] = ["selectors_first", "contenteditable_only", "keyword_and_dom"];
 const SELECTOR_LISTS = [
@@ -102,9 +105,12 @@ export function isValidHostPattern(value: unknown): value is string {
   return typeof value === "string" && value.length <= 200 && HOST_PATTERN.test(value);
 }
 
-/** "https://*.example.ai/*" -> "example.ai"; "https://www.perplexity.ai/*" -> "www.perplexity.ai". */
+/**
+ * "https://*.example.ai/*" -> "example.ai"; "https://www.perplexity.ai/*" -> "www.perplexity.ai";
+ * "https://huggingface.co/chat*" -> "huggingface.co" (the path is where the content script runs, not part of the host).
+ */
 export function domainOfHostPattern(pattern: string): string {
-  return pattern.replace(/^https:\/\//, "").replace(/\/\*$/, "").replace(/^\*\./, "").toLowerCase();
+  return pattern.replace(/^https:\/\//, "").replace(/\/.*$/, "").replace(/^\*\./, "").toLowerCase();
 }
 
 function selectorList(value: unknown, required: boolean): string[] | null {
@@ -159,21 +165,30 @@ function loadBuiltin(): SiteCatalogue {
   const profiles = (builtinCatalogue.profiles as unknown[])
     .map((item) => validateSiteProfile(item))
     .filter((item): item is SiteProfile => item !== null);
-  return { version: String(builtinCatalogue.version), source: "builtin", profiles, fallbacks: [] };
+  return { version: String(builtinCatalogue.version), source: "builtin", disabled: [], profiles, fallbacks: [] };
 }
 
 const BUILTIN = loadBuiltin();
 
 export function builtinSiteCatalogue(): SiteCatalogue {
-  return { ...BUILTIN, profiles: [...BUILTIN.profiles], fallbacks: [] };
+  return { ...BUILTIN, disabled: [], profiles: [...BUILTIN.profiles], fallbacks: [] };
 }
 
 export const BUILTIN_SITE_PROFILES_VERSION = BUILTIN.version;
 
+/** The app_ids the server says are turned off (never the generic profile), checked as data. */
+function disabledIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return Array.from(new Set(value.slice(0, MAX_PROFILES)
+    .filter((item): item is string => typeof item === "string" && APP_ID_PATTERN.test(item) && item !== GENERIC_APP_ID)));
+}
+
 /**
- * The catalogue to use from what the server sent ({site_profiles_version, site_profiles}): synced profiles replace the
- * built-in profile of the same site; an invalid one keeps the built-in profile (or is dropped for a site the extension
- * does not know); built-in sites the server does not mention stay. Anything malformed as a whole gives the built-in.
+ * The catalogue to use from what the server sent ({site_profiles_version, site_profiles, site_profiles_disabled}):
+ * synced profiles replace the built-in profile of the same site; an invalid one keeps the built-in profile (or is
+ * dropped for a site the extension does not know); built-in sites the server does not mention stay; a site the
+ * administrator turned off is left out, so its pages fall back to the generic profile (the content script still runs
+ * where the manifest puts it). Anything malformed as a whole gives the built-in.
  */
 export function resolveSiteCatalogue(raw: unknown): SiteCatalogue {
   const builtin = builtinSiteCatalogue();
@@ -202,9 +217,12 @@ export function resolveSiteCatalogue(raw: unknown): SiteCatalogue {
   if (profiles.length > MAX_PROFILES) fallbacks.push("__truncated__");
   // Synced order first, then the built-in sites the server did not mention; the generic profile always last.
   for (const profile of builtin.profiles) if (!order.includes(profile.app_id)) order.push(profile.app_id);
-  const ordered = order.filter((id) => id !== GENERIC_APP_ID && byId.has(id)).map((id) => byId.get(id)!);
+  const disabled = disabledIds(data.site_profiles_disabled);
+  const ordered = order
+    .filter((id) => id !== GENERIC_APP_ID && byId.has(id) && !disabled.includes(id))
+    .map((id) => byId.get(id)!);
   ordered.push(byId.get(GENERIC_APP_ID) || builtin.profiles.find((profile) => profile.app_id === GENERIC_APP_ID)!);
-  return { version, source: "server", profiles: ordered, fallbacks };
+  return { version, source: "server", disabled, profiles: ordered, fallbacks };
 }
 
 // ---- The catalogue in use in this context (content script, service worker) --------------------------------------------
@@ -245,4 +263,9 @@ export function isCatalogueAiHost(host: string, catalogue: SiteCatalogue = activ
 /** Every https host pattern of the catalogue's sites. */
 export function catalogueHostPatterns(catalogue: SiteCatalogue = active): string[] {
   return Array.from(new Set(catalogue.profiles.flatMap((profile) => profile.host_patterns)));
+}
+
+/** Every host name of the catalogue's sites (for discovery: a catalogue site is an AI site). */
+export function catalogueDomains(catalogue: SiteCatalogue = active): string[] {
+  return Array.from(new Set(catalogue.profiles.flatMap((profile) => profile.domains)));
 }
