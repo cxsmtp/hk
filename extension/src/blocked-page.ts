@@ -1,4 +1,5 @@
 import { getCachedCatalogue, getCachedPolicy, SUPPORTED_AI_DOMAINS } from "./policy-sync";
+import { licenceBlockedMessage } from "./licence-state";
 import { resolveConnectorCatalogue } from "./catalogue/connector-catalogue";
 import { approvedAlternatives, blockedDomainFromSearch, renderBlockedPage } from "./ui/blocked-page-view";
 import { connectorParamsFromSearch, renderConnectorPage, type ConnectorPageParams } from "./ui/connector-page-view";
@@ -41,6 +42,7 @@ async function main(): Promise<void> {
   const aiDomains = Array.from(new Set([...(policy.ai_domains || []), ...SUPPORTED_AI_DOMAINS]));
   renderBlockedPage(root, {
     domain,
+    licenceMessage: licenceBlockedMessage(policy),
     policyVersion: policy.policy_version,
     alternatives: approvedAlternatives({
       blockedDomain: domain,

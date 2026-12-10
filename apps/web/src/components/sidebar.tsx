@@ -28,6 +28,8 @@ import {
   SPECIALIST_WORKSPACES,
 } from "@/lib/navigation";
 import { brandingImage, useBranding } from "@/lib/settings-console";
+import { moduleForConsolePath, moduleLicensed } from "@/lib/licence";
+import { useLicensedModules } from "@/components/licence-modules";
 
 const SIDEBAR_COLLAPSE_KEY = "hawk_ui_sidebar_collapsed";
 
@@ -49,6 +51,8 @@ export function Sidebar() {
   const brand = useBranding();
   const logo = brandingImage(brand.logo);
   const inSettings = pathname.startsWith("/settings/");
+  // Menu items of a module the licence leaves out are greyed, with "Not licensed" (/settings/guide/licence).
+  const modules = useLicensedModules();
 
   useEffect(() => {
     try {
@@ -157,21 +161,26 @@ export function Sidebar() {
                 >
                   {item.children.map((child) => {
                     const childActive = isLifecyclePathActive(pathname, child.href);
+                    const childModule = moduleForConsolePath(child.href);
+                    const notLicensed = !moduleLicensed(modules, childModule);
                     return (
                       <Link
                         key={child.href}
                         href={child.href}
                         aria-current={childActive ? "page" : undefined}
-                        title={child.description}
+                        title={notLicensed ? `${child.description} (not licensed)` : child.description}
+                        data-licensed={notLicensed ? "false" : undefined}
                         className={cn(
                           "relative block rounded-lg px-3 py-2 text-xs transition",
                           childActive
                             ? "bg-white/[0.05] font-semibold text-orange-100"
                             : "text-slate-500 hover:bg-white/[0.035] hover:text-slate-200",
+                          notLicensed && "opacity-50",
                         )}
                       >
                         {childActive ? <span className="absolute -left-[1.08rem] top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-orange-300" /> : null}
                         {child.label}
+                        {notLicensed ? <span className="ml-1.5 text-[10px] uppercase tracking-[0.08em] text-slate-600">Not licensed</span> : null}
                       </Link>
                     );
                   })}

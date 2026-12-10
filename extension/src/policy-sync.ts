@@ -4,6 +4,7 @@ import { buildBlockedSiteRules, managedRuleIds } from "./blocked-site-rules";
 import { installConnectorRules, normalizeAiConnectorPolicy, type AiConnectorPolicy } from "./ai-connector-guard";
 import { resolveConnectorCatalogue } from "./catalogue/connector-catalogue";
 import { safeKeywordList, safePatternList } from "./catalogue/pattern-safety";
+import { applyExtensionLicence, type ExtensionLicence } from "./licence-state";
 export type PlatformMode = "discovery" | "enforce";
 /**
  * What Hawk does when it finds something: Monitor records only (never blocks, masks or warns), Mask replaces
@@ -177,6 +178,8 @@ export type ExtensionPolicy = {
   /** How a consent to connect a data source to an AI app is recognised (catalogue/connector-catalogue.ts). */
   connector_catalogue_version?: string;
   connector_catalogue?: Record<string, unknown>;
+  /** The licence for the signed-in person (licence-state.ts): licensed, or the organisation's licence is full; inert when the licence leaves out browser protection. */
+  licence?: ExtensionLicence;
 };
 
 /** The catalogue part of a policy sync, or of the public GET /downloads/extension-catalogue. */
@@ -353,7 +356,8 @@ function normalizePolicyPayload(payload: ExtensionPolicy): ExtensionPolicy {
     Array.from(new Set(Array.isArray(values) ? values.map((item) => String(item || "").trim()).filter(Boolean) : []))
       .filter(Boolean) as BrowserAutomationAction[];
 
-  return {
+  // The licence for the signed-in person (licence-state.ts): inert without the browser module, AI sites blocked when full.
+  return applyExtensionLicence({
     ...payload,
     approved_domains: Array.isArray(payload?.approved_domains) ? payload.approved_domains : [],
     blocked_domains: sanitizeBlockedDomains(Array.isArray(payload?.blocked_domains) ? payload.blocked_domains : []),
@@ -517,7 +521,7 @@ function normalizePolicyPayload(payload: ExtensionPolicy): ExtensionPolicy {
         : [],
       alignment_rules: Array.isArray(intentPolicy.alignment_rules) ? intentPolicy.alignment_rules : [],
     },
-  };
+  }, SUPPORTED_AI_DOMAINS);
 }
 
 export type ExtensionSettings = {

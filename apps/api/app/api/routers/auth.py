@@ -20,7 +20,7 @@ from app.core.security import decode_token, get_password_hash, token_hash, verif
 from app.db.models.tenant import Tenant
 from app.db.models.user import RefreshToken, User, UserTenantRole
 from app.db.session import get_db
-from app.services import activation_service, first_run_service, terms_service
+from app.services import activation_service, first_run_service, licence_usage_service, terms_service
 from app.services.audit_service import write_audit_log
 from app.services.auth_service import get_user_tenants, issue_tokens, refresh_tokens
 from app.services import account_security, mfa_service, oidc_auth_service, refusal_audit, sign_in_store
@@ -137,6 +137,8 @@ class MeResponse(BaseModel):
     # The product licence's end, for the admins' banner in its last 30 days (/settings/guide/licence): only for
     # someone who is an owner or admin of a tenant, as they may import the licence.
     licence: dict[str, Any] | None = None
+    # The licence's modules in force, for everyone (the console greys the menu items of a module not licensed).
+    modules: dict[str, bool] | None = None
     # Choose a new password first (app/core/access_gate.py).
     must_change_password: bool = False
     # That password is the first administrator's, printed by deploy/install.sh (not one an administrator set).
@@ -530,7 +532,13 @@ def me(current_user: Annotated[User, Depends(get_current_user)], db: Session = D
     licence = None
     if any(m.role in {"owner", "admin"} for m in memberships):
         licence = activation_service.licence_for_admins(db)
+        # The licensed users, when they need attention (90% or more used, in the grace period, or over).
+        licence["usage"] = licence_usage_service.banner(db)
         db.commit()
+    try:
+        modules = activation_service.licensed_modules()
+    except Exception:  # noqa: BLE001 - the licence unreadable: the menu shows everything, the API still decides
+        modules = None
 
     two_step = account_security.two_step_view(db, current_user)
     db.commit()
@@ -540,6 +548,7 @@ def me(current_user: Annotated[User, Depends(get_current_user)], db: Session = D
         full_name=current_user.full_name,
         tenants=[TenantMembershipResponse(**tenant_row) for tenant_row in tenants],
         licence=licence,
+        modules=modules,
         must_change_password=bool(current_user.must_change_password),
         password_from_installer=first_run_service.holds_installer_password(current_user),
         terms=terms_service.describe(db, current_user),

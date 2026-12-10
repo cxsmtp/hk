@@ -1,5 +1,5 @@
 /* Made by scripts/gen-light-theme.mjs from the colour classes in src/: do not edit by hand. The light look of the
-   pages written for the dark one (781 classes). */
+   pages written for the dark one (785 classes). */
 :root[data-theme="light"] .accent-cyan-300 { accent-color: #0e7490; }
 :root[data-theme="light"] .accent-cyan-400 { accent-color: #0e7490; }
 :root[data-theme="light"] .bg-\[\#030612\]\/60 { background-color: rgba(15, 23, 42, 0.4); }
@@ -338,6 +338,7 @@
 :root[data-theme="light"] .bg-white\/\[0\.04\] { background-color: rgba(15, 23, 42, 0.044); }
 :root[data-theme="light"] .bg-white\/\[0\.05\] { background-color: rgba(15, 23, 42, 0.055); }
 :root[data-theme="light"] .bg-white\/\[0\.06\] { background-color: rgba(15, 23, 42, 0.066); }
+:root[data-theme="light"] .bg-white\/\[0\.07\] { background-color: rgba(15, 23, 42, 0.077); }
 :root[data-theme="light"] .bg-white\/\[0\.08\] { background-color: rgba(15, 23, 42, 0.08); }
 :root[data-theme="light"] .bg-white\/\[0\.09\] { background-color: rgba(15, 23, 42, 0.08); }
 :root[data-theme="light"] .border-\[\#0a1018\] { border-color: #e2e8f0; }
@@ -541,6 +542,8 @@
 :root[data-theme="light"] .divide-white\/\[0\.055\] > :not([hidden]) ~ :not([hidden]) { border-color: rgba(15, 23, 42, 0.08); }
 :root[data-theme="light"] .divide-white\/\[0\.05\] > :not([hidden]) ~ :not([hidden]) { border-color: rgba(15, 23, 42, 0.08); }
 :root[data-theme="light"] .divide-white\/\[0\.07\] > :not([hidden]) ~ :not([hidden]) { border-color: rgba(15, 23, 42, 0.098); }
+:root[data-theme="light"] .fill-amber-300 { fill: #92400e; }
+:root[data-theme="light"] .fill-orange-300\/70 { fill: rgba(154, 52, 18, 0.78); }
 :root[data-theme="light"] .focus-visible\:ring-cyan-300\/70:focus-visible { --tw-ring-color: rgba(34, 211, 238, 0.7); }
 :root[data-theme="light"] .focus-visible\:ring-offset-\[\#0e1018\]:focus-visible { --tw-ring-offset-color: #ffffff; }
 :root[data-theme="light"] .focus\:border-cyan-300:focus { border-color: #22d3ee; }
@@ -646,6 +649,7 @@
 :root[data-theme="light"] .ring-offset-\[\#0e1018\] { --tw-ring-offset-color: #ffffff; }
 :root[data-theme="light"] .ring-orange-300\/20 { --tw-ring-color: rgba(251, 146, 60, 0.5); }
 :root[data-theme="light"] .shadow-black\/25 { --tw-shadow-color: rgba(15, 23, 42, 0.08); --tw-shadow: var(--tw-shadow-colored); }
+:root[data-theme="light"] .stroke-slate-400 { stroke: #334155; }
 :root[data-theme="light"] .text-\[\#15110d\] { color: #64748b; }
 :root[data-theme="light"] .text-\[\#8b9cff\] { color: #0f218a; }
 :root[data-theme="light"] .text-amber-100:not(.bg-red-500, .bg-red-600, .bg-red-700, .bg-red-800, .bg-orange-500, .bg-orange-600, .bg-orange-700, .bg-orange-800, .bg-amber-500, .bg-amber-600, .bg-amber-700, .bg-amber-800, .bg-yellow-500, .bg-yellow-600, .bg-yellow-700, .bg-yellow-800, .bg-lime-500, .bg-lime-600, .bg-lime-700, .bg-lime-800, .bg-green-500, .bg-green-600, .bg-green-700, .bg-green-800, .bg-emerald-500, .bg-emerald-600, .bg-emerald-700, .bg-emerald-800, .bg-teal-500, .bg-teal-600, .bg-teal-700, .bg-teal-800, .bg-cyan-500, .bg-cyan-600, .bg-cyan-700, .bg-cyan-800, .bg-sky-500, .bg-sky-600, .bg-sky-700, .bg-sky-800, .bg-blue-500, .bg-blue-600, .bg-blue-700, .bg-blue-800, .bg-indigo-500, .bg-indigo-600, .bg-indigo-700, .bg-indigo-800, .bg-violet-500, .bg-violet-600, .bg-violet-700, .bg-violet-800, .bg-purple-500, .bg-purple-600, .bg-purple-700, .bg-purple-800, .bg-fuchsia-500, .bg-fuchsia-600, .bg-fuchsia-700, .bg-fuchsia-800, .bg-pink-500, .bg-pink-600, .bg-pink-700, .bg-pink-800, .bg-rose-500, .bg-rose-600, .bg-rose-700, .bg-rose-800, .bg-brand-500, .bg-brand-600, .bg-brand-700, .bg-brand-800, .bg-destructive, .bg-primary) { color: #92400e; }

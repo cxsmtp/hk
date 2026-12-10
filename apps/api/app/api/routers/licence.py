@@ -6,6 +6,9 @@
   page once an administrator has signed in): the installation ID, the trial, the licence in force, the history.
 - GET /licence/request: the ``.hawkai-request`` file an administrator sends to the owner of Hawk AI, who makes a
   licence for this installation from it. Nothing secret is in it.
+- GET /licence/usage: the licensed users for owners and admins (Settings → Licence): how many people used AI through
+  Hawk AI in the last 30 days against the licence's number, the grace period, the 90-day trend, inactive and quiet
+  people, the top teams (app/services/licence_usage_service.py). GET /licence/usage.csv: those people as CSV.
 - POST /licence/import: a ``.hawkai`` licence file (multipart, field ``file``), imported by an administrator of the
   installation. It works on the deactivation page too: the licence gate lets these routes and sign-in through.
 """
@@ -27,7 +30,7 @@ from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.models.tenant import Tenant
 from app.db.session import get_db
-from app.services import activation_service
+from app.services import activation_service, licence_usage_service
 from app.services.activation_service import ISSUER_KEYS
 from app.services.audit_service import write_audit_log
 
@@ -38,7 +41,10 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 
 def _licence_details(result: dict[str, Any]) -> dict[str, Any]:
-    details = {key: result.get(key) for key in ("id", "org", "installationId", "scopes", "issued", "expires")}
+    details = {key: result.get(key) for key in ("version", "id", "org", "installationId", "scopes", "issued", "expires")}
+    if result.get("version") == 3:
+        details["maxUsers"] = result.get("maxUsers")
+        details["modules"] = result.get("modules")
     if "tenants" in (result.get("scopes") or []):
         details["maxTenants"] = result.get("maxTenants")
         details["maxUsers"] = result.get("maxUsers")
@@ -92,7 +98,18 @@ def _view(db: Session, store: activation_service.ActivationStore, *, can_manage:
         "product": product,
         "history": store.history()[:10],
         "maxFileBytes": activation_service.MAX_FILE_BYTES,
+        "modules": product.get("modules"),
+        "licensedUsers": product.get("licensedUsers"),
+        "usage": _usage_status(db),
     }
+
+
+def _usage_status(db: Session) -> dict[str, Any] | None:
+    try:
+        return licence_usage_service.status(db)
+    except Exception:  # noqa: BLE001 - a database before migration 0124: the rest of the page still shows
+        db.rollback()
+        return None
 
 
 @router.get("/licence")
@@ -158,8 +175,11 @@ def licence_request(db: Session = Depends(get_db), ctx: TenantContext = Depends(
 
 def _imported(result: dict[str, Any]) -> str:
     what = f"Hawk AI licensed to {result['org']} until {result['expires'][:10]}"
+    if result.get("version") == 3:
+        on = [m for m in activation_service.MODULES if (result.get("modules") or {}).get(m)]
+        what += f", for {activation_service.plural(int(result['maxUsers']), 'user')} with {', '.join(on) if on else 'no modules'}"
     if "tenants" in result["scopes"]:
-        users = f", with up to {result['maxUsers']} active users in each" if result.get("maxUsers") else ""
+        users = f", with up to {result['memberCap']} active users in each" if result.get("memberCap") else ""
         what += f", for up to {activation_service.plural(result['maxTenants'], 'tenant')}{users}"
     return what
 
@@ -191,3 +211,32 @@ def licence_import(
     view = _view(db, store, can_manage=True)
     db.commit()
     return JSONResponse(content={"imported": what, **view}, headers=NO_STORE)
+
+
+@router.get("/licence/usage")
+def licence_usage(response: Response, db: Session = Depends(get_db), ctx: TenantContext = Depends(require_permission("activation.manage"))):
+    response.headers["Cache-Control"] = "no-store"
+    view = licence_usage_service.view(db)
+    db.commit()
+    return view
+
+
+@router.get("/licence/usage.csv")
+def licence_usage_csv(db: Session = Depends(get_db), ctx: TenantContext = Depends(require_permission("activation.manage"))):
+    text = licence_usage_service.export_csv(db)
+    write_audit_log(
+        db,
+        tenant_id=ctx.tenant.id,
+        actor_user_id=ctx.user.id if ctx.user else None,
+        actor_type="human",
+        action="licence.usage.exported",
+        resource_type="licence",
+        resource_id="licensed-users",
+        payload={"outcome": "read", "reason": "Licensed users exported as CSV."},
+    )
+    db.commit()
+    return Response(
+        content=text,
+        media_type="text/csv; charset=utf-8",
+        headers={**NO_STORE, "Content-Disposition": 'attachment; filename="hawk-ai-licensed-users.csv"'},
+    )

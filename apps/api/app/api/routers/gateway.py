@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.core.deps_control_plane import require_control_plane_healthy
 from app.core.deps_governance import governance_payload_dependency
 from app.core.observability import log_structured
+from app.core.licensed_person import gateway_ai_use
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.session import SessionLocal, get_db
@@ -410,7 +411,7 @@ def guardian_enforcement_matrix(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.post("/llm/intercept")
+@router.post("/llm/intercept", dependencies=[Depends(gateway_ai_use)])
 def gateway_llm_intercept(
     payload: LLMInterceptRequest,
     ctx: TenantContext = Depends(require_permission("gateway.operate")),

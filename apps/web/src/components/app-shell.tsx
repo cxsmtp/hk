@@ -8,6 +8,7 @@ import "@/app/settings/ftr-settings.css";
 import { Sidebar } from "@/components/sidebar";
 import { Topbar } from "@/components/topbar";
 import { LicenceBanner } from "@/components/licence-banner";
+import { ModuleNotLicensed, useLicensedModules } from "@/components/licence-modules";
 import { BackupNotice } from "@/components/backup-notice";
 import { IntegrityNotice } from "@/components/integrity-notice";
 import { MobileLifecycleNav } from "@/components/mobile-lifecycle-nav";
@@ -15,6 +16,7 @@ import { SettingsNav } from "@/components/settings-nav";
 import { ResponsiveTables } from "@/components/responsive-tables";
 import { useBranding } from "@/lib/settings-console";
 import { getSession, SESSION_CHANGE_EVENT } from "@/lib/auth";
+import { moduleForConsolePath, moduleLicensed } from "@/lib/licence";
 import { useDevRouteWarmup } from "@/hooks/use-dev-route-warmup";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -26,6 +28,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [hasSession, setHasSession] = useState(false);
   const [sessionReady, setSessionReady] = useState(false);
   useDevRouteWarmup();
+  // A page of a module the licence leaves out says so in its place (/settings/guide/licence).
+  const modules = useLicensedModules();
+  const pageModule = moduleForConsolePath(pathname);
+  const page = pageModule && !moduleLicensed(modules, pageModule) ? <ModuleNotLicensed module={pageModule} /> : children;
 
   useEffect(() => {
     const checkSession = () => {
@@ -68,10 +74,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="ftr-settings set-side min-[901px]:sticky min-[901px]:top-0">
               <SettingsNav />
             </div>
-            <div className="set-main hawk-page mx-auto w-full min-w-0 max-w-[1800px] px-4 pb-8 pt-4 sm:px-6 sm:pt-6">{children}</div>
+            <div className="set-main hawk-page mx-auto w-full min-w-0 max-w-[1800px] px-4 pb-8 pt-4 sm:px-6 sm:pt-6">{page}</div>
           </div>
         ) : (
-          <div className="hawk-page mx-auto w-full min-w-0 max-w-[1800px] px-4 pb-8 pt-4 sm:px-6 sm:pt-6">{children}</div>
+          <div className="hawk-page mx-auto w-full min-w-0 max-w-[1800px] px-4 pb-8 pt-4 sm:px-6 sm:pt-6">{page}</div>
         )}
       </main>
     </div>
