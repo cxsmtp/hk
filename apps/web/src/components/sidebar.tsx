@@ -17,9 +17,10 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
+import { displayVersion } from "@/lib/access";
 import {
   isLifecycleItemActive,
   isLifecyclePathActive,
@@ -47,6 +48,8 @@ export function Sidebar() {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const specialistRef = useRef<HTMLDivElement>(null);
+  const version = displayVersion(process.env.NEXT_PUBLIC_HAWK_VERSION || "");
   // Settings → Branding: the name, the line under it and the logo (FTR brandHtml()).
   const brand = useBranding();
   const logo = brandingImage(brand.logo);
@@ -70,6 +73,22 @@ export function Sidebar() {
       // Local preference only. Navigation remains fully usable without storage.
     }
   }
+
+  // Opening Specialist tools at the foot of a short window: bring the whole list into view in the menu's own scroll.
+  useEffect(() => {
+    if (moreOpen && !collapsed) specialistRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [moreOpen, collapsed]);
+
+  const specialistLinks = SPECIALIST_WORKSPACES.map((group) => (
+    <div key={group.label} className="mb-3 last:mb-0">
+      <p className="px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-600">{group.label}</p>
+      {group.items.map((item) => (
+        <Link key={item.href} href={item.href} className="block rounded-lg px-2 py-1.5 text-xs text-slate-400 transition hover:bg-white/5 hover:text-white">
+          {item.label}
+        </Link>
+      ))}
+    </div>
+  ));
 
   return (
     <aside
@@ -109,6 +128,9 @@ export function Sidebar() {
         ) : null}
       </div>
 
+      {/* Everything below the logo scrolls, so no entry (Specialist tools last) is ever out of reach on a short window
+          or at a high zoom. */}
+      <div data-ui="sidebar-scroll" className="-mx-3 flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3 pb-1">
       {collapsed ? (
         <button
           type="button"
@@ -210,6 +232,20 @@ export function Sidebar() {
             </span>
           ) : null}
         </Link>
+        {/* As in CxMissionZero: this build's version under Settings, opening the version page (Settings → About:
+            the version, the licence and every version's changes). */}
+        <Link
+          href="/settings/about"
+          data-ui="sidebar-version"
+          title={collapsed ? `${version}: what is new` : "What is new in each version"}
+          aria-label={`Hawk AI version ${version}: what is new`}
+          className={cn(
+            "block rounded-lg font-mono text-[11px] text-slate-500 transition hover:bg-white/[0.04] hover:text-orange-200",
+            collapsed ? "mx-auto w-11 py-1 text-center text-[9px]" : "ml-[2.6rem] px-2 py-1",
+          )}
+        >
+          {collapsed ? version.replace(/^HK-/, "") : version}
+        </Link>
       </nav>
 
       <div className="mt-auto pt-4">
@@ -229,22 +265,25 @@ export function Sidebar() {
             </span>
             {!collapsed ? <ChevronDown className={cn("h-4 w-4 transition", moreOpen && "rotate-180")} /> : null}
           </button>
-          {moreOpen ? (
-            <div className={cn("mt-2 overflow-y-auto rounded-xl border border-white/[0.07] bg-[#0d1118] p-2 shadow-2xl", collapsed && "absolute bottom-4 left-[4.75rem] z-50 w-72")}>
-              {SPECIALIST_WORKSPACES.map((group) => (
-                <div key={group.label} className="mb-3 last:mb-0">
-                  <p className="px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-600">{group.label}</p>
-                  {group.items.map((item) => (
-                    <Link key={item.href} href={item.href} className="block rounded-lg px-2 py-1.5 text-xs text-slate-400 transition hover:bg-white/5 hover:text-white">
-                      {item.label}
-                    </Link>
-                  ))}
-                </div>
-              ))}
+          {moreOpen && !collapsed ? (
+            <div ref={specialistRef} data-ui="specialist-tools" className="mt-2 rounded-xl border border-white/[0.07] bg-[#0d1118] p-2 shadow-2xl">
+              {specialistLinks}
             </div>
           ) : null}
         </div>
       </div>
+      </div>
+
+      {/* Collapsed menu: the list opens beside it, outside the scrolling part so it is never cut off, and scrolls
+          itself when it is taller than the window. */}
+      {moreOpen && collapsed ? (
+        <div
+          data-ui="specialist-tools"
+          className="absolute bottom-4 left-[4.75rem] z-50 max-h-[calc(100vh-2rem)] w-72 overflow-y-auto rounded-xl border border-white/[0.07] bg-[#0d1118] p-2 shadow-2xl"
+        >
+          {specialistLinks}
+        </div>
+      ) : null}
     </aside>
   );
 }
