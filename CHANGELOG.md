@@ -2,6 +2,14 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.33 — pending · [#42](https://github.com/cxsmtp/hk/pull/42)
+
+- **Proof-of-value (POV) licences.** A licence can now be a POV licence for a set period, or a production licence. Settings → Licence shows the type and, for a POV, its dates, a "POV" badge with the days left and a link to the POV report. Owners and admins also see the days left at the top of every page. Licences you already have keep working as production licences.
+- **New: the POV / value report.** Reports → POV / value report shows, for the POV's dates or any period, what Hawk AI observed (the AI tools in use and who used them), what it detected (sensitive data, prompt injection, policy findings), what it did (prompts blocked, masked, warned or held for approval) and the administrators' activity. It starts with the answer in one sentence and four headline numbers, then the success criteria, what is proven and what comes next, and the next steps. The words are made from your numbers; no AI writes them. People are counted, not named.
+- **An estimate of the value, with every assumption shown.** The report puts a low and an expected figure on data exposure avoided, analyst time saved, shadow-AI licences that could be consolidated and compliance evidence time saved. It is labelled as an estimate, and each assumption names its source (such as the IBM Cost of a Data Breach report and US Bureau of Labor Statistics wages). Change any of them to your own figures, and add your own success criteria, on the same page.
+- **The POV report stays available after the POV ends.** When a POV licence ends, Hawk AI stops as before, except for this report: owners and admins can still sign in, read it and export it, and the deactivation page links to it. Hawk AI saves a snapshot each day of a POV, a final one when it ends, and one before a new licence replaces a POV licence; admins can save their own at any time. Snapshots are never removed by data retention.
+- **Export as a printable report, an editable deck or CSV.** Printable report opens in any browser to print or save as PDF; Deck (.pptx) is an editable PowerPoint deck in the same order, with long tables continued on the next slide; Datasheets (CSV) are the tables behind it. Every export, snapshot and change of assumptions is in the audit log.
+
 ## HK-00.03.32 — 2026-12-10 22:12 UTC · [#41](https://github.com/cxsmtp/hk/pull/41)
 
 - **Files with sensitive data are blocked in Block mode, large PDFs included.** A PDF over about 350 KB, and every Word, PowerPoint and Excel file, was checked only by its name, so the server let it through with a warning that could be dismissed. PDF, Word, PowerPoint and Excel files are now checked for sensitive data in their content, not only by their name.

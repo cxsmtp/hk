@@ -3,8 +3,10 @@
 Once an installation's 3-day trial is over without a licence, or its licence has expired, Hawk AI stops: every
 request is refused with the message that it has been deactivated, and the console shows the deactivation page,
 where an owner or admin of the installation signs in and imports a ``.hawkai`` licence file. Only the health
-checks, the licence routes, first-run setup, signing in and the public downloads stay open (a token got this way reaches nothing else).
-Nothing is deleted.
+checks, the licence routes, first-run setup, signing in and the signed-in session (who is signed in, their
+workspaces), the public downloads, and the POV / value report (REPORT_OPEN_PREFIXES: a POV's report must stay
+readable after the POV licence has ended, app/services/pov_report_service.py) stay open. Those routes still need
+their own sign-in and permissions; a token got this way reaches nothing else. Nothing is deleted.
 """
 
 from __future__ import annotations
@@ -33,6 +35,11 @@ LICENCE_OPEN = frozenset(
         "/auth/refresh",
         "/auth/refresh/sign-out",
         "/auth/sign-in-options",
+        # The signed-in session: who is signed in, the licence for the admins' banner, and the workspaces to choose
+        # from (read only; everything else a session can do stays closed).
+        "/auth/me",
+        "/auth/tenants",
+        "/auth/select-tenant",
         # The sign-in page's Downloads and the browsers' extension updates (app/api/routers/downloads.py): public files
         # and this server's address only, so a managed extension keeps updating and can say it is deactivated.
         "/downloads",
@@ -49,6 +56,18 @@ LICENCE_OPEN = frozenset(
 )
 
 
+#: The POV / value report (app/api/routers/value_reports.py): admin-only and tenant-scoped, and open after the licence
+#: has ended so the POV's report, its snapshots and exports can still be read and handed over.
+REPORT_OPEN_PREFIXES: tuple[str, ...] = ("/reports/value",)
+
+
+def licence_open(path: str) -> bool:
+    """Whether a path is answered while Hawk AI is deactivated."""
+    if path in LICENCE_OPEN or path.startswith("/.well-known/acme-challenge/"):
+        return True
+    return any(path == prefix or path.startswith(prefix + "/") for prefix in REPORT_OPEN_PREFIXES)
+
+
 def deactivated_response() -> JSONResponse:
     return JSONResponse(
         status_code=503,
@@ -59,7 +78,7 @@ def deactivated_response() -> JSONResponse:
 
 async def licence_gate(request, call_next):
     # Let's Encrypt's check (app/api/routers/https.py) stays answered, so a renewal never fails on the licence.
-    if request.url.path in LICENCE_OPEN or request.url.path.startswith("/.well-known/acme-challenge/"):
+    if licence_open(request.url.path):
         return await call_next(request)
     if await run_in_threadpool(activation_service.licence_active):
         return await call_next(request)

@@ -377,3 +377,13 @@ celery_app.conf.beat_schedule["licence-usage-snapshot"] = {
     "schedule": licence_usage_jobs.SNAPSHOT_EVERY_SECONDS,
     "options": {"queue": "default"},
 }
+
+# The POV report's snapshots (app/jobs/value_report_jobs.py): hourly; a daily interim one during a POV and the final
+# one when the POV licence ends (also while Hawk AI is deactivated).
+from app.jobs import value_report_jobs  # noqa: E402
+
+celery_app.conf.beat_schedule["pov-report-snapshots"] = {
+    "task": value_report_jobs.SNAPSHOT_TASK,
+    "schedule": value_report_jobs.SNAPSHOT_EVERY_SECONDS,
+    "options": {"queue": "default"},
+}

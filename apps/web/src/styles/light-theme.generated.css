@@ -1,5 +1,9 @@
 /* Made by scripts/gen-light-theme.mjs from the colour classes in src/: do not edit by hand. The light look of the
+<<<<<<< HEAD
    pages written for the dark one (787 classes). */
+=======
+   pages written for the dark one (789 classes). */
+>>>>>>> a20185b (POV licences and the POV / value report (HK-00.03.32))
 :root[data-theme="light"] .accent-cyan-300 { accent-color: #0e7490; }
 :root[data-theme="light"] .accent-cyan-400 { accent-color: #0e7490; }
 :root[data-theme="light"] .bg-\[\#030612\]\/60 { background-color: rgba(15, 23, 42, 0.4); }
@@ -175,6 +179,7 @@
 :root[data-theme="light"] .bg-black\/55 { background-color: rgba(15, 23, 42, 0.4); }
 :root[data-theme="light"] .bg-black\/60 { background-color: rgba(15, 23, 42, 0.4); }
 :root[data-theme="light"] .bg-blue-400\/10 { background-color: rgba(96, 165, 250, 0.125); }
+:root[data-theme="light"] .bg-blue-950\/40 { background-color: #eff6ff; }
 :root[data-theme="light"] .bg-brand-400\/10 { background-color: rgba(251, 146, 60, 0.125); }
 :root[data-theme="light"] .bg-brand-400\/\[0\.06\] { background-color: rgba(251, 146, 60, 0.075); }
 :root[data-theme="light"] .bg-brand-950\/20 { background-color: #fff7ed; }
@@ -417,6 +422,7 @@
 :root[data-theme="light"] .border-amber-900\/60 { border-color: rgba(253, 230, 138, 0.9); }
 :root[data-theme="light"] .border-amber-900\/70 { border-color: rgba(253, 230, 138, 0.9); }
 :root[data-theme="light"] .border-black\/40 { border-color: rgba(226, 232, 240, 0.7); }
+:root[data-theme="light"] .border-blue-900\/60 { border-color: rgba(191, 219, 254, 0.9); }
 :root[data-theme="light"] .border-cyan-200\/10 { border-color: rgba(34, 211, 238, 0.5); }
 :root[data-theme="light"] .border-cyan-200\/20 { border-color: rgba(34, 211, 238, 0.5); }
 :root[data-theme="light"] .border-cyan-200\/40 { border-color: rgba(34, 211, 238, 0.5); }
@@ -543,6 +549,7 @@
 :root[data-theme="light"] .divide-\[\#253049\] > :not([hidden]) ~ :not([hidden]) { border-color: #bac8e8; }
 :root[data-theme="light"] .divide-white\/\[0\.055\] > :not([hidden]) ~ :not([hidden]) { border-color: rgba(15, 23, 42, 0.08); }
 :root[data-theme="light"] .divide-white\/\[0\.05\] > :not([hidden]) ~ :not([hidden]) { border-color: rgba(15, 23, 42, 0.08); }
+:root[data-theme="light"] .divide-white\/\[0\.06\] > :not([hidden]) ~ :not([hidden]) { border-color: rgba(15, 23, 42, 0.084); }
 :root[data-theme="light"] .divide-white\/\[0\.07\] > :not([hidden]) ~ :not([hidden]) { border-color: rgba(15, 23, 42, 0.098); }
 :root[data-theme="light"] .fill-amber-300 { fill: #92400e; }
 :root[data-theme="light"] .fill-orange-300\/70 { fill: rgba(154, 52, 18, 0.78); }

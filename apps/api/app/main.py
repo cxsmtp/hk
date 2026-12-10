@@ -24,6 +24,7 @@ from app.api.routers import integrations_m365
 from app.api.routers import output_guardrails
 from app.api.routers import ai_connectors
 from app.api.routers import extension_devices
+from app.api.routers import value_reports
 from app.core.access_gate import AccessRequired, access_required_response
 from app.core.config import configured_secret_sources, settings
 from app.core.licence_gate import licence_gate
@@ -782,6 +783,8 @@ app.include_router(auth.router)
 app.include_router(sign_in.router)
 app.include_router(iam.router)
 app.include_router(licence.router)
+# The POV / value report (app/services/pov_report_service.py): open after the licence ends (app/core/licence_gate.py).
+app.include_router(value_reports.router)
 app.include_router(downloads.router)
 app.include_router(https.router)
 app.include_router(backups.router)

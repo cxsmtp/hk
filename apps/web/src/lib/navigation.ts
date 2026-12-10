@@ -84,6 +84,7 @@ export const LIFECYCLE_NAV_ITEMS = [
       { href: "/auditor", label: "Automated Auditor", description: "Verify immutable evidence" },
       { href: "/auditor/conflicts", label: "Conflicts", description: "Resolve contradictory assertions" },
       { href: "/runtime-intelligence/activity-map", label: "Action Traces", description: "Follow identity-to-action paths" },
+      { href: "/reports/value", label: "POV / value report", description: "What Hawk AI found, did and is worth, with exports" },
     ],
   },
   {
