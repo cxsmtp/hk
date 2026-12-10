@@ -68,10 +68,26 @@ ENV PYTHONUNBUFFERED=1
 # client (Debian 13's), which dumps and restores the PostgreSQL 16 of deploy/compose.yaml; pinned to the version tested,
 # as the base image is pinned by its digest and the Python packages by their hashes.
 # TODO(owner): pin through snapshot.debian.org, so the build still finds this exact version after a security update.
+# Text in images (app/services/ocr_engine.py): the tesseract OCR engine (Debian 13's 5.5.0, same version on amd64 and
+# arm64) and its language data: English, the orientation / script model (osd), Arabic, Persian, Urdu, Hindi, Marathi,
+# Bengali, Gujarati, Tamil, Telugu, Malayalam (Gulf and India), French, German, Spanish, Italian, Portuguese, Dutch
+# (Europe and the US). About 130 MB installed (about 37 MB of it libicu76, which the appliance needs anyway), 47 MB
+# downloaded. Without it, images and scanned PDFs are content that could not be checked (Settings → About).
+# OMP_THREAD_LIMIT=1: one thread per OCR run; tesseract's own threads fight each other on a busy server (10-100x slower).
 RUN apt-get update \
   && apt-get upgrade -y --no-install-recommends \
   && apt-get install -y --no-install-recommends postgresql-client-17=17.12-0+deb13u1 \
-  && rm -rf /var/lib/apt/lists/*
+    tesseract-ocr=5.5.0-1+b1 libtesseract5=5.5.0-1+b1 \
+    tesseract-ocr-eng=1:4.1.0-2 tesseract-ocr-osd=1:4.1.0-2 \
+    tesseract-ocr-ara=1:4.1.0-2 tesseract-ocr-fas=1:4.1.0-2 tesseract-ocr-urd=1:4.1.0-2 \
+    tesseract-ocr-hin=1:4.1.0-2 tesseract-ocr-mar=1:4.1.0-2 tesseract-ocr-ben=1:4.1.0-2 tesseract-ocr-guj=1:4.1.0-2 \
+    tesseract-ocr-tam=1:4.1.0-2 tesseract-ocr-tel=1:4.1.0-2 tesseract-ocr-mal=1:4.1.0-2 \
+    tesseract-ocr-fra=1:4.1.0-2 tesseract-ocr-deu=1:4.1.0-2 tesseract-ocr-spa=1:4.1.0-2 tesseract-ocr-ita=1:4.1.0-2 \
+    tesseract-ocr-por=1:4.1.0-2 tesseract-ocr-nld=1:4.1.0-2 \
+  && rm -rf /var/lib/apt/lists/* \
+  && tesseract --version \
+  && test "$(tesseract --list-langs 2>/dev/null | tail -n +2 | wc -l)" -ge 18
+ENV OMP_THREAD_LIMIT=1
 
 COPY apps/api/requirements.txt /tmp/requirements.txt
 COPY --from=builder /wheels /wheels
