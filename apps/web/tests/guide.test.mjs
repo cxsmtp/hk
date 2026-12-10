@@ -264,3 +264,32 @@ test("the guide ships as console pages, not as Markdown files", () => {
   for (const path of ["apps/web/src/lib/guide", "apps/web/src/app/settings/guide"]) assert.ok(exists(path));
   assert.ok(!exists("docs/guide.md") && !exists("apps/web/src/lib/guide/README.md"));
 });
+
+test("the install guide covers macOS and Windows with Podman, with the appliance's real ports, volume and certificate path", () => {
+  const install = guideTopic("install");
+  const podman = install.sections.find((s) => s.id === "podman-mac-windows");
+  const trust = install.sections.find((s) => s.id === "trust-certificate");
+  assert.ok(podman && trust);
+  const lines = (section) => section.blocks.flatMap((b) => (b.kind === "code" ? b.lines : []));
+  const text = (section) => section.blocks.flatMap((b) => (b.kind === "steps" || b.kind === "list" ? b.items : b.kind === "code" ? [] : [b.text])).join("\n");
+  const run = "podman run -d --name hawk-ai -p 8443:8443 -p 8080:8080 -e PORT=8443 -e HTTP_REDIRECT_PORT=8080 -e HAWK_HOST=localhost -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest";
+  assert.ok(lines(podman).includes("podman machine init") && lines(podman).includes("podman machine start"));
+  assert.ok(lines(podman).includes(run));
+  assert.ok(lines(podman).some((l) => l.includes("--pull=always") && l.includes("-v hawk-ai:/data")));
+  assert.match(text(podman), /Podman Desktop/);
+  assert.match(podman.blocks.find((b) => b.kind === "note").text, /hk-installer/);
+  // What the command relies on is what the appliance image really has.
+  const dockerfile = repo("infra/Dockerfile.appliance");
+  assert.match(dockerfile, /EXPOSE 8443 8080/);
+  assert.match(dockerfile, /VOLUME \["\/data"\]/);
+  assert.match(dockerfile, /HAWK_DATA_DIR=\/data\/hawk/);
+  const appliance = repo("infra/appliance/rootfs/usr/local/bin/hawk-appliance");
+  for (const name of ["HAWK_HOST", "PORT", "HTTP_REDIRECT_PORT"]) assert.ok(appliance.includes(`"${name}"`), name);
+  // The certificate the trust steps copy is where the API makes the self-signed one (HAWK_DATA_DIR/tls/self-signed.crt).
+  assert.ok(lines(trust).includes("podman cp hawk-ai:/data/hawk/tls/self-signed.crt hawk-ai.crt"));
+  assert.match(repo("apps/api/app/services/https_manager.py"), /self\.dir = self\.data_dir \/ "tls"/);
+  assert.match(repo("apps/api/app/services/tls_service.py"), /directory \/ "self-signed\.crt"/);
+  assert.match(text(trust), /Keychain Access[\s\S]*Always Trust/);
+  assert.match(text(trust), /certmgr\.msc[\s\S]*Trusted Root Certification Authorities/);
+  assert.match(text(trust), /browser extension/);
+});

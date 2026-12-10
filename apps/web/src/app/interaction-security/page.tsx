@@ -23,6 +23,7 @@ import { resolvePresentationState } from "@/lib/presentation-state";
 import { actionDetailHref } from "@/lib/action-integrity-links";
 import { approvalIsV2, buildApprovalDecisionPayload, createDecisionIdempotencyKey } from "@/lib/approval-workflow";
 import type { AISystem, ApprovalRequest, EnforcementEvent, ExtensionPolicySync } from "@/lib/types";
+import { guardianActionLabel } from "@/lib/guardian-actions";
 
 function shortHash(value?: string | null): string {
   const text = String(value || "").trim();
@@ -482,6 +483,20 @@ function InteractionSecurityContent() {
                       {typeof selectedEvent.document_block_count === "number" ? <span>Content blocks: {selectedEvent.document_block_count}</span> : null}
                     </div>
                     <p className="mt-2 text-xs text-slate-500">Entity counts: {Object.entries(selectedEvent.reversible_masking.entity_type_counts || {}).map(([type, count]) => `${type} ${Number(count || 0)}`).join(", ") || "0"}</p>
+                  </div>
+                ) : null}
+
+                {selectedEvent.guardian_actions?.length ? (
+                  <div className="rounded-lg border border-[#2a3348] bg-[#101524] p-3" data-testid="guardian-follow-ups">
+                    <p className="mb-2 text-sm font-semibold text-slate-100">Guardian follow-ups</p>
+                    <ul className="space-y-1 text-sm text-slate-300">
+                      {selectedEvent.guardian_actions.map((row, idx) => (
+                        <li key={`${selectedEvent.id}-follow-up-${idx}`} className={`rounded border px-2 py-1 ${row.status === "queued" ? "border-[#2a3348] bg-[#0f1218]" : "border-amber-300/25 bg-amber-300/[0.05] text-amber-100"}`}>
+                          <span className="text-xs text-slate-500">{row.guardian_id} · </span>
+                          {guardianActionLabel(row)}
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 ) : null}
 

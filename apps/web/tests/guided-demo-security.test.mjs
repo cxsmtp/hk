@@ -12,3 +12,16 @@ test("guided demo preserves hardened MCP authority and demonstrates fail-closed 
   assert.doesNotMatch(page, /Expected MCP allowed action decision=allow/);
   assert.doesNotMatch(page, /api\.mintAgentToken/);
 });
+
+test("guided demo simulation DSL carries no tenant_id of its own (the server fills in the caller's)", () => {
+  const start = page.indexOf("function buildSimulationDsl(");
+  assert.ok(start >= 0, "buildSimulationDsl is defined");
+  const end = page.indexOf("\n}\n", start);
+  const builder = page.slice(start, end);
+  assert.doesNotMatch(builder, /tenant_id/);
+  assert.doesNotMatch(builder, /tenantId/);
+  assert.doesNotMatch(page, /ignored-by-normalizer/);
+  for (const call of page.matchAll(/buildSimulationDsl\(\{([\s\S]*?)\}\)/g)) {
+    assert.doesNotMatch(call[1], /tenant/i);
+  }
+});

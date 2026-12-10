@@ -67,7 +67,7 @@ export const licence: GuideTopic = {
       blocks: [
         {
           kind: "p",
-          text: "Hawk AI is licensed per person. A **licensed user** is a distinct person (by email) seen using AI through Hawk AI in the last 30 days: AI activity reported by the browser extension or the desktop guard, and gateway calls made for a person. Administrators who only use the console are not counted, and neither are application keys. The count is kept automatically; a seat is released 30 days after its person last used AI.",
+          text: "Hawk AI is licensed per person. A **licensed user** is a distinct person (by email) seen using AI through Hawk AI in the last 30 days: AI activity reported by the browser extension, and gateway calls made for a person (the desktop guard is in preview and not yet available for download). Administrators who only use the console are not counted, and neither are application keys. The count is kept automatically; a seat is released 30 days after its person last used AI.",
         },
         {
           kind: "p",

@@ -332,7 +332,12 @@ def test_the_chrome_policy_for_this_server(env, signing_key):
     }
     assert "*://chatgpt.com" in policy["extensionSettings"][extension_id]["runtime_allowed_hosts"]
     # The keys extension/src/policy-sync.ts reads from chrome.storage.managed.
-    assert policy["managedStorage"] == {"api_base_url": "https://localhost:8333/api", "enterprise_managed": True, "policy_locked": True}
+    assert policy["managedStorage"] == {
+        "api_base_url": "https://localhost:8333/api",
+        "enterprise_managed": True,
+        "policy_locked": True,
+        "block_ai_sites_when_unprotected": False,
+    }
 
     snippets = policy["snippets"]
     reg = snippets["windowsReg"]
@@ -343,6 +348,7 @@ def test_the_chrome_policy_for_this_server(env, signing_key):
     assert f"[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Google\\Chrome\\3rdparty\\extensions\\{extension_id}\\policy]" in reg["chrome"]
     assert '"api_base_url"="https://localhost:8333/api"' in reg["chrome"]
     assert '"policy_locked"=dword:00000001' in reg["chrome"]
+    assert '"block_ai_sites_when_unprotected"=dword:00000000' in reg["chrome"]
     settings_line = next(line for line in reg["chrome"].split("\r\n") if line.startswith('"ExtensionSettings"='))
     settings_json = settings_line.split("=", 1)[1][1:-1].replace('\\"', '"').replace("\\\\", "\\")
     assert json.loads(settings_json) == policy["extensionSettings"]
@@ -368,7 +374,12 @@ def test_the_chrome_policy_for_this_server(env, signing_key):
 
     admin = snippets["googleAdmin"]
     assert any(extension_id in step and update_url in step for step in admin["steps"])
-    assert admin["policyForExtensions"] == {"api_base_url": {"Value": "https://localhost:8333/api"}, "enterprise_managed": {"Value": True}, "policy_locked": {"Value": True}}
+    assert admin["policyForExtensions"] == {
+        "api_base_url": {"Value": "https://localhost:8333/api"},
+        "enterprise_managed": {"Value": True},
+        "policy_locked": {"Value": True},
+        "block_ai_sites_when_unprotected": {"Value": False},
+    }
 
 
 def test_the_extension_catalogue_is_public_data(env):

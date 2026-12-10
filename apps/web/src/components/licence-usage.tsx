@@ -130,7 +130,7 @@ export function LicenceUsageSection() {
   return (
     <PageSection
       title="Licensed users"
-      description="A licensed user is a person seen using AI through Hawk AI (the browser extension, the desktop guard or the gateway) in the last 30 days. Administrators who do not use AI, and application keys, are not counted."
+      description="A licensed user is a person seen using AI through Hawk AI (the browser extension or the gateway) in the last 30 days. The desktop guard is in Preview — not yet available for download. Administrators who do not use AI, and application keys, are not counted."
     >
       {problem ? <p className="text-sm text-red-400">{problem}</p> : null}
       {!view && !problem ? <p className="text-sm text-slate-500">Loading…</p> : null}

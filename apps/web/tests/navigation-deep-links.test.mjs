@@ -22,3 +22,14 @@ test("Trust Center CTA returns to the one operational Command Center", () => {
   assert.match(dashboard, /href="\/dashboard\/command-center"/);
   assert.doesNotMatch(dashboard, /href="\/trust-center"/);
 });
+
+test("the Command Center runbook links only to pages that exist (no /trust-center page)", () => {
+  const commandCenter = readFileSync(new URL("../src/app/dashboard/command-center/page.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(commandCenter, /href="\/trust-center"/);
+  assert.match(commandCenter, /href="\/governance"/);
+  for (const match of commandCenter.matchAll(/href="(\/[a-z0-9\-/]+)"/g)) {
+    const route = match[1];
+    const page = new URL(`../src/app${route}/page.tsx`, import.meta.url);
+    assert.equal(existsSync(page), true, `${route} has a page`);
+  }
+});

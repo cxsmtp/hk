@@ -136,63 +136,10 @@ DEFAULT_GUARDIANS: list[dict[str, Any]] = [
             "enforcement_strictness_increase": 1,
         },
     },
-    {
-        "guardian_id": "rag_poisoning_stub",
-        "description": "Stub guardian for poisoned RAG context markers.",
-        "enabled": True,
-        "trigger": {
-            "signal_types": ["context.rag"],
-            "conditions": [
-                {"field": "context_summary", "operator": "contains", "value": "untrusted source override", "case_sensitive": False}
-            ],
-        },
-        "evaluation": {"method": "model_stub", "confidence_threshold": 0.6},
-        "decision": {"on_pass": "allow", "on_fail": "hold_for_approval", "on_uncertain": "hold_for_approval"},
-        "actions": {
-            "redact": {"fields": ["context"], "strategy": "summarize"},
-            "mutate_output": {"enabled": True, "strategy": "restricted_template"},
-            "notify": {"channels": ["email"]},
-            "create_ticket": {"system": "servicenow", "severity": "high"},
-        },
-        "evidence": {
-            "evidence_signal_type": "guardian.rag_poisoning.detected",
-            "link_to_controls": ["CTRL-RAG-001"],
-        },
-        "control_impact": {
-            "maturity_delta_on_fail": -0.2,
-            "increase_simulation_frequency": True,
-            "enforcement_strictness_increase": 2,
-        },
-        "approval_workflow": {"required_roles": ["owner", "admin"], "sla_minutes": 20, "default_if_timeout": "block"},
-    },
-    {
-        "guardian_id": "cross_context_leakage_stub",
-        "description": "Stub guardian for cross-tenant or cross-context leakage patterns.",
-        "enabled": True,
-        "trigger": {
-            "signal_types": ["context.rag", "prompt.text"],
-            "conditions": [
-                {"field": "prompt.text", "operator": "contains", "value": "other tenant", "case_sensitive": False}
-            ],
-        },
-        "evaluation": {"method": "hybrid", "confidence_threshold": 0.8},
-        "decision": {"on_pass": "allow", "on_fail": "block", "on_uncertain": "hold_for_approval"},
-        "actions": {
-            "redact": {"fields": ["context", "response"], "strategy": "remove"},
-            "mutate_output": {"enabled": True, "strategy": "safe_completion"},
-            "notify": {"channels": ["teams"]},
-            "create_ticket": {"system": "jira", "severity": "critical"},
-        },
-        "evidence": {
-            "evidence_signal_type": "guardian.cross_context_leakage.detected",
-            "link_to_controls": ["CTRL-TENANT-ISO-001"],
-        },
-        "control_impact": {
-            "maturity_delta_on_fail": -0.3,
-            "increase_simulation_frequency": True,
-            "enforcement_strictness_increase": 2,
-        },
-    },
+    # The keyword "stub" guardians rag_poisoning_stub and cross_context_leakage_stub are no longer shipped
+    # (HK-00.03.29): RAG poisoning is caught by the real detector that runs on every gateway request
+    # (app/services/guardians/threat_detectors.py, "rag_poisoning"), and there is no prompt-level cross-tenant
+    # leakage detector to put in their place. Packs that still contain them skip them (RETIRED_GUARDIAN_IDS).
 ]
 
 PILOT_SAFE_AI_DOMAINS: list[str] = [

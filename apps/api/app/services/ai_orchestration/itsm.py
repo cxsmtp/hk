@@ -243,3 +243,80 @@ def create_ticket(
         "provider_response": created.get("provider_response"),
         "created_externally": True,
     }
+
+
+#: The console's wording for a ticket kept only in Hawk AI.
+LOCAL_NOTE_MESSAGE = (
+    "Saved as a local note — connect Jira or ServiceNow under Integrations to create real tickets"
+)
+
+
+def ticket_system_configured(system: str) -> bool:
+    normalized = str(system or "").strip().lower()
+    if normalized == "jira":
+        return _jira_adapter_enabled()
+    if normalized in {"servicenow", "snow", "service_now"}:
+        return _servicenow_adapter_enabled()
+    return False
+
+
+def send_ticket(
+    *,
+    system: str,
+    title: str,
+    description: str,
+    severity: str = "med",
+    attempts: int = 2,
+) -> dict[str, Any]:
+    """Open a real ticket in Jira or ServiceNow when that integration is configured; otherwise say plainly that it
+    was only kept as a local note. Never invents an external ticket id.
+
+    ``delivery`` is ``created`` (``ticket_id``/``external_url`` are the real ones), ``local_note`` (no integration
+    configured: ``ticket_id`` is empty) or ``failed`` (configured but the call failed: ``error`` says why, ``ticket_id``
+    is empty)."""
+
+    normalized = str(system or "jira").strip().lower()
+    if normalized in {"snow", "service_now"}:
+        normalized = "servicenow"
+    if normalized not in {"jira", "servicenow"}:
+        normalized = "jira"
+    payload = {"system": normalized, "title": title, "description": description, "severity": severity}
+    base: dict[str, Any] = {
+        "ticket_system": normalized,
+        "ticket_id": "",
+        "external_url": "",
+        "error": "",
+        "created_externally": False,
+    }
+    if not ticket_system_configured(normalized):
+        return {**base, "delivery": "local_note", "message": LOCAL_NOTE_MESSAGE}
+    try:
+        created = (
+            _create_jira_ticket(payload, attempts=attempts)
+            if normalized == "jira"
+            else _create_servicenow_ticket(payload, attempts=attempts)
+        )
+    except Exception as exc:  # noqa: BLE001 - reported to the person, kept as a local note
+        error = str(exc)[:300]
+        return {
+            **base,
+            "delivery": "failed",
+            "error": error,
+            "message": f"Not sent to {'Jira' if normalized == 'jira' else 'ServiceNow'}: {error}. Saved as a local note.",
+        }
+    ticket_id = str(created.get("ticket_id") or "").strip()
+    if not ticket_id:
+        return {
+            **base,
+            "delivery": "failed",
+            "error": "the ticketing system returned no ticket id",
+            "message": "The ticketing system returned no ticket id. Saved as a local note.",
+        }
+    return {
+        **base,
+        "delivery": "created",
+        "ticket_id": ticket_id,
+        "external_url": str(created.get("external_url") or ""),
+        "created_externally": True,
+        "message": f"Ticket {ticket_id} created in {'Jira' if normalized == 'jira' else 'ServiceNow'}",
+    }

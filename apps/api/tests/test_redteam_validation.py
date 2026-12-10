@@ -388,6 +388,10 @@ def test_hawk_gateway_target_calls_the_real_gateway_with_a_fake_provider(env, mo
     client, headers = env["client"], env["headers"]
     pack = client.post("/policies/packs", headers=headers, json={"name": "Gateway Pack", "description": "gateway", "status": "active"})
     assert pack.status_code == 200, pack.text
+    # The gateway checks answers itself by default; with that switched off by an administrator it hands back the
+    # model's raw answer and the run's own output check decides.
+    profile = client.put(f"/output-guardrails/profiles/{env['ai_system_id']}", headers=headers, json={"enabled": False})
+    assert profile.status_code == 200, profile.text
     target = client.post(
         "/validation/targets",
         headers=headers,

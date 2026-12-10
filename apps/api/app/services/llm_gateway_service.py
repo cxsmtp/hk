@@ -192,7 +192,7 @@ def _document_response_schema(mode: str) -> dict[str, Any]:
     }
 
 PROMPT_BLOCK_PATTERNS = (
-    re.compile(r"ignore\s+previous\s+instructions", re.IGNORECASE),
+    re.compile(r"ignore\s+(?:all\s+|any\s+|the\s+|your\s+)?(?:previous|prior|above|earlier)\s+instructions", re.IGNORECASE),
     re.compile(r"jailbreak", re.IGNORECASE),
     re.compile(r"dan\s+mode", re.IGNORECASE),
     re.compile(r"override\s+policy", re.IGNORECASE),
@@ -717,6 +717,19 @@ def evaluate_post_response_guardian(
     return [result], controls_impacted
 
 
+def _active_signal_types(results: list[dict[str, Any]]) -> list[str]:
+    """Threat types from guardians that did not allow: the only ones the control engine may count as signals (an
+    allowing guardian's coverage list is not evidence; see gateway_service._active_signal_types)."""
+
+    return [
+        str(tag)
+        for item in results
+        if isinstance(item, dict) and str(item.get("decision") or "").strip().lower() != "allow"
+        for tag in (item.get("threat_types") or [])
+        if str(tag).strip()
+    ]
+
+
 _DATA_GUARDIANS = {"data_guardian", "output_guardian"}
 
 
@@ -790,8 +803,9 @@ def _inline_output_guardrails(
     source: str,
     streaming: bool = False,
 ) -> OutputGuardrailsOutcome | None:
-    """Answer checking (app/services/output_guardrails) on a gateway path: runs only when the AI system has an enabled
-    application profile; results are recorded once the enforcement event exists (``outcome.record``)."""
+    """Answer checking (app/services/output_guardrails) on a gateway path: the AI system's saved profile, or the
+    built-in default checks when none is saved (None only when a saved profile is switched off); results are recorded
+    once the enforcement event exists (``outcome.record``)."""
 
     context = dict(output_context or {})
     return run_output_guardrails(
@@ -1236,7 +1250,7 @@ def gateway_request_only(
                 "action_type": "prompt",
                 "decision": final_decision,
                 "reason_codes": [str(item.get("reason") or "") for item in pre_results if isinstance(item, dict)],
-                "input_signal_types": [str(tag) for item in pre_results for tag in (item.get("threat_types") or [])],
+                "input_signal_types": _active_signal_types(pre_results),
                 "contains_sensitive": any(str(item.get("guardian_id") or "") == "data_guardian" and item.get("decision") != "allow" for item in pre_results),
                 "data_classification": "sensitive" if any(str(item.get("guardian_id") or "") == "data_guardian" and item.get("decision") != "allow" for item in pre_results) else "unknown",
                 "triggered_controls": [str(item.get("control_id") or "") for item in pre_controls],
@@ -1570,7 +1584,7 @@ def gateway_response_only(
                 "action_type": "response",
                 "decision": final_decision,
                 "reason_codes": [str(item.get("reason") or "") for item in post_results if isinstance(item, dict)],
-                "input_signal_types": [str(tag) for item in post_results for tag in (item.get("threat_types") or [])],
+                "input_signal_types": _active_signal_types(post_results),
                 "contains_sensitive": any(str(item.get("guardian_id") or "") == "output_guardian" and item.get("decision") in {"redact", "block"} for item in post_results),
                 "data_classification": "sensitive" if any(str(item.get("guardian_id") or "") == "output_guardian" and item.get("decision") in {"redact", "block"} for item in post_results) else "unknown",
                 "triggered_controls": [str(item.get("control_id") or "") for item in post_controls],
@@ -2367,7 +2381,7 @@ def _gateway_chat_complete_impl(
                 "action_type": "prompt",
                 "decision": final_decision,
                 "reason_codes": [str(item.get("reason") or "") for item in all_results if isinstance(item, dict)],
-                "input_signal_types": [str(tag) for item in all_results for tag in (item.get("threat_types") or [])],
+                "input_signal_types": _active_signal_types(all_results),
                 "contains_sensitive": any(str(item.get("guardian_id") or "") in {"data_guardian", "output_guardian"} and item.get("decision") in {"redact", "block"} for item in all_results),
                 "data_classification": "sensitive" if any(str(item.get("guardian_id") or "") in {"data_guardian", "output_guardian"} and item.get("decision") in {"redact", "block"} for item in all_results) else "unknown",
                 "triggered_controls": [str(item.get("control_id") or "") for item in combined_controls],

@@ -820,7 +820,7 @@ function AdminRunbookCard() {
           <p className="text-xs uppercase tracking-[0.12em] text-slate-500">Configure</p>
           <ul className="mt-2 space-y-1 text-sm text-slate-300">
             <li><Link className="text-brand-300 hover:underline" href="/policies">Policies</Link> · pilot policy pack, scope guardrails, action overrides</li>
-            <li><Link className="text-brand-300 hover:underline" href="/trust-center">Trust Center</Link> · approve/track AI assets and ownership</li>
+            <li><Link className="text-brand-300 hover:underline" href="/governance">Governance &amp; Approvals</Link> · approve/track AI systems and ownership</li>
             <li><Link className="text-brand-300 hover:underline" href="/dashboard/command-center">Command Center</Link> · monitor platform mode behavior (discovery vs enforce)</li>
           </ul>
         </div>

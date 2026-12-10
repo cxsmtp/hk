@@ -16,6 +16,7 @@ import { domainOfHostPattern, resolveSiteCatalogue } from "./catalogue/site-cata
 import { resolveDetectionCatalogue } from "./catalogue/detection-catalogue";
 import { syncDynamicContentScripts, type DynamicSiteState } from "./dynamic-sites";
 import { blockedDomainsFromRules, blockedHostForUrl, blockedPageUrl } from "./blocked-site-rules";
+import { shouldBlockUnprotectedTab, unprotectedBlockedPageUrl } from "./unprotected-block";
 import { installAiConnectorRuntime } from "./ai-connector-runtime";
 import {
   blockedDataTransferResult,
@@ -719,7 +720,28 @@ if (typeof chrome !== "undefined" && chrome.permissions?.onAdded) {
   });
 }
 
-chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
+/**
+ * Managed option block_ai_sites_when_unprotected: a known AI site whose content script found no sign-in or policy
+ * is replaced by the Hawk AI page that says protection is not active yet. The option is read from the managed policy
+ * here, never taken from the message.
+ */
+async function maybeBlockUnprotectedTab(message: any, sender: chrome.runtime.MessageSender): Promise<void> {
+  const settings = await getSettings();
+  const tabUrl = sender.tab?.url || sender.url;
+  if (!shouldBlockUnprotectedTab({
+    enabled: settings.blockAiSitesWhenUnprotected,
+    active: Boolean(message?.active),
+    aiSite: message?.ai_site === true,
+    frameId: sender.frameId,
+    tabId: sender.tab?.id,
+    tabUrl,
+  })) return;
+  await chrome.tabs.update(sender.tab!.id!, {
+    url: chrome.runtime.getURL(unprotectedBlockedPageUrl(domainFromUrl(String(tabUrl || "")) || "")),
+  });
+}
+
+chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
   const type = String(message?.type || "");
 
   if (type === "GET_SITE_ACCESS" || type === "SYNC_DYNAMIC_SITES") {
@@ -940,6 +962,11 @@ chrome.runtime.onMessage.addListener((message: any, _sender, sendResponse) => {
     protectionInactiveReason = nextReason;
     sendResponse({ ok: true });
     if (changed) scheduleHealthReport("protection_state", true);
+    if (!active) {
+      void maybeBlockUnprotectedTab(message, sender).catch((error) => {
+        lastExtensionError = `unprotected_block_failed:${String(error)}`;
+      });
+    }
     return false;
   }
 

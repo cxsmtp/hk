@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -173,10 +174,18 @@ class FindingValidationPackResponse(BaseModel):
 
 class FindingTicketResponse(BaseModel):
     finding: FindingResponse
+    #: The real Jira/ServiceNow key when the ticket was created there; empty for a local note.
     ticket_id: str
     ticket_system: str
     severity: str
     created_at: datetime
+    #: created (in Jira/ServiceNow), local_note (no integration configured) or failed (configured, call failed).
+    delivery: str = "local_note"
+    external_url: str = ""
+    created_externally: bool = False
+    #: Id of the note kept in Hawk AI (always set; not an external ticket id).
+    local_note_id: str = ""
+    message: str = ""
 
 
 class RemediationActionResponse(BaseModel):
@@ -1412,45 +1421,78 @@ def create_finding_ticket(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    from app.services.ai_orchestration.itsm import send_ticket
+
     finding = _finding_or_404(db, finding_id=finding_id, tenant_id=ctx.tenant.id)
     now = datetime.now(timezone.utc)
-    ticket_id = f"TKT-{finding.finding_id[:8].upper()}-{int(now.timestamp())}"
     ticket_system = str(payload.system or "jira").strip().lower() or "jira"
     ticket_severity = _normalize_severity(payload.severity_override or finding.severity)
+    title = (
+        f"[{ticket_severity.upper()}] Hawk AI finding: {finding.finding_type} "
+        f"({finding.application or finding.ai_tool}) {finding.finding_id[:8]}"
+    )
+    description = "\n".join(
+        part
+        for part in [
+            f"Finding: {finding.finding_id}",
+            f"Severity: {ticket_severity}",
+            f"AI system: {finding.ai_system_id or '-'}",
+            f"Recommended action: {str(finding.recommended_action or '')[:2000]}",
+            f"Note: {payload.note.strip()}" if payload.note and payload.note.strip() else "",
+        ]
+        if part
+    )
+    sent = send_ticket(system=ticket_system, title=title, description=description, severity=ticket_severity)
+    ticket_system = sent["ticket_system"]
+    ticket_id = sent["ticket_id"]
+    local_note_id = f"note-{uuid.uuid4().hex[:12]}"
     finding.status = "reviewing" if finding.status == "open" else finding.status
-    note_suffix = f"Ticket {ticket_system.upper()}:{ticket_id} created at {now.isoformat()}."
+    if sent["delivery"] == "created":
+        note_suffix = f"Ticket {ticket_system.upper()}:{ticket_id} created at {now.isoformat()}"
+        if sent.get("external_url"):
+            note_suffix += f" ({sent['external_url']})"
+        note_suffix += "."
+    elif sent["delivery"] == "failed":
+        note_suffix = (
+            f"Tracking note saved at {now.isoformat()}; sending it to {ticket_system} failed: {sent.get('error')}."
+        )
+    else:
+        note_suffix = f"Tracking note saved at {now.isoformat()} (local only; no ticketing integration connected)."
     finding.recommended_action = f"{finding.recommended_action}\n\n{note_suffix}"
     if payload.note:
         finding.recommended_action = f"{finding.recommended_action}\nNote: {payload.note.strip()}"
 
+    record = {
+        "ticket_id": ticket_id,
+        "ticket_system": ticket_system,
+        "severity": ticket_severity,
+        "note": payload.note,
+        "delivery": sent["delivery"],
+        "external_url": sent.get("external_url") or "",
+        "error": sent.get("error") or "",
+        "local_note_id": local_note_id,
+    }
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,
         actor_user_id=current_user.id,
         actor_type="human",
-        action="findings.ticket.create",
+        action="findings.ticket.create" if sent["delivery"] == "created" else "findings.ticket.local_note",
         resource_type="finding",
         resource_id=finding.finding_id,
-        payload={
-            "ticket_id": ticket_id,
-            "ticket_system": ticket_system,
-            "severity": ticket_severity,
-            "note": payload.note,
-        },
+        payload=record,
     )
     evidence = create_evidence_node(
         db,
         tenant_id=ctx.tenant.id,
         node_type="finding_action",
-        signal_type="findings.ticket.created",
-        label=f"Ticket created for finding {finding.finding_id}",
-        payload={
-            "finding_id": finding.finding_id,
-            "ticket_id": ticket_id,
-            "ticket_system": ticket_system,
-            "severity": ticket_severity,
-            "note": payload.note,
-        },
+        signal_type="findings.ticket.created" if sent["delivery"] == "created" else "findings.ticket.local_note",
+        label=(
+            f"Ticket {ticket_id} created for finding {finding.finding_id}"
+            if sent["delivery"] == "created"
+            else f"Tracking note saved for finding {finding.finding_id}"
+        ),
+        payload={"finding_id": finding.finding_id, **record},
     )
     finding.evidence_node_ids = _unique_strings([*(finding.evidence_node_ids or []), evidence.id])
     db.commit()
@@ -1461,6 +1503,11 @@ def create_finding_ticket(
         ticket_system=ticket_system,
         severity=ticket_severity,
         created_at=now,
+        delivery=sent["delivery"],
+        external_url=sent.get("external_url") or "",
+        created_externally=bool(sent.get("created_externally")),
+        local_note_id=local_note_id,
+        message=str(sent.get("message") or ""),
     )
 
 

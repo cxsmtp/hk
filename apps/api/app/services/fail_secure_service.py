@@ -17,6 +17,14 @@ from app.services.job_run_service import write_scheduled_job_run
 
 
 BLOCKED_LIFECYCLE_STATES = {"prohibited", "blocked"}
+#: Lifecycle states in which an AI system is not in use: retired, paused or suspended. Its traffic is refused
+#: (403 on the gateway, naming the state) until it is made active again.
+INACTIVE_LIFECYCLE_STATES = {"retired", "suspended", "paused", "decommissioned"}
+
+#: The plain answer for a gateway call without an AI system.
+AI_SYSTEM_REQUIRED_MESSAGE = (
+    "ai_system_id is required: pass the id of an active AI system; see Governance \u2192 AI systems"
+)
 
 
 def check_db_connectivity(db: Session) -> None:
@@ -57,7 +65,7 @@ def validate_governance_context(
     without an AI system passes ``no_ai_system_context_reason`` (one of NO_AI_SYSTEM_CONTEXT_REASONS); should it
     give an ``ai_system_id`` all the same, that AI system is checked like any other."""
 
-    if not ai_system_id:
+    if not str(ai_system_id or "").strip():
         if no_ai_system_context_reason is None:
             return False, "no_ai_system_context"
         if no_ai_system_context_reason not in NO_AI_SYSTEM_CONTEXT_REASONS:
@@ -80,8 +88,12 @@ def validate_governance_context(
         return False, "risk_tier_prohibited"
 
     lifecycle = (ai_system.status or "").strip().lower()
-    if lifecycle in BLOCKED_LIFECYCLE_STATES:
+    if lifecycle in BLOCKED_LIFECYCLE_STATES or lifecycle in INACTIVE_LIFECYCLE_STATES:
         return False, f"lifecycle_{lifecycle}"
+    metadata = ai_system.metadata_json if isinstance(ai_system.metadata_json, dict) else {}
+    meta_lifecycle = str(metadata.get("lifecycle_state") or "").strip().lower()
+    if meta_lifecycle in BLOCKED_LIFECYCLE_STATES or meta_lifecycle in INACTIVE_LIFECYCLE_STATES:
+        return False, f"lifecycle_{meta_lifecycle}"
 
     return True, "ok"
 
@@ -230,6 +242,7 @@ def enforce_fail_secure_or_raise(
     request_id: str | None = None,
     no_ai_system_context_reason: str | None = None,
     unknown_ai_system_is_governance_block: bool = False,
+    governance_block_as_refusal: bool = False,
 ) -> None:
     """Raise 503 ``fail_secure_block`` unless the database answers and the governance context is valid.
 
@@ -238,7 +251,11 @@ def enforce_fail_secure_or_raise(
     either way.
 
     Without an AI system this denies (``governance_context_failed:no_ai_system_context``) unless the call site states
-    why it has none with ``no_ai_system_context_reason`` (see NO_AI_SYSTEM_CONTEXT_REASONS)."""
+    why it has none with ``no_ai_system_context_reason`` (see NO_AI_SYSTEM_CONTEXT_REASONS).
+
+    With ``governance_block_as_refusal`` (gateway routes) a governance decision that is not an outage (missing AI
+    system, an AI system that is not active) raises a 400/403 that says what to do instead of the 503; it is
+    recorded and denied all the same."""
 
     if not settings.fail_secure_mode:
         return
@@ -276,6 +293,20 @@ def enforce_fail_secure_or_raise(
     if not governance_ok:
         if unknown_ai_system_is_governance_block and governance_reason == "ai_system_not_found":
             raise UnregisteredAISystemBlock(ai_system_id)
+        if governance_block_as_refusal:
+            refusal = _gateway_governance_refusal(
+                db, tenant_id=tenant_id, ai_system_id=ai_system_id, reason=governance_reason
+            )
+            if refusal is not None:
+                _best_effort_record_fail_secure_event(
+                    db,
+                    tenant_id=tenant_id,
+                    module=module,
+                    reason=f"governance_context_failed:{governance_reason}",
+                    request_id=request_id,
+                    ai_system_id=ai_system_id,
+                )
+                raise refusal
         _raise_fail_secure(
             db=db,
             tenant_id=tenant_id,
@@ -284,6 +315,71 @@ def enforce_fail_secure_or_raise(
             request_id=request_id,
             ai_system_id=ai_system_id,
         )
+
+
+def _gateway_governance_refusal(
+    db: Session,
+    *,
+    tenant_id: str,
+    ai_system_id: str | None,
+    reason: str,
+) -> HTTPException | None:
+    """The client-facing answer for a governance decision that is not an outage, or None for a genuine outage.
+
+    Missing AI system -> 400, a known AI system that is not active (retired, paused, suspended, blocked, prohibited,
+    no risk tier) -> 403 naming its state and what to do. All of them deny; only outages stay a 503."""
+
+    if reason in {"no_ai_system_context", "invalid_no_ai_system_context_reason"}:
+        return HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "ai_system_required",
+                "reason_code": "ai_system_id_missing",
+                "message": AI_SYSTEM_REQUIRED_MESSAGE,
+            },
+        )
+    name = None
+    try:
+        row = db.scalar(select(AISystem).where(AISystem.id == ai_system_id, AISystem.tenant_id == tenant_id))
+        name = (row.name if row is not None else None) or None
+    except Exception:  # noqa: BLE001 - only used for the message
+        name = None
+    label = f'AI system "{name}"' if name else f"AI system {ai_system_id}"
+    where = "Governance \u2192 AI systems"
+    if reason.startswith("lifecycle_"):
+        state = reason[len("lifecycle_"):]
+        if state in {"prohibited", "blocked"}:
+            message = f"{label} is {state}: it cannot be used. Use a different, active AI system (see {where})."
+        else:
+            message = (
+                f"{label} is {state}, not active: requests for it are refused until an administrator makes it "
+                f"active again under {where}, or use a different, active AI system."
+            )
+        return HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "ai_system_not_active", "reason_code": reason, "state": state, "message": message},
+        )
+    if reason == "risk_tier_prohibited":
+        return HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "ai_system_not_active",
+                "reason_code": reason,
+                "state": "prohibited",
+                "message": f"{label} has the Prohibited risk tier: it cannot be used. Use a different AI system (see {where}).",
+            },
+        )
+    if reason == "risk_tier_missing":
+        return HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "ai_system_not_active",
+                "reason_code": reason,
+                "state": "unclassified",
+                "message": f"{label} has no risk tier yet: set its risk tier and have it approved under {where}.",
+            },
+        )
+    return None
 
 
 def enforce_gateway_fail_secure_or_raise(
@@ -298,12 +394,24 @@ def enforce_gateway_fail_secure_or_raise(
 ) -> None:
     """The fail-secure check for gateway and LLM-gateway routes.
 
-    Genuine governance-unavailable reasons (database down, governance query failed, no AI-system context, missing risk
-    tier, blocked lifecycle) stay a 503 ``fail_secure_block``. An AI system the tenant does not have is a governance
-    decision: the governance guard records it as shadow-AI usage and the route answers with the guard's 403
-    ``governance_context_blocked`` contract (``reason_code`` ``ai_system_not_registered``). Every path denies; should
-    the guard not block, the 403 is raised all the same."""
+    Only genuine governance outages (database down, governance query failed) stay a 503 ``fail_secure_block``.
+    No AI system given is a 400 ``ai_system_required``. An AI system that is not active (retired, paused, suspended,
+    blocked, prohibited, no risk tier) is a 403 ``ai_system_not_active`` naming its state. An AI system the tenant
+    does not have is recorded by the governance guard as shadow-AI usage and answered with a 404
+    ``governance_context_blocked`` (``reason_code`` ``ai_system_not_registered``). Every path denies; should the guard
+    not block, the 404 is raised all the same."""
 
+    if settings.fail_secure_mode and not str(ai_system_id or "").strip():
+        # Not an outage: the caller did not say which AI system. Recorded like any fail-secure denial.
+        _best_effort_record_fail_secure_event(
+            db,
+            tenant_id=tenant_id,
+            module=module,
+            reason="governance_context_failed:no_ai_system_context",
+            request_id=request_id,
+            ai_system_id=None,
+        )
+        raise _gateway_governance_refusal(db, tenant_id=tenant_id, ai_system_id=None, reason="no_ai_system_context")
     try:
         enforce_fail_secure_or_raise(
             db,
@@ -312,6 +420,7 @@ def enforce_gateway_fail_secure_or_raise(
             ai_system_id=ai_system_id,
             request_id=request_id,
             unknown_ai_system_is_governance_block=True,
+            governance_block_as_refusal=True,
         )
     except UnregisteredAISystemBlock:
         _raise_unregistered_ai_system_block(
@@ -360,8 +469,13 @@ def _raise_unregistered_ai_system_block(
             db.rollback()
         except Exception:
             pass
+    if reason_code == "ai_system_not_registered" or message == "Governance context blocked":
+        message = (
+            f"AI system {ai_system_id} was not found in this organisation: pass the id of an active AI system; "
+            "see Governance \u2192 AI systems"
+        )
     raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
+        status_code=status.HTTP_404_NOT_FOUND,
         detail={"code": "governance_context_blocked", "reason_code": reason_code, "message": message},
     )
 

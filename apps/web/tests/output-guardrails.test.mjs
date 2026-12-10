@@ -123,3 +123,13 @@ test("the try-an-answer request body", () => {
   assert.deepEqual(full.tool_outputs, [{ name: "tool-1", text: "r1" }, { name: "tool-2", text: "r2" }]);
   assert.equal(full.prompt, "q");
 });
+
+test("the console says Default checks when no answer-check profile is saved (HK-00.03.29)", async () => {
+  const { profileStatus } = await import("../src/lib/output-drift.mjs");
+  assert.equal(profileStatus({ stored: false, enabled: true, revision: 0 }).label, "Default checks");
+  assert.match(profileStatus({ stored: false, enabled: true, revision: 0 }).detail, /sensitive data redacted/);
+  assert.equal(profileStatus({ stored: true, enabled: true, revision: 3 }).label, "Saved profile (revision 3)");
+  assert.equal(profileStatus({ stored: true, enabled: false, revision: 4 }).label, "Answer checks off");
+  assert.match(page, /profileStatus\(profile\)\.label/);
+  assert.match(page, /title="Default checks"/);
+});

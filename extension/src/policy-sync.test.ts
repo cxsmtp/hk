@@ -255,6 +255,7 @@ describe("policy-sync auth refresh", () => {
       pilotOsVersion: "",
       enterpriseManaged: false,
       policyLocked: false,
+      blockAiSitesWhenUnprotected: false,
       backendUrlSource: "saved",
     };
   }
@@ -422,6 +423,7 @@ describe("policy-sync settings fallback", () => {
       browser: "edge",
       browser_profile: "edge-pilot-ring",
       policy_locked: true,
+      block_ai_sites_when_unprotected: true,
       hostname: "pilot-win-07",
       device_type: "desktop",
       os_version: "10.0.22631",
@@ -444,6 +446,7 @@ describe("policy-sync settings fallback", () => {
     expect(settings.pilotOsVersion).toBe("10.0.22631");
     expect(settings.enterpriseManaged).toBe(true);
     expect(settings.policyLocked).toBe(true);
+    expect(settings.blockAiSitesWhenUnprotected).toBe(true);
   });
 
   it("treats Brave as a supported Chromium-family browser for pilot telemetry", async () => {
@@ -465,6 +468,7 @@ describe("policy-sync settings fallback", () => {
     expect(settings.browserProfile).toBe("brave-user");
     expect(settings.enterpriseManaged).toBe(false);
     expect(settings.policyLocked).toBe(false);
+    expect(settings.blockAiSitesWhenUnprotected).toBe(false);
   });
 });
 

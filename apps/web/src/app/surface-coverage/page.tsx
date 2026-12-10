@@ -161,8 +161,8 @@ const OPERATOR_SURFACES = [
   },
   {
     name: "Endpoint Agent",
-    state: "Needs enrolled signed device",
-    badge: "Setup required",
+    state: "Preview — not yet available for download",
+    badge: "Preview",
     tone: "warn",
     sees: "Installed AI apps, local client metadata, files/process/network context, and endpoint heartbeat.",
     stops: "Endpoint commands and local file actions only after endpoint identity and policy freshness are current.",
@@ -655,7 +655,7 @@ export default function SurfaceCoveragePage() {
 
         <PageSection
           title="Surface Control Center"
-          description="Start with a concrete method: browser extension, MCP gateway, LLM gateway, or endpoint agent."
+          description="Start with a concrete method: browser extension, MCP gateway or LLM gateway. The endpoint agent is in preview and not yet available for download."
         >
           <div className="grid gap-4 xl:grid-cols-4">
             {OPERATOR_SURFACES.map((surface) => (

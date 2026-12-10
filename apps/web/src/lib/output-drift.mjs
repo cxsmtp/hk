@@ -143,3 +143,20 @@ export function checkRequestBody({ aiSystemId, prompt, answer, passages, toolOut
   if (tools.length) body.tool_outputs = tools.map((text, index) => ({ name: `tool-${index + 1}`, text }));
   return body;
 }
+
+/** Which answer checks run for an AI system: its saved profile, the built-in defaults when none is saved, or none
+ * when a saved profile is switched off. The gateway applies the same rule (HK-00.03.29). */
+export function profileStatus(profile) {
+  if (!profile) return { label: "", detail: "" };
+  if (!profile.stored) {
+    return {
+      label: "Default checks",
+      detail:
+        "No profile saved: answers through the gateway get the default checks (sensitive data redacted, answers that follow a planted instruction blocked, groundedness flagged when passages are sent). Save a profile to change them and to check scope.",
+    };
+  }
+  if (!profile.enabled) {
+    return { label: "Answer checks off", detail: "The saved profile switches answer checking off for this AI system." };
+  }
+  return { label: `Saved profile (revision ${profile.revision})`, detail: "Answers through the gateway are checked against this AI system's saved profile." };
+}

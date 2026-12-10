@@ -79,6 +79,8 @@ class Outcome:
             "answer_changed": self.original_answer_changed,
             "profile_revision": self.profile.revision,
             "profile_configured": self.profile.stored,
+            # "saved": the AI system's own profile; "default": no profile saved, the built-in default checks ran.
+            "profile_source": "saved" if self.profile.stored else "default",
             "engine_version": ENGINE_VERSION,
         }
         if self.streaming:
@@ -183,6 +185,15 @@ def evaluate(
     )
 
 
+def builtin_default_profile(ai_system_id: str) -> Profile:
+    """The answer checks that run when an AI system has no saved profile ("Default checks" in the console): the
+    default actions (types.DEFAULT_ACTIONS) with the judge model off, so only the built-in detectors run."""
+
+    profile = Profile(ai_system_id=ai_system_id, stored=False)
+    profile.judge.enabled = False
+    return profile
+
+
 def run_output_guardrails(
     db: Session,
     *,
@@ -207,16 +218,19 @@ def run_output_guardrails(
 ) -> Outcome | None:
     """Check one answer for one AI system.
 
-    With ``require_profile`` (the inline gateway paths), nothing runs and None is returned unless the AI system has an
-    enabled profile, so a gateway without answer-checking configured behaves exactly as before. The check endpoint
-    passes ``require_profile=False`` and gets the defaults (sensitive data redacted, injection compliance blocked,
-    groundedness flagged when passages are given; scope needs a profile)."""
+    Without a saved profile every path runs the built-in default checks (``builtin_default_profile``: sensitive data
+    redacted, an answer obeying an injected instruction blocked, groundedness flagged when passages are given; scope
+    needs a profile; never a judge model, so no latency beyond the built-in checks). A saved profile overrides them.
+    With ``require_profile`` (the inline gateway paths) a saved profile that an administrator switched off means no
+    answer checking: None is returned. The check endpoint passes ``require_profile=False`` and always runs."""
 
     from app.services.output_guardrails.service import load_profile
 
     profile = load_profile(db, tenant_id=tenant_id, ai_system_id=ai_system_id)
-    if require_profile and (not profile.stored or not profile.enabled):
+    if require_profile and profile.stored and not profile.enabled:
         return None
+    if not profile.stored:
+        profile = builtin_default_profile(ai_system_id)
     if not profile.enabled:
         profile = Profile(ai_system_id=ai_system_id, stored=profile.stored, revision=profile.revision)
     try:

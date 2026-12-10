@@ -28,6 +28,7 @@ import {
   formatScore,
   linesToList,
   listToLines,
+  profileStatus,
   severityLabel,
   severityTone,
   type BaselineForm,
@@ -377,7 +378,7 @@ function TryTab({ aiSystemId, profile }: { aiSystemId: string; profile: OutputPr
   return (
     <div className="grid gap-6 xl:grid-cols-2">
       <PageSection title="Answer to check" description="Paste a prompt, the model's answer and what it was given (retrieved passages, tool outputs). The checks run against this AI system's profile; the result is recorded like any checked answer (decisions and versions, no text).">
-        {profile && !profile.stored ? <p className="mb-3 rounded-md border border-amber-300/25 bg-amber-300/[0.06] p-2 text-xs text-amber-100">No profile saved for this AI system yet: the default actions apply, and scope is only checked once a purpose or topics are set.</p> : null}
+        {profile && !profile.stored ? <p className="mb-3 rounded-md border border-amber-300/25 bg-amber-300/[0.06] p-2 text-xs text-amber-100">Default checks: no profile saved for this AI system yet, so the default actions apply, and scope is only checked once a purpose or topics are set.</p> : null}
         <div className="space-y-3">
           <label className="block"><Label>Prompt (optional)</Label><textarea aria-label="Prompt" className={`${field} min-h-[60px]`} value={prompt} onChange={(event) => setPrompt(event.target.value)} /></label>
           <label className="block"><Label>Answer</Label><textarea aria-label="Answer" className={`${field} min-h-[120px]`} value={answer} onChange={(event) => setAnswer(event.target.value)} /></label>
@@ -497,7 +498,7 @@ function ProfileTab({ aiSystemId, profile, onSaved }: { aiSystemId: string; prof
   return (
     <div className="space-y-6">
       {!profile.stored ? (
-        <OperationalState state="ready-empty" title="No profile saved yet" description="These are the defaults. Describe what the application is for, its topics and approved sources, then save: answers through the gateway are then checked against this profile." />
+        <OperationalState state="ready-empty" title="Default checks" description="No profile saved yet: answers through the gateway get the default checks shown here (sensitive data redacted, answers that follow a planted instruction blocked, groundedness flagged when passages are sent). Describe what the application is for, its topics and approved sources, then save: answers are then checked against this profile instead." />
       ) : null}
       <PageSection title="What the application is for" description="Scope compares answers with the purpose and topics; topics accept alternatives separated by |, one per line.">
         <div className="grid gap-3 lg:grid-cols-2">
@@ -598,6 +599,11 @@ export default function OutputGuardrailsPage() {
             <select aria-label="AI system" className="rounded-md border border-[#2a3348] bg-[#0d131d] px-3 py-2 text-sm text-slate-100" value={aiSystemId} onChange={(event) => setAiSystemId(event.target.value)}>
               {systems.map((system) => <option key={system.id} value={system.id}>{system.name}</option>)}
             </select>
+            {profile ? (
+              <span className="ml-2 rounded-full border border-[#2a3348] px-2 py-0.5 text-[11px] text-slate-300" title={profileStatus(profile).detail} data-testid="answer-check-status">
+                {profileStatus(profile).label}
+              </span>
+            ) : null}
           </label>
         ) : undefined
       }

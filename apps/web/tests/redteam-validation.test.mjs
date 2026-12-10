@@ -43,3 +43,20 @@ test("replay mode and the live-model scenarios are explained, not hidden", () =>
   assert.match(page, /need a live model/);
   assert.match(page, /no MCP server is called yet/);
 });
+
+test("the Red team page shows the catalogue's executability split (HK-00.03.29)", async () => {
+  const { registerProductionAliases } = await import("./fixtures/ts-alias-hooks.mjs");
+  registerProductionAliases();
+  const { executabilityLine } = await import("../src/lib/redteam-validation.ts");
+  assert.equal(
+    executabilityLine({ total: 300, runnable_now: 198, expected_gaps: 49, needs_outside_environment: 53 }),
+    "198 runnable now · 49 expected gaps · 53 need an outside environment (of 300 scenarios)",
+  );
+  assert.equal(
+    executabilityLine({ total: 3, runnable_now: 1, expected_gaps: 1, needs_outside_environment: 1 }),
+    "1 runnable now · 1 expected gap · 1 needs an outside environment (of 3 scenarios)",
+  );
+  const pageSource = readFileSync(new URL("../src/app/validation/red-team/page.tsx", import.meta.url), "utf8");
+  assert.match(pageSource, /validationApi\.executability\(\)/);
+  for (const label of ["Runnable now", "Expected gaps", "Needs an outside environment"]) assert.match(pageSource, new RegExp(label));
+});

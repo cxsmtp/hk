@@ -71,7 +71,10 @@ def _settings_entry(update_url: str) -> dict[str, Any]:
     }
 
 
-def windows_powershell(*, extension_id: str, update_url: str, api_base_url: str, tenant_id: str, token: str) -> str:
+def windows_powershell(
+    *, extension_id: str, update_url: str, api_base_url: str, tenant_id: str, token: str,
+    block_ai_sites_when_unprotected: bool = False,
+) -> str:
     settings_json = json.dumps(_settings_entry(update_url), separators=(",", ":"))
     keys = "\n".join(f"    '{name}' = 'HKLM:\\{path}'" for name, path in WINDOWS_POLICY_KEYS.items())
     return f"""<#
@@ -88,6 +91,9 @@ $ApiBaseUrl = '{_safe(api_base_url, "api url")}'
 $TenantId = '{_safe(tenant_id, "tenant id")}'
 $EnrollmentToken = '{_safe(token, "token")}'
 $ExtensionSettingsEntry = '{settings_json}'
+# 1 = AI sites show a Hawk AI page ("protection isn't active on this browser yet") until the extension is signed in or
+# enrolled and has its policy. 0 (the default) = they open, with a "protection is not active" banner.
+$BlockAiSitesWhenUnprotected = {1 if block_ai_sites_when_unprotected else 0}
 
 function Get-Text([scriptblock]$Read) {{
   try {{ $value = & $Read; if ($null -eq $value) {{ return '' }}; return ([string]$value).Trim() }} catch {{ return '' }}
@@ -137,6 +143,7 @@ foreach ($Browser in $Browsers.Keys) {{
   }}
   Set-ItemProperty -Path $Policy -Name 'enterprise_managed' -Value 1 -Type DWord
   Set-ItemProperty -Path $Policy -Name 'policy_locked' -Value 1 -Type DWord
+  Set-ItemProperty -Path $Policy -Name 'block_ai_sites_when_unprotected' -Value $BlockAiSitesWhenUnprotected -Type DWord
   Write-Output "Hawk AI: policy written for $Browser."
 }}
 if ($EnrollmentToken -eq '{TOKEN_PLACEHOLDER}') {{
@@ -146,7 +153,10 @@ Write-Output "Hawk AI: done on $Hostname. The browsers pick the policy up within
 """
 
 
-def macos_shell(*, extension_id: str, update_url: str, api_base_url: str, tenant_id: str, token: str) -> str:
+def macos_shell(
+    *, extension_id: str, update_url: str, api_base_url: str, tenant_id: str, token: str,
+    block_ai_sites_when_unprotected: bool = False,
+) -> str:
     entry = _settings_entry(update_url)
     hosts = "".join(f"<string>{host}</string>" for host in entry["runtime_allowed_hosts"])
     settings_dict = (
@@ -170,6 +180,9 @@ API_BASE_URL='{_safe(api_base_url, "api url")}'
 TENANT_ID='{_safe(tenant_id, "tenant id")}'
 ENROLLMENT_TOKEN='{_safe(token, "token")}'
 SETTINGS_DICT='{settings_dict}'
+# true = AI sites show a Hawk AI page ("protection isn't active on this browser yet") until the extension is signed in
+# or enrolled and has its policy. false (the default) = they open, with a "protection is not active" banner.
+BLOCK_AI_SITES_WHEN_UNPROTECTED={"true" if block_ai_sites_when_unprotected else "false"}
 
 if [ "$(id -u)" -ne 0 ]; then echo "Hawk AI: run this script as root." >&2; exit 1; fi
 
@@ -202,6 +215,7 @@ for DOMAIN in {domains}; do
   fi
   defaults write "$EXT" enterprise_managed -bool true
   defaults write "$EXT" policy_locked -bool true
+  defaults write "$EXT" block_ai_sites_when_unprotected -bool "$BLOCK_AI_SITES_WHEN_UNPROTECTED"
   chmod 644 "$PREFS.plist" "$EXT.plist" 2>/dev/null || true
   echo "Hawk AI: policy written for $DOMAIN."
 done
@@ -214,7 +228,10 @@ echo "Hawk AI: done on $HOST_VALUE. Quit and reopen the browsers, or wait for th
 """
 
 
-def linux_shell(*, extension_id: str, update_url: str, api_base_url: str, tenant_id: str, token: str) -> str:
+def linux_shell(
+    *, extension_id: str, update_url: str, api_base_url: str, tenant_id: str, token: str,
+    block_ai_sites_when_unprotected: bool = False,
+) -> str:
     settings_json = json.dumps({extension_id: _settings_entry(update_url)}, separators=(",", ":"))
     dirs = " ".join(LINUX_POLICY_DIRS)
     return f"""#!/bin/sh
@@ -233,6 +250,10 @@ API_BASE_URL='{_safe(api_base_url, "api url")}'
 TENANT_ID='{_safe(tenant_id, "tenant id")}'
 ENROLLMENT_TOKEN='{_safe(token, "token")}'
 EXTENSION_SETTINGS='{settings_json}'
+# true = AI sites show a Hawk AI page ("protection isn't active on this browser yet") until the extension is signed in
+# or enrolled and has its policy. false (the default) = they open, with a "protection is not active" banner.
+BLOCK_AI_SITES_WHEN_UNPROTECTED={"true" if block_ai_sites_when_unprotected else "false"}
+case "$BLOCK_AI_SITES_WHEN_UNPROTECTED" in true|false) ;; *) BLOCK_AI_SITES_WHEN_UNPROTECTED=false ;; esac
 
 if [ "$(id -u)" -ne 0 ]; then echo "Hawk AI: run this script as root." >&2; exit 1; fi
 
@@ -277,7 +298,8 @@ for DIR in {dirs}; do
         "os_version": "$(json_escape "$OS_VERSION")",
         "os_user": "$(json_escape "$OS_USER")",
         "enterprise_managed": true,
-        "policy_locked": true
+        "policy_locked": true,
+        "block_ai_sites_when_unprotected": $BLOCK_AI_SITES_WHEN_UNPROTECTED
       }}
     }}
   }}
@@ -294,12 +316,16 @@ echo "Hawk AI: done on $HOST_VALUE. Restart the browsers, or wait for their next
 """
 
 
-def google_admin_policy(*, api_base_url: str, tenant_id: str, token: str) -> dict[str, Any]:
+def google_admin_policy(
+    *, api_base_url: str, tenant_id: str, token: str, block_ai_sites_when_unprotected: bool = False,
+) -> dict[str, Any]:
     policy: dict[str, Any] = {
         "api_base_url": {"Value": api_base_url},
         "tenant_id": {"Value": tenant_id},
         "enterprise_managed": {"Value": True},
         "policy_locked": {"Value": True},
+        # True: AI sites are blocked with a Hawk AI page until the extension is signed in or enrolled.
+        "block_ai_sites_when_unprotected": {"Value": bool(block_ai_sites_when_unprotected)},
     }
     if token != TOKEN_PLACEHOLDER:
         policy["enrollment_token"] = {"Value": token}
@@ -377,8 +403,20 @@ def guides(*, api_base_url: str) -> list[dict[str, Any]]:
     ]
 
 
-def scripts(*, extension_id: str | None, update_url: str, api_base_url: str, tenant_id: str | None, token: str | None) -> dict[str, Any]:
-    """The scripts, with the token when one was just made (else TOKEN_PLACEHOLDER)."""
+def scripts(
+    *,
+    extension_id: str | None,
+    update_url: str,
+    api_base_url: str,
+    tenant_id: str | None,
+    token: str | None,
+    block_ai_sites_when_unprotected: bool = False,
+) -> dict[str, Any]:
+    """The scripts, with the token when one was just made (else TOKEN_PLACEHOLDER).
+
+    Every script also writes block_ai_sites_when_unprotected (extension/managed_schema.json), false unless asked for,
+    so the administrator sees the option and can turn it on in one place.
+    """
 
     values = {
         "extension_id": extension_id or EXTENSION_ID_PLACEHOLDER,
@@ -386,6 +424,7 @@ def scripts(*, extension_id: str | None, update_url: str, api_base_url: str, ten
         "api_base_url": api_base_url,
         "tenant_id": tenant_id or TENANT_PLACEHOLDER,
         "token": token or TOKEN_PLACEHOLDER,
+        "block_ai_sites_when_unprotected": bool(block_ai_sites_when_unprotected),
     }
     return {
         "windows": {"fileName": SCRIPT_FILES["windows"], "contentType": "text/plain", "text": windows_powershell(**values)},
@@ -394,7 +433,12 @@ def scripts(*, extension_id: str | None, update_url: str, api_base_url: str, ten
         "googleAdmin": {
             "fileName": "hawk-ai-extension-google-admin.json",
             "contentType": "application/json",
-            "text": json.dumps(google_admin_policy(api_base_url=api_base_url, tenant_id=values["tenant_id"], token=values["token"]), indent=2) + "\n",
+            "text": json.dumps(google_admin_policy(
+                api_base_url=api_base_url,
+                tenant_id=values["tenant_id"],
+                token=values["token"],
+                block_ai_sites_when_unprotected=values["block_ai_sites_when_unprotected"],
+            ), indent=2) + "\n",
         },
         "hasToken": bool(token),
         "tokenPlaceholder": TOKEN_PLACEHOLDER,

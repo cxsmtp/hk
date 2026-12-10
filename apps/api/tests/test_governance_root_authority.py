@@ -131,7 +131,7 @@ def test_gateway_blocks_unregistered_ai(test_env) -> None:
         },
     )
 
-    assert response.status_code == 403, response.text
+    assert response.status_code == 404, response.text
     detail = response.json()["detail"]
     assert detail["code"] == "governance_context_blocked"
     assert detail["reason_code"] == "ai_system_not_registered"
@@ -204,7 +204,7 @@ def test_repeated_unknown_gateway_usage_escalates_to_stricter_shadow_controls(te
                 "attachments_meta": [],
             },
         )
-        assert response.status_code == 403, response.text
+        assert response.status_code == 404, response.text
         assert response.json()["detail"]["reason_code"] == "ai_system_not_registered"
 
     with session_local() as db:

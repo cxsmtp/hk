@@ -152,7 +152,11 @@ def test_findings_actions_and_traceability_chain(test_env) -> None:
     )
     assert ticket.status_code == 200, ticket.text
     ticket_body = ticket.json()
-    assert ticket_body["ticket_id"].startswith("TKT-")
+    # No ticketing integration is configured here: a local note, said plainly, with no made-up ticket id.
+    assert ticket_body["delivery"] == "local_note"
+    assert ticket_body["ticket_id"] == ""
+    assert ticket_body["local_note_id"]
+    assert "Saved as a local note" in ticket_body["message"]
     assert ticket_body["finding"]["status"] in {"reviewing", "open", "resolved", "accepted_risk"}
 
     filtered = client.get(

@@ -38,7 +38,14 @@ export const DEPLOYMENT_METHODS = [
   { key: "browser", label: "Browser Extension", observe: "Prompts and responses in managed browsers", control: "Block or warn before a browser prompt is sent", href: "/surface-coverage#browser-extension" },
   { key: "mcp", label: "MCP Gateway", observe: "Programs using MCP servers and tools", control: "Allow, require approval, or block routed tool calls", href: "/surface-coverage#mcp-gateway" },
   { key: "llm_gateway", label: "LLM Gateway", observe: "Apps sending model requests through the gateway", control: "Check prompts and responses before provider calls", href: "/surface-coverage#llm-gateway" },
-  { key: "endpoint", label: "Endpoint Agent", observe: "Files and programs on enrolled devices", control: "Apply file, process, and network controls when receipts are current", href: "/surface-coverage#endpoint-agent" },
+] as const;
+
+/** Advertised but not released: shown as a preview, never as one of the working control methods, and never counted
+ * as installed (HK-00.03.29). */
+export const PREVIEW_NOT_AVAILABLE = "Preview — not yet available for download";
+export const PREVIEW_METHODS = [
+  { key: "endpoint", label: "Endpoint Agent", observe: "Files and programs on enrolled devices", href: "/surface-coverage#endpoint-agent" },
+  { key: "desktop_guard", label: "Desktop Guard", observe: "AI desktop apps on managed computers", href: "/surface-coverage#endpoint-agent" },
 ] as const;
 
 function readableState(value: string): string {
@@ -131,10 +138,13 @@ export function DeployWorkspace() {
 
   return (
     <div className="space-y-5">
-      <WorkspaceHeader eyebrow="Deployments" title="Connect the four control methods" description="Set up Browser Extension, MCP Gateway, LLM Gateway, or Endpoint Agent, then review the evidence each connection returns." actions={<Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw className={cn("mr-2 h-4 w-4", loading && "animate-spin")} />Refresh evidence</Button>} />
+      <WorkspaceHeader eyebrow="Deployments" title="Connect the three control methods" description="Set up Browser Extension, MCP Gateway or LLM Gateway, then review the evidence each connection returns. Endpoint Agent and Desktop Guard are in preview and not yet available for download." actions={<Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw className={cn("mr-2 h-4 w-4", loading && "animate-spin")} />Refresh evidence</Button>} />
       {error ? <div className="rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-sm text-amber-200">{error}</div> : null}
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Deployment methods">
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Deployment methods">
         {DEPLOYMENT_METHODS.map((method) => <article key={method.key} className="rounded-[20px] border border-white/[0.07] bg-[#0c1016] p-4"><div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-slate-100">{method.label}</p><p className="mt-1 text-[11px] text-slate-500">{method.observe}</p></div><span className={cn("rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em]", methodStatus(method.key) === "Controlled" ? "border-emerald-400/20 text-emerald-300" : methodStatus(method.key) === "Unknown" ? "border-slate-400/20 text-slate-500" : "border-orange-400/20 text-orange-200")}>{loading ? "Loading" : methodStatus(method.key)}</span></div><p className="mt-3 text-[11px] leading-5 text-slate-600">{method.control}. Missing evidence stays Unknown.</p><Link href={method.href} className="mt-3 inline-flex items-center text-[11px] font-semibold text-orange-200 hover:text-orange-100">View setup and evidence <ArrowUpRight className="ml-1 h-3 w-3" /></Link></article>)}
+      </section>
+      <section className="grid gap-3 sm:grid-cols-2" aria-label="Preview methods">
+        {PREVIEW_METHODS.map((method) => <article key={method.key} className="rounded-[20px] border border-dashed border-white/[0.08] bg-[#0c1016]/60 p-4"><div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-slate-300">{method.label}</p><p className="mt-1 text-[11px] text-slate-600">{method.observe}</p></div><span className="rounded-full border border-slate-400/20 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-400">Preview</span></div><p className="mt-3 text-[11px] leading-5 text-slate-500">{PREVIEW_NOT_AVAILABLE}. It is not one of the working control methods and is not counted as installed.</p></article>)}
       </section>
       <details className="group rounded-[24px] border border-white/[0.08] bg-[#0b0f15]">
         <summary className="cursor-pointer list-none px-5 py-4 text-sm font-semibold text-slate-200">Technical deployment diagnostics</summary>
@@ -142,7 +152,7 @@ export function DeployWorkspace() {
         <div className="border-b border-white/[0.06] bg-[radial-gradient(circle_at_top_left,rgba(45,212,191,0.10),transparent_35%)] px-5 py-5">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-cyan-300/75">Endpoint identity & health</p>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-cyan-300/75">Endpoint identity & health · Preview</p>
               <h2 className="mt-2 text-lg font-semibold text-white">Signed device status</h2>
               <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-500">Shows enrolled endpoint identity, token auto-renewal, signed heartbeat freshness, local policy freshness, and command enforcement acceptance. Missing evidence stays visible.</p>
             </div>

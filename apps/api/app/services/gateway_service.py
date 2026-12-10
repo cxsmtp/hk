@@ -21,6 +21,7 @@ from app.db.models.enforcement import EnforcementEvent
 from app.db.models.monitoring import MonitoringSignal
 from app.db.models.policy import ApprovalRequest
 from app.db.models.user import User
+from app.services import guardian_action_delivery
 from app.services.ai_iam_service import (
     action_category_for,
     action_risk_for,
@@ -1253,6 +1254,34 @@ def _apply_threat_detectors(
     return final_decision
 
 
+def _active_signal_types(guardian_results: list[dict[str, Any]]) -> list[str]:
+    """Threat types the control engine may treat as signals: only from guardians that did not allow.
+
+    Each guardian lists the threat types it *covers* whatever it decided, so passing every guardian's list made the
+    control engine see prompt injection, leakage and so on in every prompt once a policy pack was active ("Hello" was
+    blocked). A guardian that allowed is evidence of nothing. A row without a decision is counted (fail closed)."""
+
+    out: list[str] = []
+    for row in guardian_results:
+        if not isinstance(row, dict):
+            continue
+        decision = str(row.get("decision") or "").strip().lower()
+        if decision == "allow":
+            continue
+        for item in row.get("threat_types") or []:
+            if str(item).strip():
+                out.append(str(item))
+    return out
+
+
+#: Guardian ids from older default policy packs that are no longer evaluated (HK-00.03.29), with the reason shown in
+#: the guardian result. Existing packs keep the rows; the gateway skips them.
+RETIRED_GUARDIAN_IDS: dict[str, str] = {
+    "rag_poisoning_stub": "retired keyword stub; the rag_poisoning threat detector covers RAG poisoning",
+    "cross_context_leakage_stub": "retired keyword stub; it matched ordinary wording, not real cross-tenant leakage",
+}
+
+
 def _collect_threat_types(guardian_results: list[dict[str, Any]]) -> list[str]:
     out: set[str] = set()
     for row in guardian_results:
@@ -1382,11 +1411,25 @@ def evaluate_guardians(
     control_impacts: list[dict[str, Any]] = []
     approval_requirements: list[dict[str, Any]] = []
 
-    prompt_lower = _as_text(payload.get("prompt", {}).get("text") or payload.get("prompt", "")).lower()
-    context_lower = _as_text(payload.get("context", {}).get("summary") or payload.get("context_summary", "")).lower()
-
     for guardian in guardians:
         guardian_contract_id = str(guardian.get("guardian_contract_id") or guardian.get("guardian_id") or str(uuid4()))
+        if str(guardian.get("guardian_id") or "") in RETIRED_GUARDIAN_IDS:
+            # Keyword stubs shipped in older default packs: skipped so existing installs stop misfiring. The real
+            # detectors (threat_detectors) still run on every request.
+            guardian_results.append(
+                {
+                    "guardian_contract_id": guardian_contract_id,
+                    "guardian_id": guardian.get("guardian_id"),
+                    "decision": "allow",
+                    "confidence": 1.0,
+                    "confidence_tier": "clear_negative",
+                    "arbiter_invoked": False,
+                    "matched_conditions": [],
+                    "threat_types": [],
+                    "actions_taken": {"retired": True, "reason": RETIRED_GUARDIAN_IDS[str(guardian.get("guardian_id"))]},
+                }
+            )
+            continue
         if not guardian.get("enabled", False):
             guardian_results.append(
                 {
@@ -1425,13 +1468,11 @@ def evaluate_guardians(
             outcome = "fail"
             base_decision = decision_map.get("on_fail", "block")
         else:
+            # Nothing matched: a pass. (An ordinary word such as "maybe" in the prompt used to count as uncertainty
+            # and could hold the prompt for approval; uncertainty now comes only from the arbiter below.)
             base_confidence = 0.2 if method == "rules" else 0.55
-            uncertain_hint = "maybe" in prompt_lower or "unclear" in context_lower
-            outcome = "uncertain" if method in {"model_stub", "hybrid"} and uncertain_hint and base_confidence < threshold else "pass"
-            if outcome == "uncertain":
-                base_decision = decision_map.get("on_uncertain", "warn")
-            else:
-                base_decision = decision_map.get("on_pass", "allow")
+            outcome = "pass"
+            base_decision = decision_map.get("on_pass", "allow")
 
         confidence_tier = classify_confidence_tier(
             confidence=base_confidence,
@@ -1494,6 +1535,8 @@ def evaluate_guardians(
                 actions_taken["create_ticket"] = ticket_cfg
             if escalation_cfg:
                 actions_taken["escalation_path"] = escalation_cfg
+            # Say what really happens to notify / create_ticket: queued for the worker, or not delivered and why.
+            guardian_action_delivery.annotate(actions_taken)
 
         if outcome == "fail":
             impact = guardian.get("legacy_control_impact") or {}
@@ -2253,8 +2296,9 @@ def llm_intercept(
         prompt=prompt,
     )
 
-    # Answer checking (app/services/output_guardrails) of the model's answer the caller reports, when the AI system has
-    # an enabled application profile. The caller shows ``output_guardrails.answer`` (redacted or replaced text).
+    # Answer checking (app/services/output_guardrails) of the model's answer the caller reports: the AI system's saved
+    # profile, or the built-in default checks when none is saved. The caller shows ``output_guardrails.answer``
+    # (redacted or replaced text).
     output_guardrails = None
     if response_text is not None and str(response_text).strip():
         from app.services.output_guardrails import run_output_guardrails
@@ -2405,12 +2449,7 @@ def llm_intercept(
                     for item in guardian_results
                     if isinstance(item, dict)
                 ],
-                "input_signal_types": [
-                    str(item)
-                    for row in guardian_results
-                    for item in (row.get("threat_types") or [])
-                    if str(item).strip()
-                ],
+                "input_signal_types": _active_signal_types(guardian_results),
                 "contains_sensitive": bool(trace_payload.get("contains_sensitive")),
                 "data_classification": str(trace_payload.get("data_classification") or "unknown"),
                 "destination_domain": str(trace_payload.get("api_endpoint") or ""),
@@ -2811,6 +2850,17 @@ def llm_intercept(
     db.flush()
     if output_guardrails is not None:
         output_guardrails.record(db, event_id=event.id)
+    # Guardian notify / create_ticket: handed to the worker, never sent in the request.
+    undelivered = guardian_action_delivery.dispatch(
+        tenant_id=tenant_id,
+        event_id=event.id,
+        ai_system_id=ai_system_id,
+        final_decision=final_decision,
+        guardian_results=guardian_results,
+    )
+    if undelivered is not None:
+        guardian_results = undelivered
+        event.guardian_results = undelivered
 
     _emit_gateway_monitoring_signal(
         db,
