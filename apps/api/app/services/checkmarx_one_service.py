@@ -49,40 +49,198 @@ logger = logging.getLogger("hawk.checkmarx_one")
 
 # ── Regional configuration ───────────────────────────────────────────────────
 
+# Checked against Checkmarx's own list (docs.checkmarx.com, "Checkmarx One regions", December 2026). Before
+# HK-00.03.30 EU2 and Singapore had the wrong host names (eu2., sg.) and DEU was missing, so those tenants could
+# never sign in.
 CHECKMARX_REGIONS: dict[str, dict[str, str]] = {
     "us": {
+        "label": "US",
         "iam_url": "https://iam.checkmarx.net",
         "api_url": "https://ast.checkmarx.net",
     },
     "us2": {
+        "label": "US2",
         "iam_url": "https://us.iam.checkmarx.net",
         "api_url": "https://us.ast.checkmarx.net",
     },
     "eu": {
+        "label": "EU",
         "iam_url": "https://eu.iam.checkmarx.net",
         "api_url": "https://eu.ast.checkmarx.net",
     },
     "eu2": {
-        "iam_url": "https://eu2.iam.checkmarx.net",
-        "api_url": "https://eu2.ast.checkmarx.net",
+        "label": "EU2",
+        "iam_url": "https://eu-2.iam.checkmarx.net",
+        "api_url": "https://eu-2.ast.checkmarx.net",
+    },
+    "deu": {
+        "label": "Germany (DEU)",
+        "iam_url": "https://deu.iam.checkmarx.net",
+        "api_url": "https://deu.ast.checkmarx.net",
     },
     "india": {
+        "label": "India",
         "iam_url": "https://ind.iam.checkmarx.net",
         "api_url": "https://ind.ast.checkmarx.net",
     },
     "anz": {
+        "label": "Australia & New Zealand",
         "iam_url": "https://anz.iam.checkmarx.net",
         "api_url": "https://anz.ast.checkmarx.net",
     },
     "singapore": {
-        "iam_url": "https://sg.iam.checkmarx.net",
-        "api_url": "https://sg.ast.checkmarx.net",
+        "label": "Singapore",
+        "iam_url": "https://sng.iam.checkmarx.net",
+        "api_url": "https://sng.ast.checkmarx.net",
     },
     "uae": {
+        "label": "UAE",
         "iam_url": "https://mea.iam.checkmarx.net",
         "api_url": "https://mea.ast.checkmarx.net",
     },
+    "israel": {
+        "label": "Israel (gov-il)",
+        "iam_url": "https://gov-il.iam.checkmarx.net",
+        "api_url": "https://gov-il.ast.checkmarx.net",
+    },
 }
+
+#: Other names people give a region (the host prefix, or the old spelling).
+CHECKMARX_REGION_ALIASES: dict[str, str] = {
+    "us1": "us",
+    "eu-2": "eu2",
+    "eu1": "eu",
+    "de": "deu",
+    "germany": "deu",
+    "ind": "india",
+    "in": "india",
+    "australia": "anz",
+    "sg": "singapore",
+    "sng": "singapore",
+    "mea": "uae",
+    "gov-il": "israel",
+    "il": "israel",
+}
+
+
+def checkmarx_region(value: Any) -> dict[str, str] | None:
+    """The region named (its key, label or an alias), or None."""
+
+    token = str(value or "").strip().lower().replace(" ", "")
+    if not token:
+        return None
+    token = CHECKMARX_REGION_ALIASES.get(token, token)
+    if token in CHECKMARX_REGIONS:
+        return CHECKMARX_REGIONS[token]
+    for region in CHECKMARX_REGIONS.values():
+        if region["label"].lower().replace(" ", "") == token:
+            return region
+    return None
+
+
+def _origin(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(str(url or "").strip())
+    if not parts.scheme or not parts.netloc:
+        return ""
+    return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+
+
+def _swap_host_kind(origin: str, *, to: str) -> str:
+    """eu.ast.checkmarx.net <-> eu.iam.checkmarx.net (ast.checkmarx.net <-> iam.checkmarx.net)."""
+
+    frm = "iam" if to == "ast" else "ast"
+    scheme, _, host = origin.partition("://")
+    labels = host.split(".")
+    if frm in labels:
+        labels[labels.index(frm)] = to
+        return f"{scheme}://{'.'.join(labels)}"
+    return ""
+
+
+def _jwt_claims(token: str) -> dict[str, Any]:
+    """The claims of a JWT, unverified: only to read where a Checkmarx One API key was issued (its region and
+    tenant). Nothing is trusted from it beyond the address it is then sent to, which the destination policy checks."""
+
+    import base64
+    import json
+
+    parts = str(token or "").split(".")
+    if len(parts) != 3:
+        return {}
+    body = parts[1] + "=" * (-len(parts[1]) % 4)
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(body.encode("ascii")).decode("utf-8"))
+    except Exception:  # noqa: BLE001 - not a JWT
+        return {}
+    return claims if isinstance(claims, dict) else {}
+
+
+def checkmarx_api_key(secrets: dict[str, Any]) -> str:
+    """The API key: saved as api_key / refresh_token, or pasted in the console's generic "Access token / API key"
+    field before HK-00.03.30 (saved as access_token). A Checkmarx One API key is an offline refresh token, never an
+    access token, so it is exchanged at the IAM like one."""
+
+    for key in ("api_key", "refresh_token"):
+        value = str(secrets.get(key) or "").strip()
+        if value:
+            return value
+    pasted = str(secrets.get("access_token") or secrets.get("token") or "").strip()
+    if pasted:
+        typ = str(_jwt_claims(pasted).get("typ") or "").strip().lower()
+        if typ in {"offline", "refresh"} or not typ:
+            return pasted
+    return ""
+
+
+def resolve_checkmarx_endpoints(connector_config: dict[str, Any], secrets: dict[str, Any]) -> dict[str, str]:
+    """Where this connector's Checkmarx One is: api_url, iam_url, tenant_name and how that was decided.
+
+    In order: an explicit base_url / iam_url (a region host pasted in any form, with or without a path), the region
+    chosen, then the issuer of the API key (it says the region and tenant it belongs to). ValueError in plain words for
+    a region nobody knows; never a silent fall back to the US region, which only gives "invalid credentials"."""
+
+    config = dict(connector_config or {})
+    base = _origin(str(config.get("base_url") or ""))
+    iam = _origin(str(config.get("iam_url") or ""))
+    region_value = str(config.get("region") or "").strip()
+    region = checkmarx_region(region_value)
+    if region_value and region is None and not base:
+        known = ", ".join(r["label"] for r in CHECKMARX_REGIONS.values())
+        raise ValueError(f"Checkmarx One region '{region_value}' is not one Hawk AI knows. Choose one of: {known}.")
+
+    claims = _jwt_claims(checkmarx_api_key(secrets))
+    issuer = str(claims.get("iss") or "")
+    issuer_origin = _origin(issuer)
+    issuer_realm = ""
+    if "/auth/realms/" in issuer:
+        issuer_realm = issuer.split("/auth/realms/", 1)[1].split("/", 1)[0]
+
+    source = "default"
+    # A pasted IAM address in the base URL field (people copy the sign-in page): use it as the IAM.
+    if base and not iam and _swap_host_kind(base, to="ast"):
+        iam, base = base, _swap_host_kind(base, to="ast")
+    if base:
+        api_url = base
+        iam_url = iam or _swap_host_kind(base, to="iam") or (region or CHECKMARX_REGIONS["us"])["iam_url"]
+        source = "base_url"
+    elif issuer_origin and _swap_host_kind(issuer_origin, to="ast"):
+        iam_url = iam or issuer_origin
+        api_url = _swap_host_kind(issuer_origin, to="ast")
+        source = "api_key"
+    elif region is not None:
+        api_url, iam_url = region["api_url"], iam or region["iam_url"]
+        source = "region"
+    else:
+        api_url, iam_url = CHECKMARX_REGIONS["us"]["api_url"], iam or CHECKMARX_REGIONS["us"]["iam_url"]
+
+    tenant_name = str(config.get("tenant_name") or secrets.get("tenant_name") or "").strip() or issuer_realm
+    if not tenant_name:
+        url_path = str(config.get("base_url") or "")
+        if "/auth/realms/" in url_path:
+            tenant_name = url_path.split("/auth/realms/", 1)[1].split("/", 1)[0]
+    return {"api_url": api_url.rstrip("/"), "iam_url": iam_url.rstrip("/"), "tenant_name": tenant_name, "source": source}
 
 
 def _checkmarx_destination_policy() -> OutboundDestinationPolicy:
@@ -228,7 +386,7 @@ class CheckmarxOneClient:
         response = self._request("POST", token_url, data=form_data)
         if response.status_code != 200:
             raise CheckmarxAuthError(
-                f"Authentication failed ({response.status_code}): {response.text[:500]}"
+                f"Authentication failed ({response.status_code}): {self._explain_token_refusal(response)}"
             )
         payload = response.json()
 
@@ -241,6 +399,37 @@ class CheckmarxOneClient:
 
         logger.info("Checkmarx One authenticated (expires_in=%ds)", expires_in)
         return self.access_token
+
+    def _explain_token_refusal(self, response: httpx.Response) -> str:
+        """What Checkmarx One IAM's refusal means, in words a person can act on (Keycloak answers OAuth errors)."""
+
+        try:
+            body = response.json()
+        except Exception:  # noqa: BLE001
+            body = {}
+        error = str((body or {}).get("error") or "").strip() if isinstance(body, dict) else ""
+        detail = str((body or {}).get("error_description") or "").strip() if isinstance(body, dict) else ""
+        where = f"tenant '{self.tenant_name}' at {self.iam_url}"
+        if response.status_code == 404 or "realm" in detail.lower():
+            return (
+                f"Checkmarx One has no {where}. Check the tenant name (the word after /auth/realms/ in your "
+                "Checkmarx One sign-in address) and the region."
+            )
+        if self.auth_mode == CheckmarxAuthMode.API_KEY:
+            if error == "invalid_grant" or response.status_code in {400, 401}:
+                return (
+                    f"Checkmarx One refused the API key for {where} ({error or response.status_code}"
+                    f"{': ' + detail if detail else ''}). The key may be expired or revoked, or belong to another "
+                    "tenant or region: create a new API key in Checkmarx One (Settings → Identity and Access "
+                    "Management → API Keys)."
+                )
+        if error in {"invalid_client", "unauthorized_client"} or response.status_code == 401:
+            return (
+                f"Checkmarx One refused the OAuth client for {where} ({error or response.status_code}). Check the "
+                "client ID and secret (Settings → Identity and Access Management → OAuth Clients)."
+            )
+        text = detail or error or response.text[:300]
+        return f"Checkmarx One sign-in at {where} answered {response.status_code}: {text}"
 
     def _headers(self) -> dict[str, str]:
         self.authenticate()
@@ -598,23 +787,24 @@ def create_client_from_connector_config(
       For client_credentials: client_id, client_secret
       For api_key: api_key (the refresh token from CxOne portal)
     """
-    region = str(connector_config.get("region", "us")).strip().lower()
-    region_urls = CHECKMARX_REGIONS.get(region, CHECKMARX_REGIONS["us"])
-
-    api_url = str(connector_config.get("base_url") or region_urls["api_url"]).rstrip("/")
-    iam_url = str(connector_config.get("iam_url") or region_urls["iam_url"]).rstrip("/")
+    endpoints = resolve_checkmarx_endpoints(connector_config, secrets)
+    api_url = endpoints["api_url"]
+    iam_url = endpoints["iam_url"]
     policy = destination_policy or _checkmarx_destination_policy()
     policy.validate(api_url, source="checkmarx")
     policy.validate(iam_url, source="checkmarx")
 
-    tenant_name = str(connector_config.get("tenant_name") or secrets.get("tenant_name") or "").strip()
+    tenant_name = endpoints["tenant_name"]
     if not tenant_name:
-        raise ValueError("Missing tenant_name in Checkmarx One connector config.")
+        raise ValueError(
+            "Missing tenant_name in Checkmarx One connector config. Enter the tenant name: the word after "
+            "/auth/realms/ in your Checkmarx One sign-in address."
+        )
 
     # Auto-detect auth mode
     client_id = str(secrets.get("client_id") or "").strip()
     client_secret = str(secrets.get("client_secret") or "").strip()
-    api_key = str(secrets.get("api_key") or secrets.get("refresh_token") or "").strip()
+    api_key = checkmarx_api_key(secrets)
 
     if client_id and client_secret:
         auth_mode = CheckmarxAuthMode.CLIENT_CREDENTIALS
@@ -807,6 +997,177 @@ def pull_all_findings(
             projects_pulled=0, scans_pulled=0, findings_pulled=0,
             findings=[], scan_summaries=[], raw_projects=[], raw_scans=[],
         )
+
+
+# ── Connector pull (Integrations → Pull now and the 15-minute schedule) ─────────
+
+CHECKMARX_READ_ROLES = 'the "ast-viewer" role (or at least view-projects, view-scans and view-results)'
+
+
+class CheckmarxApiError(Exception):
+    """A read Checkmarx One refused, in plain words; ``http_status`` is what it answered."""
+
+    def __init__(self, message: str, http_status: int | None = None) -> None:
+        super().__init__(message)
+        self.http_status = http_status
+
+
+def explain_checkmarx_http_error(exc: httpx.HTTPStatusError, *, what: str, api_url: str) -> CheckmarxApiError:
+    code = exc.response.status_code if exc.response is not None else 0
+    if code == 401:
+        message = f"Checkmarx One answered 401 to {what}: the access token was not accepted. Test the connection again; if it repeats, create a new API key."
+    elif code == 403:
+        message = (
+            f"Checkmarx One answered 403 to {what}: the API key's user or the OAuth client lacks a permission. "
+            f"Give it {CHECKMARX_READ_ROLES} in Checkmarx One → Settings → Identity and Access Management."
+        )
+    elif code == 404:
+        message = f"Checkmarx One answered 404 to {what} at {api_url}: check the region (the address of your Checkmarx One portal)."
+    elif code == 429:
+        message = f"Checkmarx One is limiting requests (429) on {what}; the next pull tries again."
+    elif code >= 500:
+        message = f"Checkmarx One had an error ({code}) on {what}; the next pull tries again."
+    else:
+        message = f"Checkmarx One answered {code} to {what}."
+    return CheckmarxApiError(message, code or None)
+
+
+def _cx_page(client: "CheckmarxOneClient", path: str, params: dict[str, Any], list_key: str, *, what: str, cap: int, page_size: int = 100) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    offset = 0
+    for _ in range(1000):
+        if len(rows) >= cap:
+            break
+        asked = min(page_size, cap - len(rows))
+        try:
+            payload = client._get(path, params={**params, "limit": asked, "offset": offset})
+        except httpx.HTTPStatusError as exc:
+            raise explain_checkmarx_http_error(exc, what=what, api_url=client.api_url) from exc
+        page = payload.get(list_key) if isinstance(payload, dict) else None
+        page = [row for row in (page or []) if isinstance(row, dict)]
+        rows.extend(page)
+        total = payload.get("filteredTotalCount", payload.get("totalCount")) if isinstance(payload, dict) else None
+        offset += len(page)
+        # Checkmarx One may answer fewer rows than asked (its own page limit): its total says whether more remain.
+        if not page or (isinstance(total, int) and offset >= total) or (not isinstance(total, int) and len(page) < asked):
+            break
+    return rows[:cap]
+
+
+_CX_SEVERITY = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low", "INFO": "info"}
+
+
+def collect_connector_items(
+    client: "CheckmarxOneClient",
+    *,
+    max_projects: int = 500,
+    max_results_per_scan: int = 1000,
+    max_findings: int = 5000,
+) -> dict[str, Any]:
+    """Every project, its latest completed scan and that scan's results (SAST, SCA, KICS…), paged as Checkmarx One
+    pages them (limit/offset). Raises CheckmarxAuthError / CheckmarxApiError when nothing can be read; a scan whose
+    results cannot be read is a warning and the rest is kept."""
+
+    client.authenticate()
+    projects = _cx_page(client, "/api/projects", {}, "projects", what="the project list (/api/projects)", cap=max_projects)
+    items: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    scans_read = 0
+    for project in projects:
+        project_id = str(project.get("id") or "")
+        if not project_id:
+            continue
+        project_name = str(project.get("name") or project_id)
+        items.append(
+            {
+                "item_type": "project",
+                "external_id": project_id,
+                "title": project_name,
+                "severity": "",
+                "status": "",
+                "category": "project",
+                "url": f"{client.api_url}/projects/{project_id}/overview",
+                "observed_at": str(project.get("updatedAt") or project.get("createdAt") or ""),
+                "details": {"groups": project.get("groups") or [], "tags": project.get("tags") or {}},
+            }
+        )
+        try:
+            scans = client._get(
+                "/api/scans",
+                params={"project-id": project_id, "statuses": "Completed,Partial", "limit": 1, "offset": 0, "sort": "-created_at"},
+            ).get("scans") or []
+        except httpx.HTTPStatusError as exc:
+            error = explain_checkmarx_http_error(exc, what=f"the scans of project {project_name} (/api/scans)", api_url=client.api_url)
+            if error.http_status in {401, 403} and not scans_read:
+                raise error from exc
+            warnings.append(str(error))
+            continue
+        for scan in [row for row in scans if isinstance(row, dict)][:1]:
+            scan_id = str(scan.get("id") or "")
+            if not scan_id:
+                continue
+            scans_read += 1
+            items.append(
+                {
+                    "item_type": "scan",
+                    "external_id": scan_id,
+                    "title": f"{project_name}: scan of {scan.get('branch') or 'default branch'}",
+                    "severity": "",
+                    "status": str(scan.get("status") or ""),
+                    "category": ",".join(str(e) for e in (scan.get("engines") or [])),
+                    "url": f"{client.api_url}/projects/{project_id}/scans?id={scan_id}",
+                    "observed_at": str(scan.get("updatedAt") or scan.get("createdAt") or ""),
+                    "details": {"project_id": project_id, "branch": scan.get("branch"), "engines": scan.get("engines") or []},
+                }
+            )
+            room = max_findings - sum(1 for item in items if item["item_type"] == "finding")
+            if room <= 0:
+                warnings.append(f"Stopped at {max_findings} findings; the rest are in Checkmarx One.")
+                break
+            try:
+                results = _cx_page(
+                    client,
+                    "/api/results",
+                    {"scan-id": scan_id},
+                    "results",
+                    what=f"the results of project {project_name} (/api/results)",
+                    cap=min(max_results_per_scan, room),
+                )
+            except CheckmarxApiError as error:
+                warnings.append(str(error))
+                continue
+            for result in results:
+                finding = _normalize_finding(result, scan_id, project)
+                title = finding.query_name or finding.package_name or str(result.get("description") or "")[:120] or "Finding"
+                where = finding.file_path or (f"{finding.package_name} {finding.package_version}".strip())
+                items.append(
+                    {
+                        "item_type": "finding",
+                        "external_id": finding.similarity_id and f"{project_id}:{finding.similarity_id}:{finding.scanner_type}" or finding.finding_id or f"{scan_id}:{len(items)}",
+                        "title": f"{title}{' in ' + where if where else ''}"[:500],
+                        "severity": _CX_SEVERITY.get(finding.severity, finding.severity.lower()),
+                        "status": f"{finding.state}{' / ' + str(result.get('status')) if result.get('status') else ''}",
+                        "category": finding.scanner_type,
+                        "url": f"{client.api_url}/results/{project_id}/{scan_id}/{finding.scanner_type or 'sast'}",
+                        "observed_at": finding.found_at or finding.first_found_at,
+                        "details": {
+                            "project": project_name,
+                            "project_id": project_id,
+                            "scan_id": scan_id,
+                            "file": finding.file_path,
+                            "line": finding.line_number,
+                            "cwe": finding.cwe_id,
+                            "cve": finding.cve_id,
+                            "package": finding.package_name,
+                            "package_version": finding.package_version,
+                            "first_found_at": finding.first_found_at,
+                        },
+                    }
+                )
+    findings = [item for item in items if item["item_type"] == "finding"]
+    if projects and scans_read and not findings and warnings and all("403" in w for w in warnings):
+        raise CheckmarxApiError(warnings[0], 403)
+    return {"projects": len(projects), "scans": scans_read, "findings": len(findings), "items": items, "warnings": warnings}
 
 
 # ── Hawk signal normalization (for monitoring_service.py consumption) ────────

@@ -17,6 +17,7 @@ from app.services.monitoring_service import (
     consume_runtime_intelligence_outputs,
     evaluate_scheduled_monitoring_remediation,
     ingest_monitoring_signal,
+    record_connector_failure,
     run_connector_once,
 )
 from app.services.simulation_pack_service import evaluate_simulation_coverage_remediation
@@ -53,7 +54,10 @@ def run_all_connectors(tenant_id: str) -> dict:
         configuration_errors: list[dict[str, str]] = []
         for connector in connectors:
             interval_minutes = max(1, int(connector.polling_interval_minutes or 15))
-            if connector.last_run_at is not None and (now - connector.last_run_at) < timedelta(minutes=interval_minutes):
+            last_run_at = connector.last_run_at
+            if last_run_at is not None and last_run_at.tzinfo is None:
+                last_run_at = last_run_at.replace(tzinfo=timezone.utc)
+            if last_run_at is not None and (now - last_run_at) < timedelta(minutes=interval_minutes):
                 continue
             connector_id = connector.id
             try:
@@ -61,35 +65,24 @@ def run_all_connectors(tenant_id: str) -> dict:
                 executed += 1
                 generated += len(signals)
                 db.commit()
-            except ValueError as exc:
-                if not _is_deterministic_connector_configuration_error(exc):
-                    raise
-
+            except Exception as exc:  # noqa: BLE001 - one connector's failure is said on it; the others still run
                 db.rollback()
-                persisted = db.get(Connector, connector_id)
-                if persisted is None or persisted.tenant_id != tenant_id:
-                    raise
-                reason = str(exc).strip()
-                logger.warning(
-                    "Connector not run: its configuration is invalid (%s)",
-                    reason,
-                    extra={"connector_id": connector_id, "tenant_id": tenant_id, "reason_code": "connector_configuration_invalid"},
+                persisted = record_connector_failure(db, tenant_id=tenant_id, connector_id=connector_id, error=exc)
+                if persisted is None:
+                    continue
+                reason_code = (
+                    "connector_configuration_invalid"
+                    if isinstance(exc, ValueError) and _is_deterministic_connector_configuration_error(exc)
+                    else "connector_pull_failed"
                 )
-                persisted.last_run_at = datetime.now(timezone.utc)
-                persisted.status = "degraded"
-                persisted.last_pull_status = "error"
-                persisted.last_pull_error = reason[:512]
-                persisted.last_signal_count = 0
-                persisted.is_stub = False
-                persisted.stub_reason = ""
+                logger.warning(
+                    "Connector not run: %s",
+                    persisted.last_pull_error,
+                    extra={"connector_id": connector_id, "tenant_id": tenant_id, "reason_code": reason_code},
+                )
                 db.commit()
                 executed += 1
-                configuration_errors.append(
-                    {
-                        "connector_id": connector_id,
-                        "reason_code": "connector_configuration_invalid",
-                    }
-                )
+                configuration_errors.append({"connector_id": connector_id, "reason_code": reason_code})
         if executed:
             logger.info(
                 "Connectors run: %d of %d, %d signal(s)",

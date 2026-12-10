@@ -947,6 +947,37 @@ def evaluate_scheduled_monitoring_remediation(
     }
 
 
+def record_pull_outcome(
+    connector: Connector,
+    *,
+    status: str,
+    at: datetime,
+    item_counts: dict[str, int] | None = None,
+    warnings: list[str] | None = None,
+    error: str | None = None,
+    message: str = "",
+) -> None:
+    """The connector's last pull, kept in metadata_json["last_pull"]: status, when, the items per type, the last
+    time it worked and what failed. Read by the Integrations cards (GET /monitoring/connectors)."""
+
+    metadata = dict(connector.metadata_json or {})
+    previous = dict(metadata.get("last_pull") or {})
+    counts = dict(item_counts or {})
+    worked = status in {"success", "partial"}
+    metadata["last_pull"] = {
+        "status": status,
+        "at": at.isoformat(),
+        "item_counts": counts,
+        "item_count": sum(counts.values()),
+        "warnings": list(warnings or [])[:10],
+        "error": error,
+        "message": message or (error or ""),
+        "last_success_at": at.isoformat() if worked else previous.get("last_success_at"),
+        "last_success_item_count": sum(counts.values()) if worked else previous.get("last_success_item_count"),
+    }
+    connector.metadata_json = metadata
+
+
 def run_connector_once(
     db: Session,
     *,
@@ -1000,7 +1031,22 @@ def run_connector_once(
     connector.last_pull_error = pull_result.error
     connector.last_signal_count = len(pull_result.normalized_signals)
 
-    if pull_result.status == "success":
+    # What was fetched lands in connector_items (Integrations → the connector → Fetched items), and the card's last
+    # pull line says it in plain words: when it last worked, how many items, and what failed.
+    from app.services.connector_item_service import store_items, summary_text
+
+    item_counts = store_items(db, connector=connector, items=pull_result.items, seen_at=now) if pull_result.items else {}
+    record_pull_outcome(
+        connector,
+        status=pull_result.status,
+        at=now,
+        item_counts=item_counts,
+        warnings=list(pull_result.warnings),
+        error=pull_result.error,
+        message=summary_text(status=pull_result.status, counts=item_counts, warnings=list(pull_result.warnings), error=pull_result.error),
+    )
+
+    if pull_result.status in {"success", "partial"}:
         connector.status = "active"
     elif pull_result.status == "stub":
         connector.status = "stub"
@@ -1010,7 +1056,7 @@ def run_connector_once(
     health_severity = (
         "low"
         if pull_result.status == "success"
-        else ("med" if pull_result.status == "stub" else "high")
+        else ("med" if pull_result.status in {"stub", "partial"} else "high")
     )
     health_signal = ingest_monitoring_signal(
         db,
@@ -1123,12 +1169,37 @@ def run_connector_once(
             "error": pull_result.error,
             "pulled_count": pull_result.pulled_count,
             "normalized_signal_count": len(pull_result.normalized_signals),
+            "item_counts": item_counts,
             "evidence_root_id": pull_root.id,
         },
     )
 
     db.flush()
     return generated
+
+
+def record_connector_failure(db: Session, *, tenant_id: str, connector_id: str, error: BaseException) -> Connector | None:
+    """A pull that could not even start (its address not allowed, its configuration incomplete…): said on the connector
+    in plain words, as a failed pull, after the caller rolled back. Returns the connector, or None if it is gone."""
+
+    from app.services.integration_connector_service import PROVIDERS, explain_connector_error
+
+    row = db.get(Connector, connector_id)
+    if row is None or row.tenant_id != tenant_id:
+        return None
+    provider = PROVIDERS.get(row.provider_key or row.connector_type)
+    message = explain_connector_error(provider, error)[:2000]
+    now = datetime.now(timezone.utc)
+    row.last_run_at = now
+    row.status = "degraded"
+    row.last_pull_status = "error"
+    row.last_pull_error = message
+    row.last_signal_count = 0
+    row.is_stub = False
+    row.stub_reason = ""
+    record_pull_outcome(row, status="error", at=now, error=message, message=f"Last pull failed: {message}")
+    db.flush()
+    return row
 
 
 def list_active_connectors(db: Session, *, tenant_id: str) -> list[Connector]:

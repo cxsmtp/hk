@@ -118,6 +118,9 @@ x-hawk-environment: &hawk-environment
   # A company web proxy (/settings/guide/network). Settings → Network & proxy is the usual place; these are the alternative.
   HTTPS_PROXY: ${HTTPS_PROXY:-}
   NO_PROXY: ${NO_PROXY:-}
+  # Connector addresses of your own (Jira Cloud, Fortinet, Netskope…), as JSON (deploy/.env.example). Before
+  # HK-00.03.30 compose did not pass it on, so those connectors could never be allowed.
+  OUTBOUND_DESTINATION_ALLOWLIST: ${OUTBOUND_DESTINATION_ALLOWLIST:-}
   SECRET_KEY_LOCK_ENABLED: "true"
   SECRET_KEY_LOCK_FILE: /run/hawk/secret_key.lock
   DATABASE_URL_FILE: /run/secrets/database_url

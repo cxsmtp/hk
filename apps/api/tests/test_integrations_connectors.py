@@ -991,7 +991,7 @@ def test_microsoft_graph_pull_enriches_oauth_supply_chain_context(test_env, monk
     connector_id = create_resp.json()["id"]
 
     def _fake_pull_http_signals(
-        provider, *, connector_config, secrets, headers, base_url, mappings=None, destination_policy=None
+        provider, *, connector_config, secrets, headers, base_url, mappings=None, destination_policy=None, **_kwargs
     ):
         del connector_config, secrets, headers, base_url, mappings
         from app.services.integration_connector_service import PullSignal
@@ -1136,7 +1136,7 @@ def test_google_workspace_pull_enriches_oauth_supply_chain_context(test_env, mon
     connector_id = create_resp.json()["id"]
 
     def _fake_pull_http_signals(
-        provider, *, connector_config, secrets, headers, base_url, mappings=None, destination_policy=None
+        provider, *, connector_config, secrets, headers, base_url, mappings=None, destination_policy=None, **_kwargs
     ):
         del connector_config, secrets, headers, base_url, mappings
         from app.services.integration_connector_service import PullSignal
@@ -1396,8 +1396,10 @@ def test_first_real_connector_pack_ingests_identity_cloud_and_jira_flows(test_en
             headers=headers,
             name="Checkmarx Connector",
             provider_key="checkmarx",
-            config={"base_url": "https://checkmarx.example.com"},
-            secrets={"access_token": "checkmarx-token"},
+            # Checkmarx One signs in at its IAM with the tenant name and an API key (a refresh token) or an OAuth
+            # client; a bare access token and no tenant could never pull (HK-00.03.30).
+            config={"base_url": "https://checkmarx.example.com", "tenant_name": "acme"},
+            secrets={"api_key": "checkmarx-api-key"},
         ),
         "crowdstrike": _create_connector(
             client,

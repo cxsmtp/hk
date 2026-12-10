@@ -250,7 +250,7 @@ from app.db.models.maturity_curve import (
     MaturityUsageBaseline,
     TenantMaturityEntitlement,
 )
-from app.db.models.monitoring import Connector, DriftAlert, MonitoringSignal
+from app.db.models.monitoring import Connector, ConnectorItem, DriftAlert, MonitoringSignal
 from app.db.models.native_control import (
     ControlCapabilityProfileRecord,
     NativeControlIntegration,
@@ -548,6 +548,7 @@ __all__ = [
     "AgentDelegation",
     "Connector",
     "MonitoringSignal",
+    "ConnectorItem",
     "DriftAlert",
     "ControlCapabilityProfileRecord",
     "NativeControlIntegration",

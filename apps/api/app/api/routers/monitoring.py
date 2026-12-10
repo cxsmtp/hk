@@ -4,7 +4,7 @@ import time
 from datetime import datetime
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import OperationalError
 from sqlalchemy import select
@@ -24,8 +24,10 @@ from app.services.monitoring_service import (
     connector_control_coverage,
     ingest_monitoring_signal,
     ingest_shadow_event,
+    record_connector_failure,
     run_connector_once,
 )
+from app.services.integration_connector_service import PROVIDER_SETUP_GUIDES
 from app.services.microsoft_graph_integration_service import (
     microsoft_graph_app_registration_template,
     build_microsoft_admin_consent_url,
@@ -174,6 +176,36 @@ class ConnectorResponse(BaseModel):
     metadata_json: dict
     has_secrets: bool
     last_run_at: datetime | None = None
+    # The card's plain-words line (app/services/monitoring_service.py record_pull_outcome).
+    last_success_at: str | None = None
+    last_item_count: int = 0
+    last_pull_message: str = ""
+    last_pull_warnings: list[str] = []
+    item_counts: dict[str, int] = {}
+    items_href: str = ""
+    setup_guide_href: str = ""
+
+
+class ConnectorUpdate(BaseModel):
+    name: str | None = None
+    enabled: bool | None = None
+    polling_interval_minutes: int | None = Field(default=None, ge=5, le=1440)
+    #: Merged into the saved configuration (a key set to null is removed).
+    config: dict | None = None
+    #: Merged into the saved, encrypted secrets (a key set to null or "" is removed); never returned.
+    secrets: dict | None = None
+
+
+class ConnectorTestStep(BaseModel):
+    step: str
+    ok: bool
+    message: str
+
+
+class ConnectorTestResponse(BaseModel):
+    ok: bool
+    message: str
+    steps: list[ConnectorTestStep]
 
 
 class ConnectorEvaluationConnectorResponse(BaseModel):
@@ -260,7 +292,16 @@ class ConnectorEvaluationResponse(BaseModel):
 
 
 def _connector_response_payload(row: Connector) -> dict:
+    last_pull = dict((row.metadata_json or {}).get("last_pull") or {})
+    provider_key = row.provider_key or row.connector_type
     return {
+        "last_success_at": last_pull.get("last_success_at"),
+        "last_item_count": int(last_pull.get("item_count") or 0),
+        "last_pull_message": str(last_pull.get("message") or (row.last_pull_error or "")),
+        "last_pull_warnings": [str(w) for w in (last_pull.get("warnings") or [])],
+        "item_counts": {str(k): int(v) for k, v in dict(last_pull.get("item_counts") or {}).items()},
+        "items_href": f"/integrations?connector={row.id}#fetched-items",
+        "setup_guide_href": PROVIDER_SETUP_GUIDES.get(provider_key, "/settings/guide/integrations"),
         "id": row.id,
         "tenant_id": row.tenant_id,
         "name": row.name,
@@ -789,11 +830,22 @@ def pull_connector_now(
         row = db.scalar(select(Connector).where(Connector.id == connector_id, Connector.tenant_id == ctx.tenant.id))
         if not row:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+        connector_id_value = row.id
         try:
             run_connector_once(db, tenant_id=ctx.tenant.id, connector=row)
             db.commit()
             db.refresh(row)
             return ConnectorResponse.model_validate(_connector_response_payload(row))
+        except ValueError as exc:
+            # The pull could not start (its address not allowed, its configuration incomplete): said on the
+            # connector, as the schedule would, rather than an unexplained server error.
+            db.rollback()
+            failed = record_connector_failure(db, tenant_id=ctx.tenant.id, connector_id=connector_id_value, error=exc)
+            db.commit()
+            if failed is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found") from exc
+            db.refresh(failed)
+            return ConnectorResponse.model_validate(_connector_response_payload(failed))
         except OperationalError as exc:
             db.rollback()
             if _is_sqlite_lock_error(exc) and attempt < SQLITE_LOCK_RETRY_ATTEMPTS:
@@ -810,6 +862,143 @@ def pull_connector_now(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail="Connector pull could not acquire database lock after retries.",
     )
+
+
+@router.post("/connectors/{connector_id}/test", response_model=ConnectorTestResponse)
+def test_connector(
+    connector_id: str,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    """Test connection: sign in, then one small read per kind of data, each step said in plain words (which
+    permission to grant, which region or address to fix). Stores nothing."""
+
+    from app.services.connector_test_service import check_connector_connection
+
+    row = db.scalar(select(Connector).where(Connector.id == connector_id, Connector.tenant_id == ctx.tenant.id))
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+    result = check_connector_connection(row)
+    write_audit_log(
+        db,
+        tenant_id=ctx.tenant.id,
+        actor_user_id=(ctx.user.id if ctx.user is not None else None),
+        actor_type="human",
+        action="monitoring.connector.test",
+        resource_type="connector",
+        resource_id=row.id,
+        payload={"provider_key": row.provider_key, "ok": result["ok"]},
+    )
+    db.commit()
+    return ConnectorTestResponse.model_validate(result)
+
+
+@router.get("/connectors/{connector_id}/items")
+def list_connector_items(
+    connector_id: str,
+    item_type: str | None = None,
+    severity: str | None = None,
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    ctx: TenantContext = Depends(require_permission("monitoring.view")),
+    db: Session = Depends(get_db),
+):
+    """What this connector fetched (findings, alerts, incidents, projects…), most recently seen first."""
+
+    from app.services.connector_item_service import list_items
+
+    row = db.scalar(select(Connector).where(Connector.id == connector_id, Connector.tenant_id == ctx.tenant.id))
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+    return list_items(db, tenant_id=ctx.tenant.id, connector_id=row.id, item_type=item_type, severity=severity, limit=limit, offset=offset)
+
+
+@router.patch("/connectors/{connector_id}", response_model=ConnectorResponse)
+def update_connector(
+    connector_id: str,
+    payload: ConnectorUpdate,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    """Fix a connector in place: its name, schedule, configuration (region, tenant, address) or credentials. Secrets
+    are merged into the encrypted store and never returned."""
+
+    from app.services.connector_secret_service import decrypt_connector_secrets
+
+    row = db.scalar(select(Connector).where(Connector.id == connector_id, Connector.tenant_id == ctx.tenant.id))
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+    changed: list[str] = []
+    if payload.name is not None and payload.name.strip():
+        row.name = payload.name.strip()
+        changed.append("name")
+    if payload.enabled is not None:
+        row.enabled = bool(payload.enabled)
+        changed.append("enabled")
+    if payload.polling_interval_minutes is not None:
+        row.polling_interval_minutes = int(payload.polling_interval_minutes)
+        changed.append("polling_interval_minutes")
+    if payload.config is not None:
+        config = dict(row.config or {})
+        for key, value in payload.config.items():
+            if value is None or value == "":
+                config.pop(str(key), None)
+            else:
+                config[str(key)] = value
+        row.config = config
+        changed.append("config")
+    if payload.secrets is not None:
+        secrets = decrypt_connector_secrets(row.encrypted_secrets) if row.encrypted_secrets else {}
+        for key, value in payload.secrets.items():
+            if value is None or str(value).strip() == "":
+                secrets.pop(str(key), None)
+            else:
+                secrets[str(key)] = str(value).strip()
+        row.encrypted_secrets = encrypt_connector_secrets(secrets)
+        changed.append("secrets")
+    if row.status == "revoked" and changed:
+        row.status = "active"
+    write_audit_log(
+        db,
+        tenant_id=ctx.tenant.id,
+        actor_user_id=(ctx.user.id if ctx.user is not None else None),
+        actor_type="human",
+        action="monitoring.connector.update",
+        resource_type="connector",
+        resource_id=row.id,
+        payload={"provider_key": row.provider_key, "changed": changed, "config_keys": sorted((payload.config or {}).keys()), "secret_keys": sorted((payload.secrets or {}).keys())},
+    )
+    db.commit()
+    db.refresh(row)
+    return ConnectorResponse.model_validate(_connector_response_payload(row))
+
+
+@router.delete("/connectors/{connector_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_connector(
+    connector_id: str,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    from app.db.models.monitoring import ConnectorItem
+    from sqlalchemy import delete as sa_delete
+
+    row = db.scalar(select(Connector).where(Connector.id == connector_id, Connector.tenant_id == ctx.tenant.id))
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+    db.execute(sa_delete(ConnectorItem).where(ConnectorItem.connector_id == row.id))
+    write_audit_log(
+        db,
+        tenant_id=ctx.tenant.id,
+        actor_user_id=(ctx.user.id if ctx.user is not None else None),
+        actor_type="human",
+        action="monitoring.connector.delete",
+        resource_type="connector",
+        resource_id=row.id,
+        payload={"provider_key": row.provider_key, "name": row.name},
+    )
+    db.delete(row)
+    db.commit()
+    return None
 
 
 @router.get("/connectors/{connector_id}/evaluation", response_model=ConnectorEvaluationResponse)

@@ -13,6 +13,7 @@ Provides direct API access to Checkmarx One for:
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -41,6 +42,7 @@ from app.services.evidence_service import create_evidence_node
 from app.services.monitoring_service import ingest_monitoring_signal
 
 router = APIRouter(prefix="/checkmarx", tags=["checkmarx"])
+logger = logging.getLogger(__name__)
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -429,22 +431,29 @@ def full_data_pull(
     if payload.ingest_into_monitoring and pull_result.findings:
         signals = findings_to_hawk_signals(pull_result)
         ingested_count = 0
+        failures: list[str] = []
         for signal in signals:
             try:
+                # Before HK-00.03.30 this passed arguments ingest_monitoring_signal does not take; the TypeError was
+                # swallowed and nothing was ever ingested.
                 ingest_monitoring_signal(
                     db,
                     tenant_id=ctx.tenant.id,
+                    ai_system_id=None,
                     signal_type=signal["signal_type"],
                     severity=signal["severity"],
-                    payload=signal["payload"],
-                    source="checkmarx_one_connector",
-                    source_metadata=signal["payload"].get("source_metadata", {}),
+                    payload={**signal["payload"], "connector_id": connector.id, "connector_name": connector.name},
+                    actor_user_id=None,
+                    create_default_drift_alert=False,
                 )
                 ingested_count += 1
-            except Exception:
-                pass  # Best-effort signal ingestion
+            except Exception as exc:  # noqa: BLE001 - counted and said in the response
+                logger.warning("Checkmarx signal not ingested: %s", exc, extra={"connector_id": connector.id})
+                failures.append(f"{signal['signal_type']}: {exc}")
         db.commit()
         response["signals_ingested"] = ingested_count
+        if failures:
+            response["ingest_failures"] = failures[:10]
 
     # Audit
     write_audit_log(

@@ -54,3 +54,29 @@ class DriftAlert(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="open")
     details: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+
+class ConnectorItem(Base, UUIDPrimaryKeyMixin):
+    """One record a connector fetched (a Checkmarx One finding, project or scan; a Defender alert or incident…), kept
+    up to date by each pull (app/services/connector_item_service.py) and listed on the connector's card."""
+
+    __tablename__ = "connector_items"
+    __table_args__ = (
+        Index("uq_connector_item", "connector_id", "item_type", "external_id", unique=True),
+        Index("idx_connector_item_tenant_seen", "tenant_id", "connector_id", "last_seen_at"),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    connector_id: Mapped[str] = mapped_column(ForeignKey("connectors.id", ondelete="CASCADE"), nullable=False)
+    provider_key: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    item_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    external_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    title: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    severity: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    category: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    url: Mapped[str] = mapped_column(String(1024), nullable=False, default="")
+    observed_at: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    first_seen_at: Mapped[str] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[str] = mapped_column(DateTime(timezone=True), nullable=False)
