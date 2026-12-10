@@ -142,6 +142,8 @@ class DataTransferDecisionResponse(BaseModel):
     # A file was sent but the server could not read its text (no OCR text, or the content was not sent): the
     # extension applies the policy's unknown-content action and says so.
     content_unverified: bool = False
+    # Why: ocr_unavailable (no OCR engine on the server), ocr_timeout, ocr_busy, ocr_page_limit, ocr_no_text...
+    content_unverified_reason: str | None = None
     policy_snapshot: dict[str, Any] = Field(default_factory=dict)
     decision_explanation: dict[str, Any] = Field(default_factory=dict)
     evidence_bundle: dict[str, Any] = Field(default_factory=dict)

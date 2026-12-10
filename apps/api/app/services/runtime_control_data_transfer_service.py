@@ -57,6 +57,7 @@ from app.services.sensitive_data_detection_service import (
     detect_sensitive_data,
     detection_signal_types,
     file_content_unverified,
+    file_content_unverified_reason,
 )
 
 
@@ -1590,6 +1591,8 @@ def evaluate_data_transfer_and_record(
         "platform_mode": platform_mode,
         "destination_ai_system_id": decision.destination_ai_system_id,
         "content_unverified": bool(content_file_meta) and file_content_unverified(detection_result),
+        # Why (e.g. "ocr_unavailable": no OCR engine on the server, Settings → About), for the evidence and support.
+        "content_unverified_reason": (file_content_unverified_reason(detection_result) if content_file_meta else "") or None,
         **decision_spine,
     }
 
