@@ -129,6 +129,7 @@ class ApprovalRequestBody(BaseModel):
     duration_hours: int | None = Field(default=None, ge=1, le=approvals.MAX_DURATION_HOURS)
     reason: str | None = Field(default=None, max_length=500)
     target_status: str | None = Field(default=None, max_length=16, description="approved (default) or active, once approved")
+    guided_demo: bool = Field(default=False, description="The guided demo's own system: its first administrator approves it alone")
 
 
 class AISystemResponse(BaseModel):
@@ -647,6 +648,7 @@ def request_ai_system_approval(
             duration_hours=body.duration_hours,
             reason=body.reason,
             target_status=body.target_status,
+            guided_demo=body.guided_demo,
         )
     except approvals.ApprovalWorkflowError as error:
         db.rollback()

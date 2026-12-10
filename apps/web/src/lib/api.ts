@@ -917,7 +917,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ reason }),
     }),
-  requestAiSystemApproval: (aiSystemId: string, body: { scope?: ApprovalScope; duration_hours?: number; reason?: string; target_status?: "approved" | "active" }) =>
+  requestAiSystemApproval: (aiSystemId: string, body: { scope?: ApprovalScope; duration_hours?: number; reason?: string; target_status?: "approved" | "active"; guided_demo?: boolean }) =>
     request<{ request: ApprovalRequestView; ai_system_status: string | null }>(`/ai-systems/${encodeURIComponent(aiSystemId)}/approval-requests`, {
       method: "POST",
       body: JSON.stringify(body),

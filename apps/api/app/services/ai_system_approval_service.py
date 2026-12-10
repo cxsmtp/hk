@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from app.db.models.ai_system import AISystem
 from app.db.models.ai_system_approval import AISystemApprovalGrant, AISystemApprovalPolicy
 from app.db.models.policy import ApprovalRequest
+from app.db.models.user import User, UserTenantRole
 from app.services.audit_service import write_audit_log
 from app.services.evidence_service import create_evidence_node
 from app.services.governance_resolution import (
@@ -439,6 +440,29 @@ def pending_request_for(db: Session, tenant_id: str, ai_system_id: str) -> Appro
     return next((row for row in rows if is_ai_system_approval_request(row)), None)
 
 
+#: The guided demo (/guided-demo) run by the organisation's first administrator is approved by them alone: there is
+#: nobody else yet to ask, and the system it approves exists only for the demo. Every other request keeps its policy.
+GUIDED_DEMO_ORIGIN = "guided_demo"
+GUIDED_DEMO_ADMIN_ROLES = ("owner", "admin")
+
+
+def first_administrator_id(db: Session, tenant_id: str) -> str | None:
+    """The organisation's first administrator: the earliest active person given the owner or admin role in it."""
+
+    return db.scalar(
+        select(User.id)
+        .join(UserTenantRole, UserTenantRole.user_id == User.id)
+        .where(
+            UserTenantRole.tenant_id == tenant_id,
+            UserTenantRole.role.in_(GUIDED_DEMO_ADMIN_ROLES),
+            User.is_active.is_(True),
+            User.is_service_account.is_(False),
+        )
+        .order_by(UserTenantRole.created_at, User.created_at, User.email)
+        .limit(1)
+    )
+
+
 def request_approval(
     db: Session,
     *,
@@ -450,10 +474,12 @@ def request_approval(
     reason: str | None = None,
     origin: str = "ai_systems",
     target_status: str | None = None,
+    guided_demo: bool = False,
     now: datetime | None = None,
 ) -> ApprovalRequest:
     """Ask for an AI system to be approved. The scope asked for must be one the tier's policy allows; the first
-    approver may change it within the policy."""
+    approver may change it within the policy. ``guided_demo``: the guided demo asking for its own new system; when the
+    organisation's first administrator runs it, they alone approve it (one approver, themselves), whatever the tier."""
 
     moment = _utc(now) or utcnow()
     if not actor_user_id:
@@ -469,6 +495,10 @@ def request_approval(
         raise ApprovalWorkflowError("This AI system already has an approval request waiting.", code="request_pending")
     previous_status = str(system.status or "draft")
     renewal = ai_system_is_approved(system, now=moment)
+    demo = bool(guided_demo) and not renewal and actor_user_id == first_administrator_id(db, tenant_id)
+    if demo:
+        rule = {**rule, "min_approvers": 1, "allow_self_approval": True, "approver_roles": list(GUIDED_DEMO_ADMIN_ROLES)}
+        origin = GUIDED_DEMO_ORIGIN
     request = ApprovalRequest(
         tenant_id=tenant_id,
         ai_system_id=system.id,
@@ -487,6 +517,7 @@ def request_approval(
             "previous_status": previous_status,
             "target_status": target,
             "renewal": renewal,
+            "guided_demo": demo,
             "approvals": [],
         },
         required_roles=list(rule["approver_roles"]),
@@ -518,6 +549,7 @@ def request_approval(
             "approver_roles": rule["approver_roles"],
             "renewal": renewal,
             "origin": origin,
+            "guided_demo": demo,
         },
     )
     db.flush()
@@ -658,6 +690,7 @@ def decide(
             "approvals": len(approvals),
             "approvals_needed": needed,
             "self_approval": actor_user_id == requester,
+            "guided_demo": bool(payload.get("guided_demo")),
         },
     )
     if len(approvals) < needed:

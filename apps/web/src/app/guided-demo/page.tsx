@@ -367,14 +367,14 @@ export default function GuidedDemoPage() {
         description: `${scenario.title} walkthrough system`,
         risk_tier: scenario.riskTier,
       })) as AISystem;
-      // Approved through the approval policy (Settings → AI system approvals): the demo asks and approves as you,
-      // which works only where the policy lets the requester approve this tier.
-      const asked = await api.requestAiSystemApproval(aiSystem.id, { target_status: "active" });
+      // The demo asks and approves as you. Run by the organisation's first administrator it needs nobody else (one
+      // approver, whatever the tier); anyone else is held to the approval policy (Settings → AI system approvals).
+      const asked = await api.requestAiSystemApproval(aiSystem.id, { target_status: "active", guided_demo: true });
       try {
         await api.decideAiSystemApproval(asked.request.id, { decision: "approve" });
       } catch (approvalError) {
         throw new Error(
-          `The demo AI system needs approval: ${refusalMessage(approvalError instanceof Error ? approvalError.message : String(approvalError ?? ""))} Approve it on Settings → AI system approvals, or allow self-approval for the ${scenario.riskTier} tier there.`,
+          `The demo AI system needs approval: ${refusalMessage(approvalError instanceof Error ? approvalError.message : String(approvalError ?? ""))} Run the demo as the first administrator, approve it on Settings → AI system approvals, or allow self-approval for the ${scenario.riskTier} tier there.`,
         );
       }
       working.aiSystemId = aiSystem.id;
