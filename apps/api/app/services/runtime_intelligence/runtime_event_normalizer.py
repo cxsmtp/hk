@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import copy
 import math
 from typing import Any
@@ -1561,7 +1562,9 @@ def ingest_runtime_event(
         db.flush()
     else:
         try:
-            with db.begin_nested():  # a failure here leaves the request's own work intact
+            # A failure here leaves the request's own work intact (a savepoint). With the canonical dual write on, the
+            # failure is raised to the owner, which rolls back the whole event itself: no savepoint then.
+            with contextlib.nullcontext() if canonical_dual_write_enabled else db.begin_nested():
                 activity_record = record_activity_event(
                     db,
                     tenant_id=row.tenant_id,
