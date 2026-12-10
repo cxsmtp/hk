@@ -133,7 +133,9 @@ def test_the_downloads_stay_open_while_the_installation_is_deactivated(env, sign
     make_release(env, key=signing_key)
     monkeypatch.setattr(activation_service, "licence_active", lambda now=None: False)
     client = client_for("https://localhost:8333")
-    assert client.get("/auth/me").status_code == 503
+    # Signing in stays open after a licence ends (so owners can still read the POV report); without a session it is 401.
+    assert client.get("/auth/me").status_code == 401
+    assert client.get("/ai-systems").status_code == 503
     for path in ("/downloads", "/downloads/browser-extension.zip", "/downloads/browser-extension.crx", "/downloads/extension-updates.xml", "/downloads/chrome-policy", "/downloads/extension-catalogue"):
         assert client.get(path, headers=PROXY).status_code == 200, path
 
