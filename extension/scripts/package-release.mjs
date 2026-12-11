@@ -25,7 +25,8 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -112,7 +113,7 @@ export function releaseManifest(manifest, version = manifest.version) {
 }
 
 /** The runtime files of the extension, as {name: Buffer}, from the sources and the minified build in dist/. */
-function runtimeFiles(buildHash) {
+function runtimeFiles(buildHash, distDir) {
   const source = JSON.parse(readFileSync(path.join(extensionRoot, "manifest.json"), "utf8"));
   const manifest = releaseManifest(source, releaseVersion(source));
   const files = {
@@ -131,7 +132,6 @@ function runtimeFiles(buildHash) {
   for (const filePath of walkFiles(path.join(extensionRoot, "rules"), (p) => p.endsWith(".json"))) {
     files[path.relative(extensionRoot, filePath).split(path.sep).join("/")] = readFileSync(filePath);
   }
-  const distDir = path.join(extensionRoot, "dist");
   for (const fileName of readdirSync(distDir).sort()) {
     if (fileName.endsWith(".js")) files[`dist/${fileName}`] = readFileSync(path.join(distDir, fileName));
   }
@@ -150,9 +150,15 @@ export function main() {
   const expectedId = (option("expect-id") || String(process.env.HAWK_EXTENSION_EXPECTED_ID || "")).trim();
   const buildHash = computeBuildHash();
 
-  rmSync(path.join(extensionRoot, "dist"), { recursive: true, force: true });
-  run("node", ["build.mjs", "--pilot"], { ...process.env, HAWK_EXTENSION_BUILD_HASH: buildHash });
-  const { manifest, files } = runtimeFiles(buildHash);
+  const buildDir = mkdtempSync(path.join(os.tmpdir(), "hawk-extension-build-"));
+  let built;
+  try {
+    run("node", ["build.mjs", "--pilot"], { ...process.env, HAWK_EXTENSION_BUILD_HASH: buildHash, HAWK_EXTENSION_OUT_DIR: buildDir });
+    built = runtimeFiles(buildHash, buildDir);
+  } finally {
+    rmSync(buildDir, { recursive: true, force: true });
+  }
+  const { manifest, files } = built;
 
   rmSync(outDir, { recursive: true, force: true });
   const packageDir = path.join(outDir, "package");

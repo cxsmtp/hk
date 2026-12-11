@@ -327,6 +327,7 @@ def test_scripts_carry_the_forcelist_and_the_token_only_when_made(test_env, capl
     body = template.json()
     assert body["tenantId"] == owner["tenant_id"] and body["tokens"]["state"] == "none"
     assert {g["id"] for g in body["guides"]} == {"intune", "gpo", "sccm", "jamf", "kandji", "linux", "google-admin"}
+    assert rollout.MANAGED_DEVICE_NOTE in body["notes"]
     for key in ("windows", "macos", "linux"):
         assert rollout.TOKEN_PLACEHOLDER in body["scripts"][key]["text"]
         assert owner["tenant_id"] in body["scripts"][key]["text"]
@@ -524,3 +525,30 @@ def test_scripts_write_block_ai_sites_when_unprotected_off_by_default() -> None:
 
     schema = _json.loads((Path(__file__).resolve().parents[3] / "extension" / "managed_schema.json").read_text())
     assert schema["properties"]["block_ai_sites_when_unprotected"] == {**schema["properties"]["block_ai_sites_when_unprotected"], "type": "boolean", "default": False}
+
+
+def test_firmware_placeholders_are_not_kept_as_a_serial_or_an_asset_tag() -> None:
+    """Many PCs ship 'To be filled by O.E.M.' or 'Default string' in both fields. As a serial it would merge unrelated
+    machines into one device; as an asset tag it filled the inventory with noise (the Windows script only cleaned the serial)."""
+
+    for placeholder in ("To be filled by O.E.M.", "Default string", "No Asset Tag", "Asset-1234567890", " 0 ", "Chassis Serial Number"):
+        facts = devices.normalize_facts({"serial_number": placeholder, "asset_tag": placeholder, "hostname": "PC-01"})
+        assert facts["serial_number"] is None and facts["asset_tag"] is None, placeholder
+    facts = devices.normalize_facts({"serial_number": "PF3ABC12", "asset_tag": "IT-00417"})
+    assert facts["serial_number"] == "PF3ABC12" and facts["asset_tag"] == "IT-00417"
+
+    windows = rollout.windows_powershell(
+        extension_id="a" * 32, update_url="https://hawk.example.com/api/extension/update.xml",
+        api_base_url="https://hawk.example.com", tenant_id="t-1", token="tok_1",
+    )
+    assert "if ($AssetTag -in @('0', 'Default string', 'To be filled by O.E.M.', 'No Asset Tag', 'Asset-1234567890')) { $AssetTag = '' }" in windows
+
+
+def test_the_rollout_page_says_what_the_computers_need_for_a_silent_install() -> None:
+    """Chrome and Edge ignore a force-install from outside their store on unmanaged computers, and refuse an update
+    server they cannot trust over HTTPS: both looked like 'the script ran but nothing happened'."""
+
+    notes = rollout.rollout_notes(api_base_url="https://hawk.example.com", self_signed=False)
+    assert notes == [rollout.MANAGED_DEVICE_NOTE] and "Intune" in notes[0] and "chrome://policy" in notes[0]
+    assert rollout.rollout_notes(api_base_url="https://10.0.0.5:8443", self_signed=True)[1] == rollout.HTTPS_NOTE
+    assert rollout.rollout_notes(api_base_url="http://10.0.0.5:8000", self_signed=True)[1] == rollout.PLAIN_HTTP_NOTE

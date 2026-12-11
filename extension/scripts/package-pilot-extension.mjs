@@ -1,12 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const extensionRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const projectRoot = path.resolve(extensionRoot, "..", "..");
-const distDir = path.join(extensionRoot, "dist");
+// Built into a folder of its own, so this and the release script (or two test runs) never share dist/.
+const distDir = mkdtempSync(path.join(os.tmpdir(), "hawk-extension-build-"));
 const manifestPath = path.join(extensionRoot, "manifest.json");
 const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
 const version = String(manifest.version || "0.0.0");
@@ -153,11 +155,14 @@ const buildHash = computeBuildHash();
 const packageName = packageNameFor(buildHash);
 const packageDir = path.join(projectRoot, packageName);
 const zipPath = path.join(projectRoot, `${packageName}.zip`);
-rmSync(distDir, { recursive: true, force: true });
-run("node", ["build.mjs", "--pilot"], {
-  env: { ...process.env, HAWK_EXTENSION_BUILD_HASH: buildHash },
-});
-copyRuntimeFiles(buildHash, packageDir);
+try {
+  run("node", ["build.mjs", "--pilot"], {
+    env: { ...process.env, HAWK_EXTENSION_BUILD_HASH: buildHash, HAWK_EXTENSION_OUT_DIR: distDir },
+  });
+  copyRuntimeFiles(buildHash, packageDir);
+} finally {
+  rmSync(distDir, { recursive: true, force: true });
+}
 removeMacMetadata(packageDir);
 validatePackage(packageDir);
 createZip(packageDir, zipPath);

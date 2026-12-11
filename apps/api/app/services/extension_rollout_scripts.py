@@ -104,6 +104,7 @@ $AssetTag = Get-Text {{ (Get-CimInstance -ClassName Win32_SystemEnclosure).SMBIO
 $OsVersion = Get-Text {{ $os = Get-CimInstance -ClassName Win32_OperatingSystem; "$($os.Caption) $($os.Version)" }}
 $OsUser = Get-Text {{ (Get-CimInstance -ClassName Win32_ComputerSystem).UserName }}
 if ($Serial -in @('0', 'Default string', 'To be filled by O.E.M.', 'System Serial Number')) {{ $Serial = '' }}
+if ($AssetTag -in @('0', 'Default string', 'To be filled by O.E.M.', 'No Asset Tag', 'Asset-1234567890')) {{ $AssetTag = '' }}
 
 $Browsers = [ordered]@{{
 {keys}
@@ -274,7 +275,7 @@ HOST_VALUE=$(hostname -f 2>/dev/null || hostname)
 SERIAL=$(read_dmi product_serial)
 ASSET_TAG=$(read_dmi chassis_asset_tag)
 case "$SERIAL" in ""|0|"Default string"|"To be filled by O.E.M."|"System Serial Number") SERIAL="" ;; esac
-case "$ASSET_TAG" in ""|0|"Default string"|"To be filled by O.E.M."|"No Asset Tag") ASSET_TAG="" ;; esac
+case "$ASSET_TAG" in ""|0|"Default string"|"To be filled by O.E.M."|"No Asset Tag"|"Asset-1234567890") ASSET_TAG="" ;; esac
 OS_VERSION=$( (. /etc/os-release 2>/dev/null && printf '%s' "${{PRETTY_NAME:-Linux}}") || uname -sr)
 OS_USER=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$3 != "root" && $3 != "gdm" {{print $3; exit}}' || true)
 
@@ -347,6 +348,34 @@ def google_admin_policy(
     else:
         policy["enrollment_token"] = {"Value": TOKEN_PLACEHOLDER}
     return policy
+
+
+MANAGED_DEVICE_NOTE = (
+    "Browsers force-install an extension from outside their web store only on managed computers: on Windows, joined "
+    "to an Active Directory or Microsoft Entra domain or enrolled in Intune (MDM); on a Mac, enrolled in MDM (Jamf, "
+    "Kandji, Intune). Chrome Browser Cloud Management enrolment also counts. Elsewhere the policy is written but the "
+    "browser does not install the extension (chrome://policy shows the reason)."
+)
+HTTPS_NOTE = (
+    "The browsers fetch the extension from this server over HTTPS and must trust its certificate. With the "
+    "self-signed certificate, deploy it to the computers' trusted root store first (Intune trusted certificate "
+    "profile, a Group Policy, or a Jamf configuration profile), or use a certificate from your company's CA."
+)
+PLAIN_HTTP_NOTE = (
+    "This server's address starts with http://: the browsers refuse to install or update an extension from it. Turn "
+    "on HTTPS in Settings > HTTPS before you roll the extension out."
+)
+
+
+def rollout_notes(*, api_base_url: str, self_signed: bool) -> list[str]:
+    """What has to be true on the computers for a silent rollout to work, shown above the scripts."""
+
+    notes = [MANAGED_DEVICE_NOTE]
+    if str(api_base_url).lower().startswith("http://"):
+        notes.append(PLAIN_HTTP_NOTE)
+    elif self_signed:
+        notes.append(HTTPS_NOTE)
+    return notes
 
 
 def guides(*, api_base_url: str) -> list[dict[str, Any]]:
