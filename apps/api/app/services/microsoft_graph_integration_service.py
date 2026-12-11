@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any
 from urllib.parse import quote
 from urllib.parse import urlencode
@@ -265,6 +266,10 @@ def resolve_microsoft_graph_scopes(
     }
 
 
+#: A Directory (tenant) ID or Application (client) ID as Entra shows it on the app registration's Overview page.
+MICROSOFT_GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
 def build_microsoft_admin_consent_url(
     *,
     tenant_id: str,
@@ -281,6 +286,13 @@ def build_microsoft_admin_consent_url(
         raise ValueError("client_id is required")
     if not redirect:
         raise ValueError("redirect_uri is required")
+    # Checked here, before anything is sent to Microsoft (which answers a malformed ID with AADSTS90013).
+    if not MICROSOFT_GUID.match(tenant):
+        raise ValueError("The Directory (tenant) ID is a GUID such as 00000000-0000-0000-0000-000000000000: copy it from the app registration's Overview page.")
+    if not MICROSOFT_GUID.match(client):
+        raise ValueError("The Application (client) ID is a GUID such as 00000000-0000-0000-0000-000000000000: copy it from the app registration's Overview page.")
+    if not redirect.lower().startswith(("https://", "http://localhost", "http://127.0.0.1")):
+        raise ValueError("The redirect URI must start with https:// (Microsoft accepts http:// only for localhost).")
 
     params: dict[str, str] = {
         "client_id": client,

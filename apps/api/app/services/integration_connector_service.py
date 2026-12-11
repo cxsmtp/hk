@@ -2567,11 +2567,11 @@ PROVIDER_SETUP_GUIDES: dict[str, str] = {
     "crowdstrike": "/settings/guide/integrations#crowdstrike",
     "netskope": "/settings/guide/integrations#netskope",
     "zscaler": "/settings/guide/integrations#zscaler",
-    "gemini": "/settings/guide/integrations#other-connectors",
-    "fortinet": "/settings/guide/integrations#other-connectors",
-    "cyberark": "/settings/guide/integrations#other-connectors",
-    "sailpoint": "/settings/guide/integrations#other-connectors",
-    "akamai": "/settings/guide/integrations#other-connectors",
+    "gemini": "/settings/guide/integrations#gemini",
+    "fortinet": "/settings/guide/integrations#fortinet",
+    "cyberark": "/settings/guide/integrations#cyberark",
+    "sailpoint": "/settings/guide/integrations#sailpoint",
+    "akamai": "/settings/guide/integrations#akamai",
     "okta": "/settings/guide/integrations#okta",
     "chatgpt_enterprise": "/settings/guide/integrations#chatgpt-enterprise",
     "github_copilot": "/settings/guide/integrations#github-copilot",
@@ -3563,6 +3563,8 @@ _AADSTS_HINTS: dict[str, str] = {
     "AADSTS700027": "the client certificate assertion was not accepted",
     "AADSTS53003": "a Conditional Access policy blocked the sign-in of this application",
     "AADSTS7000112": "the application is disabled in this directory",
+    "AADSTS90013": "the tenant ID or client ID is not in the right form. Each is a GUID from the app registration's Overview page",
+    "AADSTS90014": "a value Microsoft needs is missing (the client ID or the client secret)",
 }
 
 
@@ -3581,6 +3583,9 @@ def _explain_token_refusal(response: Any, *, token_url: str, client_id: str) -> 
             if code in _AADSTS_HINTS:
                 return f"Microsoft sign-in refused ({code}): {_AADSTS_HINTS[code]}."
         first_line = description.splitlines()[0] if description else error
+        # Microsoft appends "Trace ID: … Correlation ID: … Timestamp: …", on the same line or the next ones: support
+        # details, not a reason a person can act on.
+        first_line = re.split(r"\s*(?:Trace ID|Correlation ID|Timestamp):", first_line)[0].strip().rstrip(".")
         return f"Microsoft sign-in refused ({response.status_code}{', ' + error if error else ''}): {first_line or 'no reason given'}."
     reason = description or error or f"HTTP {response.status_code}"
     return f"Sign-in at {host} refused ({response.status_code}): {reason}. Check the client ID and secret."
@@ -3813,6 +3818,151 @@ def new_connector_config_problem(provider_key: str, connector_config: dict[str, 
         if not vertex_region(connector_config):
             return "Vertex AI: enter the region of your endpoints, for example us-central1 or europe-west4 (or global)."
     return ""
+
+
+def _filled(values: dict[str, Any], *keys: str) -> bool:
+    return any(str(values.get(key) or "").strip() for key in keys)
+
+
+def _credentials_problem(provider: ProviderDefinition, connector_config: dict[str, Any], secrets: dict[str, Any]) -> str:
+    """What the provider's sign-in still needs, in plain words ("" when it has what it reads). Each rule reads the same
+    keys as the sign-in itself (_authenticate_http, _authenticate_new, aws_client_from_connector), older names included,
+    so a connector that can sign in is never refused here."""
+
+    key = provider.key
+    mode = provider.auth_mode
+    token = _filled(secrets, "access_token", "token")
+    if is_microsoft_graph_provider(key):
+        if token:
+            return ""
+        tenant = _filled(secrets, "tenant_id") or _filled(connector_config, "tenant_id")
+        client = _filled(secrets, "client_id") or _filled(connector_config, "client_id")
+        if not tenant or not client or not _filled(secrets, "client_secret", "client_assertion", "client_certificate_assertion"):
+            return f"{provider.display_name}: enter the Directory (tenant) ID, the Application (client) ID and a client secret of your app registration."
+        return ""
+    if mode == "aws_sdk":
+        if not _filled(secrets, "access_key_id", "aws_access_key_id") or not _filled(secrets, "secret_access_key", "aws_secret_access_key"):
+            return "AWS: enter the access key ID and the secret access key of the Hawk AI IAM user."
+        return ""
+    if mode == "azure_arm":
+        if not _filled(secrets, "client_secret"):
+            return f"{provider.display_name}: enter the client secret of the app registration."
+        return ""
+    if mode == "google_service_account":
+        return "" if _filled(secrets, "service_account_json") or token else f"{provider.display_name}: paste the service account's JSON key."
+    if mode == "google_cloud":
+        if str(connector_config.get("auth_method") or "").strip() == "workload_identity" or _filled(secrets, "service_account_json"):
+            return ""
+        return "Vertex AI: paste the service account's JSON key, or choose workload identity."
+    if mode == "jira_basic":
+        if not _filled(secrets, "email", "username") or not _filled(secrets, "api_token", "token"):
+            return "Jira: enter the Atlassian account email and its API token."
+        return ""
+    if mode in {"anthropic_key", "gemini_api_key"}:
+        return "" if _filled(secrets, "api_key", "token") else f"{provider.display_name}: enter the API key."
+    if mode == "netskope_token":
+        return "" if _filled(secrets, "api_token", "access_token", "api_key", "token") else "Netskope: enter the REST API v2 token."
+    if mode in {"zscaler_oneapi", "crowdstrike_client_credentials"}:
+        client = _filled(secrets, "client_id") or (mode == "zscaler_oneapi" and _filled(connector_config, "client_id"))
+        if not client or not _filled(secrets, "client_secret"):
+            return f"{provider.display_name}: enter the API client ID and its secret."
+        return ""
+    if mode == "sailpoint_client_credentials":
+        if _sailpoint_api_variant(connector_config, secrets) == "iiq_scim":
+            if (_filled(secrets, "username", "user", "client_id") and _filled(secrets, "password", "api_key", "client_secret")) or _filled(secrets, "access_token", "token", "api_key"):
+                return ""
+            return "SailPoint IdentityIQ: enter the user and password of an account that may read the SCIM API."
+        if not _filled(secrets, "client_id") or not _filled(secrets, "client_secret"):
+            return "SailPoint Identity Security Cloud: enter the personal access token's client ID and secret."
+        return ""
+    if mode == "checkmarx_one_oauth":
+        if token or _filled(secrets, "api_key", "refresh_token") or (_filled(secrets, "client_id") and _filled(secrets, "client_secret")):
+            return ""
+        return "Checkmarx One: enter an API key, or an OAuth client ID and secret."
+    if mode == "edgegrid":
+        if not (_filled(secrets, "client_token") and _filled(secrets, "client_secret") and _filled(secrets, "access_token")):
+            return "Akamai: enter the API client's client token, client secret and access token."
+        return ""
+    if mode == "cyberark_logon":
+        if token:
+            return ""
+        if cyberark_variant(connector_config) == "privilege_cloud":
+            client = _filled(secrets, "client_id") or _filled(connector_config, "client_id")
+            if not client or not _filled(secrets, "client_secret"):
+                return "CyberArk Privilege Cloud: enter the service user and its password (or a session token)."
+            return ""
+        if not _filled(secrets, "username") or not _filled(secrets, "password"):
+            return "CyberArk: enter the CyberArk user and password (or a session token)."
+        return ""
+    if mode == "okta_token":
+        if _filled(secrets, "api_token", "token") or (_filled(secrets, "private_key") and (_filled(secrets, "client_id") or _filled(connector_config, "client_id"))):
+            return ""
+        return "Okta: enter an API token, or the client ID and private key of an API service app."
+    if mode == "chatgpt_compliance":
+        return "" if _filled(secrets, "api_key", "access_token", "token") else "ChatGPT Enterprise: enter the Compliance API key."
+    if mode == "github":
+        if token or (_filled(secrets, "private_key") and (_filled(connector_config, "app_id") or _filled(secrets, "app_id"))):
+            return ""
+        return "GitHub Copilot: enter a fine-grained token, or the App ID and private key of a GitHub App."
+    if mode == "loganalytics":
+        client = _filled(connector_config, "client_id") or _filled(secrets, "client_id")
+        if not client or not _filled(secrets, "client_secret"):
+            return "Microsoft Sentinel: enter the app registration's Application (client) ID and client secret."
+        return ""
+    if mode == "splunk_token":
+        return "" if _filled(secrets, "api_token", "token", "access_token") else "Splunk: enter an authentication token."
+    if key == "slack":
+        return "" if _filled(secrets, "access_token", "api_key", "token") else "Slack: enter the Org Owner's user token (xoxp-…)."
+    if _filled(secrets, "access_token", "api_key", "token"):
+        return ""
+    return f"{provider.display_name}: enter the access token or API key."
+
+
+def connector_setup_problems(provider_key: str, connector_config: dict[str, Any] | None, secrets: dict[str, Any] | None) -> list[str]:
+    """What a connector of a known provider lacks before it can sign in at all, in plain words (empty when nothing):
+    a required setting of the form left empty (for the sign-in chosen) and the credentials its sign-in reads. The API
+    refuses such a connector (422) when it is created or its settings change; the console's form checks the same
+    first. A value in the wrong form (an Okta domain, a GUID) is said by the form and, plainly, by the first pull."""
+
+    provider = PROVIDERS.get(str(provider_key or "").strip().lower())
+    if provider is None or not provider.supports_live_pull:
+        return []
+    config = dict(connector_config or {})
+    secret_values = dict(secrets or {})
+    problems: list[str] = []
+    fields = provider_setup_fields(provider.key)
+    by_key = {field["key"]: field for field in fields}
+    # A pre-issued token signs in by itself: the Google admin or mailbox to act as is then not used, nor is the
+    # Checkmarx tenant (an API key names its own tenant and region).
+    exempt: set[str] = set()
+    if provider.auth_mode == "google_service_account" and not _filled(secret_values, "service_account_json") and _filled(secret_values, "access_token", "token"):
+        exempt |= {"admin_email", "mailbox"}
+    if provider.key == "checkmarx" and _filled(secret_values, "api_key", "refresh_token", "access_token", "token"):
+        exempt |= {"tenant_name"}
+
+    def chosen(field_key: str) -> str:
+        value = str(config.get(field_key) or "").strip()
+        if value:
+            return value
+        options = (by_key.get(field_key) or {}).get("options") or []
+        return str(options[0]["value"]) if options else ""
+
+    for field in fields:
+        if field["target"] != "config" or not field.get("required") or field.get("kind") == "select" or field["key"] in exempt:
+            continue
+        if any(chosen(other) != expected for other, expected in (field.get("show_when") or {}).items()):
+            continue
+        # A setting the sign-in also takes from the secrets (Azure's tenant and client), or an address given as the
+        # base URL (Netskope's tenant, Okta's domain, saved so before those fields existed).
+        if _filled(config, field["key"]) or _filled(secret_values, field["key"]):
+            continue
+        if field["key"] in {"tenant", "okta_domain"} and _filled(config, "base_url"):
+            continue
+        problems.append(f"{provider.display_name}: {field['label']} is required.")
+    credentials = _credentials_problem(provider, config, secret_values)
+    if credentials:
+        problems.append(credentials)
+    return problems
 
 
 def _load_rsa_key(raw: str) -> Any:

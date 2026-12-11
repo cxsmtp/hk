@@ -586,7 +586,22 @@ def test_azure_openai_lists_accounts_deployments_and_content_filters_through_res
 
 
 def test_azure_openai_saved_with_an_api_key_says_what_to_enter(env, vendors) -> None:
-    connector_id = _create(env, "azure_openai", {"base_url": "https://acme-openai.openai.azure.com"}, {"api_key": "azure-key"})
+    # Saved by HK-00.03.30's form (an endpoint and an API key): the API now refuses such a connector (no app
+    # registration), so the old row is written as that release left it.
+    response = env["client"].post(
+        "/monitoring/connectors",
+        headers=env["headers"],
+        json={"name": "Old", "provider_key": "azure_openai", "connector_type": "azure_openai", "config": {"base_url": "https://acme-openai.openai.azure.com"}, "secrets": {"api_key": "azure-key"}},
+    )
+    assert response.status_code == 422 and "client secret" in response.json()["detail"]
+    from app.db.models.monitoring import Connector
+    from app.services.connector_secret_service import encrypt_connector_secrets
+
+    with env["SessionLocal"]() as db:
+        row = Connector(tenant_id=env["tenant_id"], name="Old", connector_type="azure_openai", provider_key="azure_openai", auth_type="bearer", enabled=True, polling_interval_minutes=15, config={"base_url": "https://acme-openai.openai.azure.com"}, encrypted_secrets=encrypt_connector_secrets({"api_key": "azure-key"}), status="active", metadata_json={})
+        db.add(row)
+        db.commit()
+        connector_id = row.id
     card = _pull(env, connector_id)
     assert card["last_pull_status"] == "error"
     assert "Azure Resource Manager" in card["last_pull_error"] and "subscription ID" in card["last_pull_error"]

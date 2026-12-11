@@ -334,8 +334,8 @@ def test_microsoft_permission_mode_and_admin_consent_endpoints(test_env) -> None
         "/monitoring/connectors/microsoft/admin-consent-url",
         headers=headers,
         json={
-            "tenant_id": "example-tenant-id",
-            "client_id": "example-client-id",
+            "tenant_id": "11111111-1111-4111-8111-111111111111",
+            "client_id": "22222222-2222-4222-8222-222222222222",
             "redirect_uri": "https://hawk.example.com/oauth/callback",
             "state": "hawk-demo",
         },
@@ -347,7 +347,7 @@ def test_microsoft_permission_mode_and_admin_consent_endpoints(test_env) -> None
     assert parsed.netloc == "login.microsoftonline.com"
     assert parsed.path.endswith("/adminconsent")
     query = parse_qs(parsed.query)
-    assert query.get("client_id") == ["example-client-id"]
+    assert query.get("client_id") == ["22222222-2222-4222-8222-222222222222"]
     assert query.get("redirect_uri") == ["https://hawk.example.com/oauth/callback"]
     assert query.get("state") == ["hawk-demo"]
 
@@ -445,8 +445,8 @@ def test_microsoft_bootstrap_endpoint_creates_connector_and_consent_url(test_env
         json={
             "name": "Microsoft Bootstrapped",
             "provider_key": "microsoft_365",
-            "tenant_id": "sample-tenant-id",
-            "client_id": "sample-client-id",
+            "tenant_id": "33333333-3333-4333-8333-333333333333",
+            "client_id": "44444444-4444-4444-8444-444444444444",
             "client_secret": "sample-client-secret",
             "redirect_uri": "https://hawk.example.com/ms/callback",
             "permission_mode": "standard",
@@ -489,7 +489,8 @@ def test_microsoft_bootstrap_repairs_existing_tenant_connector_without_duplicate
             "connector_type": "microsoft_365",
             "enabled": True,
             "config": {},
-            "secrets": {},
+            # Saved earlier with a secret that has since expired (an empty connector is refused).
+            "secrets": {"tenant_id": "77777777-7777-4777-8777-777777777777", "client_id": "88888888-8888-4888-8888-888888888888", "client_secret": "expired-client-secret"},
         },
     )
     assert created.status_code == 200, created.text
@@ -502,8 +503,8 @@ def test_microsoft_bootstrap_repairs_existing_tenant_connector_without_duplicate
             "connector_id": connector_id,
             "name": "Existing Microsoft 365",
             "provider_key": "microsoft_365",
-            "tenant_id": "sample-tenant-id",
-            "client_id": "sample-client-id",
+            "tenant_id": "33333333-3333-4333-8333-333333333333",
+            "client_id": "44444444-4444-4444-8444-444444444444",
             "client_secret": "replacement-client-secret",
             "redirect_uri": "https://hawk.example.com/ms/callback",
             "permission_mode": "standard",
@@ -546,7 +547,8 @@ def test_microsoft_bootstrap_cannot_repair_another_tenants_connector(test_env) -
             "connector_type": "microsoft_365",
             "enabled": True,
             "config": {},
-            "secrets": {},
+            # Saved earlier with a secret that has since expired (an empty connector is refused).
+            "secrets": {"tenant_id": "77777777-7777-4777-8777-777777777777", "client_id": "88888888-8888-4888-8888-888888888888", "client_secret": "expired-client-secret"},
         },
     )
     assert created.status_code == 200, created.text
@@ -558,8 +560,8 @@ def test_microsoft_bootstrap_cannot_repair_another_tenants_connector(test_env) -
             "connector_id": created.json()["id"],
             "name": "Cross-tenant repair",
             "provider_key": "microsoft_365",
-            "tenant_id": "sample-tenant-id",
-            "client_id": "sample-client-id",
+            "tenant_id": "33333333-3333-4333-8333-333333333333",
+            "client_id": "44444444-4444-4444-8444-444444444444",
             "client_secret": "replacement-client-secret",
             "redirect_uri": "https://hawk.example.com/ms/callback",
             "permission_mode": "poc_safe",
@@ -582,8 +584,8 @@ def test_microsoft_bootstrap_endpoint_client_assertion_mode(test_env) -> None:
         json={
             "name": "Microsoft Bootstrapped Assertion",
             "provider_key": "microsoft_365",
-            "tenant_id": "sample-tenant-id",
-            "client_id": "sample-client-id",
+            "tenant_id": "33333333-3333-4333-8333-333333333333",
+            "client_id": "44444444-4444-4444-8444-444444444444",
             "credential_mode": "client_assertion",
             "client_assertion": "signed-jwt-assertion",
             "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
@@ -624,8 +626,8 @@ def test_microsoft_bootstrap_endpoint_without_connector_creation_returns_consent
         json={
             "name": "Microsoft Consent Only",
             "provider_key": "microsoft_365",
-            "tenant_id": "sample-tenant-id",
-            "client_id": "sample-client-id",
+            "tenant_id": "33333333-3333-4333-8333-333333333333",
+            "client_id": "44444444-4444-4444-8444-444444444444",
             "client_secret": "sample-client-secret",
             "redirect_uri": "https://hawk.example.com/ms/callback",
             "permission_mode": "poc_safe",
@@ -660,8 +662,8 @@ def test_microsoft_connector_creation_applies_least_privilege_defaults(test_env)
             "provider_key": "microsoft_365",
             "connector_type": "microsoft_365",
             "config": {
-                "tenant_id": "graph-tenant-id",
-                "client_id": "graph-client-id",
+                "tenant_id": "55555555-5555-4555-8555-555555555555",
+                "client_id": "66666666-6666-4666-8666-666666666666",
                 "redirect_uri": "https://hawk.example.com/oauth/callback",
             },
             "secrets": {
@@ -885,8 +887,8 @@ def test_microsoft_graph_client_credentials_pull_uses_metadata_only_records(test
             "connector_type": "outlook",
             "config": {
                 "base_url": "https://graph.microsoft.com/v1.0",
-                "tenant_id": "graph-tenant-id",
-                "client_id": "graph-client-id",
+                "tenant_id": "55555555-5555-4555-8555-555555555555",
+                "client_id": "66666666-6666-4666-8666-666666666666",
                 "permission_mode": "standard",
             },
             "secrets": {
@@ -940,8 +942,8 @@ def test_microsoft_graph_content_scan_requires_policy_storage_allowance(test_env
             "connector_type": "outlook",
             "config": {
                 "base_url": "https://graph.microsoft.com/v1.0",
-                "tenant_id": "graph-tenant-id",
-                "client_id": "graph-client-id",
+                "tenant_id": "55555555-5555-4555-8555-555555555555",
+                "client_id": "66666666-6666-4666-8666-666666666666",
                 "permission_mode": "standard",
                 "metadata_only_ingestion": True,
                 "content_scanning_enabled": True,
@@ -994,8 +996,8 @@ def test_microsoft_graph_pull_enriches_oauth_supply_chain_context(test_env, monk
             "connector_type": "microsoft_365",
             "config": {
                 "base_url": "https://graph.microsoft.com/v1.0",
-                "tenant_id": "graph-tenant-id",
-                "client_id": "graph-client-id",
+                "tenant_id": "55555555-5555-4555-8555-555555555555",
+                "client_id": "66666666-6666-4666-8666-666666666666",
                 "permission_mode": "standard",
             },
             "secrets": {
@@ -1264,8 +1266,8 @@ def test_microsoft_graph_client_assertion_pull_is_supported(test_env, monkeypatc
             "connector_type": "teams",
             "config": {
                 "base_url": "https://graph.microsoft.com/v1.0",
-                "tenant_id": "graph-tenant-id",
-                "client_id": "graph-client-id",
+                "tenant_id": "55555555-5555-4555-8555-555555555555",
+                "client_id": "66666666-6666-4666-8666-666666666666",
                 "permission_mode": "standard",
             },
             "secrets": {
@@ -1572,6 +1574,10 @@ def test_cyberark_repair_keeps_the_connector_variant(test_env) -> None:
     # Privilege Cloud with its Identity tenant stays Privilege Cloud; a deliberate switch with a tenant is taken.
     cloud = _create_connector(client, headers=headers, name="Cloud", provider_key="cyberark", config={"cyberark_variant": "privilege_cloud", "base_url": "https://acme.privilegecloud.cyberark.cloud", "identity_tenant_url": "https://abc1234.id.cyberark.cloud"}, secrets={"client_id": "svc", "client_secret": "s"})  # gitleaks:allow - test value
     assert stored(cloud)["cyberark_variant"] == "privilege_cloud"
+    # The switch alone leaves the connector without the service user Privilege Cloud signs in with: refused, unchanged.
     response = client.patch(f"/monitoring/connectors/{pvwa}", headers=headers, json={"config": {"cyberark_variant": "privilege_cloud", "base_url": "https://acme.privilegecloud.cyberark.cloud", "identity_tenant_url": "abc1234"}})
+    assert response.status_code == 422 and "service user" in response.json()["detail"], response.text
+    assert stored(pvwa)["cyberark_variant"] == "self_hosted"
+    response = client.patch(f"/monitoring/connectors/{pvwa}", headers=headers, json={"config": {"cyberark_variant": "privilege_cloud", "base_url": "https://acme.privilegecloud.cyberark.cloud", "identity_tenant_url": "abc1234"}, "secrets": {"client_id": "svc", "client_secret": "s"}})  # gitleaks:allow - test value
     assert response.status_code == 200, response.text
     assert stored(pvwa)["cyberark_variant"] == "privilege_cloud"
