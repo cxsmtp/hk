@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.db.models.monitoring import Connector
@@ -21,8 +22,12 @@ from app.services.integration_connector_service import (
     _connector_verify,
     _mapping_fields,
     _monitoring_destination_source,
+    _query_read,
     _sailpoint_signal_mappings,
+    ReadWindow,
+    config_on,
     connector_http_session,
+    query_read_label,
     read_context,
     small_page_endpoint,
     explain_connector_error,
@@ -163,9 +168,24 @@ def _test_http(provider: Any, connector_config: dict[str, Any], secrets: dict[st
             except Exception as exc:  # noqa: BLE001
                 steps.append({"step": label, "ok": False, "message": explain_connector_error(provider, exc, what=label, permission=mapping.permission)})
             continue
-        if mapping.needs_config and not str(connector_config.get(mapping.needs_config) or "").strip():
-            label = _resolve_endpoint(mapping.endpoint, context).split("?")[0].split("/{{")[0]
-            steps.append({"step": label, "ok": True, "skipped": True, "message": f"Skipped {label}: the connector has no {mapping.needs_config.replace('_', ' ')}."})
+        query_read = _query_read(mapping)
+        if mapping.needs_config and not config_on(connector_config, mapping.needs_config):
+            label = query_read_label(mapping) if query_read else _resolve_endpoint(mapping.endpoint, context).split("?")[0].split("/{{")[0]
+            why = mapping.needs or f"the connector has no {mapping.needs_config.replace('_', ' ')}"
+            steps.append({"step": label, "ok": True, "skipped": True, "message": f"Skipped {label}: {why}."})
+            continue
+        if query_read is not None:
+            label = query_read_label(mapping)
+            if mapping.endpoint == "custom:chatgpt_dlp":
+                steps.append({"step": label, "ok": True, "message": "Message text is checked with the conversations at each pull; the text is not kept."})
+                continue
+            now = datetime.now(timezone.utc)
+            try:
+                # The pull's own query over the last day, one row: the query's syntax and the permission are checked.
+                records, _ = query_read(provider=provider, mapping=mapping, base_url=base_url, headers=headers, connector_config=connector_config, window=ReadWindow(since=now - timedelta(days=1), until=now), policy=policy, parents=parents, probe=True)
+                steps.append({"step": label, "ok": True, "message": f"Ran {label}: {'it answered rows' if records else 'it ran and answered no rows for the last day'}."})
+            except Exception as exc:  # noqa: BLE001
+                steps.append({"step": label, "ok": False, "message": explain_connector_error(provider, exc, what=label, permission=mapping.permission, not_found=mapping.not_found)})
             continue
         small = replace(mapping, max_records=1, match_any=(), detail_max=1)
         urls = [_small(url) for url in _endpoint_urls(mapping, base_url=base_url, context_fields=_mapping_fields(mapping, context), parents=parents)]
@@ -186,7 +206,7 @@ def _test_http(provider: Any, connector_config: dict[str, Any], secrets: dict[st
             steps.append({"step": label, "ok": True, "message": f"Read {label}."})
         except Exception as exc:  # noqa: BLE001
             parents[mapping.signal_key] = None
-            steps.append({"step": label, "ok": False, "message": explain_connector_error(provider, exc, what=label, permission=mapping.permission)})
+            steps.append({"step": label, "ok": False, "message": explain_connector_error(provider, exc, what=label, permission=mapping.permission, not_found=mapping.not_found)})
     if provider.key == "microsoft_defender":
         steps.extend(_defender_endpoint_steps(connector_config, secrets, policy=policy, graph_headers=headers))
     return _result(steps)
