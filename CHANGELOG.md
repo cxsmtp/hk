@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.39 — pending · [#48](https://github.com/cxsmtp/hk/pull/48)
+## HK-00.03.39 — 2026-12-11 05:15 UTC · [#48](https://github.com/cxsmtp/hk/pull/48)
 
 - **The browser extension inspects many more AI sites.** DeepSeek, Mistral Le Chat, Meta AI, Character.AI, HuggingChat, Copilot (including bing.com/chat), Google AI Studio, Qwen, Kimi, Cursor web, Phind, Pi, Groq, OpenRouter chat, Poe and Grok: prompts, paste, drag and drop and file uploads are checked before the site receives them.
 - **New page: Deployments → AI sites.** See every site the extension inspects, add your own AI site (with optional page selectors) for one workspace or the whole server, or turn one off. Changes reach browsers at their next policy sync and are written to the audit log.
