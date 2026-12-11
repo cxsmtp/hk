@@ -1936,7 +1936,7 @@
       "unavailable": "not-observed",
       "stale": "not-observed"
     },
-    "notes": "Settings → Single sign-on (docs/sign-in.md), FTR Command Center's System → Single sign-on look with OIDC fields. Covered by apps/web/tests/two-step-qr.test.mjs (source checks) and apps/api/tests/test_sign_in_hardening.py; not yet observed in a browser.",
+    "notes": "Settings → Single sign-on (docs/sign-in.md), FTR Command Center's System → Single sign-on look with OIDC fields. Below it, this workspace's SAML 2.0 identity provider (metadata import, Test sign-in) and Enforce single sign-on with a break-glass Owner (components/saml-settings.tsx, app/api/routers/sso.py). Covered by apps/web/tests/two-step-qr.test.mjs (source checks), apps/api/tests/test_sign_in_hardening.py, test_saml_sign_in.py and test_sso_settings_and_groups.py; not yet observed in a browser.",
     "desktop": "not-observed",
     "mobile": "not-observed"
   },
@@ -2532,6 +2532,25 @@
       "stale": "not-observed"
     },
     "notes": "Reports → POV / value report: the answer, KPI tiles, daily chart, observed / detected / actions / value / criteria / adoption sections, editable assumptions and success criteria, snapshots and the HTML, .pptx and CSV exports; open after a POV licence ends. Covered by apps/web/tests/value-report.test.mjs (pure view logic and source checks) and the API tests in apps/api/tests/test_value_report.py; not yet observed in a browser.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
+  },
+  {
+    "route": "/settings/provisioning",
+    "file": "apps/web/src/app/settings/provisioning/page.tsx",
+    "owner": "W3",
+    "local_views": [],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-observed",
+      "unavailable": "not-observed",
+      "stale": "not-applicable"
+    },
+    "notes": "Settings → Provisioning (SCIM) (People): the SCIM 2.0 base URL, tokens made, shown once, revoked and with their last use, and identity provider groups mapped to teams and roles (app/api/routers/sso.py, app/api/routers/scim.py). Covered by apps/web/tests/settings-shell.test.mjs and apps/api/tests/test_scim_provisioning.py and test_sso_settings_and_groups.py; not yet observed in a browser.",
     "desktop": "not-observed",
     "mobile": "not-observed"
   }

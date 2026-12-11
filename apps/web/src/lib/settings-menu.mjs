@@ -22,6 +22,7 @@ export const SETTINGS_GROUPS = [
       { href: "/settings/teams", label: "Teams" },
       { href: "/settings/roles", label: "Roles & permissions" },
       { href: "/settings/signin", label: "Sign-in" },
+      { href: "/settings/provisioning", label: "Provisioning (SCIM)" },
     ],
   },
   {
@@ -90,6 +91,8 @@ export const SETTINGS_PERMISSIONS = {
   "/settings/teams": ["teams.manage", "dashboard.view"],
   "/settings/roles": ["users.manage", "roles.manage"],
   "/settings/signin": ["security.sso"],
+  // SCIM tokens and identity-provider group mappings (apps/api/app/api/routers/sso.py): as Single sign-on.
+  "/settings/provisioning": ["security.sso"],
   "/settings/activation": ["activation.manage"],
   "/settings/audit": ["audit.view"],
   "/settings/connector-activity": ["audit.view"],

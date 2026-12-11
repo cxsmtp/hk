@@ -5,6 +5,7 @@ import "@/styles/ftr.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
+import { SamlSettings } from "@/components/saml-settings";
 import { ServerSettingNote } from "@/components/server-setting-note";
 import { api } from "@/lib/api";
 import { autosave, SAVES_AS_YOU_TYPE } from "@/lib/ftr-autosave";
@@ -20,6 +21,8 @@ import { errorBody } from "@/lib/api-error";
  * and the on/off switch are Hawk's configuration (COMPANY_SSO_ENABLED, OIDC_PROVIDERS_JSON, OIDC_PROVIDER_SECRETS_JSON):
  * shown here, changed on the server. FTR's "Their team" has no Hawk counterpart (a provider belongs to one workspace);
  * CxMissionZero's "Email domains allowed" and "must mark the email address as verified" take its place.
+ * Below them, this workspace's own SAML 2.0 identity provider, "Test sign-in" and "Enforce single sign-on"
+ * (components/saml-settings.tsx).
  */
 export default function SingleSignOnPage() {
   const [view, setView] = useState<SignInSettings | null>(null);
@@ -97,7 +100,7 @@ export default function SingleSignOnPage() {
         <div className="head compact">
           <div className="ht">
             <h1>Single sign-on</h1>
-            <span className="crumbs">sign in at your organisation&apos;s identity provider · for the whole installation</span>
+            <span className="crumbs">sign in at your organisation&apos;s identity provider · OpenID Connect for the installation, SAML for this workspace</span>
           </div>
         </div>
         {readOnly ? <ServerSettingNote readOnly /> : <div className="saved-banner">{SAVES_AS_YOU_TYPE}</div>}
@@ -216,6 +219,8 @@ export default function SingleSignOnPage() {
             </div>
           </div>
         ) : null}
+        {/* This workspace's own SAML 2.0 identity provider, Test sign-in and enforcement (apps/api/app/api/routers/sso.py). */}
+        <SamlSettings />
       </div>
     </AppShell>
   );
