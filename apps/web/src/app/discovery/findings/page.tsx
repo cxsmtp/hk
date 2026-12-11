@@ -73,23 +73,33 @@ export default function DiscoveryFindingsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  async function loadCatalog() {
+  // The unfiltered list is the catalog the filter choices come from: with no filter set, one request gives both
+  // (two identical requests went out on every visit before).
+  const filtered = Object.values(filters).some(Boolean);
+
+  async function loadCatalog(): Promise<Finding[]> {
     const response = await api.listFindings({ page_size: 500 });
-    setCatalog(response.items || []);
+    const items = response.items || [];
+    setCatalog(items);
+    return items;
   }
 
   async function loadFindings() {
     setLoading(true);
     try {
-      const response = await api.listFindings({
-        severity_filter: filters.severity_filter || undefined,
-        department_filter: filters.department_filter || undefined,
-        tool_filter: filters.tool_filter || undefined,
-        status_filter: filters.status_filter || undefined,
-        finding_type_filter: filters.finding_type_filter || undefined,
-        page_size: 200,
-      });
-      setFindings(response.items || []);
+      if (!filtered) {
+        setFindings((await loadCatalog()).slice(0, 200));
+      } else {
+        const response = await api.listFindings({
+          severity_filter: filters.severity_filter || undefined,
+          department_filter: filters.department_filter || undefined,
+          tool_filter: filters.tool_filter || undefined,
+          status_filter: filters.status_filter || undefined,
+          finding_type_filter: filters.finding_type_filter || undefined,
+          page_size: 200,
+        });
+        setFindings(response.items || []);
+      }
       setLoadError(null);
     } catch (err) {
       setFindings([]);
@@ -101,12 +111,12 @@ export default function DiscoveryFindingsPage() {
   }
 
   async function refreshAll() {
+    if (!filtered) {
+      await loadFindings();
+      return;
+    }
     await Promise.all([loadCatalog(), loadFindings()]);
   }
-
-  useEffect(() => {
-    loadCatalog().catch(() => setCatalog([]));
-  }, []);
 
   useEffect(() => {
     loadFindings().catch(() => setFindings([]));

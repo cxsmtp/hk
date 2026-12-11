@@ -67,11 +67,11 @@ function RuntimeIntelligenceActivityMapContent() {
       const runtimeEvents = (eventPayload.items || []).filter((event) => matchesSurfaceFilter(event, surfaceFilter));
       setEvents(runtimeEvents);
 
-      if (!chainIdInput.trim()) {
-        const candidate = runtimeEvents.find((event) => String(event.chain_id || event.correlation_id || "").trim());
-        if (candidate) {
-          setChainIdInput(String(candidate.chain_id || candidate.correlation_id || ""));
-        }
+      // The first chain is suggested only into an empty box, through the setter: were the box read here, each load
+      // (and each letter typed) would make a new loadBaseData and load the events again.
+      const candidate = runtimeEvents.find((event) => String(event.chain_id || event.correlation_id || "").trim());
+      if (candidate) {
+        setChainIdInput((current) => current.trim() ? current : String(candidate.chain_id || candidate.correlation_id || ""));
       }
       setLoadError(null);
     } catch (error) {
@@ -80,7 +80,7 @@ function RuntimeIntelligenceActivityMapContent() {
     } finally {
       setLoading(false);
     }
-  }, [chainIdInput, surfaceFilter]);
+  }, [surfaceFilter]);
 
   const refreshChainGraph = useCallback(async (chainId: string) => {
     try {

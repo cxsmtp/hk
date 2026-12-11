@@ -227,15 +227,11 @@ export default function AIIAMPage() {
       setPrimaryLoadState("ready");
       setActivityRefreshTick((prev) => prev + 1);
 
-      if (!selectedAgentId && nextAgents.length) {
-        setSelectedAgentId(nextAgents[0].id);
-      }
-      if (!selectedActivityUserId && nextUsers.length) {
-        setSelectedActivityUserId(nextUsers[0].user_id);
-      }
-      if (!selectedActivityEndpointId && nextEndpoints.length) {
-        setSelectedActivityEndpointId(nextEndpoints[0].endpoint_id);
-      }
+      // The first of each is selected only when nothing is yet, through the setters: were the selections read here,
+      // load would change with them and the effects below would load everything a second time on the first visit.
+      if (nextAgents.length) setSelectedAgentId((current) => current || nextAgents[0].id);
+      if (nextUsers.length) setSelectedActivityUserId((current) => current || nextUsers[0].user_id);
+      if (nextEndpoints.length) setSelectedActivityEndpointId((current) => current || nextEndpoints[0].endpoint_id);
     })();
     loadInFlightRef.current = run;
     try {
@@ -245,7 +241,7 @@ export default function AIIAMPage() {
         loadInFlightRef.current = null;
       }
     }
-  }, [selectedActivityEndpointId, selectedActivityUserId, selectedAgentId]);
+  }, []);
 
   useEffect(() => {
     if (!tabVisible) return;
