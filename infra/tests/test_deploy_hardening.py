@@ -281,9 +281,10 @@ def test_the_release_makes_signs_and_attaches_cyclonedx_sboms() -> None:
     publish = [step for step in release["jobs"]["publish"]["steps"]]
     names = [step.get("name", "") for step in publish]
     assert "SBOM of the image, for amd64 and arm64" in names
-    assert sum(1 for step in publish if str(step.get("uses", "")).startswith("actions/attest-sbom@")) == 2
+    first = lambda steps: [s for s in steps if str(s.get("uses", "")).startswith("actions/attest-sbom@") and not s.get("name", "").endswith("(retry)")]  # noqa: E731
+    assert len(first(publish)) == 2
     deps = release["jobs"]["dependency-sbom"]["steps"]
-    assert sum(1 for step in deps if str(step.get("uses", "")).startswith("actions/attest-sbom@")) == 2
+    assert len(first(deps)) == 2
     assert "cyclonedx-json=sbom/hawk-api-python.cdx.json" in source and "cyclonedx-json=sbom/hawk-web-npm.cdx.json" in source
     assert release["jobs"]["release-sboms"]["permissions"] == {"contents": "write"}
     assert 'gh release upload "$TAG" sbom/*.cdx.json' in source
@@ -291,6 +292,23 @@ def test_the_release_makes_signs_and_attaches_cyclonedx_sboms() -> None:
     assert "syft_1.32.0_linux_amd64.tar.gz" in source and "d6400b579fa84dd383573b1d1ff6f081a37fc64d3ffaafdfdda95c4325f204be  syft.tgz" in source
     assert source.count("gitleaks dir sbom") == 2
     assert "SYFT_FILE_METADATA_SELECTION: none" in source
+
+
+def test_every_signing_step_is_retried_once_when_the_transparency_log_fails() -> None:
+    """Sigstore's transparency log (Rekor) sometimes answers 500, which cancelled whole release builds (0.3.41 and 0.3.42).
+    Each signing step may fail once; the same step then runs again after a pause, and a second failure fails the build."""
+
+    release = workflow("release.yml")
+    for job_name, job in release["jobs"].items():
+        steps = job.get("steps", [])
+        for index, step in enumerate(steps):
+            uses = str(step.get("uses", ""))
+            if not uses.startswith(("actions/attest-sbom@", "actions/attest-build-provenance@")) or step["name"].endswith("(retry)"):
+                continue
+            assert step.get("continue-on-error") is True and step.get("id"), (job_name, step["name"])
+            retry = next(s for s in steps[index + 1 :] if s.get("name") == f"{step['name']} (retry)")
+            assert retry["if"] == f"steps.{step['id']}.outcome == 'failure'" and retry["uses"] == uses and retry.get("with") == step.get("with")
+            assert "continue-on-error" not in retry, "a second failure must fail the build"
 
 
 def test_images_are_scanned_and_a_fixable_high_or_critical_fails() -> None:

@@ -9,6 +9,7 @@ Every release, newest first: the version shown bottom-left in the console (HK-xx
 - **Test connection explains each failure in plain words** (wrong credentials, missing permission, wrong workspace, rate limit, an answer it can't read), and connectors wait out a vendor's rate limit instead of failing.
 - The connector setup form shows only the fields for the sign-in method you chose and checks them before saving; the guide has step-by-step setup for each new connector.
 - **Tickets from findings reach Jira or ServiceNow in Docker installs**, whose settings were not passed through before; they're documented in deploy/.env.example. Setup screens no longer list connectors that don't exist.
+- **Release builds ride out signing outages.** Each signing step is tried again once, after 30 seconds, when Sigstore's public transparency log is briefly unavailable; the 0.3.41 and 0.3.42 image builds failed this way.
 
 ## HK-00.03.43 — 2026-12-11 09:36 UTC · [#52](https://github.com/cxsmtp/hk/pull/52)
 
