@@ -3,6 +3,8 @@ import { build, context } from "esbuild";
 const watch = process.argv.includes("--watch");
 const pilot = process.argv.includes("--pilot");
 const buildHash = String(process.env.HAWK_EXTENSION_BUILD_HASH || "dev").trim() || "dev";
+// The packaging scripts build into a folder of their own, so two of them (or a test run) never share dist/.
+const outDir = String(process.env.HAWK_EXTENSION_OUT_DIR || "dist").trim() || "dist";
 
 const shared = {
   bundle: true,
@@ -20,26 +22,26 @@ const shared = {
 const tasks = [
   {
     entryPoints: ["src/service-worker.ts"],
-    outfile: "dist/service-worker.js",
+    outfile: `${outDir}/service-worker.js`,
   },
   {
     entryPoints: ["src/content-script.ts"],
-    outfile: "dist/content-script.js",
+    outfile: `${outDir}/content-script.js`,
     format: "iife",
   },
   {
     // The page-world hook for file pickers (manifest "world": "MAIN"): self-contained, no imports from the rest.
     entryPoints: ["src/page-world/file-picker-hook.ts"],
-    outfile: "dist/file-picker-hook.js",
+    outfile: `${outDir}/file-picker-hook.js`,
     format: "iife",
   },
   {
     entryPoints: ["src/options.ts"],
-    outfile: "dist/options.js",
+    outfile: `${outDir}/options.js`,
   },
   {
     entryPoints: ["src/blocked-page.ts"],
-    outfile: "dist/blocked-page.js",
+    outfile: `${outDir}/blocked-page.js`,
   },
 ];
 
