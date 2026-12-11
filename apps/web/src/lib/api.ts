@@ -859,10 +859,13 @@ export const api = {
   /** The export and its detached evidence signature (the X-Hawk-Evidence-Signature header, '' when none). */
   exportAuditLogSigned: async (format: "csv" | "jsonl" | "cef", query: string) => {
     let signature = "";
+    let rows: number | null = null;
     const blob = await requestBlob(`/audit/log/export.${format}${query ? `?${query}` : ""}`, undefined, true, (res) => {
       signature = res.headers.get("X-Hawk-Evidence-Signature") ?? "";
+      const count = res.headers.get("X-Hawk-Export-Rows");
+      rows = count === null || count === "" || Number.isNaN(Number(count)) ? null : Number(count);
     });
-    return { blob, signature };
+    return { blob, signature, rows: rows as number | null };
   },
   // Evidence signing (app/api/routers/evidence_signing.py)
   getEvidenceSigning: () => request<EvidenceSigning>("/evidence-signing"),

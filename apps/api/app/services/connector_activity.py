@@ -194,7 +194,7 @@ def _parse(value: str, *, end: bool = False) -> dt.datetime | None:
         moment = dt.datetime.fromisoformat(text_value.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
+    return moment.astimezone(dt.timezone.utc) if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
 
 
 def view(row: Any) -> dict[str, Any]:

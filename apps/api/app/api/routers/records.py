@@ -31,12 +31,15 @@ from app.services.audit_service import write_audit_log
 router = APIRouter(tags=["records"])
 
 
-def _signed(body: str, *, media_type: str, filename: str, artifact: str) -> Response:
+def _signed(body: str, *, media_type: str, filename: str, artifact: str, rows: int | None = None) -> Response:
     """An export with its detached evidence signature in the X-Hawk-Evidence-Signature header
     (app/services/evidence_signing.py): checkable offline with tools/verify_evidence.py and the public key alone."""
 
     data = body.encode("utf-8")
     headers = {"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store", **evidence_signing.service().header_for(data, artifact=artifact)}
+    if rows is not None:
+        # How many entries the file holds, so the console can say when the filters matched none (an empty file).
+        headers["X-Hawk-Export-Rows"] = str(rows)
     return Response(data, media_type=media_type, headers=headers)
 readers = require_permission("audit.view")
 exporters = require_permission("audit.export")
@@ -57,7 +60,7 @@ def _date(value: str | None, *, end: bool = False) -> dt.datetime | None:
         moment = dt.datetime.fromisoformat(text_value.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
+    return moment.astimezone(dt.timezone.utc) if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
 
 
 def refused(row: AuditLog) -> bool:
@@ -217,19 +220,19 @@ def _export(ctx: TenantContext, db: Session, fmt: str, filters: dict[str, str]) 
         from app.version import APP_VERSION
 
         body = "".join(compliance_service.cef_line(_event(r, people, db), version=APP_VERSION) + "\n" for r in rows)
-        return _signed(body, media_type="text/plain; charset=utf-8", filename=f"audit-{stamp}.cef", artifact="audit_log.cef")
+        return _signed(body, media_type="text/plain; charset=utf-8", filename=f"audit-{stamp}.cef", artifact="audit_log.cef", rows=len(rows))
     if fmt == "jsonl":
         import json
 
         body = "\n".join([json.dumps({"notice": audit_chain.EXPORT_NOTICE}), *(audit_chain.jsonl_entry(r) for r in rows if r.mac)]) + "\n"
-        return _signed(body, media_type="application/x-ndjson; charset=utf-8", filename=f"audit-{stamp}.jsonl", artifact="audit_log.jsonl")
+        return _signed(body, media_type="application/x-ndjson; charset=utf-8", filename=f"audit-{stamp}.jsonl", artifact="audit_log.jsonl", rows=sum(1 for r in rows if r.mac))
     out = []
     for r in rows:
         event = _event(r, people, db)
         actor = event["actor"] or {}
         out.append([event["at"], actor.get("name", ""), actor.get("email", ""), event["action"], event["target"], event["details"], event["ip"], r.seq, r.mac])
     body = audit_chain.to_csv(CSV_HEADER, out, notice=audit_chain.EXPORT_NOTICE)
-    return _signed(body, media_type="text/csv; charset=utf-8", filename=f"audit-{stamp}.csv", artifact="audit_log.csv")
+    return _signed(body, media_type="text/csv; charset=utf-8", filename=f"audit-{stamp}.csv", artifact="audit_log.csv", rows=len(rows))
 
 
 @router.get("/audit/log/export.csv")

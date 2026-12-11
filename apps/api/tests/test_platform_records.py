@@ -309,6 +309,30 @@ def test_csv_cells_never_become_formulas_and_jsonl_entries_can_be_checked(factor
 # ---- The audit log routes ------------------------------------------------------------------------------------------
 
 
+def test_an_export_honours_a_local_day_and_says_how_many_entries_it_holds(env):
+    """Feedback: from a browser in Dubai at 02:18 on 11 December, "From: today" sent a bare 2026-12-11 that the server read
+    in UTC, so every entry (logged 22:18 UTC on the 10th) fell outside it and all three files came back empty. The console
+    now sends the day with its offset, and the file says how many entries it holds so an empty one is explained."""
+
+    import datetime as dt
+
+    _, tenant = make_user(env, "owner@acme.test")
+    headers = sign_in(env, "owner@acme.test")
+    with env["db"]() as db:
+        row = audit(db, tenant_id=tenant, action="settings.network", reason="r")
+        db.commit()
+        db.execute(text("UPDATE audit_logs SET created_at = :at WHERE id = :id"), {"at": dt.datetime(2026, 12, 10, 22, 18, tzinfo=dt.timezone.utc), "id": row.id})
+        db.commit()
+    client = env["client"]
+    local = {"from": "2026-12-11T00:00:00+04:00", "to": "2026-12-11T23:59:59.999+04:00", "what": "settings"}
+    answer = client.get("/audit/log/export.cef", headers=headers, params=local)
+    assert answer.status_code == 200 and answer.headers["X-Hawk-Export-Rows"] == "1" and "settings.network" in answer.text
+    utc_day = client.get("/audit/log/export.csv", headers=headers, params={"from": "2026-12-11", "what": "settings"})
+    assert utc_day.headers["X-Hawk-Export-Rows"] == "0"
+    jsonl = client.get("/audit/log/export.jsonl", headers=headers, params=local)
+    assert jsonl.headers["X-Hawk-Export-Rows"] == "1" and len(jsonl.text.splitlines()) == 2
+
+
 def test_the_audit_log_page_lists_filters_exports_and_checks(env):
     _, tenant = make_user(env, "owner@acme.test")
     headers = sign_in(env, "owner@acme.test")

@@ -33,6 +33,11 @@ test("audit labels, details and the verdict are FTR's, with every broken entry o
   );
   assert.deepEqual(bad, { ok: false, title: "The log was changed", text: " at entry 2 (25 Nov): Contents changed after it was written." });
   assert.equal(queryString({ q: "a b", who: "", connector: ["x", "y"] }), "q=a+b&connector=x%2Cy");
+  // A picked day is that day where the person is, not in UTC: Dubai's "From: today" at 02:18 keeps the hours before.
+  assert.equal(queryString({ from: "2026-12-11", to: "2026-12-11" }, 240), "from=2026-12-11T00%3A00%3A00%2B04%3A00&to=2026-12-11T23%3A59%3A59.999%2B04%3A00");
+  assert.equal(queryString({ from: "2026-12-11" }, -330), "from=2026-12-11T00%3A00%3A00-05%3A30");
+  assert.equal(queryString({ from: "2026-12-11" }, 0), "from=2026-12-11T00%3A00%3A00%2B00%3A00");
+  assert.equal(queryString({ before: "2026-12-11T01:00:00Z" }, 240), "before=2026-12-11T01%3A00%3A00Z");
 });
 
 test("Get help and Network & proxy word things as CxMissionZero does", async () => {

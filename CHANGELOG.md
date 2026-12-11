@@ -9,6 +9,7 @@ Every release, newest first: the version shown bottom-left in the console (HK-xx
 - **Files pasted or dropped on AI sites whose names don't look like AI** (such as DeepSeek, Kimi, Poe and Phind) are now held and checked like everywhere else.
 - **The built-in list of AI sites ships with the server as a signed file**; a copy changed on the server is not used.
 - **The guide lists exactly which sites are inspected**, and explains what managed Chrome and Edge need for your own AI sites. People who installed the extension themselves approve the new sites once when it updates; force-installed extensions update silently.
+- **Audit log exports now match the dates you pick.** The From and To dates on Records → Audit log, Connector activity and the incident report now mean those days where you are, not in UTC. East of UTC, "From: today" used to skip everything logged since local midnight, so the CSV, JSON Lines and CEF exports came back empty. The console now also warns when an export matches no entries.
 
 ## HK-00.03.38 — 2026-12-11 03:44 UTC · [#47](https://github.com/cxsmtp/hk/pull/47)
 
