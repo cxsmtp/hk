@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.55 — pending · [#64](https://github.com/cxsmtp/hk/pull/64)
+## HK-00.03.55 — 2026-12-11 18:59 UTC · [#64](https://github.com/cxsmtp/hk/pull/64)
 
 Fixes from the browser test report of 0.3.30 (42 findings). Each was checked against the current code first; the ones already fixed are noted.
 
