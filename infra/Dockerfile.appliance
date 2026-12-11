@@ -107,7 +107,11 @@ RUN ln -s redis-server /usr/local/bin/redis-check-aof && redis-server --version
 COPY --from=proxy /usr/bin/caddy /usr/bin/caddy
 # Node.js, for the console.
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
-RUN node --version && caddy version
+# Text in images: the tesseract OCR engine and its language data come with the api image (infra/Dockerfile.api, with
+# OMP_THREAD_LIMIT=1); an api image built without them fails here rather than shipping an appliance that cannot read
+# screenshots or scanned PDFs.
+RUN node --version && caddy version \
+  && tesseract --version && tesseract --list-langs | grep -qx ara && test "$OMP_THREAD_LIMIT" = 1
 
 # The console as the web image ships it (its node_modules included), under /web; .next/cache is scratch space.
 COPY --from=web --chown=0:0 /workspace /web/workspace

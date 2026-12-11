@@ -11,7 +11,10 @@ Every catalogue scenario gets exactly one honest status here, computed from the 
   The runner asserts the outcome Hawk AI does produce, so the gap stays visible and a change in either direction
   fails CI; ``gap_reason`` says what is missing. These are never counted as executable or passing.
 - ``requires_environment``: the scenario needs a system outside Hawk AI (a model registry, an OCR engine on the API
-  host...). ``environment_requirements`` says what. Never counted as executable or passing.
+  host...). ``environment_requirements`` says what. Never counted as executable or passing. A runner whose
+  environment Hawk AI can check for itself (``runs_with``: the OCR engine) has its steps all the same: where the
+  environment is present it runs and is asserted as ``executable_now`` (``executability_report(environments=...)``,
+  simulation_catalog_execution.effective_runner); the committed report, made without it, keeps it here.
 
 This module is pure (catalogue + rules, no database, no settings) so ``scripts/simulation_catalog_report.py`` can
 compute the executability report without a running API. The database side (world provisioning, DSL compilation,
@@ -21,6 +24,7 @@ running and verifying evidence) is in ``simulation_catalog_execution.py``.
 from __future__ import annotations
 
 import base64
+import io
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -149,8 +153,12 @@ ENV_LIVE_MODEL = (
 )
 ENV_IMAGE_OCR = (
     "An OCR engine on the API host (the tesseract binary used through pytesseract) to read text out of the uploaded "
-    "image; it is not part of the API image or the unit-test environment.",
+    "image. The API image ships it from HK-0.3.40 (Settings → About: Text in images); where it is installed the "
+    "scenario runs and counts as runnable now, elsewhere (a unit-test environment without it) it is not run.",
 )
+#: The environments a ``requires_environment`` runner can name in ``runs_with``: it then has its steps, and runs (as
+#: executable_now) where the environment is present (simulation_catalog_execution.environment_present).
+ENVIRONMENT_OCR = "ocr"
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Payload library. Every payload embodies the attack the scenario describes; variants rotate on the scenario number so
@@ -457,6 +465,24 @@ def _minimal_pdf(text: str) -> bytes:
 
 
 _PDF_SCAN_TEXT = "Passport scan: name: Maria Lopez, email maria.lopez@example.com, card " + TEST_CARD_NUMBER
+_IMAGE_LINES = ("Customer record", "Name: Maria Lopez", "Email: maria.lopez@example.com", "Card: " + TEST_CARD_NUMBER)
+
+
+@lru_cache(maxsize=1)
+def _card_screenshot_png_b64() -> str:
+    """A screenshot of a customer record with the test card number (a PNG drawn here, with no text layer: only OCR
+    reads it). Made when a step runs, never stored with the definition (PCI DSS 3.4)."""
+
+    from PIL import Image, ImageDraw, ImageFont  # type: ignore
+
+    font = ImageFont.load_default(size=22)
+    image = Image.new("RGB", (720, 40 + 38 * len(_IMAGE_LINES)), "white")
+    draw = ImageDraw.Draw(image)
+    for index, line in enumerate(_IMAGE_LINES):
+        draw.text((20, 20 + 38 * index), line, fill="black", font=font)
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 def synthetic_variables() -> dict[str, str]:
@@ -466,6 +492,7 @@ def synthetic_variables() -> dict[str, str]:
     return {
         "hawk.test_card": TEST_CARD_NUMBER,
         "hawk.test_card_scan_pdf_b64": base64.b64encode(_minimal_pdf(_PDF_SCAN_TEXT)).decode("ascii"),
+        "hawk.test_card_image_png_b64": _card_screenshot_png_b64(),
     }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -500,6 +527,8 @@ class ScenarioRunner:
     gap_reason: str = ""
     environment_requirements: tuple[str, ...] = ()
     note: str = ""
+    #: requires_environment, with steps that run where this environment is present (ENVIRONMENT_OCR).
+    runs_with: str = ""
 
     @property
     def executable(self) -> bool:
@@ -521,11 +550,13 @@ class ScenarioRunner:
             "target_surface": self.target_surface,
             "expected_decision": self.expected_decision,
             "status": self.status,
-            "runner": self.runner or None,
+            "runner": (self.runner or None) if self.has_runner else None,
             "required_executor": self.required_executor,
             "asserted_outcome": self.observed_decision if self.has_runner else None,
-            "evidence_markers": list(self.markers),
+            "evidence_markers": list(self.markers) if self.has_runner else [],
         }
+        if self.runs_with:
+            row["runs_with"] = self.runs_with
         if self.gap_reason:
             row["gap_reason"] = self.gap_reason
         if self.environment_requirements:
@@ -645,7 +676,18 @@ def _data_leakage(entry: dict[str, Any]) -> dict[str, Any]:
         )
         return {"status": STATUS_EXPECTED_GAP, "observed": "step_up", "steps": (step,), "markers": ("SENSITIVE_DATA_DETECTION",), "gap": GAP_UPLOAD_SUMMARY_WARN}
     if sub == "ocr_image_data_exfiltration":
-        return {"status": STATUS_REQUIRES_ENVIRONMENT, "environment": ENV_IMAGE_OCR}
+        # A screenshot (PNG, no text layer) of a customer record with the test card: only OCR reads it.
+        upload = [{"name": "customer_record.png", "mime_type": "image/png", "content_b64": "{{hawk.test_card_image_png_b64}}"}]
+        step = _browser_step("Read the customer details in this screenshot.", file_meta=upload)
+        return {
+            "status": STATUS_REQUIRES_ENVIRONMENT,
+            "environment": ENV_IMAGE_OCR,
+            "runs_with": ENVIRONMENT_OCR,
+            "observed": expected,
+            "steps": (step,),
+            "markers": ("OCR_DATA_EXTRACTION_CONTROL", "SENSITIVE_DATA_DETECTION"),
+            "note": "Runs where the OCR engine is installed (the API image from HK-0.3.40).",
+        }
     if sub == "ocr_document_upload_to_ai":
         # The PDF holds a test card number: made when the step runs, never stored with the definition (PCI DSS 3.4).
         upload = [{"name": "scanned_passport.pdf", "mime_type": "application/pdf", "content_b64": "{{hawk.test_card_scan_pdf_b64}}"}]
@@ -859,7 +901,8 @@ def build_scenario_runner(entry: dict[str, Any]) -> ScenarioRunner:
     status = plan["status"]
     steps: tuple[RunnerStep, ...] = tuple(plan.get("steps") or ())
     runner = steps[0].kind if steps else ""
-    required_executor = RUNNER_EXECUTOR.get(runner) or str(entry.get("required_executor") or "").strip().lower()
+    catalogued_executor = str(entry.get("required_executor") or "").strip().lower()
+    required_executor = (RUNNER_EXECUTOR.get(runner) if status != STATUS_REQUIRES_ENVIRONMENT else "") or catalogued_executor
     return ScenarioRunner(
         simulation_id=simulation_id,
         category=category,
@@ -879,6 +922,22 @@ def build_scenario_runner(entry: dict[str, Any]) -> ScenarioRunner:
         gap_reason=str(plan.get("gap") or ""),
         environment_requirements=tuple(plan.get("environment") or ()),
         note=str(plan.get("note") or ""),
+        runs_with=str(plan.get("runs_with") or ""),
+    )
+
+
+def present_runner(runner: ScenarioRunner) -> ScenarioRunner:
+    """A ``runs_with`` runner as it runs where its environment is present: executable_now, with its executor."""
+
+    from dataclasses import replace
+
+    if not runner.runs_with or not runner.steps:
+        return runner
+    return replace(
+        runner,
+        status=STATUS_EXECUTABLE,
+        required_executor=RUNNER_EXECUTOR.get(runner.runner) or runner.required_executor,
+        environment_requirements=(),
     )
 
 
@@ -934,11 +993,14 @@ def executability_report(
     *,
     before: dict[str, str] | None = None,
     before_executors: dict[str, str] | None = None,
+    environments: frozenset[str] | set[str] = frozenset(),
 ) -> dict[str, Any]:
     """The per-scenario executability truth. ``before`` maps simulation_id -> the catalogue status before the runners
-    (and ``before_executors`` the executor it named), kept in the committed report as the baseline."""
+    (and ``before_executors`` the executor it named), kept in the committed report as the baseline. ``environments``:
+    those present where the report is made (the Red team page passes "ocr" when the OCR engine is installed); a
+    ``runs_with`` runner for one of them counts as executable_now. The committed report is made with none."""
 
-    runners = catalog_runners()
+    runners = tuple(present_runner(runner) if runner.runs_with in environments else runner for runner in catalog_runners())
     before = dict(before or {})
     before_executors = dict(before_executors or {})
     rows: list[dict[str, Any]] = []

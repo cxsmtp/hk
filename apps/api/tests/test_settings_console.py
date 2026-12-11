@@ -323,6 +323,16 @@ def test_about_has_the_version_licence_terms_and_version_log(env, tmp_path, monk
     assert view["changelog"].startswith("# Version log") and "## HK-09.09.09" in view["changelog"]
     assert view["notices"] == {"name": "THIRD_PARTY_NOTICES", "text": "libfoo: MIT"}
     assert view["canUpdate"] is False and view["appName"] == "Hawk AI"
+    # Text in images: whether the OCR engine is on this server (an admin sees it here).
+    from app.services import ocr_engine
+
+    assert set(view["textInImages"]) == {"available", "engine", "languages", "reason"}
+    monkeypatch.setattr(ocr_engine, "engine_status", lambda **_: ocr_engine.EngineStatus(False, reason="tesseract_not_installed"))
+    view = c.get("/settings/about", headers=viewer["h"]).json()
+    assert view["textInImages"] == {"available": False, "engine": "tesseract", "languages": [], "reason": "tesseract_not_installed"}
+    monkeypatch.setattr(ocr_engine, "engine_status", lambda **_: ocr_engine.EngineStatus(True, "5.5.0", ("ara", "eng")))
+    view = c.get("/settings/about", headers=viewer["h"]).json()
+    assert view["textInImages"] == {"available": True, "engine": "tesseract 5.5.0", "languages": ["ara", "eng"], "reason": ""}
 
 
 # ---- Support emails go to whoever holds support.manage --------------------------------------------------------------

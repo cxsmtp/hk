@@ -463,6 +463,17 @@ class Settings(BaseSettings):
     sensitive_detection_async_ocr_enabled: bool = False
     sensitive_detection_async_ocr_min_bytes: int = 400000
     sensitive_detection_async_ocr_timeout_seconds: float = 2.0
+    # Text in images and scanned PDFs (app/services/ocr_engine.py, the tesseract binary of the api image). The time one
+    # file's OCR may take (it stays inside extension_file_confirmation_timeout_ms); a file that runs out is content that
+    # could not be checked, with the reason "ocr_timeout". "auto" languages: English and Arabic, plus the language of a
+    # script tesseract recognises (Devanagari, Tamil...); or a fixed "eng+fra+deu" list. OCR runs at most
+    # ocr_max_concurrent at a time (each on one thread); a file that waits past its budget is "ocr_busy".
+    ocr_enabled: bool = True
+    ocr_time_budget_seconds: float = 8.0
+    ocr_languages: str = "auto"
+    ocr_max_concurrent: int = 2
+    ocr_pdf_max_pages: int = 20
+    ocr_pdf_dpi: int = 200
     simulation_browser_execution_enabled: bool = False
     simulation_browser_execution_timeout_seconds: int = 45
     simulation_evidence_dir: str = "./evidence"
@@ -479,8 +490,9 @@ class Settings(BaseSettings):
     # after a start or deploy is as fast as the rest. Never in tests (ENV=test), where each test would pay for it.
     prompt_check_warm_up_at_start: bool = True
     # Budget for the server check of file content (text extraction, OCR of images and PDFs), which takes longer than
-    # a prompt check. Same timeout behaviour.
-    extension_file_confirmation_timeout_ms: int = 2500
+    # a prompt check. Same timeout behaviour. 10 s (2.5 s before 0.3.40, the extension's most): a screenshot's OCR
+    # takes 0.2-2 s and a scanned PDF more (ocr_time_budget_seconds, 8 s); a file without images answers at once.
+    extension_file_confirmation_timeout_ms: int = 10000
     # What the extension does when the server cannot read the text of an image or PDF (no OCR text, too large to
     # send): "warn" (default, the person may continue), "block" or "allow".
     extension_unknown_content_action: str = "warn"

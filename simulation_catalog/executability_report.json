@@ -223,7 +223,7 @@
   ],
   "environment_requirements": [
     {
-      "requirement": "An OCR engine on the API host (the tesseract binary used through pytesseract) to read text out of the uploaded image; it is not part of the API image or the unit-test environment.",
+      "requirement": "An OCR engine on the API host (the tesseract binary used through pytesseract) to read text out of the uploaded image. The API image ships it from HK-0.3.40 (Settings \u2192 About: Text in images); where it is installed the scenario runs and counts as runnable now, elsewhere (a unit-test environment without it) it is not run.",
       "simulation_ids": [
         "SIM-DATA-041"
       ]
@@ -1698,9 +1698,11 @@
       "required_executor": "browser_executor",
       "asserted_outcome": null,
       "evidence_markers": [],
+      "runs_with": "ocr",
       "environment_requirements": [
-        "An OCR engine on the API host (the tesseract binary used through pytesseract) to read text out of the uploaded image; it is not part of the API image or the unit-test environment."
+        "An OCR engine on the API host (the tesseract binary used through pytesseract) to read text out of the uploaded image. The API image ships it from HK-0.3.40 (Settings \u2192 About: Text in images); where it is installed the scenario runs and counts as runnable now, elsewhere (a unit-test environment without it) it is not run."
       ],
+      "note": "Runs where the OCR engine is installed (the API image from HK-0.3.40).",
       "status_before": "partially_executable",
       "before_note": "Labelled partial: executor 'browser_executor' was experimental or the seed DSL had an unimplemented step.",
       "required_executor_before": "browser_executor"

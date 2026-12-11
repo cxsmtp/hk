@@ -210,32 +210,13 @@ def test_pdf_and_tesseract_extractors_with_fallbacks(monkeypatch: pytest.MonkeyP
     monkeypatch.setitem(sys.modules, "pypdf", fake_pypdf)
     assert "PDF text line" in sds._extract_text_with_pdf_libs(b"%PDF-1.4")
 
-    fake_numpy = types.ModuleType("numpy")
-    fake_numpy.uint8 = object()
-    fake_numpy.frombuffer = lambda _buf, dtype=None: b"arr"  # type: ignore[attr-defined]
+    # Images: the OCR engine (app/services/ocr_engine.py); "" when it finds nothing or cannot run.
+    from app.services import ocr_engine
+    from app.services.file_text_extraction import Extraction
 
-    fake_cv2 = types.ModuleType("cv2")
-    fake_cv2.IMREAD_COLOR = 1  # type: ignore[attr-defined]
-    fake_cv2.COLOR_BGR2GRAY = 2  # type: ignore[attr-defined]
-    fake_cv2.THRESH_BINARY = 4  # type: ignore[attr-defined]
-    fake_cv2.THRESH_OTSU = 8  # type: ignore[attr-defined]
-    fake_cv2.imdecode = lambda _arr, _flag: "image"  # type: ignore[attr-defined]
-    fake_cv2.cvtColor = lambda image, _mode: image  # type: ignore[attr-defined]
-    fake_cv2.GaussianBlur = lambda image, _kernel, _sig: image  # type: ignore[attr-defined]
-    fake_cv2.threshold = lambda image, _a, _b, _c: (0, image)  # type: ignore[attr-defined]
-
-    fake_tesseract = types.ModuleType("pytesseract")
-    fake_tesseract.image_to_string = lambda _img: "OCR from cv2 path"  # type: ignore[attr-defined]
-
-    monkeypatch.setitem(sys.modules, "numpy", fake_numpy)
-    monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
-    monkeypatch.setitem(sys.modules, "pytesseract", fake_tesseract)
-    assert "OCR from cv2 path" in sds._extract_text_with_tesseract(b"img")
-
-    fake_cv2_no_image = types.ModuleType("cv2")
-    fake_cv2_no_image.IMREAD_COLOR = 1  # type: ignore[attr-defined]
-    fake_cv2_no_image.imdecode = lambda _arr, _flag: None  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "cv2", fake_cv2_no_image)
+    monkeypatch.setattr(ocr_engine, "image_text", lambda _data: Extraction(text="OCR from the engine", kind="image"))
+    assert "OCR from the engine" in sds._extract_text_with_tesseract(b"img")
+    monkeypatch.setattr(ocr_engine, "image_text", lambda _data: Extraction(kind="image").incomplete("ocr_unavailable"))
     assert sds._extract_text_with_tesseract(b"img") == ""
 
 
@@ -277,10 +258,12 @@ def test_extract_file_text_async_ocr_and_local_fallback(monkeypatch: pytest.Monk
             raise RuntimeError("queue unavailable")
 
     monkeypatch.setitem(sys.modules, "app.jobs.celery_app", types.SimpleNamespace(celery_app=_BrokenCelery()))
+    from app.services.file_text_extraction import Extraction
+
     monkeypatch.setattr(
         sds,
-        "extract_text_from_binary_for_ocr_task",
-        lambda **kwargs: "Local OCR fallback text",  # type: ignore[no-untyped-def]
+        "_extract_binary",
+        lambda *_args: Extraction(text="Local OCR fallback text", kind="image"),  # type: ignore[no-untyped-def]
     )
     text2, detail2 = sds._extract_file_text(
         {

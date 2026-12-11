@@ -801,7 +801,7 @@ def test_extension_policy_sync_shape(test_env) -> None:
     # Server DLP confirms prompts, pastes and file content in enforce mode by default, within a latency budget.
     assert payload["interaction_rules"]["backend_allow_confirmation_enabled"] is True
     assert payload["interaction_rules"]["backend_confirmation_timeout_ms"] == 1500
-    assert payload["interaction_rules"]["file_confirmation_timeout_ms"] == 2500
+    assert payload["interaction_rules"]["file_confirmation_timeout_ms"] == 10000
     assert payload["interaction_rules"]["unknown_content_action"] == "warn"
 
 

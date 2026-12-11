@@ -87,3 +87,15 @@ test("About reads CHANGELOG.md as FTR does: versions newest first, headings, lis
   assert.deepEqual(blocks[0].items[0].children, [{ text: "inside" }]);
   assert.deepEqual(inline("**Updates.** One `click` <b>"), [{ kind: "b", text: "Updates." }, { kind: "text", text: " One " }, { kind: "code", text: "click" }, { kind: "text", text: " <b>" }]);
 });
+
+test("About says whether text in images (OCR) can be read on this server, and why not", () => {
+  const page = source("app/settings/about/page.tsx");
+  const lib = source("lib/settings-console.ts");
+  assert.match(page, /<dt>Text in images<\/dt>/);
+  assert.match(page, /data-ui="about-text-in-images"/);
+  assert.match(page, /textInImagesLabel\(view\.textInImages\)/);
+  assert.match(lib, /textInImages\?: \{ available: boolean; engine: string; languages: string\[\]; reason: string \}/);
+  assert.match(lib, /`Available · \$\{view\.engine\}/);
+  assert.match(lib, /tesseract_not_installed: "the OCR engine \(tesseract\) is not installed on this server"/);
+  assert.match(lib, /content that could not be checked/);
+});

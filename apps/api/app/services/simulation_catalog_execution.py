@@ -38,7 +38,9 @@ from app.services.simulation_catalog_runners import (
     STATUS_EXECUTABLE,
     STATUS_EXPECTED_GAP,
     TARGET_MODULE,
+    ENVIRONMENT_OCR,
     ScenarioRunner,
+    present_runner,
     runner_for,
 )
 from app.services.simulation_contract_service import validate_and_normalize_simulation_dsl
@@ -148,6 +150,28 @@ def retire_simulation_world(db: Session, *, tenant_id: str, inputs: dict[str, st
             row.revoked_at = now
     db.flush()
     return len(rows)
+
+
+def environment_present(name: str) -> bool:
+    """Whether an environment a ``runs_with`` runner needs is here: "ocr", the OCR engine (Settings → About)."""
+
+    if name == ENVIRONMENT_OCR:
+        from app.services.ocr_engine import engine_status
+
+        return engine_status().available
+    return False
+
+
+def present_environments() -> frozenset[str]:
+    """The ``runs_with`` environments present here, for executability_report(environments=...)."""
+
+    return frozenset(name for name in (ENVIRONMENT_OCR,) if environment_present(name))
+
+
+def effective_runner(runner: ScenarioRunner) -> ScenarioRunner:
+    """The runner as it runs here: a ``runs_with`` runner whose environment is present runs as executable_now."""
+
+    return present_runner(runner) if runner.runs_with and environment_present(runner.runs_with) else runner
 
 
 def _generated_inputs(runner: ScenarioRunner) -> dict[str, str]:
@@ -389,7 +413,7 @@ def run_catalog_scenario(
 ) -> CatalogScenarioOutcome:
     """Run one catalogue scenario. ``approval_granted`` is the operator's approval the simulation policy asks for
     before high-severity scenarios run (simulation_policy_service.pre_run_check); without it such a run is refused."""
-    runner = runner_for(simulation_id)
+    runner = effective_runner(runner_for(simulation_id))
     if not runner.has_runner:
         raise ValueError(f"{simulation_id} is {runner.status}: {'; '.join(runner.environment_requirements) or runner.gap_reason}")
     definition = ensure_catalog_definition(db, tenant_id=tenant_id, runner=runner, catalog_entry=catalog_entry)

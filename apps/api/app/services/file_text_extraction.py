@@ -1,7 +1,7 @@
 """The text of files sent to the content checks, and whether all of it could be read.
 
-``extract_file_text`` reads text files, PDF and images (through the existing PDF / OCR readers in
-sensitive_data_detection_service), Office (.docx / .pptx / .xlsx), OpenDocument (.odt / .ods / .odp), RTF, legacy
+``extract_file_text`` reads text files, PDF and images (app/services/ocr_engine.py: each PDF page's text layer, OCR
+of scanned pages and of images), Office (.docx / .pptx / .xlsx), OpenDocument (.odt / .ods / .odp), RTF, legacy
 Office (.doc / .ppt through olefile, .xls through xlrd) and ZIP archives (their text-like, Office, OpenDocument, RTF and
 PDF entries, and archives inside them). It never writes to disk.
 
@@ -67,6 +67,8 @@ class Extraction:
     #: Why it is incomplete (encrypted, unsupported entry, limit reached...), for the evidence.
     notes: list[str] = field(default_factory=list)
     kind: str = ""
+    #: How it was read, for the evidence (OCR: engine, version, languages, pages, seconds).
+    details: dict = field(default_factory=dict)
 
     def incomplete(self, note: str) -> "Extraction":
         self.complete = False
@@ -91,7 +93,7 @@ def file_kind(name: str | None, mime: str | None, data: bytes = b"") -> str:
     mime_l = str(mime or "").split(";")[0].strip().lower()
     if ext == "pdf" or "pdf" in mime_l:
         return "pdf"
-    if ext in {"png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp", "gif"} or mime_l.startswith("image/") and ext != "svg":
+    if ext in {"png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp", "gif", "heic", "heif"} or mime_l.startswith("image/") and ext != "svg":
         return "image"
     if ext in {"docx", "docm", "dotx"} or "wordprocessingml" in mime_l:
         return "docx"
@@ -533,18 +535,15 @@ def extract_file_text(name: str | None, mime: str | None, data: bytes, *, depth:
         out = xls_text(data)
     elif kind == "zip":
         out = zip_text(data, depth=depth)
-    elif kind in {"pdf", "image"}:
-        from app.services.sensitive_data_detection_service import (
-            _extract_text_with_pdf_libs,
-            _extract_text_with_tesseract,
-        )
+    elif kind == "pdf":
+        from app.services.ocr_engine import pdf_text
 
-        text = _extract_text_with_pdf_libs(data) if kind == "pdf" else ""
-        if not text.strip():
-            text = _extract_text_with_tesseract(data)
-        out = Extraction(text=text, kind=kind)
-        if not text.strip():
-            out.incomplete("no_text")
+        # Inside an archive the text layers are read, not scans (one file's OCR budget is not spent per entry).
+        out = pdf_text(data, ocr=depth == 0)
+    elif kind == "image":
+        from app.services.ocr_engine import image_text
+
+        out = image_text(data)
     else:
         return Extraction(kind="").incomplete("unsupported_file_type")
     if len(out.text) > MAX_TEXT_CHARS:

@@ -187,6 +187,31 @@ export const troubleshooting: GuideTopic = {
       ],
     },
     {
+      id: "text-in-images",
+      title: "Screenshots and scanned PDFs are not checked",
+      blocks: [
+        {
+          kind: "p",
+          text: "Hawk AI reads the text in images (PNG, JPEG, WebP, TIFF, BMP, the first frame of a GIF) and in scanned PDF pages with an OCR engine, tesseract, which comes with the api image, then checks that text like any other: card numbers, keys, customer records. [Settings → About](/settings/about) shows **Text in images: Available** with the engine's version and how many languages it reads, or **Unavailable** and why. `/health` says the same (`ocr_available`).",
+        },
+        {
+          kind: "list",
+          items: [
+            "**Unavailable, the OCR engine is not installed.** The api image was built without it (an image older than HK-0.3.40, or a custom one). Update, or rebuild from `infra/Dockerfile.api`. Until then every image and scanned PDF counts as content that could not be checked: in Mask and Block mode the person gives a business reason before uploading it, and in Monitor it is recorded as not checked.",
+            "**Unavailable, turned off.** `OCR_ENABLED` is false in `deploy/.env`: remove it, then `sudo deploy/install.sh`.",
+            "**Images are slow or marked \"ocr_timeout\".** Each file's OCR has `OCR_TIME_BUDGET_SECONDS` (8): a long scanned PDF or a very large photo can run out of time, and what was not read counts as not checked. At most `OCR_MAX_CONCURRENT` (2) run at once; a file that waits too long is \"ocr_busy\". The extension waits up to 10 seconds for a file's check (`EXTENSION_FILE_CONFIRMATION_TIMEOUT_MS`).",
+            "**Only part of a scanned PDF is read (\"ocr_page_limit\").** The first `OCR_PDF_MAX_PAGES` (20) scanned pages are read; pages that already have text are always read. A scanned PDF inside a ZIP archive is not read by OCR.",
+            "**Text in another language is missed.** With `OCR_LANGUAGES` at auto, English and Arabic are always read, and Hindi, Marathi, Urdu, Persian, Bengali, Gujarati, Tamil, Telugu or Malayalam when the image is in that script. For French, German, Spanish, Italian, Portuguese or Dutch accents, list them: `OCR_LANGUAGES=eng+ara+fra+deu`.",
+          ],
+        },
+        {
+          kind: "note",
+          tone: "info",
+          text: "The reason a file was not checked is in its evidence (`content_unverified_reason`): ocr_unavailable, ocr_timeout, ocr_busy, ocr_page_limit, ocr_no_text (an image with no text OCR could find), image_too_large (over 40 million pixels).",
+        },
+      ],
+    },
+    {
       id: "other-problems",
       title: "Other common problems",
       blocks: [
@@ -198,6 +223,7 @@ export const troubleshooting: GuideTopic = {
             ["A proxy change on Settings → Network & proxy did nothing.", "Restart: `docker compose -f deploy/compose.yaml restart api worker beat`."],
             ["Software integrity says \"Not confirmed yet\".", "The server cannot reach `api.github.com`: allow it, or set `INTEGRITY_OFFLINE=allow` ([Updates](/settings/guide/updates#integrity))."],
             ["A notice at the top of every page says the backup key is not saved, or backups are not encrypted.", "Save the key, or turn encryption on, on Settings → Backups & health ([Backups](/settings/guide/backups#backup-key))."],
+            ["Screenshots and scanned PDFs pass as \"could not be checked\".", "Settings → About shows whether text in images is available ([Screenshots and scanned PDFs](/settings/guide/troubleshooting#text-in-images))."],
             ["Other machines cannot open Hawk AI.", "`BIND_ADDRESS` is `127.0.0.1` by default: set `0.0.0.0` and `HAWK_HOST` in `deploy/.env`, then `sudo deploy/install.sh`."],
           ],
         },

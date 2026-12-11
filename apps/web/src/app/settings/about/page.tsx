@@ -12,7 +12,7 @@ import { api } from "@/lib/api";
 import { inline, mdBlocks, MORE, SHOWN_OPEN, splitVersions } from "@/lib/changelog";
 import type { Version } from "@/lib/changelog";
 import { errorMessageFrom } from "@/lib/licence";
-import type { AboutView } from "@/lib/settings-console";
+import { textInImagesLabel, type AboutView } from "@/lib/settings-console";
 import { errorBody } from "@/lib/api-error";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
@@ -276,6 +276,14 @@ export default function AboutSettingsPage() {
                     <dt>Organisation</dt>
                     <dd>{view.organisationName}</dd>
                   </div>
+                  {view.textInImages ? (
+                    <div>
+                      <dt>Text in images</dt>
+                      <dd data-ui="about-text-in-images" className={view.textInImages.available ? undefined : "warn-t"}>
+                        {textInImagesLabel(view.textInImages)}
+                      </dd>
+                    </div>
+                  ) : null}
                   {view.dataResidency ? (
                     <div>
                       <dt>Data location</dt>

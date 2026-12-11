@@ -496,7 +496,7 @@ def _looks_like_image(file_meta: dict[str, Any]) -> bool:
     name = _normalize_text(file_meta.get("name")).lower()
     mime = _normalize_text(file_meta.get("mime_type") or file_meta.get("content_type")).lower()
     return (
-        any(name.endswith(ext) for ext in (".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".webp"))
+        any(name.endswith(ext) for ext in (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp", ".gif", ".heic", ".heif"))
         or mime.startswith("image/")
     )
 
@@ -549,30 +549,11 @@ def _extract_text_with_pdf_libs(file_bytes: bytes) -> str:
 
 
 def _extract_text_with_tesseract(file_bytes: bytes) -> str:
-    try:
-        import cv2  # type: ignore
-        import numpy as np  # type: ignore
-        import pytesseract  # type: ignore
+    """An image's text by OCR (app/services/ocr_engine.py), "" when there is none or the engine cannot run."""
 
-        arr = np.frombuffer(file_bytes, dtype=np.uint8)
-        image = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-        if image is None:
-            return ""
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        denoised = cv2.GaussianBlur(gray, (3, 3), 0)
-        normalized = cv2.threshold(denoised, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
-        return str(pytesseract.image_to_string(normalized) or "")
-    except Exception:
-        pass
+    from app.services.ocr_engine import image_text
 
-    try:
-        from PIL import Image  # type: ignore
-        import pytesseract  # type: ignore
-
-        image = Image.open(io.BytesIO(file_bytes))
-        return str(pytesseract.image_to_string(image) or "")
-    except Exception:
-        return ""
+    return image_text(file_bytes).text
 
 
 def extract_text_from_binary_for_ocr_task(
@@ -660,20 +641,32 @@ def _extract_file_text(file_meta: dict[str, Any]) -> tuple[str, dict[str, Any]]:
 
     file_name = _normalize_text(file_meta.get("name")) or None
     mime_type = _normalize_text(file_meta.get("mime_type") or file_meta.get("content_type")) or None
-    if _looks_like_pdf(file_meta) or _looks_like_image(file_meta):
-        # PDF text / OCR: what it reads is the whole of what can be read.
-        extracted = extract_text_from_binary_for_ocr_task(file_name=file_name, mime_type=mime_type, content_bytes=content)
-        if extracted.strip():
-            return extracted, {"engine": "local_ocr", "async": False}
-        return "", {"error": "ocr_no_text"}
     extraction = _extract_binary(file_name, mime_type, content)
+    ocr_reason = _ocr_reason(extraction.notes)
     if extraction.text.strip():
-        detail = {"engine": "local_ocr", "async": False, "kind": extraction.kind}
+        detail: dict[str, Any] = {"engine": "local_ocr", "async": False, "kind": extraction.kind}
+        if extraction.details:
+            detail["ocr"] = dict(extraction.details)
         if not extraction.complete:
-            # Part of the file could not be read (an encrypted or unsupported archive entry, a limit reached).
-            detail.update({"unverified": True, "reason": "partly_unreadable", "notes": list(extraction.notes)[:10]})
+            # Part of the file could not be read (a scanned page past the limit or the time budget, an encrypted or
+            # unsupported archive entry, a limit reached).
+            detail.update({"unverified": True, "reason": ocr_reason or "partly_unreadable", "notes": list(extraction.notes)[:10]})
         return extraction.text, detail
-    return "", {"error": "ocr_no_text", "kind": extraction.kind, **({"notes": list(extraction.notes)[:10]} if extraction.notes else {})}
+    # Nothing read: content that could not be checked (file_content_unverified), with the reason.
+    detail = {"error": ocr_reason or "ocr_no_text", "unverified": True, "reason": ocr_reason or "ocr_no_text", "kind": extraction.kind}
+    if extraction.notes:
+        detail["notes"] = list(extraction.notes)[:10]
+    if extraction.details:
+        detail["ocr"] = dict(extraction.details)
+    return "", detail
+
+
+def _ocr_reason(notes: list[str]) -> str:
+    """The OCR reason among an extraction's notes (engine missing, out of time, busy, page limit...), or ""."""
+
+    from app.services.ocr_engine import OCR_NOTES
+
+    return next((note for note in notes if note in OCR_NOTES), "")
 
 
 def _dedupe_entities(entities: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -908,6 +901,16 @@ def file_content_unverified(detection_result: dict[str, Any]) -> bool:
     if int(ocr.get("files_processed") or 0) > int(ocr.get("files_with_text") or 0):
         return True
     return any(isinstance(row, dict) and row.get("unverified") for row in (ocr.get("details") or []))
+
+
+def file_content_unverified_reason(detection_result: dict[str, Any]) -> str:
+    """Why a file's content could not be checked: the first file's reason (ocr_unavailable, ocr_timeout, ocr_busy,
+    ocr_page_limit, ocr_no_text, text_truncated, scan_limit, missing_file_content...), or "" when all were read."""
+
+    for row in ((detection_result or {}).get("ocr") or {}).get("details") or []:
+        if isinstance(row, dict) and (row.get("unverified") or row.get("error")):
+            return str(row.get("reason") or row.get("error") or "unreadable")[:80]
+    return ""
 
 
 #: Entity types a client can find and replace deterministically. Contextual types (person, organization, address,
