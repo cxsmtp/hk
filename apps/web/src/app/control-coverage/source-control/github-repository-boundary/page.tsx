@@ -217,6 +217,13 @@ export default function GitHubRepositoryBoundaryPage() {
   const refreshConnection = useCallback(async () => {
     setConnectionLoading(true);
     try {
+      // Source connections share the discovery scans' switch (HMAIR_CORE): off, they are not asked for.
+      if (!(await api.systemFeatures()).discovery_scans) {
+        setSourceConnections([]);
+        setSourceConnection(null);
+        setConnectionError("GitHub source connections are not turned on on this server. An administrator can turn on discovery scans in the server's settings.");
+        return;
+      }
       const response = await api.githubSourceConnections();
       setConnectionError(null);
       const githubConnections = response.items.filter((item) => item.provider_key === "hmair_github_cloud" || item.provider_key === "hmair_github_ghes");
@@ -414,8 +421,11 @@ export default function GitHubRepositoryBoundaryPage() {
     setRuntimeBindingsLoading(true);
     setRuntimeBindingError(null);
     try {
+      const nativeControlsOn = (await api.systemFeatures()).native_controls;
       const [detail, observations, points] = await Promise.all([
-        api.githubRepositoryDetail(repositoryId), api.githubRepositoryRuntimeBindings(), api.nativeControlPoints(),
+        api.githubRepositoryDetail(repositoryId), api.githubRepositoryRuntimeBindings(),
+        // Native control points are off unless the server turns them on: then there are no names to show.
+        nativeControlsOn ? api.nativeControlPoints() : Promise.resolve({ items: [] as { id: string; display_name: string }[] }),
       ]);
       if (sequence !== runtimeRequestSequence.current) return;
       setRuntimeControlDetail(detail);

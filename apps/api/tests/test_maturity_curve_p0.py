@@ -1407,7 +1407,7 @@ def test_maturity_curve_api_is_feature_gated_rbac_protected_and_tenant_scoped(tm
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from app.api.routers.maturity_curve import router
+    from app.api.routers.maturity_curve import overview_router, router
     from app.core.config import settings
     from app.core.tenant import require_tenant
     from app.db import models as _models  # noqa: F401
@@ -1441,6 +1441,7 @@ def test_maturity_curve_api_is_feature_gated_rbac_protected_and_tenant_scoped(tm
             )
         }
         app = FastAPI()
+        app.include_router(overview_router)
         app.include_router(router)
         app.dependency_overrides[get_db] = lambda: db
         app.dependency_overrides[require_tenant] = lambda: current["ctx"]

@@ -59,6 +59,11 @@ export const install: GuideTopic = {
           text: "Started for self-update (next section), Hawk AI updates itself: [Settings → Updates](/settings/updates) has **Update now** and auto-update, as with the updater. Otherwise, pull the newer image, then make the container again on the same volume. Settings → Updates lists the versions and shows these two commands for the one you choose (in place of a version, `latest` or `stable`), with your container's names; going back to an older version works the same way.",
         },
         {
+          kind: "note",
+          tone: "info",
+          text: "These use the default ports, 443 and 80. Installed on others (`PORT` and `HTTP_REDIRECT_PORT`, for example 8443 and 8080 with rootless Podman, macOS or Windows), put yours after `-p`, or copy the commands from [Settings → Updates](/settings/updates): it fills in the ports, names and socket of the container that is running.",
+        },
+        {
           kind: "commands",
           caption: "On the machine that runs Hawk AI:",
           variants: [
@@ -97,6 +102,11 @@ export const install: GuideTopic = {
           kind: "note",
           tone: "warn",
           text: "The socket is powerful: with Docker or rootful Podman it is as good as root on the machine. Hawk AI uses it only for the few calls an update needs (pull its own image by digest; inspect, create, start, stop, rename and remove its own container, its `-previous` copy and the helper, all labelled `ai.hawk.appliance`), refuses anything else, and logs every step in the container's log. Only the root-run self-update service in the container holds it; the API, the console and the background work never do. Prefer **rootless Podman**: its socket gives no more than the user who runs it already has.",
+        },
+        {
+          kind: "note",
+          tone: "info",
+          text: "These use the default ports, 443 and 80. Installed on others (`PORT` and `HTTP_REDIRECT_PORT`, for example 8443 and 8080 with rootless Podman, macOS or Windows), put yours after `-p`, or copy the commands from [Settings → Updates](/settings/updates): it fills in the ports, names and socket of the container that is running.",
         },
         {
           kind: "commands",
@@ -169,6 +179,11 @@ export const install: GuideTopic = {
         {
           kind: "p",
           text: "Without giving Hawk AI the socket, the machine itself can install the newest image of the channel every night (03:15 here; Settings → Updates uses the hour chosen there): on Linux with Podman, Podman's own auto-update (a Quadlet unit, run by systemd, with `AutoUpdate=registry`); otherwise a small script that pulls the tag and makes the container again only when the image changed, run by cron (Linux), a LaunchAgent (macOS) or a Scheduled Task (Windows).",
+        },
+        {
+          kind: "note",
+          tone: "info",
+          text: "These use the default ports, 443 and 80. Installed on others (`PORT` and `HTTP_REDIRECT_PORT`, for example 8443 and 8080 with rootless Podman, macOS or Windows), put yours after `-p`, or copy the commands from [Settings → Updates](/settings/updates): it fills in the ports, names and socket of the container that is running.",
         },
         {
           kind: "note",

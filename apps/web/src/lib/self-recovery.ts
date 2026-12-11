@@ -85,8 +85,8 @@ export function historyLine(event: RecoveryEvent, when: (iso: string) => string)
   return `${when(event.at)} · ${event.reference} · ${event.title}: ${word}${event.detail ? `. ${event.detail}` : ""}`;
 }
 
-/** The bundle's name from the response, or one made here. */
+/** The bundle's name from the response, or one made here (with this computer's own date, as lib/file-date.ts). */
 export function bundleFileName(disposition: string | null, now: Date = new Date()): string {
   const named = /filename="([^"]+)"/.exec(disposition ?? "")?.[1];
-  return named && /^hawk-ai-diagnostics-[\w.-]+\.tar\.gz$/.test(named) ? named : `hawk-ai-diagnostics-${now.toISOString().slice(0, 10)}.tar.gz`;
+  return named && /^hawk-ai-diagnostics-[\w.-]+\.tar\.gz$/.test(named) ? named : `hawk-ai-diagnostics-${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}.tar.gz`;
 }

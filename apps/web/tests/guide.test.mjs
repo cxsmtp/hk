@@ -330,12 +330,111 @@ test("every host command for the one container comes for Podman first and Docker
   // The page renders a Copy button for each line of each engine (every tab is in the page, the others hidden).
   const html = renderToStaticMarkup(createElement(view.GuideArticle, { topic: install }));
   const lineCount = install.sections.flatMap((s) => s.blocks).filter((b) => b.kind === "commands").flatMap((b) => b.variants).reduce((n, v) => n + v.lines.length, 0);
+  const codeBlocks = install.sections.flatMap((s) => s.blocks).filter((b) => b.kind === "code").length;
   assert.equal((html.match(/<code data-command="true">/g) ?? []).length, lineCount);
-  assert.equal((html.match(/>Copy<\/button>/g) ?? []).length, lineCount);
+  assert.equal((html.match(/>Copy<\/button>/g) ?? []).length, lineCount + codeBlocks);
   // The printed guide shows every engine's commands, labelled.
   const printed = guideHtml();
   assert.ok(printed.includes("<strong>Podman (rootless, recommended)</strong>") && printed.includes("<strong>Docker</strong>"));
   // The appliance's own printer names the same socket path and label.
   const tool = repo("apps/api/app/services/appliance.py");
   assert.ok(tool.includes('SELF_LABEL = "ai.hawk.appliance=app"') && tool.includes('ENGINE_SOCKET = "/run/hawk/engine.sock"'));
+});
+
+test("every command block of every topic has a Copy button, and every container command comes for Podman first and Docker", () => {
+  for (const topic of GUIDE_TOPICS) {
+    const html = renderToStaticMarkup(createElement(view.GuideArticle, { topic }));
+    const blocks = topic.sections.flatMap((s) => s.blocks);
+    const code = blocks.filter((b) => b.kind === "code").length;
+    const lines = blocks.filter((b) => b.kind === "commands").flatMap((b) => b.variants).reduce((n, v) => n + v.lines.length, 0);
+    assert.equal((html.match(/>Copy<\/button>/g) ?? []).length, code + lines, topic.slug);
+    assert.equal((html.match(/<code data-block="true">/g) ?? []).length, code, topic.slug);
+    // A command for the container engine (docker or podman, compose included) is never in a one-engine block, except
+    // Podman's own Linux machine on macOS and Windows, which Docker has no counterpart of.
+    for (const block of blocks.filter((b) => b.kind === "code")) {
+      for (const line of block.lines) assert.ok(!/^\s*(sudo )?(docker|podman)\b/.test(line) || /^podman machine /.test(line), `${topic.slug}: ${line}`);
+    }
+    for (const block of blocks.filter((b) => b.kind === "commands")) {
+      const labels = block.variants.map((v) => v.label);
+      if (!block.variants.some((v) => v.lines.some((l) => /\b(docker|podman)\b/.test(l)))) continue;
+      const podman = labels.findIndex((l) => /Podman/.test(l));
+      const docker = labels.findIndex((l) => /Docker/.test(l));
+      assert.ok(podman >= 0 && docker > podman, `${topic.slug}: ${labels}`);
+    }
+  }
+  // The one container's commands run Hawk AI's own CLI through its `hawk` (as the application, with its settings).
+  const lost = guideTopic("first-sign-in").sections.find((s) => s.id === "lost-admin-password").blocks.find((b) => b.kind === "commands");
+  assert.deepEqual(lost.variants.map((v) => v.label), ["Podman (one container)", "Docker (one container)", "Docker Compose (deploy/)"]);
+  assert.equal(lost.variants[0].lines[0], "podman exec -it hawk-ai hawk python -m app.cli.reset_admin");
+  assert.equal(lost.variants[1].lines[0], "docker exec -it hawk-ai hawk python -m app.cli.reset_admin");
+  assert.match(repo("infra/appliance/rootfs/usr/local/bin/hawk"), /docker exec -it hawk-ai hawk python -m app\.cli\.reset_admin/);
+  // A staged restore is applied by the one container's own start (its migrate step runs app/cli/prestart.py).
+  assert.match(repo("apps/api/app/cli/prestart.py"), /apply_pending_restore/);
+});
+
+test("Copy buttons read Copied for two seconds once they have copied", () => {
+  const button = source("components/copy-button.tsx");
+  assert.match(button, /export const COPIED_MS = 2000;/);
+  assert.match(button, /\{copied \? "Copied" : label\}/);
+  assert.match(button, /setTimeout\(\(\) => setSaid\(""\), COPIED_MS\)/);
+});
+
+test("each guide page has one h1: the topic's name, or Guide on the first page", () => {
+  for (const topic of GUIDE_TOPICS) {
+    const html = renderToStaticMarkup(createElement(view.GuidePage, { current: topic.slug }, createElement(view.GuideArticle, { topic })));
+    const h1 = [...html.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map((m) => m[1]);
+    assert.deepEqual(h1, [topic.title.replace(/&/g, "&amp;").replace(/'/g, "&#x27;")], topic.slug);
+  }
+  const first = renderToStaticMarkup(createElement(view.GuidePage, null, createElement(view.GuideIndex)));
+  assert.deepEqual([...first.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map((m) => m[1]), ["Guide"]);
+});
+
+test("the install guide's ports are the ones the running container uses, and Settings → Updates fills in its own", () => {
+  const install = guideTopic("install");
+  const lines = install.sections.flatMap((s) => s.blocks).flatMap((b) => (b.kind === "commands" ? b.variants.flatMap((v) => v.lines) : b.kind === "code" ? b.lines : []));
+  // Every published port pair is HTTPS then plain http, and a non-default one is said with PORT / HTTP_REDIRECT_PORT
+  // in the same command, so the container knows the address people type (its settings keep them for later starts).
+  for (const line of lines.flatMap((l) => l.split("\n"))) {
+    const https = /-p (\d+):8443/.exec(line)?.[1];
+    const http = /-p (\d+):8080/.exec(line)?.[1];
+    if (!https) continue;
+    assert.ok(http, line);
+    if (https !== "443" && /\brun\b/.test(line) && /-e HAWK_HOST/.test(line)) assert.ok(line.includes(`-e PORT=${https}`) && line.includes(`-e HTTP_REDIRECT_PORT=${http}`), line);
+  }
+  // The defaults are the API's (app/services/appliance.py run_command) and the container's (hawk-appliance).
+  const tool = repo("apps/api/app/services/appliance.py");
+  assert.match(tool, /https_port = _port\(env, "PORT", 443\)/);
+  assert.match(tool, /http_port = _port\(env, "HTTP_REDIRECT_PORT", 80\)/);
+  assert.match(tool, /-p \{https_port\}:8443 -p \{http_port\}:8080/);
+  const appliance = repo("infra/appliance/rootfs/usr/local/bin/hawk-appliance");
+  assert.match(appliance, /https_port = _port\(env\.get\("PORT"\), 443\)/);
+  assert.match(appliance, /http_port = _port\(env\.get\("HTTP_REDIRECT_PORT"\), 80\)/);
+  // Each section that gives commands for an existing container says they use the defaults and where yours are.
+  for (const id of ["one-command-update", "self-update", "host-auto-update"]) {
+    const notes = install.sections.find((s) => s.id === id).blocks.filter((b) => b.kind === "note").map((b) => b.text);
+    assert.ok(notes.some((t) => /default ports, 443 and 80/.test(t) && /Settings → Updates\]\(\/settings\/updates\)/.test(t)), id);
+  }
+});
+
+test("short names for a topic (/settings/guide/people) redirect to the topic instead of page not found", async () => {
+  const { GUIDE_SLUG_ALIASES, guideAliasRedirects } = await import("../src/lib/guide/aliases.mjs");
+  const slugs = new Set(GUIDE_TOPICS.map((topic) => topic.slug));
+  for (const [alias, slug] of Object.entries(GUIDE_SLUG_ALIASES)) {
+    assert.ok(slugs.has(slug), `${alias} opens ${slug}, a topic`);
+    assert.ok(!slugs.has(alias), `${alias} is not a topic's own slug`);
+    assert.match(alias, /^[a-z0-9-]+$/);
+  }
+  // The names in the test report.
+  assert.equal(GUIDE_SLUG_ALIASES.people, "people-and-access");
+  assert.equal(GUIDE_SLUG_ALIASES.audit, "audit-and-evidence");
+  assert.equal(GUIDE_SLUG_ALIASES.approvals, "ai-system-approvals");
+  assert.equal(GUIDE_SLUG_ALIASES["self-check"], "self-check-and-help");
+  const { hawkNextConfig } = await import("../next.config.mjs");
+  const redirects = await hawkNextConfig("phase-development-server", undefined, {}).redirects();
+  assert.deepEqual(redirects, guideAliasRedirects());
+  assert.deepEqual(redirects.find((entry) => entry.source === "/settings/guide/people"), {
+    source: "/settings/guide/people",
+    destination: "/settings/guide/people-and-access",
+    permanent: false,
+  });
 });

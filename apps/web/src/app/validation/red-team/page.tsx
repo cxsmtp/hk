@@ -31,7 +31,7 @@ import {
 } from "@/lib/redteam-validation";
 import type { AISystem } from "@/lib/types";
 import type { PresentationState } from "@/lib/presentation-state";
-import { errorText } from "@/lib/api-error";
+import { ApiError, errorText } from "@/lib/api-error";
 
 type Tab = "runs" | "expectations" | "targets" | "schedules";
 const TABS: Array<{ id: Tab; label: string }> = [
@@ -46,6 +46,19 @@ const field = "w-full rounded-md border border-[#2a3348] bg-[#0d131d] px-3 py-2 
 
 function message(err: unknown): string {
   return errorText(err);
+}
+
+/** Why no pack is listed, in words a person can act on: the server's own sentence for a missing catalog
+ * (app/services/simulation_catalog_source.py, never its folder path), else a plain one. */
+function packsUnavailableMessage(err: unknown): string {
+  if (err instanceof ApiError && err.code === "simulation_catalog_missing") {
+    return "The red-team scenario catalog is not installed on this server, so no pack can be run. Update Hawk AI to the latest version; if it still happens, send the troubleshooting report from Settings → Updates.";
+  }
+  return "The validation packs could not be loaded, so no pack can be run right now. Reload the page to try again.";
+}
+
+function NoPacksNotice({ reason }: { reason: string }) {
+  return <OperationalState className="mt-3" state="unavailable" title="No validation packs available" description={reason || "No validation pack is listed on this server, so there is nothing to run yet."} />;
 }
 
 function when(value: string | null | undefined): string {
@@ -180,6 +193,7 @@ export default function RedTeamValidationPage() {
   const [systemsState, setSystemsState] = useState<PresentationState>("loading");
   const [aiSystemId, setAiSystemId] = useState("");
   const [packs, setPacks] = useState<ValidationPack[]>([]);
+  const [packsProblem, setPacksProblem] = useState("");
   const [targets, setTargets] = useState<ValidationTarget[]>([]);
   const [schedules, setSchedules] = useState<ValidationSchedule[]>([]);
   const [runs, setRuns] = useState<ValidationRun[]>([]);
@@ -197,7 +211,9 @@ export default function RedTeamValidationPage() {
         setSystemsState(items.length ? "ready-populated" : "ready-empty");
       })
       .catch(() => setSystemsState("unavailable"));
-    validationApi.packs().then((body) => setPacks(body.items)).catch(() => setPacks([]));
+    validationApi.packs()
+      .then((body) => { setPacks(body.items); setPacksProblem(""); })
+      .catch((err) => { setPacks([]); setPacksProblem(packsUnavailableMessage(err)); });
     validationApi.executability().then(setExecutability).catch(() => setExecutability(null));
   }, []);
 
@@ -281,6 +297,7 @@ export default function RedTeamValidationPage() {
           <RunsTab
             aiSystemId={aiSystemId}
             packs={packs}
+            packsProblem={packsProblem}
             targets={targets}
             runs={runs}
             regressions={regressions}
@@ -294,7 +311,7 @@ export default function RedTeamValidationPage() {
         ) : null}
         {tab === "expectations" ? <ExpectationsTab aiSystemId={aiSystemId} packs={packs} /> : null}
         {tab === "targets" ? <TargetsTab aiSystemId={aiSystemId} targets={targets} reload={reload} /> : null}
-        {tab === "schedules" ? <SchedulesTab aiSystemId={aiSystemId} packs={packs} targets={targets} schedules={schedules} reload={reload} onRan={async (run) => { setSelectedRun(run); setTab("runs"); await reload(); }} /> : null}
+        {tab === "schedules" ? <SchedulesTab aiSystemId={aiSystemId} packs={packs} packsProblem={packsProblem} targets={targets} schedules={schedules} reload={reload} onRan={async (run) => { setSelectedRun(run); setTab("runs"); await reload(); }} /> : null}
       </div>
     </AppShell>
   );
@@ -347,6 +364,7 @@ function PackSelect({ packs, value, onChange }: { packs: ValidationPack[]; value
 function RunsTab(props: {
   aiSystemId: string;
   packs: ValidationPack[];
+  packsProblem: string;
   targets: ValidationTarget[];
   runs: ValidationRun[];
   regressions: RegressionView | null;
@@ -387,8 +405,10 @@ function RunsTab(props: {
             </select>
           </label>
           <label><Label>Pack</Label><PackSelect packs={props.packs} value={pack} onChange={setPack} /></label>
-          <Button onClick={run} disabled={props.busy === "run"}>{props.busy === "run" ? "Running…" : "Run"}</Button>
+          {/* No pack listed (none loaded, or the catalog is missing): nothing to run, so Run is off. */}
+          <Button onClick={run} disabled={props.busy === "run" || !props.packs.length}>{props.busy === "run" ? "Running…" : "Run"}</Button>
         </div>
+        {props.packs.length ? null : <NoPacksNotice reason={props.packsProblem} />}
       </PageSection>
       <PageSection title="Run history" description="Every run records the model, system prompt, tool set and policy versions it tested.">
         <SimpleTable
@@ -650,7 +670,7 @@ function TargetsTab({ aiSystemId, targets, reload }: { aiSystemId: string; targe
   );
 }
 
-function SchedulesTab(props: { aiSystemId: string; packs: ValidationPack[]; targets: ValidationTarget[]; schedules: ValidationSchedule[]; reload: () => Promise<void>; onRan: (run: ValidationRun) => Promise<void> }) {
+function SchedulesTab(props: { aiSystemId: string; packs: ValidationPack[]; packsProblem: string; targets: ValidationTarget[]; schedules: ValidationSchedule[]; reload: () => Promise<void>; onRan: (run: ValidationRun) => Promise<void> }) {
   const [form, setForm] = useState({ name: "Nightly output controls", target_id: "", cadence: "daily" as ValidationSchedule["cadence"], hour_utc: 2, weekday: 0, pack: "output_controls", run_on_change: true });
 
   async function create() {
@@ -723,7 +743,8 @@ function SchedulesTab(props: { aiSystemId: string; packs: ValidationPack[]; targ
           ) : null}
           <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={form.run_on_change} onChange={(event) => setForm({ ...form, run_on_change: event.target.checked })} /> Also re-run after changes</label>
         </div>
-        <Button className="mt-4" onClick={create}>Add schedule</Button>
+        {props.packs.length ? null : <NoPacksNotice reason={props.packsProblem} />}
+        <Button className="mt-4" onClick={create} disabled={!props.packs.length}>Add schedule</Button>
       </PageSection>
     </div>
   );

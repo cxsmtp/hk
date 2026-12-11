@@ -563,3 +563,6 @@
   .ftr-settings .cmd-line { flex-direction: column; }
   .ftr-settings .cmd-line pre.code { width: 100%; }
 }
+/* A required field that is still empty (a fresh form, or one just reset after Add person) is not an error yet: no
+   browser's red glow until someone has typed in it. */
+.ftr-settings form input:invalid:placeholder-shown, .ftr-settings form input:invalid:not(:focus):placeholder-shown { box-shadow: none; outline: none; }

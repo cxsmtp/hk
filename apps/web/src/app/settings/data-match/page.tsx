@@ -11,6 +11,7 @@ import { errorBody } from "@/lib/api-error";
 import { csvColumns, defaultMinFields, importBody, keepColumns, ruleText, type EdmDataset, type EdmView } from "@/lib/data-match";
 import { errorMessageFrom } from "@/lib/licence";
 import { useMyPermissions } from "@/lib/settings-console";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const num = (n: number | null | undefined) => (n ?? 0).toLocaleString("en");
@@ -80,7 +81,7 @@ export default function DataMatchSettingsPage() {
 function Datasets({ view, manage, reload }: { view: EdmView; manage: boolean; reload: () => Promise<void> }) {
   const [error, setError] = useState("");
   const remove = async (dataset: EdmDataset) => {
-    if (!window.confirm(`Delete "${dataset.name}"? Its digests are removed and its records are no longer caught.`)) return;
+    if (!(await askConfirm(`Delete "${dataset.name}"? Its digests are removed and its records are no longer caught.`))) return;
     try {
       await request(`/detection/edm/datasets/${encodeURIComponent(dataset.id)}`, { method: "DELETE" });
       setError("");

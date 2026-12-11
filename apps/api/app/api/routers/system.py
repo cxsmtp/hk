@@ -125,12 +125,38 @@ def update_platform_mode(
 
 
 class FeaturesResponse(BaseModel):
-    # Control Coverage (app/api/routers/control_coverage.py), off unless CONTROL_COVERAGE_API_ENABLED: the console
-    # leaves its panels out instead of reporting it unavailable.
+    """The modules that are off unless the server turns them on. Their routes answer 404 while off, so the console
+    asks here first and says "not turned on on this server" instead of calling them (and losing a section quietly)."""
+
+    # Control Coverage (app/api/routers/control_coverage.py), off unless CONTROL_COVERAGE_API_ENABLED.
     control_coverage: bool
+    # Discovery scans, targets and collectors (app/api/routers/discovery_scans.py and the routers that share its
+    # gate), and the source connections: HMAIR_CORE.
+    discovery_scans: bool
+    # The enrolled-endpoint metadata inventory (app/api/routers/endpoint_agent.py): HMAIR_CORE and HMAIR_ENDPOINT.
+    endpoint_metadata_inventory: bool
+    # The Evidence Resolution Graph's ecosystems (app/api/routers/discovery_erg.py): CIE_CORE.
+    evidence_resolution: bool
+    # The Maturity Curve (app/api/routers/maturity_curve.py): the flag and this tenant in its rollout.
+    maturity_curve: bool
+    # The policy pack platform (app/api/routers/policy_pack_platform.py): the flag and this tenant in its rollout.
+    policy_pack_platform: bool
+    # Native control points and the capability matrix (app/api/routers/native_controls.py): NATIVE_CONTROL_FRAMEWORK.
+    native_controls: bool
 
 
 @router.get("/features", response_model=FeaturesResponse)
 def get_features(ctx: TenantContext = Depends(require_tenant)):
-    del ctx
-    return FeaturesResponse(control_coverage=bool(settings.control_coverage_api_enabled))
+    from app.api.routers.maturity_curve import maturity_curve_enabled_for
+    from app.api.routers.policy_pack_platform import policy_pack_platform_enabled_for
+
+    hmair_core = getattr(settings, "hmair_core", False) is True
+    return FeaturesResponse(
+        control_coverage=bool(settings.control_coverage_api_enabled),
+        discovery_scans=hmair_core,
+        endpoint_metadata_inventory=hmair_core and getattr(settings, "hmair_endpoint", False) is True,
+        evidence_resolution=bool(settings.cie_core),
+        maturity_curve=maturity_curve_enabled_for(ctx.tenant.id),
+        policy_pack_platform=policy_pack_platform_enabled_for(ctx.tenant.id),
+        native_controls=bool(settings.native_control_framework),
+    )

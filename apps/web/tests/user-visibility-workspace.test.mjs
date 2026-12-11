@@ -116,7 +116,8 @@ test("Users workspace offers only a manual, role-gated safe visibility recovery"
   assert.match(api, /\/user-visibility\/access-grants/);
   assert.match(source, /getSession/);
   assert.match(source, /visibility_capability_required/);
-  assert.match(source, /Enable demo visibility/);
+  assert.match(source, /Turn on people visibility/);
+  assert.doesNotMatch(source, /demo visibility/);
   assert.match(source, /createUserVisibilityAccessGrant/);
   assert.match(source, /loadUserVisibilityData/);
   assert.match(recovery, /reason:\s*reason\.trim\(\)/);
@@ -141,4 +142,11 @@ test("Action Explorer auto-refreshes while open so live prompt projections are n
   assert.match(source, /setLastActionRefreshAt\(new Date\(\)\.toISOString\(\)\)/);
   assert.match(source, /setFollowLatestAction\(false\)/);
   assert.match(source, /Follow latest/);
+});
+
+test("the ecosystem page names a missing people-visibility grant once, with where to turn it on (D-006)", () => {
+  const ecosystem = readFileSync(new URL("../src/components/ecosystem/ai-ecosystem-workspace.tsx", import.meta.url), "utf8");
+  assert.match(ecosystem, /if \(result\.status === "fulfilled" \|\| needsVisibilityGrant\(result\)\) return null;/);
+  assert.match(ecosystem, /setPeopleHidden\(\[organization, departments, groups, users\]\.some\(needsVisibilityGrant\)\)/);
+  assert.match(ecosystem, /<Link href="\/users"[^>]*>People<\/Link>/);
 });

@@ -1376,6 +1376,25 @@
     "mobile": "blocked"
   },
   {
+    "route": "/runtime-intelligence/chains/[id]",
+    "file": "apps/web/src/app/runtime-intelligence/chains/[id]/page.tsx",
+    "owner": "W2",
+    "local_views": [],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-observed",
+      "unavailable": "not-observed",
+      "stale": "not-observed"
+    },
+    "notes": "Added for test report D-026: a chain's own address opens its evidence page instead of a 404. Source test only (tests/runtime-transactions.test.mjs); not observed in a browser.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
+  },
+  {
     "route": "/runtime-intelligence/context-graph",
     "file": "apps/web/src/app/runtime-intelligence/context-graph/page.tsx",
     "owner": "W2",
@@ -1450,6 +1469,25 @@
     "notes": "Final 2026-09-30 authenticated render/navigation observed; see final-browser/observations.json. This is not an end-to-end functional or stability pass. Some sources are unavailable; the extended walk exposed a database connection lifetime defect in live updates. The scoped fix passed two tests and one authenticated connect-close/readiness smoke; endurance remains unverified.",
     "desktop": "observed",
     "mobile": "blocked"
+  },
+  {
+    "route": "/runtime-intelligence/transactions",
+    "file": "apps/web/src/app/runtime-intelligence/transactions/page.tsx",
+    "owner": "W2",
+    "local_views": [],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-observed",
+      "unavailable": "not-observed",
+      "stale": "not-observed"
+    },
+    "notes": "Added for test report D-026: the recorded AI transactions, each linking to its page. Source test only (tests/runtime-transactions.test.mjs); not observed in a browser.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
   },
   {
     "route": "/runtime-intelligence/transactions/[id]",

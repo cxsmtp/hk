@@ -24,6 +24,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { featureOffMessage } from "@/lib/system-features";
 import type {
   ChatGPTCompositeCapability,
   ChatGPTCompositeVerification,
@@ -367,10 +368,19 @@ export function ChatGPTDesktopAsset() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [emptyMessage, setEmptyMessage] = useState<string | null>(null);
+  // Native controls are off unless the server turns them on (GET /system/features): then nothing is asked for.
+  const [off, setOff] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
+      if (!(await api.systemFeatures()).native_controls) {
+        setOff(true);
+        setAssets([]);
+        setError(null);
+        return;
+      }
+      setOff(false);
       const response = await api.chatGPTDesktopAssets();
       setAssets(response.items || []);
       setEmptyMessage(response.empty_state?.message || null);
@@ -387,6 +397,9 @@ export function ChatGPTDesktopAsset() {
 
   if (loading) {
     return <div className="grid min-h-48 place-items-center rounded-[26px] border border-white/[0.06] bg-[#0b0f14]"><div className="flex items-center gap-2 text-xs text-slate-600"><LoaderCircle className="h-4 w-4 animate-spin" />Projecting ChatGPT composite evidence…</div></div>;
+  }
+  if (off) {
+    return <div role="status" className="rounded-[22px] border border-white/[0.08] bg-white/[0.02] p-4"><p className="text-xs font-medium text-slate-200">ChatGPT Desktop evidence</p><p className="mt-1 text-[11px] leading-5 text-slate-400">{featureOffMessage("native_controls")}</p></div>;
   }
   if (error) {
     return <div className="flex items-center justify-between gap-4 rounded-[22px] border border-amber-300/15 bg-amber-300/[0.04] p-4"><div className="flex items-center gap-3"><CircleHelp className="h-4 w-4 text-amber-200/70" /><div><p className="text-xs font-medium text-amber-100">ChatGPT composite evidence unavailable</p><p className="mt-1 text-[10px] text-amber-200/50">{error}</p></div></div><Button size="sm" variant="outline" onClick={() => void load()}>Retry</Button></div>;

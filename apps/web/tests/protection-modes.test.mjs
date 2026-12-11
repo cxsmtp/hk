@@ -40,7 +40,7 @@ test("Settings → General chooses Monitor, Mask or Block instead of an enforce 
   assert.doesNotMatch(general, /name="enforce"/);
   assert.match(general, /type="radio" name="protection_mode"/);
   assert.match(general, /PROTECTION_MODES\.map/);
-  assert.match(general, /wanted === "block" && !window\.confirm/);
+  assert.match(general, /wanted === "block" && !\(await askConfirm\(/);
   assert.match(general, /ALWAYS_ENFORCED_NOTE/);
 });
 

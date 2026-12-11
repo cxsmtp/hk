@@ -22,9 +22,11 @@ export function DiscoveryEcosystemMap() {
     setLoading(true);
     setLoadState((current) => current === "ready" || current === "stale" ? "stale" : "loading");
     try {
+      // Resolved ecosystems (CIE_CORE) are off unless the server turns them on: then they are not asked for.
+      const resolutionOn = (await api.systemFeatures()).evidence_resolution;
       const [response, resolved, unknown] = await Promise.all([
         api.listDiscoveryEcosystems({ page_size: 200 }),
-        api.listResolvedEcosystems().catch(() => []),
+        resolutionOn ? api.listResolvedEcosystems().catch(() => []) : Promise.resolve([]),
         api.listUnknownAI({ page_size: 100 }).catch(() => ({ items: [] })),
       ]);
       setEcosystems(response.items || []);

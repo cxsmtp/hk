@@ -11,7 +11,7 @@ import { RecoveryCodes, TwoStepKey } from "@/components/two-step-key";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { setSession } from "@/lib/auth";
+import { getSession, setSession } from "@/lib/auth";
 import { api } from "@/lib/api";
 import { cleanSetupCode, passwordProblem } from "@/lib/access";
 import { errorMessageFrom } from "@/lib/licence";
@@ -60,6 +60,13 @@ export default function LoginPage() {
   const [twoStepStatus, setTwoStepStatus] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [pendingLogin, setPendingLogin] = useState<LoginResponse | null>(null);
+
+  // Already signed in in this browser: the console, not the sign-in form. A session that has in fact ended is found by
+  // the console's first request, which clears it and comes back here (AppShell).
+  useEffect(() => {
+    const session = getSession();
+    if (session?.tenantId) router.replace(defaultRouteForRole(session.userRole));
+  }, [router]);
 
   useEffect(() => {
     let active = true;
@@ -193,6 +200,13 @@ export default function LoginPage() {
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    // Nothing typed: say what is missing, and send nothing.
+    const missing = !email.trim() ? "Enter your email." : !password ? "Enter your password." : "";
+    if (missing) {
+      setStatus({ text: missing, kind: "error" });
+      document.getElementById(!email.trim() ? "login-email" : "login-password")?.focus();
+      return;
+    }
     setLoading(true);
     setStatus({ text: "", kind: "" });
     try {
@@ -278,7 +292,7 @@ export default function LoginPage() {
       <SignInFrame>
         <Card className="w-full max-w-md">
           <CardHeader>
-            <CardTitle>Create the first administrator</CardTitle>
+            <CardTitle as="h1">Create the first administrator</CardTitle>
             <CardDescription>
               Nobody has access yet. Enter the setup code printed in the server log at start-up, and the administrator&apos;s details.
             </CardDescription>
@@ -320,7 +334,7 @@ export default function LoginPage() {
       <SignInFrame>
         <Card className="ftr w-full max-w-md" data-ui="login-recovery-codes">
           <CardHeader>
-            <CardTitle>Recovery codes</CardTitle>
+            <CardTitle as="h1">Recovery codes</CardTitle>
             <CardDescription>
               Two-step sign-in is on. If you lose your phone, one of these recovery codes signs you in instead of a code from the app. Each works once. They are shown only now: keep them somewhere safe, not on the phone itself.
             </CardDescription>
@@ -341,7 +355,7 @@ export default function LoginPage() {
       <SignInFrame>
         <Card className="ftr w-full max-w-md" data-ui="login-two-step">
           <CardHeader>
-            <CardTitle>Two-step sign-in</CardTitle>
+            <CardTitle as="h1">Two-step sign-in</CardTitle>
             {challenge.setup ? (
               <CardDescription>
                 An administrator requires two-step sign-in for everyone who signs in with a password. Set it up now: it takes a minute. From then on, you type a code from your phone after your password.
@@ -390,7 +404,7 @@ export default function LoginPage() {
       <SignInFrame>
         <Card className="w-full max-w-md" data-ui="login-forgot">
           <CardHeader>
-            <CardTitle>Forgot your password?</CardTitle>
+            <CardTitle as="h1">Forgot your password?</CardTitle>
             <CardDescription>
               Enter the email address you sign in with. If it has an account that may reset its password here, a link to choose a new one is sent to that address. It works once, for 30 minutes.
             </CardDescription>
@@ -417,7 +431,7 @@ export default function LoginPage() {
     <SignInFrame>
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle>Enterprise Sign In</CardTitle>
+          <CardTitle as="h1">Enterprise Sign In</CardTitle>
           <CardDescription>Access the AI Control Plane with tenant-scoped credentials.</CardDescription>
         </CardHeader>
         <CardContent>

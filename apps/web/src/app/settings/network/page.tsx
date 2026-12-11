@@ -14,6 +14,7 @@ import { errorMessageFrom } from "@/lib/licence";
 import { certificateFileData, networkAdvice, proxyNow, STEP_NAMES, TRUST_SOURCES, WINDOWS_EXPORT } from "@/lib/records";
 import type { NetworkInfo, NetworkResult, TrustDiagnosis, TrustedCertificate } from "@/lib/records";
 import { errorBody } from "@/lib/api-error";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const date = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—");
@@ -209,7 +210,7 @@ export default function NetworkSettingsPage() {
   }
 
   async function remove() {
-    if (!window.confirm("Stop using the proxy? Hawk AI then connects directly, which works only if your network allows it.")) return;
+    if (!(await askConfirm("Stop using the proxy? Hawk AI then connects directly, which works only if your network allows it."))) return;
     try {
       const done = await api.removeNetwork();
       setForm({ url: "", target: form.target, username: "", password: "", noProxy: "" });
@@ -239,7 +240,7 @@ export default function NetworkSettingsPage() {
   }
 
   async function removeTrusted(fp: string) {
-    if (!window.confirm("Stop trusting this certificate? Connections that need it stop working until it is trusted again.")) return;
+    if (!(await askConfirm("Stop trusting this certificate? Connections that need it stop working until it is trusted again."))) return;
     try {
       setCerts((await api.removeTrusted(fp)).certificates);
       setTrustStatus("Removed.");

@@ -14,6 +14,7 @@ import {
   filterPacks,
   filterRequirements,
   fixFor,
+  gapCount,
   packLine,
   REGION_LABELS,
   REGION_ORDER,
@@ -238,7 +239,7 @@ export function FrameworkPacks() {
               <option key={p.id} value={p.id}>
                 {p.framework.short}
                 {p.optional ? " (optional)" : ""}
-                {p.counts.gap ? ` · ${p.counts.gap} gaps` : ""}
+                {` · ${gapCount(p.counts.gap)}`}
               </option>
             ))}
           </select>
@@ -248,7 +249,7 @@ export function FrameworkPacks() {
             <button key={p.id} type="button" role="tab" aria-selected={p.id === current} className={p.id === current ? "primary" : ""} data-pack={p.id} title={`${p.framework.name} — ${packLine(p.counts)}`} onClick={() => setCurrent(p.id)}>
               {p.framework.short}
               {p.optional ? " (optional)" : ""}
-              {p.counts.gap ? ` · ${p.counts.gap} gaps` : ""}
+              {` · ${gapCount(p.counts.gap)}`}
             </button>
           ))}
         </div>

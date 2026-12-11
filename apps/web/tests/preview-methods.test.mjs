@@ -14,6 +14,7 @@ test("deployments list three working methods and show the preview ones apart", (
   assert.doesNotMatch(methods, /Endpoint Agent|Desktop Guard/);
   assert.match(deploy, /Connect the three control methods/);
   assert.doesNotMatch(deploy, /four control methods/);
+  assert.doesNotMatch(read("../src/lib/navigation.ts"), /four control methods/);
   assert.match(deploy, /export const PREVIEW_NOT_AVAILABLE = "Preview — not yet available for download"/);
   assert.match(deploy, /label: "Endpoint Agent"/);
   assert.match(deploy, /label: "Desktop Guard"/);

@@ -11,6 +11,7 @@ import { errorBody } from "@/lib/api-error";
 import { errorMessageFrom } from "@/lib/licence";
 import { deliveryState, destinationBody, type AlertDelivery, type AlertDestination, type AlertsView } from "@/lib/notifications";
 import { useMyPermissions } from "@/lib/settings-console";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
@@ -125,8 +126,8 @@ function Destinations({ view, reload, onSecret }: { view: AlertsView; reload: ()
   const labelOf = (id: string) => view.eventTypes.find((e) => e.id === id)?.label ?? id;
 
   const act = async (destination: AlertDestination, what: "test" | "rotate" | "toggle" | "delete") => {
-    if (what === "delete" && !window.confirm(`Delete "${destination.name}"? Alerts waiting for it are dropped.`)) return;
-    if (what === "rotate" && !window.confirm(`A new signing secret for "${destination.name}"? The old one stops working at once.`)) return;
+    if (what === "delete" && !(await askConfirm(`Delete "${destination.name}"? Alerts waiting for it are dropped.`))) return;
+    if (what === "rotate" && !(await askConfirm(`A new signing secret for "${destination.name}"? The old one stops working at once.`))) return;
     setBusy(destination.id + what);
     setError("");
     setNote("");

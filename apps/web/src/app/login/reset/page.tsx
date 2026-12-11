@@ -32,7 +32,8 @@ export default function ResetPasswordPage() {
     const found = resetLinkToken(window.location.hash);
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
     if (!found) {
-      setNote("This link no longer works: it was used, a newer one was sent, it is more than 30 minutes old, or the password has changed since. Ask for a new one.");
+      // Opened without the link's secret (typed, bookmarked, or the link cut short): not a used or expired link.
+      setNote("This page needs the link from your email. Open the link in the password reset email, all of it; or ask for a new one with \"Forgot your password?\" on the sign-in page.");
       setDead(true);
       return;
     }
@@ -81,7 +82,7 @@ export default function ResetPasswordPage() {
     <SignInFrame>
       <Card className="w-full max-w-md" data-ui="login-reset">
         <CardHeader>
-          <CardTitle>Choose a new password</CardTitle>
+          <CardTitle as="h1">Choose a new password</CardTitle>
           <CardDescription>{note}</CardDescription>
         </CardHeader>
         <CardContent>

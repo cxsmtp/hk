@@ -16,6 +16,7 @@ import type { ComplianceView, ControlStatus } from "@/lib/compliance";
 import { errorMessageFrom } from "@/lib/licence";
 import { localDayBound, signatureFile } from "@/lib/records";
 import { errorBody } from "@/lib/api-error";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const ORDER: ControlStatus[] = ["action", "partial", "customer", "met"];
@@ -97,7 +98,7 @@ export default function CompliancePage() {
 
   async function baseline() {
     if (!view) return;
-    if (!window.confirm("Apply the recommended sign-in baseline? Passwords: 12 characters, 3 kinds of character, not one of the last 5, changed every 90 days; signed out after 15 minutes without activity. Anyone whose password is older than 90 days chooses a new one at their next sign-in.")) return;
+    if (!(await askConfirm("Apply the recommended sign-in baseline? Passwords: 12 characters, 3 kinds of character, not one of the last 5, changed every 90 days; signed out after 15 minutes without activity. Anyone whose password is older than 90 days chooses a new one at their next sign-in."))) return;
     setBusy(true);
     try {
       await api.saveSignInSettings({ passwordRule: { minLength: 12, classes: 3, history: 5, maxAgeDays: 90 }, sessionIdleMinutes: 15 });

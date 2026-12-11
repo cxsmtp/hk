@@ -26,7 +26,7 @@ from app.main import app
 from app.services import https_runtime, tls_service
 from app.services.acme_service import RENEW_DAYS, AcmeService, clean_names, valid_name
 from app.services.https_manager import HSTS_AGES, HttpsError, HttpsManager, inspect_certificate, read_uploads, set_mode_offline
-from app.services.https_proxy import ProxyConfig, ProxySettingError, render_caddyfile, trust_proxy_ranges
+from app.services.https_proxy import PERMISSIONS_POLICY, ProxyConfig, ProxySettingError, render_caddyfile, trust_proxy_ranges
 from app.services.tls_service import CertificateError, Pem
 
 from tests.https_helpers import MockAcme, company_chain, key_pem, pfx, self_signed, upload
@@ -367,6 +367,22 @@ def test_the_caddyfile_for_each_mode():
     plain = render_caddyfile(mode="http", cert_file=None, key_file=None)
     assert "https://:8443" not in plain and "\ttls " not in plain
     assert "http://:8443 {\n\timport hawk" in plain and "http_redirect" not in plain
+
+
+def test_every_response_through_the_proxy_denies_browser_features_and_hsts_is_on_https_only():
+    for text in (
+        render_caddyfile(mode="http", cert_file=None, key_file=None),
+        render_caddyfile(mode="both", cert_file="/p/c.crt", key_file="/p/c.key"),
+        render_caddyfile(mode="https", cert_file="/p/c.crt", key_file="/p/c.key", hsts="max-age=31536000"),
+    ):
+        assert f'Permissions-Policy "{PERMISSIONS_POLICY}"' in text
+    for feature in ("camera", "microphone", "geolocation", "payment", "usb", "display-capture"):
+        assert f"{feature}=()" in PERMISSIONS_POLICY
+    # HSTS only inside the HTTPS site, never on the plain http one, and never preloaded.
+    https_only = render_caddyfile(mode="https", cert_file="/p/c.crt", key_file="/p/c.key", hsts="max-age=31536000")
+    site = https_only.split("https://:8443 {", 1)[1].split("\n}\n", 1)[0]
+    assert 'header Strict-Transport-Security "max-age=31536000"' in site
+    assert https_only.count("Strict-Transport-Security") == 1 and "preload" not in https_only
 
 
 def test_the_one_container_install_proxies_to_loopback_and_lets_the_proxy_group_read_the_key(tmp_path):
@@ -718,3 +734,11 @@ def test_failed_lets_encrypt_attempts_are_audited(api, monkeypatch):
     assert audits[1]["action"] == "https.letsencrypt.issued"
     # Deployed with LETSENCRYPT_DOMAIN: HTTPS only by itself.
     assert api["manager"].mode == "https" and audits[2]["action"] == "https.mode.changed"
+
+
+def test_the_api_sends_the_same_permissions_policy_as_the_proxy():
+    from app import main
+
+    response = TestClient(main.app).get("/health/live")
+    assert response.headers["Permissions-Policy"] == PERMISSIONS_POLICY
+    assert response.headers["X-Frame-Options"] == "DENY"

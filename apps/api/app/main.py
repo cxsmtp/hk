@@ -30,6 +30,7 @@ from app.api.routers import notifications
 from app.api.routers import scim, sso
 from app.core.access_gate import AccessRequired, access_required_response
 from app.services import extension_downloads
+from app.services.https_proxy import PERMISSIONS_POLICY
 from app.core.config import configured_secret_sources, settings
 from app.core.input_guard import INVALID_INPUT_MESSAGE, NUL_DETAIL, is_input_data_error, nul_refusal
 from app.core.licence_gate import licence_gate
@@ -54,6 +55,7 @@ from app.core.observability import (
 from app.db.session import SessionLocal
 from app.services.audit_service import write_audit_log
 from app.services.schema_health_service import evaluate_schema_health
+from app.services.simulation_catalog_source import SimulationCatalogMissing
 from app.services.production_hardening import (
     ComponentHandshake,
     ProductionCheck,
@@ -214,6 +216,15 @@ app = FastAPI(
 app.add_exception_handler(AccessRequired, access_required_response)
 
 
+@app.exception_handler(SimulationCatalogMissing)
+async def simulation_catalog_missing(_request, exc: SimulationCatalogMissing):
+    """The red-team catalog is not on this server: a plain sentence and a code for the console (never the folder's
+    path, which goes to the server log), and 503, not the 500 of an unexpected error."""
+
+    logger.error("simulation catalog folder missing: %s", exc.path)
+    return JSONResponse(status_code=503, content={"detail": {"code": exc.code, "message": exc.message}})
+
+
 @app.exception_handler(RequestValidationError)
 async def redacted_request_validation_error(_request, exc: RequestValidationError):
     """Return useful validation locations without reflecting submitted values."""
@@ -351,7 +362,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
     # The detached evidence signature of an export (app/services/evidence_signing.py), for a console on another origin.
-    expose_headers=["X-Hawk-Evidence-Signature", "X-Hawk-Evidence-Signature-Status", "X-Hawk-Export-Rows"],
+    expose_headers=["X-Hawk-Evidence-Signature", "X-Hawk-Evidence-Signature-Status", "X-Hawk-Export-Rows", "X-Hawk-Export-Notice"],
 )
 app.add_middleware(
     TrustedHostMiddleware,
@@ -724,7 +735,7 @@ async def production_security_headers_and_size_middleware(request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Permissions-Policy"] = PERMISSIONS_POLICY
     return response
 
 
@@ -897,6 +908,7 @@ app.include_router(guardian_contracts_v2.router)
 app.include_router(dashboard.router)
 app.include_router(coverage.router)
 app.include_router(control_coverage.router)
+app.include_router(maturity_curve.overview_router)
 app.include_router(maturity_curve.router)
 app.include_router(policy_pack_platform.router)
 app.include_router(continuous_assurance.router)

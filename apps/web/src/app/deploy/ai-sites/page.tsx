@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { hostLabel, newSiteBody, runtimeAllowedHostsSnippet, siteStatus, type AiSite, type AiSitesView } from "@/lib/extension-ai-sites";
 import { resolvePresentationState } from "@/lib/presentation-state";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const EMPTY_FORM = { name: "", hosts: "", input: "", send: "", upload: "", serverWide: false };
 const textareaClass = "min-h-[72px] w-full rounded-md border border-[#1e2433] bg-[#0f1117] px-3 py-2 font-mono text-xs text-slate-100";
@@ -71,9 +72,9 @@ export default function AiSitesPage() {
 
   async function toggle(site: AiSite) {
     const turningOff = site.enabled;
-    if (turningOff && !window.confirm(site.kind === "builtin"
+    if (turningOff && !(await askConfirm(site.kind === "builtin"
       ? `Turn ${site.name}'s own profile off? The extension still inspects it with the generic profile.`
-      : `Turn ${site.name} off? The extension stops inspecting it.`)) return;
+      : `Turn ${site.name} off? The extension stops inspecting it.`))) return;
     try {
       await api.updateAiSite(site.appId, { enabled: !site.enabled, ...(site.scope === "server" ? { scope: "server" as const } : {}) });
       toast.success(turningOff ? `${site.name} turned off` : `${site.name} turned on`);
@@ -84,7 +85,7 @@ export default function AiSitesPage() {
   }
 
   async function remove(site: AiSite) {
-    if (!window.confirm(`Remove ${site.name}? The extension stops inspecting it.`)) return;
+    if (!(await askConfirm(`Remove ${site.name}? The extension stops inspecting it.`))) return;
     try {
       await api.removeAiSite(site.appId, site.scope === "server" ? "server" : "workspace");
       toast.success(`${site.name} removed`);

@@ -130,7 +130,7 @@ export default function DiscoveryTrendsPage() {
       <div className="space-y-6">
         <div>
           <p className="text-xs uppercase tracking-[0.2em] text-brand-500">AI Discovery</p>
-          <h2 className="text-2xl font-semibold text-slate-900">Trends</h2>
+          <h1 className="text-2xl font-semibold text-slate-900">Trends</h1>
           <p className="text-sm text-slate-600">Adoption, shadow usage, severity progression, and enforcement trend lines.</p>
           {loadState === "loading" && !findings.length ? <p role="status" className="mt-2 text-sm text-slate-500">Loading observed trends…</p> : null}
           {loadState === "stale" ? <p role="status" className="mt-2 text-sm text-amber-700">Showing the last successful trend snapshot while refresh is unavailable{loadError ? `: ${loadError}` : ""}.</p> : null}

@@ -318,13 +318,13 @@ def add_person(
                 if problem:
                     raise Refused(400, f"Temporary password: {problem}")
             temporary = password or generate_password()
-            user = User(email=address, full_name=clean(body.get("name")) or address.split("@")[0], hashed_password=get_password_hash(temporary), is_active=True, must_change_password=True)
+            user = User(email=address, full_name=iam_service.within(body.get("name"), 120, "The name") or address.split("@")[0], hashed_password=get_password_hash(temporary), is_active=True, must_change_password=True)
             db.add(user)
             db.flush()
         else:
             # Already signs in to another tenant: added here with the password they have.
             user = existing
-        membership = UserTenantRole(user_id=user.id, tenant_id=ctx.tenant.id, role=role.key, team_id=team_id, title=clean(body.get("title")))
+        membership = UserTenantRole(user_id=user.id, tenant_id=ctx.tenant.id, role=role.key, team_id=team_id, title=iam_service.within(body.get("title"), 120, "The title"))
         db.add(membership)
         db.flush()
         team_name = next((t.name for t in scope.teams if t.id == team_id), "")
@@ -374,7 +374,7 @@ def change_person(
                 membership.team_id = team_id
                 changed.append("team")
         if "title" in body:
-            membership.title = clean(body.get("title"))
+            membership.title = iam_service.within(body.get("title"), 120, "The title")
             changed.append("title")
         if "managerId" in body:
             manager_id = str(body.get("managerId") or "") or None
@@ -396,7 +396,7 @@ def change_person(
                 membership.manager_id = manager_id
                 changed.append("reportsTo")
         if "name" in body:
-            name = clean(body.get("name"))
+            name = iam_service.within(body.get("name"), 120, "The name")
             if name and name != user.full_name:
                 user.full_name = name
                 changed.append("name")

@@ -12,6 +12,8 @@ import { errorMessageFrom } from "@/lib/licence";
 import { ALGORITHM_LABELS, AUDIT_GROUPS, auditBase, auditDetails, auditGroups, auditLabel, auditRefused, FILTER_KEYS, queryString, shortFingerprint, signatureFile, verifyVerdict } from "@/lib/records";
 import type { AuditEvent, AuditPage, AuditVerify, EvidenceSigning } from "@/lib/records";
 import { errorBody } from "@/lib/api-error";
+import { localFileDate } from "@/lib/file-date";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const dateTime = (iso?: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
@@ -80,7 +82,7 @@ function EvidenceSigningPanel() {
   }, []);
 
   async function rotate() {
-    if (!window.confirm("Make a new evidence signing key? Evidence signed before stays verifiable: the old public key stays published.")) return;
+    if (!(await askConfirm("Make a new evidence signing key? Evidence signed before stays verifiable: the old public key stays published."))) return;
     setBusy(true);
     try {
       const out = await api.rotateEvidenceSigning();
@@ -198,11 +200,11 @@ export default function AuditLogPage() {
   async function exportAs(format: "csv" | "jsonl" | "cef") {
     try {
       const { blob, signature, rows } = await api.exportAuditLogSigned(format, qs);
-      save(blob, `audit.${format}`);
+      save(blob, `audit-${localFileDate()}.${format}`);
       if (rows === 0) toast.warning(qs ? "No entries match these filters, so the file has none. Clear the filters and export again." : "The audit log has no entries yet, so the file has none.");
       // Its detached signature beside it, for an auditor to check offline (tools/verify_evidence.py, --signature).
       const sig = signatureFile(signature);
-      if (sig) save(new Blob([sig], { type: "application/json" }), `audit.${format}.sig.json`);
+      if (sig) save(new Blob([sig], { type: "application/json" }), `audit-${localFileDate()}.${format}.sig.json`);
     } catch (error) {
       toast.error(message(error));
     }

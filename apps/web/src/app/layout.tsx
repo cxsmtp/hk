@@ -1,7 +1,9 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import { Toaster } from "sonner";
 
 import { AccessGate } from "@/components/access-gate";
+import { ConfirmHost } from "@/components/confirm-dialog";
 import { DemoDataBanner } from "@/components/demo-data-banner";
 import { LicenceGate } from "@/components/licence-gate";
 import { VersionTag } from "@/components/version-tag";
@@ -25,12 +27,15 @@ export const viewport: Viewport = {
   ],
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // This response's nonce (src/middleware.ts): the Content-Security-Policy runs only scripts that carry it. Reading it
+  // renders every page per request, which a nonce needs (a page built ahead would carry none).
+  const nonce = (await headers()).get("x-nonce") || undefined;
   return (
     <html lang="en" data-theme="light" suppressHydrationWarning>
       <head>
         {/* The remembered look (light unless this browser chose dark), set before anything is drawn. */}
-        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
       </head>
       <body>
         <DemoDataBanner />
@@ -38,6 +43,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <AccessGate>{children}</AccessGate>
         </LicenceGate>
         <VersionTag />
+        <ConfirmHost />
         <Toaster richColors position="top-right" />
       </body>
     </html>

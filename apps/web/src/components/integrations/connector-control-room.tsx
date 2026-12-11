@@ -25,6 +25,7 @@ import type {
   ConnectorCoverageState,
   ConnectorEvaluation,
   ConnectorProviderCatalogItem,
+  ConnectorUpdatePayload,
 } from "@/lib/types";
 import {
   canLinkVerifiedEvidence,
@@ -38,6 +39,8 @@ import {
 } from "@/lib/connector-catalog";
 import { cn } from "@/lib/utils";
 import { ConnectorFetchedItems } from "@/components/integrations/connector-fetched-items";
+import { ConnectorManage } from "@/components/integrations/connector-manage";
+import { providerLabel } from "@/lib/connector-setup-prefill";
 
 type ConnectorControlRoomProps = {
   connectors: Connector[];
@@ -49,6 +52,9 @@ type ConnectorControlRoomProps = {
   onSelect: (connectorId: string) => void;
   onEvaluate: (connectorId: string) => Promise<void>;
   onConfigureProvider?: (provider: ConnectorProviderCatalogItem) => void;
+  /** Edit, Disable / Enable and Delete of the selected connector (admins and owners). */
+  onUpdateConnector?: (connectorId: string, payload: ConnectorUpdatePayload) => Promise<unknown>;
+  onDeleteConnector?: (connectorId: string) => Promise<void>;
   setupPanel: React.ReactNode;
   connectionGuide?: React.ReactNode;
   loadState?: "loading" | "loaded" | "error";
@@ -86,23 +92,9 @@ function sentenceCase(value?: string | null): string {
   return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+/** The provider's name as its vendor writes it ("Connect AWS", not "Connect Aws"). */
 function friendlyProviderName(provider?: ConnectorProviderCatalogItem | null, providerKey?: string): string {
-  const key = String(providerKey || provider?.provider_key || "").toLowerCase();
-  const known: Record<string, string> = {
-    hmair_microsoft365_copilot: "Microsoft 365 Copilot",
-    hmair_github_cloud: "GitHub Cloud",
-    hmair_github_ghes: "GitHub Enterprise Server",
-    microsoft_365: "Microsoft 365",
-    azure_openai: "Azure OpenAI",
-    chatgpt_enterprise: "ChatGPT Enterprise",
-    github_copilot: "GitHub Copilot",
-    vertex_ai: "Google Vertex AI",
-    google_workspace: "Google Workspace",
-  };
-  if (known[key]) return known[key];
-  const display = provider?.display_name?.trim();
-  if (display && !/^[A-Z0-9_ -]+$/.test(display)) return display;
-  return sentenceCase(key || display || "Integration");
+  return providerLabel(providerKey || provider?.provider_key, provider?.display_name);
 }
 
 function providerConnectionLabel(provider: ConnectorProviderCatalogItem): string {
@@ -498,16 +490,22 @@ function EvidenceLink({
 
 function ConnectorProofWorkspace({
   connector,
+  provider,
   evaluation,
   evaluating,
   evaluationError,
   onEvaluate,
+  onUpdateConnector,
+  onDeleteConnector,
 }: {
   connector: Connector;
+  provider: ConnectorProviderCatalogItem | null;
   evaluation: ConnectorEvaluation | null;
   evaluating: boolean;
   evaluationError: string | null;
   onEvaluate: (connectorId: string) => Promise<void>;
+  onUpdateConnector?: (connectorId: string, payload: ConnectorUpdatePayload) => Promise<unknown>;
+  onDeleteConnector?: (connectorId: string) => Promise<void>;
 }) {
   const selectedEvaluation = selectMatchingEvaluation(connector.id, evaluation);
   const connectorProof = selectedEvaluation?.connector_path.prove || "unknown";
@@ -522,7 +520,13 @@ function ConnectorProofWorkspace({
   const signalCount = selectedEvaluation?.latest_pull?.normalized_signal_count ?? connector.last_signal_count ?? 0;
   const providerKey = (connector.provider_key || connector.connector_type).toLowerCase();
   const isGmail = providerKey === "gmail";
-  const providerLabel = isGmail ? "Gmail API" : sentenceCase(providerKey);
+  const providerName = isGmail ? "Gmail API" : providerLabel(providerKey, provider?.display_name);
+  // The same failure is said once: the fetched-items panel shows the last pull's message, so the persisted pull error
+  // and the evaluation error are shown here only when they say something else.
+  const lastPullMessage = (connector.last_pull_status !== "success" ? connector.last_pull_message || "" : "").trim();
+  const persistedPullError = (selectedEvaluation?.latest_pull?.error || "").trim();
+  const showPersistedPullError = Boolean(persistedPullError) && persistedPullError !== lastPullMessage && persistedPullError !== (connector.last_pull_error || "").trim();
+  const showEvaluationError = Boolean(evaluationError) && ![lastPullMessage, persistedPullError, (connector.last_pull_error || "").trim()].includes((evaluationError || "").trim());
   const normalizedCategories = Array.from(new Set(
     (selectedEvaluation?.evidence.items || []).map((item) => item.signal_type).filter(Boolean),
   )).slice(0, 6);
@@ -539,16 +543,19 @@ function ConnectorProofWorkspace({
             <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-brand-300">Selected proof workspace</div>
             <h2 id="proof-workspace-title" className="mt-2 text-2xl font-semibold tracking-tight text-slate-50">{connector.name}</h2>
             <p className="mt-1 text-sm text-slate-500">
-              {connector.provider_key || connector.connector_type} · Last evidence-backed result {formatDate(selectedEvaluation?.latest_pull?.created_at || connector.last_run_at)}
+              {providerName} · Last evidence-backed result {formatDate(selectedEvaluation?.latest_pull?.created_at || connector.last_run_at)}
             </p>
           </div>
           <Button onClick={() => onEvaluate(connector.id)} disabled={evaluating || !connector.enabled || connector.is_stub}>
             <RefreshCw className={cn("mr-2 h-4 w-4", evaluating && "animate-spin")} aria-hidden="true" />
             Run live evaluation
           </Button>
+          {onUpdateConnector && onDeleteConnector ? (
+            <ConnectorManage key={connector.id} connector={connector} provider={provider} onUpdate={onUpdateConnector} onDelete={onDeleteConnector} />
+          ) : null}
         </div>
 
-        {evaluationError ? (
+        {showEvaluationError ? (
           <div role="alert" className="flex items-start gap-3 border border-rose-400/30 bg-rose-400/[0.07] p-3 text-sm text-rose-100">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" aria-hidden="true" />
             <div>
@@ -559,7 +566,7 @@ function ConnectorProofWorkspace({
           </div>
         ) : null}
 
-        {selectedEvaluation?.latest_pull?.error ? (
+        {showPersistedPullError && selectedEvaluation?.latest_pull?.error ? (
           <div role="alert" className="flex items-start gap-3 border border-amber-400/30 bg-amber-400/[0.07] p-3 text-sm text-amber-100">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
             <div>
@@ -613,7 +620,7 @@ function ConnectorProofWorkspace({
           <div className="space-y-3">
             <CoveragePath
               eyebrow="Provider telemetry path"
-              title={`${providerLabel} connector`}
+              title={`${providerName} connector`}
               description={isGmail
                 ? "Read-only provider collection. It can discover metadata and prove persisted observations after the action; it cannot authorize a send."
                 : "Provider collection coverage is based only on persisted pull and evidence records; no pre-action authority is inferred."}
@@ -824,6 +831,9 @@ export function ConnectorControlRoom(props: ConnectorControlRoomProps) {
           evaluating={props.evaluating}
           evaluationError={props.evaluationError}
           onEvaluate={props.onEvaluate}
+          provider={props.providers.find((item) => item.provider_key === selectedConnector.provider_key) || null}
+          onUpdateConnector={props.onUpdateConnector}
+          onDeleteConnector={props.onDeleteConnector}
         />
       ) : (
         <div className="grid min-h-64 place-items-center p-8 text-center">

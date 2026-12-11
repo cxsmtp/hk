@@ -67,11 +67,11 @@ function RuntimeIntelligenceActivityMapContent() {
       const runtimeEvents = (eventPayload.items || []).filter((event) => matchesSurfaceFilter(event, surfaceFilter));
       setEvents(runtimeEvents);
 
-      if (!chainIdInput.trim()) {
-        const candidate = runtimeEvents.find((event) => String(event.chain_id || event.correlation_id || "").trim());
-        if (candidate) {
-          setChainIdInput(String(candidate.chain_id || candidate.correlation_id || ""));
-        }
+      // The first chain is suggested only into an empty box, through the setter: were the box read here, each load
+      // (and each letter typed) would make a new loadBaseData and load the events again.
+      const candidate = runtimeEvents.find((event) => String(event.chain_id || event.correlation_id || "").trim());
+      if (candidate) {
+        setChainIdInput((current) => current.trim() ? current : String(candidate.chain_id || candidate.correlation_id || ""));
       }
       setLoadError(null);
     } catch (error) {
@@ -80,7 +80,7 @@ function RuntimeIntelligenceActivityMapContent() {
     } finally {
       setLoading(false);
     }
-  }, [chainIdInput, surfaceFilter]);
+  }, [surfaceFilter]);
 
   const refreshChainGraph = useCallback(async (chainId: string) => {
     try {
@@ -289,7 +289,8 @@ function RuntimeIntelligenceActivityMapContent() {
             <>
               <RuntimeIntelligenceTabs />
               <Button variant="outline" onClick={() => setAutoRefresh((value) => !value)}>
-                {autoRefresh ? "Live Stream On" : "Live Stream Off"}
+                {/* Says whether the live stream is connected, not only whether it was asked for. */}
+                {!autoRefresh ? "Live stream off" : streamConnected ? "Live stream connected" : "Live stream connecting…"}
               </Button>
               <Button variant="outline" onClick={() => loadBaseData()}>
                 Refresh
@@ -350,8 +351,8 @@ function RuntimeIntelligenceActivityMapContent() {
             },
             {
               label: "Chain Risk",
-              value: loading ? "—" : graph ? Number(graph.risk_score || 0).toFixed(2) : "Unavailable",
-              hint: "Aggregate runtime chain risk score",
+              value: loading ? "—" : graph ? Number(graph.risk_score || 0).toFixed(2) : "No chain loaded",
+              hint: graph ? "Aggregate runtime chain risk score" : "Load a chain above to see its risk score",
               tone:
                 Number(graph?.risk_score || 0) >= 0.67
                   ? "critical"

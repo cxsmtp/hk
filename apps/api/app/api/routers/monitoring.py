@@ -27,7 +27,7 @@ from app.services.monitoring_service import (
     record_connector_failure,
     run_connector_once,
 )
-from app.services.integration_connector_service import PROVIDER_SETUP_GUIDES, cyberark_saved_config
+from app.services.integration_connector_service import PROVIDER_SETUP_GUIDES, connector_setup_problems, cyberark_saved_config
 from app.services.microsoft_graph_integration_service import (
     microsoft_graph_app_registration_template,
     build_microsoft_admin_consent_url,
@@ -399,7 +399,7 @@ def _create_connector_record(
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,
-        actor_user_id=None,
+        actor_user_id=(ctx.user.id if ctx.user is not None else None),
         actor_type="human",
         action="monitoring.connector.create",
         resource_type="connector",
@@ -604,6 +604,16 @@ def create_connector(
     ctx: TenantContext = Depends(require_permission("monitoring.manage")),
     db: Session = Depends(get_db),
 ):
+    if not (payload.name or "").strip():
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Enter a name for the connector.")
+    # A connector that cannot sign in is refused here, in plain words, not saved to fail at its first pull.
+    problems = connector_setup_problems(
+        (payload.provider_key or payload.connector_type or "").strip(),
+        cyberark_saved_config(dict(payload.config or {})) if (payload.provider_key or payload.connector_type or "").strip().lower() == "cyberark" else dict(payload.config or {}),
+        dict(payload.secrets or {}),
+    )
+    if problems:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=" ".join(problems))
     row = _create_connector_record(db=db, ctx=ctx, payload=payload)
 
     db.commit()
@@ -981,6 +991,13 @@ def update_connector(
                 secrets[str(key)] = str(value).strip()
         row.encrypted_secrets = encrypt_connector_secrets(secrets)
         changed.append("secrets")
+    if "config" in changed or "secrets" in changed:
+        # The connector as it would be saved must still be able to sign in (a required setting or the only
+        # credential cleared, a malformed ID): refused in plain words, and nothing is changed.
+        problems = connector_setup_problems(row.provider_key or row.connector_type or "", dict(row.config or {}), decrypt_connector_secrets(row.encrypted_secrets) if row.encrypted_secrets else {})
+        if problems:
+            db.rollback()
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=" ".join(problems))
     if row.status == "revoked" and changed:
         row.status = "active"
     write_audit_log(

@@ -1,3 +1,4 @@
+import { onEveryEngine } from "../container";
 import type { GuideTopic } from "../types";
 
 /**
@@ -100,22 +101,24 @@ export const backups: GuideTopic = {
           kind: "p",
           text: "Copy the backup into `BACKUP_DIR` on the server (the containers see it under `/backups`). First check it: this only reads the backup and says what it holds, and can run while Hawk AI runs.",
         },
-        {
-          kind: "code",
-          lines: ["docker compose -f deploy/compose.yaml exec api python -m app.cli.restore /backups/<file>.hkbackup"],
-        },
+        onEveryEngine({
+          one: ["ENGINE exec -it hawk-ai hawk python -m app.cli.restore /data/backups/<file>.hkbackup"],
+          compose: ["docker compose -f deploy/compose.yaml exec api python -m app.cli.restore /backups/<file>.hkbackup"],
+          oneNote: "In the one container, BACKUP_DIR is /data/backups in its volume.",
+        }),
         {
           kind: "p",
           text: "Then stop the api, worker and beat (PostgreSQL stays up), restore with `--yes` from a one-off container, and start again:",
         },
-        {
-          kind: "code",
-          lines: [
+        onEveryEngine({
+          one: ["ENGINE restart -t 60 hawk-ai"],
+          compose: [
             "docker compose -f deploy/compose.yaml stop api worker beat",
             "docker compose -f deploy/compose.yaml run --rm --no-deps api python -m app.cli.restore /backups/<file>.hkbackup --yes",
             "sudo deploy/install.sh",
           ],
-        },
+          oneNote: "The one container runs its database inside it, so it restores from the console: on Settings → Backups & health, Restore stages the backup, and this restart applies it before anything else starts.",
+        }),
         {
           kind: "list",
           items: [
@@ -124,10 +127,11 @@ export const backups: GuideTopic = {
             "A backup this same server made opens by itself. One from another server opens with that server's backup key or its `BACKUP_PASSPHRASE`, given like this:",
           ],
         },
-        {
-          kind: "code",
-          lines: ["docker compose -f deploy/compose.yaml run --rm --no-deps -e BACKUP_PASSPHRASE=<the key> api python -m app.cli.restore /backups/<file>.hkbackup"],
-        },
+        onEveryEngine({
+          one: ["ENGINE exec -it -e BACKUP_PASSPHRASE=<the key> hawk-ai hawk python -m app.cli.restore /data/backups/<file>.hkbackup"],
+          compose: ["docker compose -f deploy/compose.yaml run --rm --no-deps -e BACKUP_PASSPHRASE=<the key> api python -m app.cli.restore /backups/<file>.hkbackup"],
+          oneNote: "This checks it; Restore on Settings → Backups & health asks for the key when it restores.",
+        }),
       ],
     },
     {

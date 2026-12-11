@@ -34,6 +34,8 @@ export type BackupsStatus = {
   dataDir: string;
   intervalHours: number;
   keep: number;
+  /** How many backups are in the folder (the list stops at 30). */
+  count?: number;
   encryption: BackupEncryption;
   pendingRestore: boolean;
   mailbox: { email: string; mailReady: boolean };
@@ -73,6 +75,16 @@ export const READINESS: Record<ReadinessCheck["state"], [string, string]> = { ok
 export function backupsHeading(b: Pick<BackupsStatus, "intervalHours" | "keep">): string {
   const when = b.intervalHours === 24 ? "nightly" : b.intervalHours > 0 ? `every ${b.intervalHours} hours` : "not on a schedule";
   return `${when}, before every version switch, and by hand · the newest ${b.keep} kept`;
+}
+
+/**
+ * When the folder holds more backups than "the newest N kept" says: older ones put there by hand or by another server,
+ * or ones Hawk AI could not remove (the log says why). "" when it holds no more than that.
+ */
+export function overKeepLine(b: Pick<BackupsStatus, "keep" | "backups" | "count">): string {
+  const count = b.count ?? b.backups.length;
+  if (count <= b.keep) return "";
+  return `${count} backups are in the folder, more than the ${b.keep} kept: the oldest are removed when the next backup is written. If they stay, Hawk AI cannot remove them (the log says why; the files must belong to the user Hawk AI runs as), or BACKUP_KEEP was larger before.`;
 }
 
 /**

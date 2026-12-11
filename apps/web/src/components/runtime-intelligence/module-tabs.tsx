@@ -12,6 +12,7 @@ const tabs = [
   { href: "/runtime-intelligence/context-graph", label: "Context Graph" },
   { href: "/runtime-intelligence/patterns-anomalies", label: "Patterns & Anomalies" },
   { href: "/runtime-intelligence/recommendations", label: "Recommendations" },
+  { href: "/runtime-intelligence/transactions", label: "Transactions" },
 ];
 
 export function RuntimeIntelligenceTabs() {

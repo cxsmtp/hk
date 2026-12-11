@@ -21,6 +21,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { EvidenceTruthPanel } from "@/components/evidence/evidence-truth-panel";
 import { api } from "@/lib/api";
+import { featureOffMessage } from "@/lib/system-features";
 import type {
   AgentIdentity,
   ControlCoverageSummary,
@@ -99,8 +100,16 @@ function isFulfilled<T>(result: PromiseSettledResult<T>): result is PromiseFulfi
   return result.status === "fulfilled";
 }
 
+/** A refusal that only means "people visibility is not granted yet" (app/services/user_visibility_service.py): named
+ * once, with where to turn it on, instead of as a source failure. */
+function needsVisibilityGrant(result: PromiseSettledResult<unknown>): boolean {
+  if (result.status === "fulfilled") return false;
+  const reason = result.reason as { body?: unknown; message?: unknown } | null;
+  return String(reason?.body ?? reason?.message ?? "").includes("visibility_capability_required");
+}
+
 function requestFailure(result: PromiseSettledResult<unknown>, label: string): string | null {
-  if (result.status === "fulfilled") return null;
+  if (result.status === "fulfilled" || needsVisibilityGrant(result)) return null;
   const message = result.reason instanceof Error ? result.reason.message : "Unavailable";
   return `${label}: ${message}`;
 }
@@ -197,9 +206,19 @@ export function AIEcosystemWorkspace() {
   const [loadingOverview, setLoadingOverview] = useState(true);
   const [loadingActions, setLoadingActions] = useState(true);
   const [issues, setIssues] = useState<string[]>([]);
+  // Modules this server has not turned on (GET /system/features): not asked for, and named once instead of as failures.
+  const [modulesOff, setModulesOff] = useState<string[]>([]);
+  const [peopleHidden, setPeopleHidden] = useState(false);
 
   const loadOverview = useCallback(async () => {
     setLoadingOverview(true);
+    const features = await api.systemFeatures();
+    const off = <T,>(): Promise<T | null> => Promise.resolve(null);
+    setModulesOff([
+      features.policy_pack_platform ? "" : "Policy packs",
+      features.control_coverage ? "" : "Control Coverage",
+      features.maturity_curve ? "" : "Maturity Curve",
+    ].filter(Boolean));
     const results = await Promise.allSettled([
       api.userVisibilityOrganization(),
       api.userVisibilityDepartments({ page: 1, page_size: 50 }),
@@ -210,12 +229,13 @@ export function AIEcosystemWorkspace() {
       api.listUnknownAI({ page: 1, page_size: 100 }),
       api.listAgents(),
       api.listAISystems(),
-      api.listPolicyPackPlatformInstances(),
-      api.executiveControlCoverage(),
-      api.controlCoverage(),
-      api.maturityCurveOverview(),
+      features.policy_pack_platform ? api.listPolicyPackPlatformInstances() : off<Awaited<ReturnType<typeof api.listPolicyPackPlatformInstances>>>(),
+      features.control_coverage ? api.executiveControlCoverage() : off<Awaited<ReturnType<typeof api.executiveControlCoverage>>>(),
+      features.control_coverage ? api.controlCoverage() : off<Awaited<ReturnType<typeof api.controlCoverage>>>(),
+      features.maturity_curve ? api.maturityCurveOverview() : off<Awaited<ReturnType<typeof api.maturityCurveOverview>>>(),
     ]);
     const [organization, departments, groups, users, estate, ecosystems, unknownAI, agents, systems, policyPacks, coverage, fallbackCoverage, maturity] = results;
+    setPeopleHidden([organization, departments, groups, users].some(needsVisibilityGrant));
     setOverview({
       organization: isFulfilled(organization) ? organization.value : null,
       departments: isFulfilled(departments) ? departments.value : null,
@@ -400,6 +420,8 @@ export function AIEcosystemWorkspace() {
         </div>
       </section>
 
+      {peopleHidden ? <p role="status" className="rounded-2xl border border-white/[0.08] bg-white/[0.02] px-4 py-3 text-xs leading-5 text-slate-400">Named people are hidden until people visibility is turned on for you. An owner or administrator can turn it on in <Link href="/users" className="text-cyan-200 hover:text-cyan-100">People</Link>; totals are shown without it.</p> : null}
+      {modulesOff.length ? <p role="status" className="rounded-2xl border border-white/[0.08] bg-white/[0.02] px-4 py-3 text-xs leading-5 text-slate-400">Not turned on on this server, so not shown here: {modulesOff.join(", ")}. An administrator can turn them on in the server&apos;s settings.</p> : null}
       {issues.length ? <section role="status" className="rounded-2xl border border-amber-300/15 bg-amber-300/[0.04] px-4 py-3 text-xs leading-5 text-amber-100/75"><div className="flex items-start gap-2"><CircleHelp className="mt-0.5 h-4 w-4 shrink-0 text-amber-200" /><div><p className="font-medium text-amber-100">Some source data is unavailable.</p><p className="mt-1">Affected relationships remain Unknown until the source is connected or responds.</p><details className="mt-2"><summary className="cursor-pointer text-amber-100/80">Technical details</summary><p className="mt-2 break-words font-mono text-[10px] text-amber-100/55">{issues.join(" · ")}</p></details></div></div></section> : null}
 
       <details className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-3">
@@ -441,7 +463,7 @@ export function AIEcosystemWorkspace() {
 
       {view === "surfaces" ? <section className="space-y-5"><div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">{Object.entries(SURFACE_LABELS).map(([surface, meta]) => { const distribution = overview?.coverage?.surface_breakdown?.[surface]; const observed = actionSurfaces.find((item) => item.value.toLowerCase() === surface)?.count; return <article key={surface} className="rounded-2xl border border-white/[0.07] bg-[#0d151f] p-4"><div className="flex items-start justify-between gap-3"><div><p className="font-mono text-[8px] uppercase tracking-[0.15em] text-cyan-200/70">Control surface</p><h2 className="mt-2 text-base font-semibold text-white">{meta.label}</h2></div><Layers3 className="h-4 w-4 text-cyan-200" /></div><p className="mt-3 min-h-12 text-xs leading-5 text-slate-500">{meta.description}</p><p className="mt-4 font-mono text-xl text-slate-100">{countLabel(observed)}</p><p className="mt-1 text-[10px] text-slate-600">Observed actions in current result</p><div className="mt-4 flex flex-wrap gap-1.5">{distribution ? Object.entries(distribution).filter(([, count]) => Number(count) > 0).map(([state, count]) => <span key={state} title={`${state}: ${count}`}><StatusPill state={state} /></span>) : <StatusPill state="unknown" />}</div></article>; })}</div><section className="rounded-2xl border border-white/[0.07] bg-[#0c141e] p-5"><div className="flex items-start justify-between gap-3"><div><p className="font-mono text-[9px] uppercase tracking-[0.16em] text-cyan-200/70">Control Coverage</p><h2 className="mt-2 text-lg font-semibold text-white">Current assurance is distinct from connector presence.</h2><p className="mt-2 max-w-3xl text-xs leading-5 text-slate-500">A surface remains Partial, Stale, Regressed, Unsupported, or Unknown until existing Control Coverage evidence says otherwise. Post-event evidence is not presented as pre-execution enforcement.</p></div><Link href="/surface-coverage" className="shrink-0 text-xs font-medium text-cyan-200 hover:text-cyan-100">Open Control Coverage <ArrowRight className="inline h-3.5 w-3.5" /></Link></div><div className="mt-5 flex flex-wrap gap-2">{Object.entries(COVERAGE_LABELS).filter(([state]) => state !== "not_applicable").map(([state]) => <span key={state} className="flex items-center gap-2 rounded-xl border border-white/[0.06] bg-black/15 px-3 py-2"><StatusPill state={state} /><span className="font-mono text-sm text-slate-100">{coverageDistribution[state] ?? "—"}</span></span>)}</div></section></section> : null}
 
-      {view === "policies" ? <section className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]"><div className="space-y-3">{(overview?.policyPacks?.items || []).map((pack) => <article key={pack.id} className="rounded-2xl border border-white/[0.07] bg-[#0d151f] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-mono text-[8px] uppercase tracking-[0.15em] text-violet-200/70">{readable(pack.selected_vertical)} · {readable(pack.selected_department_persona)}</p><h2 className="mt-2 text-base font-semibold text-white">{pack.source_pack_id}</h2><p className="mt-1 text-xs text-slate-500">v{pack.source_pack_version} · {pack.selected_applications.length} selected apps · {pack.selected_surfaces.length} selected surfaces</p></div><span className="rounded-full border border-violet-300/20 bg-violet-300/[0.07] px-2 py-1 font-mono text-[9px] uppercase tracking-[0.12em] text-violet-100">{readable(pack.state)}</span></div><div className="mt-4 flex flex-wrap gap-1.5">{pack.selected_surfaces.map((surface) => <span key={surface} className="rounded-full border border-white/[0.08] bg-black/15 px-2 py-1 text-[10px] text-slate-400">{readable(surface)}</span>)}{pack.update_available && <span className="rounded-full border border-amber-300/20 bg-amber-300/[0.07] px-2 py-1 text-[10px] text-amber-100">Update available</span>}</div></article>)}{overview?.policyPacks && overview.policyPacks.count === 0 ? <div className="rounded-2xl border border-dashed border-white/[0.10] p-8 text-center text-sm leading-6 text-slate-500">No Policy Pack instance is present in this tenant response. The existing workflow can create a Draft or Monitor rollout directly, while stronger enforcement retains approval gates.</div> : null}{!overview?.policyPacks ? <div className="rounded-2xl border border-dashed border-amber-300/15 bg-amber-300/[0.025] p-8 text-center text-sm leading-6 text-amber-100/70">Policy Pack assignment visibility is Unknown for this role or tenant.</div> : null}</div><aside className="rounded-2xl border border-violet-300/15 bg-violet-300/[0.04] p-5"><p className="font-mono text-[9px] uppercase tracking-[0.16em] text-violet-200/70">Policy Pack overlay</p><h2 className="mt-2 text-lg font-semibold text-white">Preview, simulate, then stage scope.</h2><p className="mt-2 text-xs leading-5 text-slate-400">The established Policy Pack wizard exposes inheritance, capability coverage, blind spots, parameters, simulation, and authorization rules. This ecosystem page never bypasses that workflow.</p><Link href="/policies" className="mt-5 inline-flex items-center gap-1 text-xs font-medium text-violet-100 hover:text-white">Open Policy Packs <ArrowRight className="h-3.5 w-3.5" /></Link></aside></section> : null}
+      {view === "policies" ? <section className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]"><div className="space-y-3">{(overview?.policyPacks?.items || []).map((pack) => <article key={pack.id} className="rounded-2xl border border-white/[0.07] bg-[#0d151f] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="font-mono text-[8px] uppercase tracking-[0.15em] text-violet-200/70">{readable(pack.selected_vertical)} · {readable(pack.selected_department_persona)}</p><h2 className="mt-2 text-base font-semibold text-white">{pack.source_pack_id}</h2><p className="mt-1 text-xs text-slate-500">v{pack.source_pack_version} · {pack.selected_applications.length} selected apps · {pack.selected_surfaces.length} selected surfaces</p></div><span className="rounded-full border border-violet-300/20 bg-violet-300/[0.07] px-2 py-1 font-mono text-[9px] uppercase tracking-[0.12em] text-violet-100">{readable(pack.state)}</span></div><div className="mt-4 flex flex-wrap gap-1.5">{pack.selected_surfaces.map((surface) => <span key={surface} className="rounded-full border border-white/[0.08] bg-black/15 px-2 py-1 text-[10px] text-slate-400">{readable(surface)}</span>)}{pack.update_available && <span className="rounded-full border border-amber-300/20 bg-amber-300/[0.07] px-2 py-1 text-[10px] text-amber-100">Update available</span>}</div></article>)}{overview?.policyPacks && overview.policyPacks.count === 0 ? <div className="rounded-2xl border border-dashed border-white/[0.10] p-8 text-center text-sm leading-6 text-slate-500">No Policy Pack instance is present in this tenant response. The existing workflow can create a Draft or Monitor rollout directly, while stronger enforcement retains approval gates.</div> : null}{!overview?.policyPacks ? <div className="rounded-2xl border border-dashed border-amber-300/15 bg-amber-300/[0.025] p-8 text-center text-sm leading-6 text-amber-100/70">{modulesOff.includes("Policy packs") ? featureOffMessage("policy_pack_platform") : "Policy Pack assignment visibility is Unknown for this role or tenant."}</div> : null}</div><aside className="rounded-2xl border border-violet-300/15 bg-violet-300/[0.04] p-5"><p className="font-mono text-[9px] uppercase tracking-[0.16em] text-violet-200/70">Policy Pack overlay</p><h2 className="mt-2 text-lg font-semibold text-white">Preview, simulate, then stage scope.</h2><p className="mt-2 text-xs leading-5 text-slate-400">The established Policy Pack wizard exposes inheritance, capability coverage, blind spots, parameters, simulation, and authorization rules. This ecosystem page never bypasses that workflow.</p><Link href="/policies" className="mt-5 inline-flex items-center gap-1 text-xs font-medium text-violet-100 hover:text-white">Open Policy Packs <ArrowRight className="h-3.5 w-3.5" /></Link></aside></section> : null}
 
       {view === "attention" ? <section className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]"><div className="space-y-3">{attentionItems.map((item) => <Link key={item.id} href={item.href} className="block rounded-2xl border border-white/[0.07] bg-[#0d151f] p-4 transition hover:border-amber-300/25 hover:bg-amber-300/[0.035]"><div className="flex items-start gap-3"><span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-amber-300/20 bg-amber-300/[0.07]"><AlertTriangle className="h-4 w-4 text-amber-200" /></span><div className="min-w-0 flex-1"><h2 className="text-sm font-semibold text-slate-100">{item.title}</h2><p className="mt-2 text-xs leading-5 text-slate-400">{item.detail}</p><p className="mt-3 font-mono text-[8px] uppercase tracking-[0.12em] text-amber-100/70">Evidence · {item.evidence}</p></div><ChevronRight className="mt-1 h-4 w-4 shrink-0 text-slate-600" /></div></Link>)}{!attentionItems.length && <div className="rounded-2xl border border-dashed border-white/[0.10] p-8 text-center text-sm leading-6 text-slate-500">No evidence-backed attention item is available in the current tenant snapshot. This is not a claim that the organization is risk-free.</div>}</div><aside className="rounded-2xl border border-white/[0.07] bg-[#0c141e] p-5"><p className="font-mono text-[9px] uppercase tracking-[0.16em] text-cyan-200/70">Executive guidance</p><h2 className="mt-2 text-lg font-semibold text-white">What leadership should do next</h2><ol className="mt-4 space-y-3 text-xs leading-5 text-slate-400"><li className="rounded-xl border border-white/[0.06] bg-black/15 p-3">Review the highest-priority evidence item and its current control state.</li><li className="rounded-xl border border-white/[0.06] bg-black/15 p-3">Use Policy Packs to simulate scoped Monitor rollouts before enforcement.</li><li className="rounded-xl border border-white/[0.06] bg-black/15 p-3">Revalidate stale, regressed, Unsupported, and Unknown deployment surfaces.</li></ol></aside></section> : null}
 

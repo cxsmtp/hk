@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import ReactFlow, { type Edge, type Node } from "reactflow";
+import ReactFlow, { getBezierPath, type Edge, type EdgeProps, type Node } from "reactflow";
 import { Activity, AlarmClock, ArrowRight, CheckCircle2, FileCheck2, Pause, Play, ShieldAlert, ShieldCheck } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -38,6 +38,33 @@ function EventNodeLabel({ event, isNew }: { event: EvidenceRiverEvent; isNew: bo
     </div>
   );
 }
+
+/** What a screen reader says for one event (never its id): kind, time, what happened and the decision. */
+export function riverEventName(event: EvidenceRiverEvent): string {
+  const meta = KIND_META[event.kind];
+  return `${meta.label} at ${formatTime(event.timestamp)}: ${event.summary || event.application}. ${event.decision}. Press Enter to investigate.`;
+}
+
+/** The link from one event to the next, named by the two events (the default name would be their raw ids). */
+export function riverEdgeName(from: EvidenceRiverEvent, to: EvidenceRiverEvent): string {
+  return `Flow from ${KIND_META[from.kind].label.toLowerCase()} at ${formatTime(from.timestamp)} to ${KIND_META[to.kind].label.toLowerCase()} at ${formatTime(to.timestamp)}`;
+}
+
+type RiverEdgeData = { color: string; flowing: boolean };
+
+/** One link between two events, drawn as the river's three layers (bed, colour, flow) in one edge. */
+function RiverEdge({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data }: EdgeProps<RiverEdgeData>) {
+  const [path] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  return (
+    <>
+      <path d={path} fill="none" stroke="#132d38" strokeWidth={14} opacity={0.7} />
+      <path d={path} fill="none" stroke={data?.color || "#60a5fa"} strokeWidth={5} opacity={0.42} />
+      <path d={path} fill="none" stroke="#dbeafe" strokeWidth={1.5} opacity={0.82} className={cn("hawk-evidence-river-flow", data?.flowing && "hawk-evidence-river-flowing")} />
+    </>
+  );
+}
+
+const RIVER_EDGE_TYPES = { river: RiverEdge };
 
 function InvestigationCard({ event, onResume }: { event: EvidenceRiverEvent; onResume: () => void }) {
   return (
@@ -81,20 +108,26 @@ export function EvidenceRiver({ events, live }: { events: EvidenceRiverEvent[]; 
     id: event.id,
     position: { x: index * 205, y: 58 + ((index % 3) * 34) },
     data: { label: <EventNodeLabel event={event} isNew={newIds.has(event.id)} /> },
+    ariaLabel: riverEventName(event),
+    selected: event.id === selectedId,
     style: { border: 0, background: "transparent", padding: 0, width: 150 },
     selectable: true,
     draggable: false,
-  })), [newIds, visibleEvents]);
+  })), [newIds, selectedId, visibleEvents]);
 
-  const edges = useMemo<Edge[]>(() => visibleEvents.slice(1).flatMap((event, index) => {
-    const source = visibleEvents[index].id;
-    const target = event.id;
-    const color = KIND_META[event.kind].color;
-    return [
-      { id: `river-base-${source}-${target}`, source, target, type: "default", animated: false, style: { stroke: "#132d38", strokeWidth: 14, opacity: 0.7 } },
-      { id: `river-mid-${source}-${target}`, source, target, type: "default", animated: false, style: { stroke: color, strokeWidth: 5, opacity: 0.42 } },
-      { id: `river-flow-${source}-${target}`, source, target, type: "default", animated: !paused, style: { stroke: "#dbeafe", strokeWidth: 1.5, opacity: 0.82 } },
-    ];
+  const edges = useMemo<Edge<RiverEdgeData>[]>(() => visibleEvents.slice(1).map((event, index) => {
+    const previous = visibleEvents[index];
+    return {
+      id: `river-${previous.id}-${event.id}`,
+      source: previous.id,
+      target: event.id,
+      type: "river",
+      data: { color: KIND_META[event.kind].color, flowing: !paused },
+      ariaLabel: riverEdgeName(previous, event),
+      // The links only show the order: the events are what is reached with Tab.
+      focusable: false,
+      selectable: false,
+    };
   }), [paused, visibleEvents]);
 
   return (
@@ -116,7 +149,21 @@ export function EvidenceRiver({ events, live }: { events: EvidenceRiverEvent[]; 
             <ReactFlow
               nodes={nodes}
               edges={edges}
+              edgeTypes={RIVER_EDGE_TYPES}
               onNodeClick={(_, node) => setSelectedId(node.id)}
+              // Enter or Space on an event reached with Tab opens it as a click does; Escape resumes the flow.
+              onKeyDown={(keyEvent) => {
+                if (keyEvent.key === "Escape") {
+                  setSelectedId(null);
+                  return;
+                }
+                if (keyEvent.key !== "Enter" && keyEvent.key !== " ") return;
+                const id = (keyEvent.target as HTMLElement).closest?.(".react-flow__node")?.getAttribute("data-id");
+                if (!id) return;
+                keyEvent.preventDefault();
+                setSelectedId(id);
+              }}
+              edgesFocusable={false}
               fitView
               fitViewOptions={{ padding: 0.18, minZoom: 0.42, maxZoom: 1 }}
               minZoom={0.3}

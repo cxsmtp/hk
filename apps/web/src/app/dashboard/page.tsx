@@ -211,7 +211,7 @@ export default function DashboardPage() {
       <div className="space-y-6">
         <PageHeader
           eyebrow="Trust Center"
-          title="Command Center"
+          title="Executive dashboard"
           description="Centralized executive operations view for AI footprint, risk analytics, and module-level action."
               actions={
                 <>

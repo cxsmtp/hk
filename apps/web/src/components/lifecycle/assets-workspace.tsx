@@ -41,6 +41,12 @@ function sourceLabel(state: SourceState): string {
   return "Source ready";
 }
 
+// A source that answered before and fails now is stale; one that never answered is unavailable. Worked out from the
+// state itself, so load does not depend on what it loads (it would run again as soon as the first answer came).
+function staleOrUnavailable(current: SourceState): SourceState {
+  return current === "ready" || current === "stale" ? "stale" : "unavailable";
+}
+
 export function AssetsWorkspace() {
   const [systems, setSystems] = useState<AISystem[]>([]);
   const [identities, setIdentities] = useState<AIIAMIdentityProfile[]>([]);
@@ -66,14 +72,14 @@ export function AssetsWorkspace() {
         setSystems(systemResult.value.items || []);
         setSystemState("ready");
       } else {
-        setSystemState(systems.length ? "stale" : "unavailable");
+        setSystemState(staleOrUnavailable);
       }
       if (identityResult.status === "fulfilled") {
         setIdentities(identityResult.value.items || []);
         setSelectedId((current) => current || identityResult.value.items?.[0]?.identity_id || "");
         setIdentityState("ready");
       } else {
-        setIdentityState(identities.length ? "stale" : "unavailable");
+        setIdentityState(staleOrUnavailable);
       }
       if (!coverageOn) {
         setPaths([]);
@@ -82,7 +88,7 @@ export function AssetsWorkspace() {
         setPaths(pathResult.value.items || []);
         setPathState("ready");
       } else {
-        setPathState(paths.length ? "stale" : "unavailable");
+        setPathState(staleOrUnavailable);
       }
       const unavailable = [
         systemResult.status === "rejected" ? "AI systems" : null,
@@ -91,14 +97,14 @@ export function AssetsWorkspace() {
       ].filter(Boolean);
       setError(unavailable.length ? `${unavailable.join(", ")} unavailable. Available inventory remains visible.` : null);
     } catch {
-      setSystemState(systems.length ? "stale" : "unavailable");
-      setIdentityState(identities.length ? "stale" : "unavailable");
-      setPathState(paths.length ? "stale" : "unavailable");
+      setSystemState(staleOrUnavailable);
+      setIdentityState(staleOrUnavailable);
+      setPathState(staleOrUnavailable);
       setError("Asset inventory is unavailable. Hawk is not presenting synthetic assets.");
     } finally {
       setLoading(false);
     }
-  }, [systems.length, identities.length, paths.length]);
+  }, []);
 
   useEffect(() => { void load(); }, [load]);
 

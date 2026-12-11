@@ -36,6 +36,7 @@ import os
 import re
 import secrets
 import smtplib
+import socket
 import ssl
 import string
 from collections.abc import Iterable, Mapping
@@ -547,7 +548,18 @@ def _friendly(error: BaseException, smtp: Smtp) -> str:
         return "Could not reach the server — check the host, port and any firewall."
     if isinstance(error, ssl.SSLCertVerificationError):
         return "The server presented a certificate that could not be verified."
-    return str(error) or error.__class__.__name__
+    # The host name does not resolve: "[Errno -2] Name or service not known" before (D-016).
+    if isinstance(error, socket.gaierror):
+        return f"The name {smtp.host} could not be found. Check the mail server's host name."
+    if isinstance(error, smtplib.SMTPServerDisconnected):
+        return "The mail server closed the connection. Check the port and whether it expects TLS."
+    if isinstance(error, smtplib.SMTPResponseException):
+        reply = error.smtp_error.decode("utf-8", "replace") if isinstance(error.smtp_error, bytes) else str(error.smtp_error)
+        return f"The mail server answered {error.smtp_code}: {reply.strip() or 'no reason given'}."
+    if isinstance(error, OSError) and error.strerror:
+        # The operating system's words, without the "[Errno n]" in front of them.
+        return f"{error.strerror}."
+    return re.sub(r"^\[Errno -?\d+\]\s*", "", str(error)) or error.__class__.__name__
 
 
 def _connect(smtp: Smtp) -> smtplib.SMTP:

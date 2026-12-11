@@ -19,6 +19,8 @@ type UseRuntimeIntelligenceStreamOptions = {
 };
 
 const API_URL = API_BASE_URL;
+/** Sent by the server first on each connection (apps/api/app/services/runtime_intelligence/streaming.py). */
+export const STREAM_CONNECTED_EVENT = "runtime.stream.connected";
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -130,7 +132,12 @@ export function useRuntimeIntelligenceStream(options: UseRuntimeIntelligenceStre
             const { done, value } = await reader.read();
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
-            buffer = parseSseBuffer(buffer, (event) => onEventRef.current(event));
+            buffer = parseSseBuffer(buffer, (event) => {
+              // The server's hello on every connection is not an update: onConnectionStateChange already says the
+              // stream is up, and passed on it made each page load its data a second time right after the first.
+              if (event.event_type === STREAM_CONNECTED_EVENT) return;
+              onEventRef.current(event);
+            });
           }
         } catch {
           onConnectionStateChangeRef.current?.(false);

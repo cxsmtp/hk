@@ -20,7 +20,10 @@ import { PageHeader } from "@/components/page-header";
 import { PageSection } from "@/components/page-section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { OperationalState } from "@/components/operational-state";
+import { RuntimeIntelligenceTabs } from "@/components/runtime-intelligence/module-tabs";
 import { api } from "@/lib/api";
+import { transactionLoadProblem } from "@/lib/runtime-transactions";
 import type { BankingTransactionProjection, NativeControlPointHealth } from "@/lib/types";
 
 
@@ -82,12 +85,14 @@ export default function BankingTransactionDiagnosticsPage() {
   const [controlHealthError, setControlHealthError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [notFound, setNotFound] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     async function load() {
       setLoading(true);
       setError("");
+      setNotFound(false);
       setControlHealth(null);
       setControlHealthError("");
       try {
@@ -103,9 +108,11 @@ export default function BankingTransactionDiagnosticsPage() {
           }
         }
       } catch (reason) {
+        const problem = transactionLoadProblem(reason);
         if (!cancelled) {
           setTransaction(null);
-          setError(reason instanceof Error ? reason.message : "Developer evidence unavailable");
+          setNotFound(problem.notFound);
+          setError(problem.message);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -131,6 +138,18 @@ export default function BankingTransactionDiagnosticsPage() {
     ? "Unknown"
     : `${controlHealth.observed_latency_ms} ms`;
 
+  if (notFound) {
+    return (
+      <AppShell>
+        <div className="space-y-6">
+          <PageHeader eyebrow="Runtime Intelligence" title="Developer diagnostics" actions={<RuntimeIntelligenceTabs />} />
+          <OperationalState state="ready-empty" title="Transaction not found" description={error} />
+          <Button asChild variant="outline"><Link href="/runtime-intelligence/transactions">Open the transaction list</Link></Button>
+        </div>
+      </AppShell>
+    );
+  }
+
   return (
     <AppShell>
       <div className="space-y-6">
@@ -148,7 +167,7 @@ export default function BankingTransactionDiagnosticsPage() {
         {error ? (
           <div role="alert" className="flex gap-3 rounded-xl border border-rose-300/25 bg-rose-300/[0.07] p-4 text-sm text-rose-100">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <div><p className="font-semibold">Unknown · diagnostics unavailable</p><p className="mt-1 text-xs text-rose-200/70">{error}</p></div>
+            <div><p className="font-semibold">Diagnostics could not be loaded</p><p className="mt-1 text-xs text-rose-200/70">{error}</p></div>
           </div>
         ) : null}
 

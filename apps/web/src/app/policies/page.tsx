@@ -740,7 +740,7 @@ export default function PoliciesPage() {
       <div className="space-y-6">
         <PageHeader
           eyebrow="Policies"
-          title="Policies"
+          title="Advanced Policies"
           description="Choose who and what policies reach, review decisions, publish changes, and test coverage."
           actions={
             <div className="flex items-center gap-2">

@@ -11,6 +11,7 @@ import { errorMessageFrom } from "@/lib/licence";
 import type { GeneralView } from "@/lib/settings-console";
 import { ALWAYS_ENFORCED_NOTE, PROTECTION_MODES, confirmedProtectionMode, type ProtectionMode } from "@/lib/protection-modes";
 import { errorBody } from "@/lib/api-error";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const savedAt = () => `Saved ✓ ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
@@ -39,7 +40,7 @@ export default function GeneralSettingsPage() {
 
   async function saveMode(wanted: ProtectionMode) {
     if (wanted === mode) return;
-    if (wanted === "block" && !window.confirm("Block? From now on the policies stop prompts, uploads and sites where they say block, mask where they say redact and ask for approval where they say so, for everyone in this organisation.")) return;
+    if (wanted === "block" && !(await askConfirm("Block? From now on the policies stop prompts, uploads and sites where they say block, mask where they say redact and ask for approval where they say so, for everyone in this organisation."))) return;
     try {
       const answer = await api.updatePlatformMode(wanted);
       setMode(confirmedProtectionMode(answer));

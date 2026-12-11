@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";
 import { OperationalState } from "@/components/operational-state";
+import { PageHeader } from "@/components/page-header";
 import { PageSection } from "@/components/page-section";
 import { SimpleTable } from "@/components/simple-table";
 import { Button } from "@/components/ui/button";
@@ -97,6 +98,7 @@ export default function MonitoringPage() {
   return (
     <AppShell>
       <div className="space-y-6">
+        <PageHeader eyebrow="Operations" title="Monitoring" description="Deployment coverage, source health and drift alerts." />
         <OperationalState
           state={presentationState}
           onRetry={() => void load()}

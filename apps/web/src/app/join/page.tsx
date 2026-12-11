@@ -102,7 +102,7 @@ export default function JoinPage() {
         {token && link ? (
           <>
             <CardHeader>
-              <CardTitle>Finish joining</CardTitle>
+              <CardTitle as="h1">Finish joining</CardTitle>
               <CardDescription>
                 For <b>{link.email}</b> in {link.workspace}. Choose where you work and what you do: an Admin reviews it, and can change it.
                 {link.twoStepRequired ? " Two-step sign-in is required here: you set it up when you first sign in." : ""}
@@ -161,7 +161,7 @@ export default function JoinPage() {
         ) : (
           <>
             <CardHeader>
-              <CardTitle>Join</CardTitle>
+              <CardTitle as="h1">Join</CardTitle>
               <CardDescription>
                 {token === null || (token === "" && available === null) || (token && !link && !err)
                   ? "Checking…"

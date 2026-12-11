@@ -45,7 +45,8 @@ function stringifyPayload(value: Record<string, unknown>): string {
 function customerSourceSummary(value: string): string {
   const normalized = value.toLowerCase();
   if (normalized.includes("runtime source object") && normalized.includes("source_object_id")) {
-    return "Runtime record details are unavailable. Add an affected record to continue.";
+    // Not an error: the action is not tied to one record until the reviewer names it (Affected record ID, below).
+    return "No record chosen yet. Enter the affected record's ID below when you decide.";
   }
   return value;
 }

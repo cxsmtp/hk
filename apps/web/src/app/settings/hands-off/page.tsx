@@ -12,6 +12,7 @@ import { DAYS, HOURS, handsOffPayload, readiness } from "@/lib/hands-off-setting
 import type { HandsOffView, SelfCheckHealth } from "@/lib/hands-off-settings";
 import { errorMessageFrom } from "@/lib/licence";
 import { errorBody } from "@/lib/api-error";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 
@@ -66,7 +67,7 @@ export default function HandsOffSettingsPage() {
   async function save(on: boolean) {
     if (!form) return;
     if (on && form.status && !form.statusTo.trim()) return setStatus({ text: "Add who gets the weekly status, or untick it.", bad: true });
-    if (!on && !window.confirm("Turn off hands-off? The weekly status stops and replies are no longer read. The self-check keeps running.")) return;
+    if (!on && !(await askConfirm("Turn off hands-off? The weekly status stops and replies are no longer read. The self-check keeps running."))) return;
     setStatus({ text: "Saving…", bad: false });
     try {
       const next = await api.saveHandsOff(handsOffPayload(form, on));

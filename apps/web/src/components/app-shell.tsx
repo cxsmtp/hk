@@ -13,6 +13,7 @@ import { BackupNotice } from "@/components/backup-notice";
 import { IntegrityNotice } from "@/components/integrity-notice";
 import { MobileLifecycleNav } from "@/components/mobile-lifecycle-nav";
 import { SettingsNav } from "@/components/settings-nav";
+import { SectionTabs } from "@/components/section-tabs";
 import { ResponsiveTables } from "@/components/responsive-tables";
 import { useBranding } from "@/lib/settings-console";
 import { getSession, SESSION_CHANGE_EVENT } from "@/lib/auth";
@@ -77,7 +78,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="set-main hawk-page mx-auto w-full min-w-0 max-w-[1800px] px-4 pb-8 pt-4 sm:px-6 sm:pt-6">{page}</div>
           </div>
         ) : (
-          <div className="hawk-page mx-auto w-full min-w-0 max-w-[1800px] px-4 pb-8 pt-4 sm:px-6 sm:pt-6">{page}</div>
+          <div className="hawk-page mx-auto w-full min-w-0 max-w-[1800px] px-4 pb-8 pt-4 sm:px-6 sm:pt-6">
+            {/* The other pages of this page's section, when it has some (lib/navigation.ts SECTION_TABS). */}
+            <SectionTabs />
+            {page}
+          </div>
         )}
       </main>
     </div>

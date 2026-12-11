@@ -126,7 +126,7 @@ test("browsers: the last two versions of Safari (macOS and iOS), Chrome, Edge an
 test("the light look is the default, set before the page is drawn, and each browser can choose dark or system", () => {
   const layout = source("app/layout.tsx");
   assert.match(layout, /<html lang="en" data-theme="light"/);
-  assert.match(layout, /dangerouslySetInnerHTML=\{\{ __html: THEME_BOOT \}\}/);
+  assert.match(layout, /nonce=\{nonce\} dangerouslySetInnerHTML=\{\{ __html: THEME_BOOT \}\}/);
   const theme = source("lib/theme.ts");
   assert.match(theme, /export const THEME_KEY = "hawk-theme"/);
   // Without a choice of its own the browser shows the organisation's default, else light (never the device's).

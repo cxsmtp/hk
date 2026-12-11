@@ -1045,7 +1045,7 @@ def test_defender_endpoint_region_and_graph_hunting(env, vendors) -> None:
     response = env["client"].post(
         "/monitoring/connectors/bootstrap/microsoft",
         headers=env["headers"],
-        json={"name": "D", "provider_key": "microsoft_defender", "tenant_id": vendors.ms_tenant, "client_id": "c", "redirect_uri": "https://x/y", "client_secret": "s", "defender_endpoint_region": "mars"},
+        json={"name": "D", "provider_key": "microsoft_defender", "tenant_id": vendors.ms_tenant, "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "redirect_uri": "https://x/y", "client_secret": "s", "defender_endpoint_region": "mars"},
     )
     assert response.status_code == 422 and "defender_endpoint_region" in response.text
 

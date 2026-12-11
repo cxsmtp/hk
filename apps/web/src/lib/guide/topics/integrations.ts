@@ -3,7 +3,8 @@ import type { GuideTopic } from "../types";
 /** app/services/integration_connector_service.py, app/services/checkmarx_one_service.py, app/services/defender_endpoint_service.py,
  * app/services/connector_test_service.py, app/services/aws_connector_service.py, app/services/microsoft_graph_integration_service.py,
  * app/services/connector_item_service.py, app/services/connector_query_reads.py, Integrations (/integrations), deploy/.env.example.
- * Section ids match PROVIDER_SETUP_GUIDES in integration_connector_service.py. */
+ * Section ids match PROVIDER_SETUP_GUIDES in integration_connector_service.py: one section per provider (the Microsoft Graph
+ * providers share #microsoft-365, Google Workspace and Gmail #google-workspace, Azure OpenAI and Foundry #azure-ai). */
 export const integrations: GuideTopic = {
   slug: "integrations",
   title: "Integrations: setting up each connector",
@@ -472,18 +473,83 @@ export const integrations: GuideTopic = {
       ],
     },
     {
-      id: "other-connectors",
-      title: "Gemini API, Fortinet, CyberArk, SailPoint and Akamai",
-      who: "Owners and admins",
+      id: "gemini",
+      title: "Google Gemini API",
+      who: "Google Cloud project owners",
       blocks: [
         {
-          kind: "list",
+          kind: "steps",
           items: [
-            "**Gemini API**: an API key from aistudio.google.com of the Google Cloud project to watch. Hawk AI lists the models and uploaded files it can see.",
-            "**Fortinet FortiGate**: a REST API administrator (System → Administrators → Create New → REST API Admin) with a read-only profile, its key, the FortiGate address, VDOM and where it keeps its logs (memory, disk or FortiAnalyzer). If the FortiGate has its own certificate, paste it (or the private CA that signed it): it is then the only certificate trusted for that address. The address must still be in `OUTBOUND_DESTINATION_ALLOWLIST`, and Hawk AI sends credentials only to public addresses.",
-            "**CyberArk Privilege Cloud**: choose Privilege Cloud, enter `https://<subdomain>.privilegecloud.cyberark.cloud`, your Identity tenant (`https://<tenant ID>.id.cyberark.cloud`) and an Identity service user (OAuth2 confidential client) that is a member of the Safes to monitor; Hawk AI asks the Identity tenant for a platform token. **Self-hosted PVWA**: choose Self-hosted, enter the PVWA address and a CyberArk user (or a session token). It reads accounts and safes, every page.",
-            "**SailPoint**: choose Identity Security Cloud (`https://<tenant>.api.identitynow.com` and a personal access token with read access to identities, access requests and roles) or IdentityIQ (its SCIM 2.0 address and a user and password). Every page is read.",
-            "**Akamai**: an API client (Akamai Control Center → Identity & access → API clients) with Application Security READ-ONLY; enter its host (`https://akab-….luna.akamaiapis.net`), client token, client secret and access token. Requests are signed with EdgeGrid. For security events, turn on the SIEM integration for a security configuration, give the client SIEM READ-WRITE (Akamai's requirement for reading events) and enter that configuration's ID.",
+            "In Google AI Studio (aistudio.google.com) press **Get API key** and create a key in the Google Cloud project you want to watch (or copy an existing key of that project).",
+            "In Hawk AI choose **Google Gemini**, paste the key under **Gemini API key** and create the connector.",
+            "It lists the models the key can call (`/v1beta/models`) and the files uploaded to the Gemini API in that project (`/v1beta/files`). A key of another project shows that project's files.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "fortinet",
+      title: "Fortinet FortiGate",
+      who: "FortiGate administrators",
+      blocks: [
+        {
+          kind: "steps",
+          items: [
+            "On the FortiGate create an admin profile that can read **Log & Report** and **Firewall**, then System → Administrators → Create New → **REST API Admin** with that profile. Copy the API key shown once.",
+            "In Hawk AI choose **Fortinet**, enter the FortiGate address (`https://<FortiGate>:<admin port>`), the REST API administrator key, the VDOM (empty is `root`) and where the FortiGate keeps its logs (memory, disk or FortiAnalyzer), and create the connector.",
+            "It reads system event logs, firewall policies and application-control logs. If the FortiGate has its own certificate, paste it (or the private CA that signed it): it is then the only certificate trusted for that address.",
+          ],
+        },
+        {
+          kind: "note",
+          tone: "warn",
+          text: "The FortiGate's address must be in `OUTBOUND_DESTINATION_ALLOWLIST`, and Hawk AI sends credentials only to public addresses.",
+        },
+      ],
+    },
+    {
+      id: "cyberark",
+      title: "CyberArk",
+      who: "CyberArk Vault administrators",
+      blocks: [
+        {
+          kind: "steps",
+          items: [
+            "Make the user Hawk AI signs in as a member of each Safe to monitor, with the Safe permission **List accounts**.",
+            "**Privilege Cloud**: in Identity Administration create a service user (Users → Add user → **Is OAuth confidential client**) and copy its name and password. Note your Identity tenant (Settings → Customization → Tenant URLs: `https://<tenant ID>.id.cyberark.cloud`).",
+            "**Self-hosted PVWA**: use a CyberArk user (CyberArk authentication) and its password, or a session token you issue yourself.",
+            "In Hawk AI choose **CyberArk**, pick Privilege Cloud or Self-hosted, enter the address (`https://<subdomain>.privilegecloud.cyberark.cloud` or your PVWA), the Identity tenant for Privilege Cloud, and the user and password, and create the connector. It reads accounts and Safes, every page.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "sailpoint",
+      title: "SailPoint",
+      who: "SailPoint administrators",
+      blocks: [
+        {
+          kind: "steps",
+          items: [
+            "**Identity Security Cloud (IdentityNow)**: sign in as a user who may read identities, access requests and roles, open Preferences → **Personal Access Tokens** → New Token, with the scopes `idn:public-identity:read`, `idn:access-request-status:read` and `idn:role-unchecked:read` (or `sp:scopes:all`). Copy the client ID and secret.",
+            "**IdentityIQ**: use an account that may read the SCIM 2.0 API (users, roles, entitlements, accounts and task results).",
+            "In Hawk AI choose **SailPoint**, pick the product, enter the API address (`https://<tenant>.api.identitynow.com`, or `https://<server>/identityiq/scim/v2`) and the token's client ID and secret (or the IdentityIQ user and password), and create the connector. Every page is read.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "akamai",
+      title: "Akamai API Security",
+      who: "Akamai Control Center administrators",
+      blocks: [
+        {
+          kind: "steps",
+          items: [
+            "In Akamai Control Center open Identity & access → **API clients** → Create API client, with **Application Security: READ-ONLY**. For security events also give it **SIEM: READ-WRITE** (Akamai's requirement for reading events).",
+            "Copy the client's credentials: host (`https://akab-….luna.akamaiapis.net`), client token, client secret and access token.",
+            "For security events, turn on the SIEM integration for a security configuration (Security Configurations → the configuration → SIEM integration) and note its ID.",
+            "In Hawk AI choose **Akamai API Security**, enter the host, the three credentials and, optionally, the security configuration's ID, and create the connector. It reads security configurations, their policies and, with the ID, security events of the last 12 hours. Requests are signed with EdgeGrid.",
           ],
         },
       ],

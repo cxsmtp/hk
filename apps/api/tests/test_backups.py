@@ -171,6 +171,25 @@ def test_retention_keeps_the_newest_and_lists_newest_first(tmp_path):
     assert archive.prune(folder, 0) and len(archive.list_backups(folder)) == 1
 
 
+def test_an_old_backup_that_cannot_be_removed_is_logged_and_counted(tmp_path, monkeypatch, caplog):
+    folder = tmp_path / "b"
+    base = dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc)
+    for day in range(3):
+        archive.write_backup_to(folder, b"x", keep=14, now=base + dt.timedelta(days=day))
+    real_unlink = Path.unlink
+
+    def refuse(self, *a, **kw):
+        if self.name.endswith(archive.BACKUP_EXTENSION):
+            raise PermissionError(13, "Permission denied")
+        return real_unlink(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    with caplog.at_level("WARNING", logger="hawk.backup"):
+        assert archive.prune(folder, 1) == []
+    assert "Could not remove the old backup" in caplog.text and "BACKUP_KEEP=1" in caplog.text
+    assert len(archive.list_backups(folder)) == 3
+
+
 # ---- The server's backup key --------------------------------------------------------------------------------------
 
 
@@ -714,6 +733,7 @@ def test_back_up_now_download_and_the_key_shown_confirmed_and_audited(api):
     status = c.get("/backups", headers=headers).json()
     assert status["sealed"] and status["sealedBy"] == "key" and status["backups"][0]["name"] == "hawk-ai-old.hkbackup" or status["backups"] == []
     assert status["separate"] is False and status["keep"] == 14 and status["encryption"]["notice"] == "save-key"
+    assert status["count"] == len(status["backups"])
     made = c.post("/backups", json={}, headers=headers)
     assert made.status_code == 200, made.text
     name = made.json()["name"]

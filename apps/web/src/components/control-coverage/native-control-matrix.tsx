@@ -29,6 +29,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import { featureOffMessage } from "@/lib/system-features";
 import type {
   NativeCapabilityClaim,
   NativeCapabilityLevel,
@@ -39,6 +40,7 @@ import type {
   NativeProviderManifest,
   NativeVerificationStatus,
 } from "@/lib/types";
+import { askConfirm } from "@/components/confirm-dialog";
 
 
 const MATRIX_DIMENSIONS = [
@@ -283,6 +285,11 @@ export function NativeControlMatrix() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
+      // Off unless the server turns it on (GET /system/features): say so instead of calling it for a 404.
+      if (!(await api.systemFeatures()).native_controls) {
+        setError(featureOffMessage("native_controls"));
+        return;
+      }
       const [matrixPayload, pointsPayload] = await Promise.all([
         api.nativeControlProviders(),
         api.nativeControlPoints(),
@@ -371,8 +378,8 @@ export function NativeControlMatrix() {
 
   async function mutateControlPoint(action: "configure" | "validate" | "monitor" | "enforce" | "disable") {
     if (!selectedPoint) return;
-    if (action === "enforce" && !window.confirm(`Enable inline enforcement for ${selectedPoint.display_name}? Hawk will refuse if any readiness evidence is missing.`)) return;
-    if (action === "disable" && !window.confirm(`Disable ${selectedPoint.display_name}? It will immediately stop contributing active coverage.`)) return;
+    if (action === "enforce" && !(await askConfirm(`Enable inline enforcement for ${selectedPoint.display_name}? Hawk will refuse if any readiness evidence is missing.`))) return;
+    if (action === "disable" && !(await askConfirm(`Disable ${selectedPoint.display_name}? It will immediately stop contributing active coverage.`))) return;
     setMutation(action);
     setMutationError(null);
     setMutationMessage(null);

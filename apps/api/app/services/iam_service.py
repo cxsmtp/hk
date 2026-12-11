@@ -55,6 +55,16 @@ def clean(value: Any, limit: int = 120) -> str:
     return re.sub(r"\s+", " ", _CONTROL.sub(" ", str(value if value is not None else ""))).strip()[:limit]
 
 
+def within(value: Any, limit: int, what: str) -> str:
+    """Like clean(), but a value longer than ``limit`` is refused, never cut short without a word (a name or a title
+    typed or pasted through the API: the console's fields stop at the same length)."""
+
+    text_value = clean(value, 10_000)
+    if len(text_value) > limit:
+        raise Refused(400, f"{what} is at most {limit} characters ({len(text_value)} given).")
+    return text_value
+
+
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -224,7 +234,11 @@ def save_role(
     else:
         existing = None
     row = db.scalar(select(IamRole).where(IamRole.tenant_id == tenant_id, IamRole.key == key)) if key is not None else None
-    label = clean(name, 60)
+    label = within(name, 60, "A role's name")
+    # Two roles with one name cannot be told apart in the role lists: a name in use by another role (a built-in one
+    # included, in any letter case) is refused.
+    if label and any(other.key != key and other.name.casefold() == label.casefold() for other in roles(db, tenant_id)):
+        raise Refused(409, f"A role named {label} already exists: choose another name.")
     if existing is not None and existing.locked:
         if row is None:
             row = IamRole(tenant_id=tenant_id, key=key, name=label or existing.name, description=existing.description, permissions=None, builtin=True)

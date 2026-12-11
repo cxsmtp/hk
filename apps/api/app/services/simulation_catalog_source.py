@@ -50,6 +50,23 @@ ALLOWED_EXECUTION_STATUS = {
 }
 
 
+class SimulationCatalogMissing(ValueError):
+    """The red-team and validation catalog folder is not on this server (an image built without simulation_catalog/).
+
+    Its message is the sentence people see; the folder's path is kept for the server log only (app/main.py answers 503
+    with the message and the code, never the path)."""
+
+    code = "simulation_catalog_missing"
+    message = (
+        "The red-team scenario catalog is not installed on this server, so no validation pack can be listed or run. "
+        "Update Hawk AI to the latest version; if it still happens, send the troubleshooting report from Settings → Updates."
+    )
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(self.message)
+        self.path = path
+
+
 def _catalog_dir() -> Path:
     # /repo/apps/api/app/services -> parents[4] == /repo
     return Path(__file__).resolve().parents[4] / "simulation_catalog"
@@ -97,7 +114,7 @@ def _load_category_file(path: Path) -> list[dict[str, Any]]:
 def load_simulation_catalog_entries() -> list[dict[str, Any]]:
     base = _catalog_dir()
     if not base.exists() or not base.is_dir():
-        raise ValueError(f"simulation_catalog_directory_missing:{base}")
+        raise SimulationCatalogMissing(base)
 
     rows: list[dict[str, Any]] = []
     seen_sim_ids: set[str] = set()

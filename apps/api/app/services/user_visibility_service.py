@@ -201,6 +201,11 @@ def require_visibility_capability(
     if capability not in VISIBILITY_CAPABILITIES:
         raise UserVisibilityError("visibility_capability_invalid")
     scope = _active_visibility_scope(db, tenant_id=tenant_id, user_id=actor_user_id)
+    # Counts with no names (the organization, department and directory summaries) are the Owner's and the
+    # administrators' without a grant: they can grant themselves anything here, so refusing them the totals only hid the
+    # page. Named people, their actions and prompt content still need an explicit, audited grant.
+    if capability == VIEW_AGGREGATES and tenant_role in VISIBILITY_ADMIN_ROLES:
+        return VisibilityScope(capabilities=scope.capabilities | {VIEW_AGGREGATES}, departments=None)
     if capability not in scope.capabilities:
         raise UserVisibilityError("visibility_capability_required")
     if target_department is not None and not scope.allows_department(target_department):

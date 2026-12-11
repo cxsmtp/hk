@@ -24,7 +24,9 @@ import { PageSection } from "@/components/page-section";
 import { RuntimeIntelligenceTabs } from "@/components/runtime-intelligence/module-tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { OperationalState } from "@/components/operational-state";
 import { api } from "@/lib/api";
+import { transactionLoadProblem } from "@/lib/runtime-transactions";
 import type {
   BankingCoverageDimension,
   BankingCoverageStatus,
@@ -147,21 +149,25 @@ export default function BankingTransactionPage() {
   const [transaction, setTransaction] = useState<BankingTransactionProjection | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // No transaction with this reference (404): a plain "not found" with the way to the list, not the empty chain.
+  const [notFound, setNotFound] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     async function load() {
       setLoading(true);
       setError("");
+      setNotFound(false);
       try {
         const payload = await api.bankingTransaction(transactionId);
         if (!cancelled) setTransaction(payload);
       } catch (reason) {
-        const message = reason instanceof Error ? reason.message : "Unable to load AI transaction";
+        const problem = transactionLoadProblem(reason);
         if (!cancelled) {
           setTransaction(null);
-          setError(message);
-          toast.error(message);
+          setNotFound(problem.notFound);
+          setError(problem.message);
+          if (!problem.notFound) toast.error(problem.message);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -186,6 +192,18 @@ export default function BankingTransactionPage() {
   );
   const decision = transaction?.decision || "unknown";
   const integrity = transaction?.integrity_status || "unknown";
+
+  if (notFound) {
+    return (
+      <AppShell>
+        <div className="space-y-6">
+          <PageHeader eyebrow="Runtime Intelligence" title="AI Transaction" actions={<RuntimeIntelligenceTabs />} />
+          <OperationalState state="ready-empty" title="Transaction not found" description={error} />
+          <Button asChild variant="outline"><Link href="/runtime-intelligence/transactions">Open the transaction list</Link></Button>
+        </div>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell>

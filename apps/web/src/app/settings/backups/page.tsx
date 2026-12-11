@@ -12,13 +12,15 @@ import { api } from "@/lib/api";
 import { useInstallationAdmin } from "@/lib/settings-console";
 import { BACKUP_NOTICE_CHANGED_EVENT } from "@/components/backup-notice";
 import { SelfCheckBox } from "@/components/self-check-box";
-import { backupKeyFile, backupsHeading, beforeUpdateLine, kb, READINESS, restoreQuestion, sealedLine } from "@/lib/backups-settings";
+import { backupKeyFile, backupsHeading, beforeUpdateLine, kb, overKeepLine, READINESS, restoreQuestion, sealedLine } from "@/lib/backups-settings";
 import type { BackupEncryption, BackupKeyShown, BackupsStatus, Readiness } from "@/lib/backups-settings";
 import type { SelfCheckHealth } from "@/lib/hands-off-settings";
 import { errorMessageFrom } from "@/lib/licence";
 import { bundleFileName, historyLine, recoveryChip, STATUS_TONE } from "@/lib/self-recovery";
 import type { DiagnosticsView } from "@/lib/self-recovery";
 import { errorBody } from "@/lib/api-error";
+import { localFileDate } from "@/lib/file-date";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 
@@ -26,7 +28,7 @@ const message = (error: unknown) => errorMessageFrom(errorBody(error), "Somethin
 async function downloadReport() {
   try {
     const blob = await api.downloadUpdateReport();
-    const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `hawk-ai-report-${new Date().toISOString().slice(0, 10)}.json` });
+    const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `hawk-ai-report-${localFileDate()}.json` });
     document.body.append(link);
     link.click();
     link.remove();
@@ -127,7 +129,7 @@ export default function BackupsSettingsPage() {
   }
 
   async function turnOn() {
-    if (!window.confirm("Turn on backup encryption? The server makes a backup key and encrypts every backup from now on. You will be shown the key: keep it somewhere other than this server, because a backup opens only with it.")) return;
+    if (!(await askConfirm("Turn on backup encryption? The server makes a backup key and encrypts every backup from now on. You will be shown the key: keep it somewhere other than this server, because a backup opens only with it."))) return;
     try {
       const { encryption } = await api.turnOnBackupEncryption();
       noticeChanged(encryption);
@@ -149,7 +151,7 @@ export default function BackupsSettingsPage() {
   }
 
   async function confirmSaved() {
-    if (!window.confirm("Have you saved the backup key somewhere other than this server? Without it, a backup cannot be opened if this server is lost.")) return;
+    if (!(await askConfirm("Have you saved the backup key somewhere other than this server? Without it, a backup cannot be opened if this server is lost."))) return;
     try {
       const { encryption } = await api.confirmBackupKey();
       setShown(null);
@@ -166,7 +168,7 @@ export default function BackupsSettingsPage() {
     if (!file) return setRsres("Choose a backup file.");
     try {
       const { backup: info } = await api.restoreBackup(file, pass, true);
-      if (!window.confirm(restoreQuestion(info, dateTime))) return;
+      if (!(await askConfirm(restoreQuestion(info, dateTime)))) return;
       const r = await api.restoreBackup(file, pass, false);
       // The one-container install names its own restart command (r.restart); deploy/compose.yaml's otherwise.
       const how = r.restart || "docker compose -f deploy/compose.yaml stop api worker beat, then sudo deploy/install.sh";
@@ -383,6 +385,11 @@ export default function BackupsSettingsPage() {
                     </div>
                   )}
 
+                  {overKeepLine(b) ? (
+                    <p className="muted small mt" data-ui="backups-over-keep">
+                      {overKeepLine(b)}
+                    </p>
+                  ) : null}
                   <div className="tw mt">
                     <table>
                       <tbody>

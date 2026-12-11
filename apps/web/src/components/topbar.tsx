@@ -130,6 +130,7 @@ export function Topbar({ leading }: { leading?: ReactNode } = {}) {
   const [tabVisible, setTabVisible] = useState<boolean>(() => (typeof document === "undefined" ? true : !document.hidden));
   const hubRef = useRef<HTMLDivElement | null>(null);
   const accountRef = useRef<HTMLDivElement | null>(null);
+  const accountButtonRef = useRef<HTMLButtonElement | null>(null);
   const notificationsInFlightRef = useRef<Promise<void> | null>(null);
   const router = useRouter();
 
@@ -242,8 +243,18 @@ export function Topbar({ leading }: { leading?: ReactNode } = {}) {
         setAccountOpen(false);
       }
     };
+    // Escape closes it and puts the focus back on its button, as a menu does.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setAccountOpen(false);
+      accountButtonRef.current?.focus();
+    };
     window.addEventListener("mousedown", onClickAway);
-    return () => window.removeEventListener("mousedown", onClickAway);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onClickAway);
+      window.removeEventListener("keydown", onKey);
+    };
   }, [accountOpen]);
 
   const unreadCount = useMemo(
@@ -436,6 +447,7 @@ export function Topbar({ leading }: { leading?: ReactNode } = {}) {
         <div className="relative" ref={accountRef}>
           <button
             type="button"
+            ref={accountButtonRef}
             onClick={() => setAccountOpen((current) => !current)}
             className="inline-flex h-10 items-center gap-2 rounded-md border border-[#2a3348] bg-transparent px-3 text-left text-sm text-slate-200 transition-colors hover:border-brand-500/40 hover:bg-brand-500/10"
             aria-expanded={accountOpen}

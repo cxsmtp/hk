@@ -68,6 +68,14 @@ test("People, Teams and Roles copy FTR's pages and use the shared FTR stylesheet
   }
   for (const text of ["New team", "Sits below", "Leaders", "No leader yet", "Remove team", "Nothing: a top team"]) assert.ok(teams.includes(text), `teams: ${text}`);
   for (const text of ["Find a permission", "Show only the differences", "Save role changes", "Discard", "New role", "Start from", "Admin only", "Rename"]) assert.ok(roles.includes(text), `roles: ${text}`);
+  // One saving model, said as it is: ticks are saved with Save role changes, then apply at once.
+  assert.doesNotMatch(roles, /Changes apply at once to everyone with the role\./);
+  assert.match(roles, /then <b>Save role changes<\/b>: once saved, they apply at once to everyone with the role/);
+  // A new or renamed role never takes a name another role has (the API refuses it too).
+  assert.match(roles, /x\.id !== r\?\.id && x\.name\.toLocaleLowerCase\(\) === name\.toLocaleLowerCase\(\)/);
+  assert.match(roles, /A role named \$\{name\} already exists: choose another name\./);
+  // Adding a person says so.
+  assert.match(people, /toast\.success\(`\$\{r\.user\.email\} added\.`\)/);
   const css = source("app/settings/ftr-settings.css");
   for (const cls of [".matrix tr.grp td", ".node .twig", ".bulk-f", ".person-act", ".drawer.half", ".join-review", ".secret"]) assert.ok(css.includes(cls), cls);
 });

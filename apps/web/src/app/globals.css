@@ -110,18 +110,34 @@ body {
   box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.12), 0 22px 60px rgba(0, 0, 0, 0.48);
 }
 
+/* An event reached with Tab shows where focus is (React Flow sets outline: none on its nodes). */
+.hawk-evidence-river .react-flow__node:focus-visible {
+  outline: none;
+}
+
+.hawk-evidence-river .react-flow__node:focus-visible .hawk-evidence-river-node {
+  border-color: rgba(251, 146, 60, 0.95);
+  box-shadow: 0 0 0 3px rgba(251, 146, 60, 0.55), 0 22px 60px rgba(0, 0, 0, 0.48);
+}
+
+/* The flow layer of each link moves while the river runs (as React Flow's animated edges do). */
+.hawk-evidence-river .hawk-evidence-river-flowing {
+  stroke-dasharray: 5;
+  animation: dashdraw 0.5s linear infinite;
+}
+
 .hawk-evidence-river .react-flow__handle {
   opacity: 0;
 }
 
-.hawk-evidence-river-paused .react-flow__edge.animated path,
+.hawk-evidence-river-paused .hawk-evidence-river-flowing,
 .hawk-evidence-river-paused .hawk-evidence-river-new {
   animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .hawk-evidence-river-new,
-  .hawk-evidence-river .react-flow__edge.animated path {
+  .hawk-evidence-river .hawk-evidence-river-flowing {
     animation: none !important;
   }
 }

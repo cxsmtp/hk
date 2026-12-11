@@ -103,6 +103,9 @@ COPY apps/api /workspace/apps/api
 COPY packages /workspace/packages
 COPY docs/evidence /workspace/docs/evidence
 COPY infra/scripts /workspace/infra/scripts
+# The red-team and validation catalog (app/services/simulation_catalog_source.py reads /workspace/simulation_catalog): without
+# it the validation packs, executability and catalog coverage calls fail and no red-team pack can run.
+COPY simulation_catalog /workspace/simulation_catalog
 # The browser extension (stage "extension"): HAWK_EXTENSION_RELEASE_DIR, read by app/services/extension_downloads.py.
 COPY --from=extension /extension-release /workspace/extension-release
 # The MCP proxy bundle (stage "mcp-proxy"): HAWK_MCP_PROXY_RELEASE_DIR, read by app/services/mcp_proxy_downloads.py.
@@ -136,7 +139,7 @@ ARG HAWK_COMMIT=""
 ARG HAWK_REPOSITORY=""
 USER root
 RUN python /workspace/infra/scripts/integrity.py write /workspace --image api --commit "$HAWK_COMMIT" --repository "$HAWK_REPOSITORY" \
-      --tree apps/api --tree packages --tree docs/evidence --tree infra/scripts --tree extension-release --tree mcp-proxy-release \
+      --tree apps/api --tree packages --tree docs/evidence --tree infra/scripts --tree simulation_catalog --tree extension-release --tree mcp-proxy-release \
       --file VERSION --file TERMS.md --file LICENSE --file CHANGELOG.md
 
 FROM api-base AS runtime

@@ -87,8 +87,12 @@ def _view(cfg: backup_service.BackupConfig) -> dict[str, Any]:
     store = backup_service.key_store(cfg)
     encryption = store.status()
     mailbox = backup_service.backup_mailbox()
+    listed = archive.list_backups(cfg.dir)
     return {
-        "backups": archive.list_backups(cfg.dir)[:30],
+        "backups": listed[:30],
+        # How many are in the folder (the list stops at 30): more than "keep" when some could not be removed, or were
+        # put there by hand; the page says so beside "the newest N kept".
+        "count": len(listed),
         "sealed": encryption["encrypted"],
         "sealedBy": "environment" if encryption["source"] == "passphrase" else "key" if encryption["source"] == "key" else "",
         "dir": str(cfg.dir),

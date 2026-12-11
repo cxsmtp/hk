@@ -1,3 +1,4 @@
+import { onEveryEngine } from "../container";
 import type { GuideTopic } from "../types";
 
 /** app/services/network_proxy.py, app/services/trust_store.py, Settings → Network & proxy, deploy/.env.example. */
@@ -19,7 +20,7 @@ export const network: GuideTopic = {
             "Save, then restart the services on the server: the change takes effect when api, worker and beat start again.",
           ],
         },
-        { kind: "code", lines: ["docker compose -f deploy/compose.yaml restart api worker beat"] },
+        onEveryEngine({ one: ["ENGINE restart -t 60 hawk-ai"], compose: ["docker compose -f deploy/compose.yaml restart api worker beat"] }),
         {
           kind: "list",
           items: [

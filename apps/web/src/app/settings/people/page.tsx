@@ -12,6 +12,8 @@ import { Avatar, Dialog, Icon, said } from "@/components/iam/ftr-bits";
 import { api } from "@/lib/api";
 import { ago, can, csvCell, filterPeople, generatePassword, notManageableReason, PAGE, STATUS } from "@/lib/iam";
 import type { IamPerson, IamView, PeopleFilters } from "@/lib/iam";
+import { localFileDate } from "@/lib/file-date";
+import { askConfirm } from "@/components/confirm-dialog";
 
 /**
  * Settings → People: FTR Command Center's People (public/js/people.js peopleTable, reviewJoiners, openPerson and
@@ -154,8 +156,8 @@ function ReviewJoiners({ d, reload }: { d: IamView; reload: () => Promise<void> 
                     <button
                       type="button"
                       className="ghost sm danger"
-                      onClick={() => {
-                        if (window.confirm(`Turn off ${u.name}'s access? They are signed out at once and cannot sign in until it is turned on again.`)) change(u.id, { active: false }, "Access turned off.");
+                      onClick={async () => {
+                        if (await askConfirm(`Turn off ${u.name}'s access? They are signed out at once and cannot sign in until it is turned on again.`, { confirmLabel: "Turn access off", danger: true })) change(u.id, { active: false }, "Access turned off.");
                       }}
                     >
                       Turn off
@@ -226,16 +228,16 @@ function PeopleTable({ d, reload }: { d: IamView; reload: () => Promise<void> })
   const many = `${selected.size} ${selected.size === 1 ? "person" : "people"}`;
   const bulk = async (act: string) => {
     if (act === "on") return runBulk("Access on", (u) => api.iamChangePerson(u.id, { active: true }));
-    if (act === "off" && window.confirm(`Turn off access for ${many}? They are signed out at once.`)) return runBulk("Access off", (u) => api.iamChangePerson(u.id, { active: false }));
-    if (act === "welcome" && window.confirm(`Email a welcome to ${many}?`)) return runBulk("Welcome sent", (u) => api.iamPersonAction(u.id, "welcome"));
-    if (act === "signout" && window.confirm(`Sign ${many} out on every device?`)) return runBulk("Signed out", (u) => api.iamPersonAction(u.id, "signout"));
+    if (act === "off" && (await askConfirm(`Turn off access for ${many}? They are signed out at once.`, { confirmLabel: "Turn access off", danger: true }))) return runBulk("Access off", (u) => api.iamChangePerson(u.id, { active: false }));
+    if (act === "welcome" && (await askConfirm(`Email a welcome to ${many}?`))) return runBulk("Welcome sent", (u) => api.iamPersonAction(u.id, "welcome"));
+    if (act === "signout" && (await askConfirm(`Sign ${many} out on every device?`))) return runBulk("Signed out", (u) => api.iamPersonAction(u.id, "signout"));
     if (act === "unlock") return runBulk("Unlocked", (u) => api.iamPersonAction(u.id, "unlock"));
-    if (act === "remove" && window.confirm(`Remove ${many}? This cannot be undone.`)) return runBulk("Removed", (u) => api.iamRemovePerson(u.id));
-    if (act === "reset" && window.confirm(`Give ${many} a new temporary password? Their current ones stop working and they are signed out everywhere. The new ones download once, as a sheet.`)) {
+    if (act === "remove" && (await askConfirm(`Remove ${many}? This cannot be undone.`, { confirmLabel: "Remove", danger: true }))) return runBulk("Removed", (u) => api.iamRemovePerson(u.id));
+    if (act === "reset" && (await askConfirm(`Give ${many} a new temporary password? Their current ones stop working and they are signed out everywhere. The new ones download once, as a sheet.`))) {
       const done = await runBulk("Passwords reset", (u) => api.iamPersonAction(u.id, "reset"));
       if (done.length) {
         const csv = ["Name,Email,Temporary password", ...done.map(({ u, r }) => [u.name, u.email, (r as { temporary?: string }).temporary ?? ""].map(csvCell).join(","))].join("\r\n");
-        const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: `temporary-passwords-${new Date().toISOString().slice(0, 10)}.csv` });
+        const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: `temporary-passwords-${localFileDate()}.csv` });
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 2000);
       }
@@ -243,11 +245,11 @@ function PeopleTable({ d, reload }: { d: IamView; reload: () => Promise<void> })
   };
   const bulkSelect = async (kind: "role" | "team" | "manager", value: string, label: string) => {
     if (!value) return;
-    if (kind === "role" && window.confirm(`Give ${many} the role ${label}?`)) await runBulk(`Role → ${label}`, (u) => api.iamChangePerson(u.id, { role: value }));
-    if (kind === "team" && window.confirm(`Move ${many} to ${label}?`)) await runBulk(`Team → ${label}`, (u) => api.iamChangePerson(u.id, { teamId: value }));
+    if (kind === "role" && (await askConfirm(`Give ${many} the role ${label}?`))) await runBulk(`Role → ${label}`, (u) => api.iamChangePerson(u.id, { role: value }));
+    if (kind === "team" && (await askConfirm(`Move ${many} to ${label}?`))) await runBulk(`Team → ${label}`, (u) => api.iamChangePerson(u.id, { teamId: value }));
     if (kind === "manager") {
       const managerId = value === "-" ? null : value;
-      if (window.confirm(`${many} ${selected.size === 1 ? "reports" : "report"} to ${managerId ? label : "nobody"}?`)) await runBulk(`Reports to → ${label}`, (u) => api.iamChangePerson(u.id, { managerId }));
+      if (await askConfirm(`${many} ${selected.size === 1 ? "reports" : "report"} to ${managerId ? label : "nobody"}?`)) await runBulk(`Reports to → ${label}`, (u) => api.iamChangePerson(u.id, { managerId }));
     }
   };
 
@@ -574,6 +576,7 @@ function AddForm({ d, onDone, onCancel }: { d: IamView; onDone: () => Promise<vo
       const r = await api.iamAddPerson({ email: f.get("email"), name: f.get("name"), title: f.get("title"), role: f.get("role"), teamId: f.get("team") || null, password, sendWelcome: f.get("welcome") === "on" });
       setErr("");
       setSecret({ email: r.user.email, temporary: r.temporary, welcomed: r.welcomed, existing: r.existingAccount });
+      toast.success(`${r.user.email} added.`);
       form.reset();
       setPassword("");
       await onDone();
@@ -696,7 +699,7 @@ function PersonDrawer({ d, u, onClose, reload, onTemporary }: { d: IamView; u: I
   const act = async (what: string) => {
     try {
       if (what === "reset") {
-        if (!window.confirm(`Give ${u.name} a new temporary password? Their current one stops working and they are signed out everywhere.`)) return;
+        if (!(await askConfirm(`Give ${u.name} a new temporary password? Their current one stops working and they are signed out everywhere.`))) return;
         const r = await api.iamPersonAction(u.id, "reset");
         onClose();
         onTemporary({ email: u.email, password: r.temporary ?? "" });
@@ -705,19 +708,19 @@ function PersonDrawer({ d, u, onClose, reload, onTemporary }: { d: IamView; u: I
       }
       if (what === "unlock") await api.iamPersonAction(u.id, "unlock");
       if (what === "two-step") {
-        if (!window.confirm(`Reset two-step sign-in for ${u.email}? They set it up again at their next sign-in.`)) return;
+        if (!(await askConfirm(`Reset two-step sign-in for ${u.email}? They set it up again at their next sign-in.`))) return;
         await api.iamPersonAction(u.id, "two-step-reset");
       }
       if (what === "signout") {
-        if (!window.confirm(`Sign ${u.name} out on every device?`)) return;
+        if (!(await askConfirm(`Sign ${u.name} out on every device?`))) return;
         await api.iamPersonAction(u.id, "signout");
       }
       if (what === "toggle") {
-        if (u.active && !window.confirm(`Turn off ${u.name}'s access? They are signed out at once.`)) return;
+        if (u.active && !(await askConfirm(`Turn off ${u.name}'s access? They are signed out at once.`, { confirmLabel: "Turn access off", danger: true }))) return;
         await api.iamChangePerson(u.id, { active: !u.active });
       }
       if (what === "remove") {
-        if (!window.confirm(`Remove ${u.name} from this tenant?`)) return;
+        if (!(await askConfirm(`Remove ${u.name} from this tenant?`, { confirmLabel: "Remove", danger: true }))) return;
         await api.iamRemovePerson(u.id);
       }
       toast.success("Done.");

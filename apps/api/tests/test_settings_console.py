@@ -173,6 +173,12 @@ def test_the_logo_and_browser_icon_are_fixed_and_only_the_names_change(env):
         refused = c.put("/settings/branding", headers=admin["h"], json={"appName": "Changed", key: {"upload": f"data:image/png;base64,{b64(PNG)}"}})
         assert refused.status_code == 400 and "cannot be changed" in refused.json()["error"]
     assert c.get("/branding").json()["appName"] == "Hawk AI"  # nothing from a refused change is kept
+    # An SVG with a script in it (the 0.3.30 report's D-040) is refused like any other logo: nothing is stored or served.
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(document.domain)</script></svg>'
+    for upload in (f"data:image/svg+xml;base64,{b64(svg)}", {"upload": f"data:image/svg+xml;base64,{b64(svg)}"}):
+        refused = c.put("/settings/branding", headers=admin["h"], json={"logo": upload})
+        assert refused.status_code == 400 and "cannot be changed" in refused.json()["error"]
+    assert branding.load().get("logo") is None and c.get("/branding/logo").status_code == 404
     kept = branding.load()
     kept["logo"] = {"data": b64(PNG), "type": "image/png", "bytes": len(PNG), "at": "1"}
     branding.save(kept)

@@ -23,10 +23,12 @@ import {
   INTEG,
   installerVariants,
   isAppliance,
+  isStartingUp,
   label,
   selfUpdateReason,
   selfUpdates,
   serverNow,
+  STARTING_RETRY_MS,
   SWITCHING_TEXT,
   updaterCallout,
   versionRow,
@@ -34,6 +36,8 @@ import {
 } from "@/lib/updates-settings";
 import type { Integrity, UpdatesStatus } from "@/lib/updates-settings";
 import { errorBody } from "@/lib/api-error";
+import { localFileDate } from "@/lib/file-date";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const date = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
@@ -70,6 +74,9 @@ export default function UpdatesSettingsPage() {
   const readOnly = useInstallationAdmin() === false;
   const [u, setU] = useState<UpdatesStatus | null>(null);
   const [loadError, setLoadError] = useState("");
+  // Hawk AI is (re)starting (its proxy answers 502/503/504, or nothing answers): said, and asked again every 5 s.
+  const [starting, setStarting] = useState(false);
+  const [failures, setFailures] = useState(0);
   const [shown, setShown] = useState(3);
   const [busy, setBusy] = useState("");
   const [switching, setSwitching] = useState<{ to: string; step: string } | null>(null);
@@ -82,12 +89,22 @@ export default function UpdatesSettingsPage() {
       const status = await api.getUpdates();
       setU(status);
       setLoadError("");
+      setStarting(false);
       return status;
     } catch (error) {
+      setStarting(isStartingUp(error));
+      setFailures((n) => n + 1);
       setLoadError(message(error));
       return null;
     }
   }, []);
+
+  // While Hawk AI starts, try again by itself until the page can be read.
+  useEffect(() => {
+    if (!starting) return;
+    const timer = setTimeout(() => void load(), STARTING_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [starting, failures, load]);
 
   useEffect(() => {
     load()
@@ -144,7 +161,7 @@ export default function UpdatesSettingsPage() {
   }
 
   async function install(version: string, rollback: boolean) {
-    if (rollback && !window.confirm(`Roll back to ${label(version)}? A backup is taken first. Going back to an older version can leave newer data it does not know; if it cannot read this database, it is not started and this version is put back.`)) return;
+    if (rollback && !(await askConfirm(`Roll back to ${label(version)}? A backup is taken first. Going back to an older version can leave newer data it does not know; if it cannot read this database, it is not started and this version is put back.`))) return;
     setBusy(`v-${version}`);
     try {
       await api.installVersion(version);
@@ -181,7 +198,7 @@ export default function UpdatesSettingsPage() {
   }
 
   async function restart() {
-    if (!window.confirm("Restart Hawk AI? Each service finishes its work and starts again; people see “reconnecting…” for a few seconds.")) return;
+    if (!(await askConfirm("Restart Hawk AI? Each service finishes its work and starts again; people see “reconnecting…” for a few seconds."))) return;
     try {
       await api.restartHawk();
       toast.success("Restarting.");
@@ -192,7 +209,7 @@ export default function UpdatesSettingsPage() {
 
   async function report() {
     try {
-      save(await api.downloadUpdateReport(), `hawk-ai-report-${new Date().toISOString().slice(0, 10)}.json`);
+      save(await api.downloadUpdateReport(), `hawk-ai-report-${localFileDate()}.json`);
     } catch (error) {
       toast.error(message(error));
     }
@@ -231,9 +248,13 @@ export default function UpdatesSettingsPage() {
         </div>
         <div id="tab">
           {loadError ? (
-            <div className="panel">
+            <div className="panel" data-ui="updates-load-error" role={starting ? "status" : "alert"}>
               <div className="empty">
-                <b>{loadError}</b>
+                <b>{starting ? "Hawk AI is starting: retrying…" : loadError}</b>
+                {starting ? <span className="muted small">The page asks again every few seconds and opens as soon as Hawk AI answers.</span> : null}
+                <button type="button" className="sm mt" data-ui="updates-retry" onClick={() => void load()}>
+                  Try again
+                </button>
               </div>
             </div>
           ) : null}

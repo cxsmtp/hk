@@ -7,6 +7,8 @@ import { SignInFrame } from "@/components/sign-in-frame";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { api } from "@/lib/api";
+import { getSession } from "@/lib/auth";
+import { defaultRouteForRole } from "@/lib/navigation";
 import { API_BASE_URL } from "@/lib/api-url";
 import {
   MCP_CLIENT_LABELS,
@@ -30,6 +32,12 @@ import type { ChromePolicy, DownloadItem, McpClient, McpConfig, McpPlatform, Pol
 export default function DownloadsPage() {
   const [items, setItems] = useState<DownloadItem[] | null>(null);
   const [error, setError] = useState("");
+  // Someone signed in (from the console's Downloads link) goes back to the console, not to the sign-in page.
+  const [back, setBack] = useState({ href: "/login", text: "Back to sign in" });
+  useEffect(() => {
+    const session = getSession();
+    if (session?.tenantId) setBack({ href: defaultRouteForRole(session.userRole), text: "Back to Hawk AI" });
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -51,8 +59,8 @@ export default function DownloadsPage() {
       <div className="w-full space-y-4" data-ui="downloads">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h1 className="text-xl font-semibold text-white">Downloads</h1>
-          <Link href="/login" className="text-sm text-sky-300 hover:underline" data-ui="downloads-back">
-            Back to sign in
+          <Link href={back.href} className="text-sm text-sky-300 hover:underline" data-ui="downloads-back">
+            {back.text}
           </Link>
         </div>
         {error ? (
