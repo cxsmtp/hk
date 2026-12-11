@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.44 — pending · [#53](https://github.com/cxsmtp/hk/pull/53)
+## HK-00.03.44 — 2026-12-11 10:15 UTC · [#53](https://github.com/cxsmtp/hk/pull/53)
 
 - **New connectors: Okta, ChatGPT Enterprise, GitHub Copilot and Google Vertex AI.** See who signs in to which AI apps, Copilot seats and usage, ChatGPT Enterprise users, GPTs and conversations, and the models and endpoints in your Google Cloud projects, pulled on a schedule without duplicates. ChatGPT Enterprise and the Copilot usage figures are early: please try them on your tenant and tell us what you see.
 - **Microsoft Sentinel and Splunk as sources:** Hawk AI runs a KQL or SPL search you control and picks up where it left off.
