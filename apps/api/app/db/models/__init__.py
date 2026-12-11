@@ -86,6 +86,7 @@ from app.db.models.m365_agent_access import M365AgentAccessConnection
 from app.db.models.audit import AuditChainHead, AuditLog
 from app.db.models.platform_records import ConnectorCall, SupportCounter, SupportSettings, SupportTicket, UserActivity
 from app.db.models.detection import DetectionSettings, EdmDataset, EdmFingerprint
+from app.db.models.notifications import AlertCursor, AlertDelivery, AlertDestination, ReportSchedule, SiemStream
 from app.db.models.control_coverage import (
     ControlCoverageAssessment,
     ControlCoverageAssertion,
@@ -384,6 +385,11 @@ __all__ = [
     "DetectionSettings",
     "EdmDataset",
     "EdmFingerprint",
+    "AlertCursor",
+    "AlertDelivery",
+    "AlertDestination",
+    "ReportSchedule",
+    "SiemStream",
     "SupportTicket",
     "UserActivity",
     "AuditLog",
