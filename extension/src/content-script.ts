@@ -1,3 +1,4 @@
+import "./content-script-instance";
 import { installInputGuard, type InputGuardAction } from "./interactions/input-guard";
 import { installEarlyUploadHold } from "./interactions/early-upload-hold";
 import { installDataTransferHooks } from "./interactions/data-transfer-hooks";
