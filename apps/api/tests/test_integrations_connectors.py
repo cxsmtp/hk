@@ -1533,3 +1533,45 @@ def test_first_real_connector_pack_ingests_identity_cloud_and_jira_flows(test_en
     aws_coverage = [row for row in target_rows if row["provider_key"] == "aws" and row["signal_type"] == "cloud.aws.bedrock.invocation_logging"]
     assert aws_coverage
     assert aws_coverage[0]["observed_count"] >= 1
+
+
+def test_cyberark_repair_keeps_the_connector_variant(test_env) -> None:
+    """A repair form's select left untouched sends its first option, Privilege Cloud: the API keeps a self-hosted
+    connector self-hosted, and works the variant out for one saved before the choice existed."""
+
+    client: TestClient = test_env["client"]
+    session_local: sessionmaker = test_env["SessionLocal"]
+    auth = _register_owner(client, email="cyberark-repair-owner@example.com")
+    headers = _headers(auth["access_token"], auth["tenant_id"])
+
+    def stored(connector_id: str) -> dict:
+        with session_local() as db:
+            return dict(db.scalar(select(Connector).where(Connector.id == connector_id)).config or {})
+
+    # Self-hosted, chosen at setup; repaired with the select untouched (privilege_cloud) and no Identity tenant.
+    pvwa = _create_connector(client, headers=headers, name="PVWA", provider_key="cyberark", config={"cyberark_variant": "self_hosted", "base_url": "https://pvwa.example.com"}, secrets={"username": "u", "password": "p"})  # gitleaks:allow - test value
+    assert stored(pvwa)["cyberark_variant"] == "self_hosted"
+    response = client.patch(f"/monitoring/connectors/{pvwa}", headers=headers, json={"config": {"cyberark_variant": "privilege_cloud", "base_url": "https://pvwa.example.com"}})
+    assert response.status_code == 200, response.text
+    assert stored(pvwa)["cyberark_variant"] == "self_hosted"
+
+    # Saved before the choice existed, with a PVWA /PasswordVault address: self-hosted, stored as such on repair.
+    legacy = _create_connector(client, headers=headers, name="Legacy", provider_key="cyberark", config={"base_url": "https://vault.example.com/PasswordVault"}, secrets={"username": "u", "password": "p"})  # gitleaks:allow - test value
+    with session_local() as db:
+        row = db.scalar(select(Connector).where(Connector.id == legacy))
+        row.config = {"base_url": "https://vault.example.com/PasswordVault"}
+        db.commit()
+    response = client.patch(f"/monitoring/connectors/{legacy}", headers=headers, json={"config": {"cyberark_variant": "privilege_cloud", "base_url": "https://vault.example.com/PasswordVault"}})
+    assert response.status_code == 200, response.text
+    assert stored(legacy)["cyberark_variant"] == "self_hosted"
+
+    # Created with the untouched select and a PVWA outside cyberark.cloud: self-hosted too.
+    created = _create_connector(client, headers=headers, name="New PVWA", provider_key="cyberark", config={"cyberark_variant": "privilege_cloud", "base_url": "https://pvwa.example.com"}, secrets={"username": "u", "password": "p"})  # gitleaks:allow - test value
+    assert stored(created)["cyberark_variant"] == "self_hosted"
+
+    # Privilege Cloud with its Identity tenant stays Privilege Cloud; a deliberate switch with a tenant is taken.
+    cloud = _create_connector(client, headers=headers, name="Cloud", provider_key="cyberark", config={"cyberark_variant": "privilege_cloud", "base_url": "https://acme.privilegecloud.cyberark.cloud", "identity_tenant_url": "https://abc1234.id.cyberark.cloud"}, secrets={"client_id": "svc", "client_secret": "s"})  # gitleaks:allow - test value
+    assert stored(cloud)["cyberark_variant"] == "privilege_cloud"
+    response = client.patch(f"/monitoring/connectors/{pvwa}", headers=headers, json={"config": {"cyberark_variant": "privilege_cloud", "base_url": "https://acme.privilegecloud.cyberark.cloud", "identity_tenant_url": "abc1234"}})
+    assert response.status_code == 200, response.text
+    assert stored(pvwa)["cyberark_variant"] == "privilege_cloud"

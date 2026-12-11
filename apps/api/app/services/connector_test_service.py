@@ -18,8 +18,13 @@ from app.services.integration_connector_service import (
     _fetch_records,
     _endpoint_urls,
     _resolve_endpoint,
+    _connector_verify,
+    _mapping_fields,
+    _monitoring_destination_source,
     _sailpoint_signal_mappings,
+    connector_http_session,
     read_context,
+    small_page_endpoint,
     explain_connector_error,
     run_provider_pull,
     validate_monitoring_connector_destination,
@@ -27,10 +32,7 @@ from app.services.integration_connector_service import (
 
 
 def _small(endpoint: str) -> str:
-    endpoint = re.sub(r"(\$top=)\d+", r"\g<1>1", endpoint)
-    # Netskope's data-export iterator remembers where an index stopped: a test reads its own index, not the pull's.
-    endpoint = endpoint.replace("index=hawkai_", "index=hawkaitest_")
-    return re.sub(r"(?<![a-z_])(limit=|maxResults=|count=|pageSize=|rows=)\d+", r"\g<1>1", endpoint)
+    return small_page_endpoint(endpoint)
 
 
 def _result(steps: list[dict[str, Any]]) -> dict[str, Any]:
@@ -122,19 +124,23 @@ def check_connector_connection(connector: Connector) -> dict[str, Any]:
     if provider.key == "checkmarx":
         return _test_checkmarx(connector_config, secrets)
     if provider.auth_mode == "aws_sdk":
-        from app.services.integration_connector_service import _pull_aws_signals
+        from app.services.integration_connector_service import aws_test_steps
 
-        errors: list[str] = []
-        items: list[dict[str, Any]] = []
-        _pulled, fatal = _pull_aws_signals(secrets, connector_config, destination_policy=policy, items=items, errors=errors)
-        if fatal:
-            return _result([{"step": "Sign-in and reads", "ok": False, "message": fatal}])
-        steps.append({"step": "Sign-in", "ok": True, "message": "AWS accepted the access key."})
-        for message in errors:
-            steps.append({"step": "Read", "ok": False, "message": message})
-        if not errors:
-            steps.append({"step": "Reads", "ok": True, "message": f"Read CloudTrail, Bedrock and IAM: {len(items)} records."})
-        return _result(steps)
+        # One small read each (a page of one, the pull's own parameters), never the whole pull.
+        with connector_http_session(policy, source=_monitoring_destination_source(provider.key)):
+            return _result(aws_test_steps(secrets, connector_config, destination_policy=policy))
+    try:
+        verify = _connector_verify(provider, connector_config)
+    except ValueError as exc:
+        return _result([{"step": "Configuration", "ok": False, "message": str(exc)}])
+    with connector_http_session(policy, source=_monitoring_destination_source(provider.key), verify=verify):
+        return _test_http(provider, connector_config, secrets, policy=policy)
+
+
+def _test_http(provider: Any, connector_config: dict[str, Any], secrets: dict[str, Any], *, policy: Any) -> dict[str, Any]:
+    """Sign in, then each read once with the pull's own parameters (only the page size is one)."""
+
+    steps: list[dict[str, Any]] = []
     try:
         base_url, headers, auth_error = _authenticate_http(provider, connector_config, secrets, destination_policy=policy)
     except Exception as exc:  # noqa: BLE001
@@ -157,8 +163,12 @@ def check_connector_connection(connector: Connector) -> dict[str, Any]:
             except Exception as exc:  # noqa: BLE001
                 steps.append({"step": label, "ok": False, "message": explain_connector_error(provider, exc, what=label, permission=mapping.permission)})
             continue
-        small = replace(mapping, endpoint=_small(mapping.endpoint), max_records=1, match_any=())
-        urls = _endpoint_urls(small, base_url=base_url, context_fields=context, parents=parents)
+        if mapping.needs_config and not str(connector_config.get(mapping.needs_config) or "").strip():
+            label = _resolve_endpoint(mapping.endpoint, context).split("?")[0].split("/{{")[0]
+            steps.append({"step": label, "ok": True, "skipped": True, "message": f"Skipped {label}: the connector has no {mapping.needs_config.replace('_', ' ')}."})
+            continue
+        small = replace(mapping, max_records=1, match_any=(), detail_max=1)
+        urls = [_small(url) for url in _endpoint_urls(mapping, base_url=base_url, context_fields=_mapping_fields(mapping, context), parents=parents)]
         label = _resolve_endpoint(mapping.endpoint, context).split("?")[0].replace("{{parent_id}}", "(each account)")
         if mapping.per_parent and not urls:
             parents[mapping.signal_key] = []
@@ -171,7 +181,7 @@ def check_connector_connection(connector: Connector) -> dict[str, Any]:
         try:
             records: list[dict[str, Any]] = []
             for url in urls[:1]:
-                records.extend(_fetch_records(provider, small, url=url, headers=headers, destination_policy=policy))
+                records.extend(_fetch_records(provider, small, url=url, headers=headers, destination_policy=policy, base_url=base_url, max_pages=1))
             parents[mapping.signal_key] = records
             steps.append({"step": label, "ok": True, "message": f"Read {label}."})
         except Exception as exc:  # noqa: BLE001

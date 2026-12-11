@@ -1,22 +1,27 @@
 from __future__ import annotations
 
 import base64
+import contextvars
 import hashlib
 import logging
 import re
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+from urllib.parse import urlsplit
 
 import httpx
+
+from app.services import connector_http as _connector_http
+from app.services.connector_http import ConnectorHttp
 
 from app.services.outbound_destination_policy import (
     OutboundDestinationPolicy,
     build_outbound_destination_policy,
     canonical_origin,
-    request_with_redirect_validation,
 )
 from app.services.microsoft_graph_integration_service import (
     build_microsoft_admin_consent_url,
@@ -29,6 +34,35 @@ from app.services.microsoft_graph_integration_service import (
 
 
 logger = logging.getLogger(__name__)
+
+
+#: What makes a usage or cost row unique (it has no id): the bucket's start and the dimensions it is grouped by.
+#: OpenAI usage/costs buckets: start_time + results grouped by model, project_id, api_key_id, user_id, batch,
+#: line_item (platform.openai.com/docs/api-reference/usage). Anthropic usage_report/cost_report: starting_at + results
+#: with model, workspace_id, api_key_id, service_tier, context_window, description, cost_type, token_type.
+OPENAI_BUCKET_ID_FIELDS = ("start_time", "model", "project_id", "api_key_id", "user_id", "batch", "line_item", "service_tier")
+ANTHROPIC_BUCKET_ID_FIELDS = ("starting_at", "model", "workspace_id", "api_key_id", "service_tier", "context_window", "inference_geo", "description", "cost_type", "token_type")
+#: Safety caps of one read in one pull (the rest is read at the next pull, from where this one stopped).
+EVENT_MAX_RECORDS = 10000
+#: Akamai SIEM refuses a from time more than 12 hours ago.
+AKAMAI_SIEM_MAX_AGE_SECONDS = 12 * 3600 - 300
+INVENTORY_MAX_RECORDS = 20000
+#: Usage and cost buckets: today's (and, near midnight, yesterday's) bucket still grows, so two days are read again.
+USAGE_OVERLAP_SECONDS = 2 * 86400
+#: Gmail: messages.list answers ids only; each message's headers cost one more request, so a pull reads at most these.
+GMAIL_MAX_MESSAGES = 200
+#: CrowdStrike query reads refuse offset + limit past 10,000; an oldest-first read continues from its cursor instead.
+CROWDSTRIKE_MAX_OFFSET = 10000
+#: Microsoft Graph audit logs: records can appear up to about an hour late, so each pull reads the last hour again.
+GRAPH_LOG_OVERLAP_SECONDS = 3600
+#: The most records of one timed read in one pull; the rest are read at the next pull, from where this one stopped.
+GRAPH_LOG_MAX_RECORDS = 10000
+#: Netskope's data-export iterator: up to 5 pages of 10,000 a read per pull; the iterator keeps the rest for the next.
+NETSKOPE_MAX_RECORDS = 50000
+#: Microsoft Graph sign-ins are not narrowed by app at the server: appDisplayName takes startswith() in $filter but
+#: resourceDisplayName takes only eq, and an AI app can show in either field. The AI, Exchange and Power Platform
+#: sign-in reads read every sign-in of the cursor's window, every page (one shared read and cursor per connector),
+#: and keep their apps here with match_any over both fields.
 
 
 @dataclass(frozen=True)
@@ -53,7 +87,7 @@ class SignalMapping:
     #: What to grant when the far side answers 403 to this read (named in the connector's error, in plain words).
     permission: str = ""
     #: Records kept from this read, following the vendor's next-page links (Microsoft Graph @odata.nextLink).
-    max_records: int = 200
+    max_records: int = 5000
     #: How the vendor says there is a next page (see _next_page_url): odata (@odata.nextLink / ARM nextLink), google
     #: (nextPageToken), openai_page (has_more + next_page), after_id (has_more + last_id), slack (response_metadata
     #: .next_cursor), start_at (Jira startAt / isLast), none.
@@ -72,6 +106,27 @@ class SignalMapping:
     per_parent: str = ""
     #: Plain words for the setup guide and Test connection: which vendor feature or licence this read needs.
     needs: str = ""
+    #: The record's time field the read's cursor follows (see read_window): the next pull reads only what is newer.
+    cursor_field: str = ""
+    #: The order the vendor answers in: "desc" (newest first: Graph, Slack, CloudTrail) or "asc" (oldest first).
+    cursor_order: str = "desc"
+    #: Seconds read again at each pull, for records the vendor makes visible late (they update in place).
+    cursor_overlap: int = 900
+    #: A relative next-page link is relative to this path (CyberArk: /PasswordVault/).
+    next_link_base: str = ""
+    #: The vendor refuses offsets past this (CrowdStrike query reads: offset + limit <= 10,000).
+    offset_limit: int = 0
+    #: One GET per listed record (relative to the base URL, {{id}} the record's id) for what the list leaves out.
+    detail_get: str = ""
+    detail_max: int = 200
+    #: The fields that make a record without an id unique (usage and cost buckets): it is updated, not added again.
+    id_fields: tuple[str, ...] = ()
+    #: The field of a parent record that names it in {{parent_id}}.
+    parent_id_key: str = "id"
+    #: The vendor refuses a start older than this (Akamai SIEM: 12 hours); 0 is the default (30 days).
+    cursor_max_age_seconds: int = 0
+    #: The read runs only when the connector names this setting (Akamai SIEM: the security configuration's ID).
+    needs_config: str = ""
     #: Where the read is made: "" is the provider's own HTTP API at ``endpoint``; "mde" is Microsoft Defender for
     #: Endpoint (app/services/defender_endpoint_service.py), read by its own client, not by ``endpoint``.
     source: str = ""
@@ -172,10 +227,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IDN: tuple[SignalMapping, ...] = (
         severity="high",
         evidence_signal_type="connector.sailpoint.identities",
         drift_title="SailPoint identity drift",
-        endpoint="/v3/public-identities?limit=250",
+        endpoint="/v3/public-identities?limit=250&offset=0",
         list_key="items",
-        paging="none",
-        max_records=250,
+        paging="limit_offset",
+        max_records=INVENTORY_MAX_RECORDS,
         permission="the scope idn:public-identity:read (or sp:scopes:all) on the personal access token's user",
     ),
     SignalMapping(
@@ -185,10 +240,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IDN: tuple[SignalMapping, ...] = (
         severity="med",
         evidence_signal_type="connector.sailpoint.access_requests",
         drift_title="SailPoint access request anomalies",
-        endpoint="/v3/access-request-status?limit=250",
+        endpoint="/v3/access-request-status?limit=250&offset=0",
         list_key="items",
-        paging="none",
-        max_records=250,
+        paging="limit_offset",
+        max_records=INVENTORY_MAX_RECORDS,
         permission="the scope idn:access-request-status:read (or sp:scopes:all)",
     ),
     SignalMapping(
@@ -198,10 +253,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IDN: tuple[SignalMapping, ...] = (
         severity="high",
         evidence_signal_type="connector.sailpoint.role_assignments",
         drift_title="SailPoint role drift",
-        endpoint="/v3/roles?limit=250",
+        endpoint="/v3/roles?limit=50&offset=0",
         list_key="items",
-        paging="none",
-        max_records=250,
+        paging="limit_offset",
+        max_records=INVENTORY_MAX_RECORDS,
         permission="the scope idn:role-unchecked:read (or sp:scopes:all)",
     ),
 )
@@ -215,8 +270,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IIQ_SCIM: tuple[SignalMapping, ...] = (
         severity="high",
         evidence_signal_type="connector.sailpoint.identities",
         drift_title="SailPoint IIQ identities drift",
-        endpoint="/Users?startIndex=1&count=5",
+        endpoint="/Users?startIndex=1&count=100",
         list_key="Resources",
+        paging="scim",
+        max_records=INVENTORY_MAX_RECORDS,
     ),
     SignalMapping(
         signal_key="roles",
@@ -225,8 +282,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IIQ_SCIM: tuple[SignalMapping, ...] = (
         severity="high",
         evidence_signal_type="connector.sailpoint.roles",
         drift_title="SailPoint IIQ role drift",
-        endpoint="/Roles?startIndex=1&count=5",
+        endpoint="/Roles?startIndex=1&count=100",
         list_key="Resources",
+        paging="scim",
+        max_records=INVENTORY_MAX_RECORDS,
     ),
     SignalMapping(
         signal_key="entitlements",
@@ -235,8 +294,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IIQ_SCIM: tuple[SignalMapping, ...] = (
         severity="high",
         evidence_signal_type="connector.sailpoint.entitlements",
         drift_title="SailPoint IIQ entitlement drift",
-        endpoint="/Entitlements?startIndex=1&count=5",
+        endpoint="/Entitlements?startIndex=1&count=100",
         list_key="Resources",
+        paging="scim",
+        max_records=INVENTORY_MAX_RECORDS,
     ),
     SignalMapping(
         signal_key="accounts",
@@ -245,8 +306,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IIQ_SCIM: tuple[SignalMapping, ...] = (
         severity="med",
         evidence_signal_type="connector.sailpoint.accounts",
         drift_title="SailPoint IIQ account posture drift",
-        endpoint="/Accounts?startIndex=1&count=5",
+        endpoint="/Accounts?startIndex=1&count=100",
         list_key="Resources",
+        paging="scim",
+        max_records=INVENTORY_MAX_RECORDS,
     ),
     SignalMapping(
         signal_key="events",
@@ -255,8 +318,10 @@ SAILPOINT_SIGNAL_MAPPINGS_IIQ_SCIM: tuple[SignalMapping, ...] = (
         severity="med",
         evidence_signal_type="connector.sailpoint.events",
         drift_title="SailPoint IIQ task/event anomalies",
-        endpoint="/TaskResults?startIndex=1&count=5",
+        endpoint="/TaskResults?startIndex=1&count=100",
         list_key="Resources",
+        paging="scim",
+        max_records=INVENTORY_MAX_RECORDS,
     ),
 )
 
@@ -293,7 +358,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.entra.signin_risk",
                 drift_title="Entra risky sign-in activity",
-                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
+                cursor_field="createdDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
@@ -304,7 +372,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.entra.directory_audit",
                 drift_title="Entra directory audit drift",
-                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}}",
+                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}} and activityDateTime le {{until_iso}}",
+                cursor_field="activityDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 permission="the Microsoft Graph application permission AuditLog.Read.All",
             ),
@@ -315,7 +386,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.entra.provisioning",
                 drift_title="Entra provisioning anomalies",
-                endpoint="/auditLogs/provisioning?$top=100",
+                endpoint="/auditLogs/provisioning?$top=100&$filter=activityDateTime gt {{since_iso}} and activityDateTime lt {{until_iso}}",
+                cursor_field="activityDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 permission="the Microsoft Graph application permission AuditLog.Read.All",
             ),
@@ -477,7 +551,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.m365.audit.unified",
                 drift_title="Microsoft 365 unified audit drift",
-                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}}",
+                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}} and activityDateTime le {{until_iso}}",
+                cursor_field="activityDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 permission="the Microsoft Graph application permission AuditLog.Read.All",
             ),
@@ -488,11 +565,13 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.m365.ai_usage",
                 drift_title="Microsoft 365 AI/Copilot usage drift",
-                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
+                cursor_field="createdDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
                 match_fields=("appDisplayName", "resourceDisplayName"),
-                max_records=1000,
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
             SignalMapping(
@@ -529,11 +608,13 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.outlook.mail_activity",
                 drift_title="Outlook mailbox activity drift",
-                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
+                cursor_field="createdDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 match_any=("exchange", "outlook"),
                 match_fields=("appDisplayName", "resourceDisplayName"),
-                max_records=1000,
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
             SignalMapping(
@@ -543,7 +624,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.outlook.mailbox_rules",
                 drift_title="Outlook mailbox rules drift",
-                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}}",
+                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}} and activityDateTime le {{until_iso}}",
+                cursor_field="activityDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 permission="the Microsoft Graph application permission AuditLog.Read.All",
             ),
@@ -554,11 +638,13 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.outlook.ai_usage",
                 drift_title="Outlook AI usage drift",
-                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
+                cursor_field="createdDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
                 match_fields=("appDisplayName", "resourceDisplayName"),
-                max_records=1000,
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
         ),
@@ -581,22 +667,22 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         ),
         signal_mappings=(
             SignalMapping(
-                signal_key="chat_messages",
-                signal_type="saas.teams.chat_messages",
+                signal_key="teams_apps",
+                signal_type="saas.teams.apps",
                 control_id="CTRL-INPUT-001",
                 severity="high",
-                evidence_signal_type="connector.teams.chat_messages",
+                evidence_signal_type="connector.teams.apps",
                 drift_title="Teams app catalog drift (custom apps and bots)",
                 endpoint="/appCatalogs/teamsApps?$filter=distributionMethod eq 'organization'&$expand=appDefinitions($select=id,displayName,publishingState,createdBy,lastModifiedDateTime)",
                 list_key="value",
                 permission="the Microsoft Graph application permission AppCatalog.Read.All",
             ),
             SignalMapping(
-                signal_key="channel_messages",
-                signal_type="saas.teams.channel_messages",
+                signal_key="teams_inventory",
+                signal_type="saas.teams.inventory",
                 control_id="CTRL-DLP-001",
                 severity="high",
-                evidence_signal_type="connector.teams.channel_messages",
+                evidence_signal_type="connector.teams.inventory",
                 drift_title="Teams inventory drift",
                 endpoint="/teams?$top=100",
                 list_key="value",
@@ -609,11 +695,13 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.teams.ai_usage",
                 drift_title="Teams AI usage drift",
-                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
+                cursor_field="createdDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
                 match_fields=("appDisplayName", "resourceDisplayName"),
-                max_records=1000,
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
         ),
@@ -680,11 +768,13 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.office_apps.copilot_usage",
                 drift_title="Office Copilot usage drift",
-                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
+                cursor_field="createdDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
                 match_fields=("appDisplayName", "resourceDisplayName"),
-                max_records=1000,
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
             SignalMapping(
@@ -694,18 +784,24 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.office_apps.document_activity",
                 drift_title="Office document activity drift",
-                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}}",
+                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}} and activityDateTime le {{until_iso}}",
+                cursor_field="activityDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 permission="the Microsoft Graph application permission AuditLog.Read.All",
             ),
             SignalMapping(
-                signal_key="sensitive_content_signal",
-                signal_type="saas.office_apps.sensitive_content_signal",
+                signal_key="provisioning",
+                signal_type="saas.office_apps.provisioning",
                 control_id="CTRL-DLP-001",
                 severity="high",
-                evidence_signal_type="connector.office_apps.sensitive_content_signal",
-                drift_title="Office sensitive content signal drift",
-                endpoint="/auditLogs/provisioning?$top=100",
+                evidence_signal_type="connector.office_apps.provisioning",
+                drift_title="Office app provisioning drift (Entra provisioning logs)",
+                endpoint="/auditLogs/provisioning?$top=100&$filter=activityDateTime gt {{since_iso}} and activityDateTime lt {{until_iso}}",
+                cursor_field="activityDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 permission="the Microsoft Graph application permission AuditLog.Read.All",
             ),
@@ -860,7 +956,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 list_key="value",
                 match_any=("openai", "aiservices"),
                 match_fields=("kind",),
-                max_records=500,
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
             SignalMapping(
@@ -873,7 +969,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="{{parent_id}}/deployments?api-version=2024-10-01",
                 list_key="value",
                 per_parent="api_usage",
-                max_records=500,
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
             SignalMapping(
@@ -886,7 +982,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="{{parent_id}}/raiPolicies?api-version=2024-10-01",
                 list_key="value",
                 per_parent="api_usage",
-                max_records=500,
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
         ),
@@ -920,7 +1016,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 list_key="value",
                 match_any=("aiservices",),
                 match_fields=("kind",),
-                max_records=500,
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
             SignalMapping(
@@ -933,7 +1029,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="{{parent_id}}/projects?api-version=2025-06-01",
                 list_key="value",
                 per_parent="accounts",
-                max_records=500,
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
             SignalMapping(
@@ -946,7 +1042,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="{{parent_id}}/deployments?api-version=2024-10-01",
                 list_key="value",
                 per_parent="accounts",
-                max_records=500,
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="the Azure role Reader on the subscription (Subscription → Access control (IAM) → Add role assignment → Reader → your app registration)",
             ),
         ),
@@ -973,21 +1069,26 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.power_platform.usage",
                 drift_title="Power Platform usage drift",
-                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
+                cursor_field="createdDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 match_any=("power apps", "powerapps", "power automate", "microsoft flow", "copilot studio", "power virtual agents", "dataverse", "dynamics crm"),
                 match_fields=("appDisplayName", "resourceDisplayName"),
-                max_records=1000,
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
             SignalMapping(
-                signal_key="flow_activity",
-                signal_type="saas.power_platform.flow_activity",
+                signal_key="directory_audit",
+                signal_type="saas.power_platform.directory_audit",
                 control_id="CTRL-TOOL-001",
                 severity="high",
-                evidence_signal_type="connector.power_platform.flow_activity",
-                drift_title="Power Platform flow activity drift",
-                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}}",
+                evidence_signal_type="connector.power_platform.directory_audit",
+                drift_title="Power Platform directory audit drift (Entra directory audits)",
+                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}} and activityDateTime le {{until_iso}}",
+                cursor_field="activityDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 permission="the Microsoft Graph application permission AuditLog.Read.All",
             ),
@@ -998,11 +1099,13 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.power_platform.ai_workflow_risk",
                 drift_title="Power Platform AI workflow risk signal",
-                endpoint="/auditLogs/signIns?$top=500&$filter=createdDateTime ge {{since_iso}}",
+                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
+                cursor_field="createdDateTime",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                max_records=GRAPH_LOG_MAX_RECORDS,
                 list_key="value",
                 match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
                 match_fields=("appDisplayName", "resourceDisplayName"),
-                max_records=1000,
                 permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
             ),
         ),
@@ -1032,10 +1135,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gworkspace.admin_activity",
                 drift_title="Google Workspace admin activity drift",
-                endpoint="/admin/reports/v1/activity/users/all/applications/admin?maxResults=1000&startTime={{since_iso}}",
+                endpoint="/admin/reports/v1/activity/users/all/applications/admin?maxResults=1000&startTime={{since_iso}}&endTime={{until_iso}}",
+                cursor_field="id.time",
                 list_key="items",
                 paging="google",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
                 permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
             ),
             SignalMapping(
@@ -1045,10 +1149,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gworkspace.drive_activity",
                 drift_title="Google Drive sharing drift",
-                endpoint="/admin/reports/v1/activity/users/all/applications/drive?maxResults=1000&startTime={{since_iso}}",
+                endpoint="/admin/reports/v1/activity/users/all/applications/drive?maxResults=1000&startTime={{since_iso}}&endTime={{until_iso}}",
+                cursor_field="id.time",
                 list_key="items",
                 paging="google",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
                 permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
             ),
             SignalMapping(
@@ -1058,10 +1163,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.gworkspace.login_activity",
                 drift_title="Google login anomaly drift",
-                endpoint="/admin/reports/v1/activity/users/all/applications/login?maxResults=1000&startTime={{since_iso}}",
+                endpoint="/admin/reports/v1/activity/users/all/applications/login?maxResults=1000&startTime={{since_iso}}&endTime={{until_iso}}",
+                cursor_field="id.time",
                 list_key="items",
                 paging="google",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
                 permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
             ),
             SignalMapping(
@@ -1071,10 +1177,25 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gworkspace.ai_usage",
                 drift_title="Google Workspace AI usage drift",
-                endpoint="/admin/reports/v1/activity/users/all/applications/gemini_in_workspace_apps?maxResults=1000&startTime={{since_iso}}",
+                endpoint="/admin/reports/v1/activity/users/all/applications/gemini_in_workspace_apps?maxResults=1000&startTime={{since_iso}}&endTime={{until_iso}}",
+                cursor_field="id.time",
                 list_key="items",
                 paging="google",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
+                permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
+            ),
+            SignalMapping(
+                signal_key="notebooklm_usage",
+                signal_type="saas.google_workspace.notebooklm_usage",
+                control_id="CTRL-INPUT-001",
+                severity="high",
+                evidence_signal_type="connector.gworkspace.notebooklm_usage",
+                drift_title="NotebookLM usage drift",
+                endpoint="/admin/reports/v1/activity/users/all/applications/gemini_notebook?maxResults=1000&startTime={{since_iso}}&endTime={{until_iso}}",
+                cursor_field="id.time",
+                list_key="items",
+                paging="google",
+                max_records=EVENT_MAX_RECORDS,
                 permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
             ),
             SignalMapping(
@@ -1084,10 +1205,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gworkspace.oauth_tokens",
                 drift_title="Google Workspace third-party app grant drift",
-                endpoint="/admin/reports/v1/activity/users/all/applications/token?maxResults=1000&startTime={{since_iso}}",
+                endpoint="/admin/reports/v1/activity/users/all/applications/token?maxResults=1000&startTime={{since_iso}}&endTime={{until_iso}}",
+                cursor_field="id.time",
                 list_key="items",
                 paging="google",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
                 permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
             ),
         ),
@@ -1116,10 +1238,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.slack.audit.events",
                 drift_title="Slack audit activity drift",
-                endpoint="/logs?limit=200&oldest={{since_unix}}",
+                endpoint="/logs?limit=1000&oldest={{since_unix}}&latest={{until_unix}}",
+                cursor_field="date_create",
                 list_key="entries",
                 paging="slack",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
                 permission="a Slack user token (xoxp-…) of the Enterprise organization's Owner, from an app installed on the organization (not a workspace) with the scope auditlogs:read",
                 needs="Slack Enterprise (Enterprise Grid); Pro and Business+ plans have no Audit Logs API",
             ),
@@ -1130,10 +1253,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.slack.messages.search",
                 drift_title="Slack app and integration changes",
-                endpoint="/logs?limit=200&oldest={{since_unix}}",
+                endpoint="/logs?limit=1000&oldest={{since_unix}}&latest={{until_unix}}",
+                cursor_field="date_create",
                 list_key="entries",
                 paging="slack",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
                 match_any=("app_", "bot_", "integration", "oauth", "workflow"),
                 match_fields=("action",),
                 permission="a Slack user token (xoxp-…) of the Enterprise organization's Owner, from an app installed on the organization (not a workspace) with the scope auditlogs:read",
@@ -1145,10 +1269,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.slack.ai_usage",
                 drift_title="Slack AI usage drift",
-                endpoint="/logs?limit=200&oldest={{since_unix}}",
+                endpoint="/logs?limit=1000&oldest={{since_unix}}&latest={{until_unix}}",
+                cursor_field="date_create",
                 list_key="entries",
                 paging="slack",
-                max_records=2000,
+                max_records=EVENT_MAX_RECORDS,
                 match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
                 permission="a Slack user token (xoxp-…) of the Enterprise organization's Owner, from an app installed on the organization (not a workspace) with the scope auditlogs:read",
             ),
@@ -1178,10 +1303,13 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.gmail.messages.list",
                 drift_title="Gmail message metadata drift",
-                endpoint="/messages?maxResults=100&q=newer_than:7d",
+                endpoint="/messages?maxResults=100&q=after:{{since_unix}} before:{{until_unix}}",
+                detail_get="/messages/{{id}}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date",
+                detail_max=GMAIL_MAX_MESSAGES,
+                cursor_field="internalDate",
                 list_key="messages",
                 paging="google",
-                max_records=500,
+                max_records=GMAIL_MAX_MESSAGES,
                 permission="the scope https://www.googleapis.com/auth/gmail.readonly in Domain-wide delegation for the service account's client ID",
             ),
             SignalMapping(
@@ -1203,10 +1331,13 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.gmail.ai_usage",
                 drift_title="Gmail AI usage drift",
-                endpoint="/messages?q=(chatgpt OR openai OR claude OR anthropic OR gemini OR copilot OR mistral) newer_than:7d&maxResults=100",
+                endpoint="/messages?q=(chatgpt OR openai OR claude OR anthropic OR gemini OR copilot OR mistral) after:{{since_unix}} before:{{until_unix}}&maxResults=100",
+                detail_get="/messages/{{id}}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date",
+                detail_max=GMAIL_MAX_MESSAGES,
+                cursor_field="internalDate",
                 list_key="messages",
                 paging="google",
-                max_records=500,
+                max_records=GMAIL_MAX_MESSAGES,
                 permission="the scope https://www.googleapis.com/auth/gmail.readonly in Domain-wide delegation for the service account's client ID",
             ),
         ),
@@ -1234,10 +1365,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.jira.audit.records",
                 drift_title="Jira audit records drift",
-                endpoint="/rest/api/3/auditing/record?limit=1000&from={{since_iso}}",
+                endpoint="/rest/api/3/auditing/record?limit=1000&from={{since_iso}}&to={{until_iso}}",
+                cursor_field="created",
                 list_key="records",
                 paging="offset",
-                max_records=5000,
+                max_records=EVENT_MAX_RECORDS,
                 permission="the Jira global permission Administer Jira for the account that owns the API token",
             ),
             SignalMapping(
@@ -1294,6 +1426,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 list_key="data",
                 paging="openai_page",
                 flatten_key="results",
+                id_fields=OPENAI_BUCKET_ID_FIELDS,
+                cursor_field="start_time",
+                cursor_order="asc",
+                cursor_overlap=USAGE_OVERLAP_SECONDS,
                 max_records=2000,
                 permission="an OpenAI Admin API key (sk-admin-…) made by an Organization Owner at platform.openai.com → Settings → Organization → Admin keys; a project key (sk-proj-…) cannot read these",
             ),
@@ -1308,6 +1444,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 list_key="data",
                 paging="openai_page",
                 flatten_key="results",
+                id_fields=OPENAI_BUCKET_ID_FIELDS,
+                cursor_field="start_time",
+                cursor_order="asc",
+                cursor_overlap=USAGE_OVERLAP_SECONDS,
                 max_records=2000,
                 permission="an OpenAI Admin API key (sk-admin-…) made by an Organization Owner at platform.openai.com → Settings → Organization → Admin keys; a project key (sk-proj-…) cannot read these",
             ),
@@ -1322,6 +1462,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 list_key="data",
                 paging="openai_page",
                 flatten_key="results",
+                id_fields=OPENAI_BUCKET_ID_FIELDS,
+                cursor_field="start_time",
+                cursor_order="asc",
+                cursor_overlap=USAGE_OVERLAP_SECONDS,
                 max_records=2000,
                 permission="an OpenAI Admin API key (sk-admin-…) made by an Organization Owner at platform.openai.com → Settings → Organization → Admin keys; a project key (sk-proj-…) cannot read these",
             ),
@@ -1332,10 +1476,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.openai.audit_logs",
                 drift_title="OpenAI audit log drift",
-                endpoint="/organization/audit_logs?limit=100&effective_at[gte]={{since_unix}}",
+                endpoint="/organization/audit_logs?limit=100&effective_at[gte]={{since_unix}}&effective_at[lte]={{until_unix}}",
                 list_key="data",
                 paging="after_id",
-                max_records=2000,
+                cursor_field="effective_at",
+                max_records=EVENT_MAX_RECORDS,
                 permission="an OpenAI Admin API key (sk-admin-…) made by an Organization Owner at platform.openai.com → Settings → Organization → Admin keys; a project key (sk-proj-…) cannot read these, with audit logging turned on (Settings → Organization → Data controls → Audit logging)",
             ),
             SignalMapping(
@@ -1394,7 +1539,24 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 list_key="data",
                 paging="openai_page",
                 flatten_key="results",
+                id_fields=ANTHROPIC_BUCKET_ID_FIELDS,
+                cursor_field="starting_at",
+                cursor_order="asc",
+                cursor_overlap=USAGE_OVERLAP_SECONDS,
                 max_records=2000,
+                permission="an Anthropic Admin API key (sk-ant-admin01-…) made by an organization admin in Claude Console → Settings → Admin keys; a regular API key or a workspace key cannot read these",
+            ),
+            SignalMapping(
+                signal_key="workspaces",
+                signal_type="ai.anthropic.workspaces",
+                control_id="CTRL-AI-IAM-001",
+                severity="high",
+                evidence_signal_type="connector.anthropic.workspaces",
+                drift_title="Anthropic workspace drift",
+                endpoint="/organizations/workspaces?limit=100",
+                list_key="data",
+                paging="after_id",
+                max_records=1000,
                 permission="an Anthropic Admin API key (sk-ant-admin01-…) made by an organization admin in Claude Console → Settings → Admin keys; a regular API key or a workspace key cannot read these",
             ),
             SignalMapping(
@@ -1404,10 +1566,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.anthropic.workspace.membership",
                 drift_title="Anthropic workspace membership drift",
-                endpoint="/organizations/workspaces?limit=100",
+                endpoint="/organizations/workspaces/{{parent_id}}/members?limit=1000",
                 list_key="data",
                 paging="after_id",
-                max_records=1000,
+                per_parent="workspaces",
+                max_records=10000,
+                id_fields=("workspace_id", "user_id"),
                 permission="an Anthropic Admin API key (sk-ant-admin01-…) made by an organization admin in Claude Console → Settings → Admin keys; a regular API key or a workspace key cannot read these",
             ),
             SignalMapping(
@@ -1447,6 +1611,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 list_key="data",
                 paging="openai_page",
                 flatten_key="results",
+                id_fields=ANTHROPIC_BUCKET_ID_FIELDS,
+                cursor_field="starting_at",
+                cursor_order="asc",
+                cursor_overlap=USAGE_OVERLAP_SECONDS,
                 max_records=2000,
                 permission="an Anthropic Admin API key (sk-ant-admin01-…) made by an organization admin in Claude Console → Settings → Admin keys; a regular API key or a workspace key cannot read these",
             ),
@@ -1536,12 +1704,12 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 permission="a REST API administrator (System → Administrators → Create New → REST API Admin) with an admin profile that can read Firewall",
             ),
             SignalMapping(
-                signal_key="interfaces",
-                signal_type="network.fortinet.interfaces",
+                signal_key="app_control_logs",
+                signal_type="network.fortinet.app_control_logs",
                 control_id="CTRL-AI-IAM-001",
                 severity="med",
-                evidence_signal_type="connector.fortinet.interfaces",
-                drift_title="Fortinet application control drift",
+                evidence_signal_type="connector.fortinet.app_control_logs",
+                drift_title="Fortinet application control log drift",
                 endpoint="/api/v2/log/{{log_device}}/app-ctrl?rows=500",
                 list_key="results",
                 paging="none",
@@ -1575,10 +1743,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.netskope.events",
                 drift_title="Netskope cloud app event drift",
-                endpoint="/api/v2/events/dataexport/events/application?index=hawkai_application&operation=next",
+                endpoint="/api/v2/events/dataexport/events/application?index={{netskope_index}}&operation={{netskope_operation}}",
                 list_key="result",
-                paging="none",
-                max_records=10000,
+                paging="netskope",
+                max_records=NETSKOPE_MAX_RECORDS,
                 permission="a REST API v2 token (Settings → Tools → REST API v2) with Read access to /api/v2/events/dataexport/events/application",
             ),
             SignalMapping(
@@ -1588,10 +1756,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.netskope.alerts",
                 drift_title="Netskope alert drift",
-                endpoint="/api/v2/events/dataexport/events/alert?index=hawkai_alert&operation=next",
+                endpoint="/api/v2/events/dataexport/events/alert?index={{netskope_index}}&operation={{netskope_operation}}",
                 list_key="result",
-                paging="none",
-                max_records=10000,
+                paging="netskope",
+                max_records=NETSKOPE_MAX_RECORDS,
                 permission="a REST API v2 token (Settings → Tools → REST API v2) with Read access to /api/v2/events/dataexport/events/alert",
             ),
             SignalMapping(
@@ -1601,10 +1769,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.netskope.tenant",
                 drift_title="Netskope admin audit drift",
-                endpoint="/api/v2/events/dataexport/events/audit?index=hawkai_audit&operation=next",
+                endpoint="/api/v2/events/dataexport/events/audit?index={{netskope_index}}&operation={{netskope_operation}}",
                 list_key="result",
-                paging="none",
-                max_records=10000,
+                paging="netskope",
+                max_records=NETSKOPE_MAX_RECORDS,
                 permission="a REST API v2 token (Settings → Tools → REST API v2) with Read access to /api/v2/events/dataexport/events/audit",
             ),
         ),
@@ -1628,11 +1796,11 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         ),
         signal_mappings=(
             SignalMapping(
-                signal_key="audit_logs",
-                signal_type="network.zscaler.audit_logs",
+                signal_key="url_filtering_rules",
+                signal_type="network.zscaler.url_filtering_rules",
                 control_id="CTRL-TOOL-001",
                 severity="high",
-                evidence_signal_type="connector.zscaler.audit_logs",
+                evidence_signal_type="connector.zscaler.url_filtering_rules",
                 drift_title="Zscaler URL filtering rule drift",
                 endpoint="/zia/api/v1/urlFilteringRules",
                 paging="none",
@@ -1748,13 +1916,16 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="akamai",
         display_name="Akamai API Security",
         category="api_security",
+        # Akamai's APIs take EdgeGrid (EG1-HMAC-SHA256) signatures only; until HK-00.03.36 the connector sent a Bearer
+        # token, which Akamai refuses, so it never fetched anything.
         supports_live_pull=True,
         base_url=None,
-        auth_mode="bearer",
+        auth_mode="edgegrid",
+        host_suffixes=("akamaiapis.net",),
         connector_spec=_spec(
-            auth_method="Bearer API token",
-            scopes=("appsec:read", "config:read"),
-            data_pulled=("AppSec events", "Security configs", "Security policies"),
+            auth_method="EdgeGrid API client (client token, client secret, access token) at https://akab-….luna.akamaiapis.net",
+            scopes=("Application Security: READ-ONLY", "SIEM: READ-WRITE (only to read security events)"),
+            data_pulled=("Security configurations", "Security policies of each configuration's latest version", "Security events (SIEM)"),
             polling_cadence_minutes=15,
             evidence_nodes_produced=(
                 "connector.akamai.appsec.events",
@@ -1764,16 +1935,6 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         ),
         signal_mappings=(
             SignalMapping(
-                signal_key="appsec_events",
-                signal_type="api.akamai.appsec.events",
-                control_id="CTRL-TOOL-001",
-                severity="high",
-                evidence_signal_type="connector.akamai.appsec.events",
-                drift_title="Akamai AppSec event drift",
-                endpoint="/appsec/v1/events?limit=5",
-                list_key="events",
-            ),
-            SignalMapping(
                 signal_key="appsec_configs",
                 signal_type="api.akamai.appsec.configs",
                 control_id="CTRL-AI-IAM-001",
@@ -1782,6 +1943,8 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 drift_title="Akamai AppSec config drift",
                 endpoint="/appsec/v1/configs",
                 list_key="configurations",
+                paging="none",
+                permission="the API client's access to Application Security (READ-ONLY) in Akamai Control Center → Identity & access → API clients",
             ),
             SignalMapping(
                 signal_key="appsec_policies",
@@ -1790,8 +1953,30 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.akamai.appsec.policies",
                 drift_title="Akamai AppSec policy drift",
-                endpoint="/appsec/v1/security-policies",
+                endpoint="/appsec/v1/configs/{{parent_id}}/versions/{{parent.latestVersion}}/security-policies",
                 list_key="policies",
+                paging="none",
+                per_parent="appsec_configs",
+                permission="the API client's access to Application Security (READ-ONLY)",
+            ),
+            SignalMapping(
+                signal_key="appsec_events",
+                signal_type="api.akamai.appsec.events",
+                control_id="CTRL-TOOL-001",
+                severity="high",
+                evidence_signal_type="connector.akamai.appsec.events",
+                drift_title="Akamai AppSec event drift",
+                endpoint="/siem/v1/configs/{{siem_config_id}}?from={{since_unix}}&limit=10000",
+                list_key="events",
+                paging="akamai_siem",
+                cursor_field="httpMessage.start",
+                cursor_order="asc",
+                cursor_overlap=300,
+                cursor_max_age_seconds=AKAMAI_SIEM_MAX_AGE_SECONDS,
+                max_records=50000,
+                needs_config="siem_config_id",
+                permission="the API client's access to SIEM (READ-WRITE, which reading security events needs) and SIEM integration turned on for the security configuration",
+                needs="the SIEM integration turned on for the security configuration (its ID in the connector)",
             ),
         ),
     ),
@@ -1819,12 +2004,15 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.crowdstrike.detects",
                 drift_title="CrowdStrike alert drift",
-                endpoint="/alerts/queries/alerts/v2?limit=500&sort=created_timestamp.desc&filter=created_timestamp:>'{{since_iso}}'",
+                endpoint="/alerts/queries/alerts/v2?limit=500&sort=created_timestamp.asc&filter=created_timestamp:>='{{since_iso}}'",
+                cursor_field="created_timestamp",
+                cursor_order="asc",
                 list_key="resources",
                 paging="offset",
+                offset_limit=CROWDSTRIKE_MAX_OFFSET,
                 detail_endpoint="/alerts/entities/alerts/v2",
                 detail_body_key="composite_ids",
-                max_records=2000,
+                max_records=CROWDSTRIKE_MAX_OFFSET,
                 permission="the API client scope Alerts: Read (Falcon console → Support and resources → API clients and keys)",
             ),
             SignalMapping(
@@ -1837,6 +2025,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="/incidents/queries/incidents/v1?limit=500&sort=start.desc",
                 list_key="resources",
                 paging="offset",
+                offset_limit=CROWDSTRIKE_MAX_OFFSET,
                 detail_endpoint="/incidents/entities/incidents/GET/v1",
                 max_records=2000,
                 permission="the API client scope Incidents: Read (Falcon console → Support and resources → API clients and keys)",
@@ -1851,6 +2040,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="/devices/queries/devices/v1?limit=500",
                 list_key="resources",
                 paging="offset",
+                offset_limit=CROWDSTRIKE_MAX_OFFSET,
                 detail_endpoint="/devices/entities/devices/v2",
                 max_records=5000,
                 permission="the API client scope Hosts: Read (Falcon console → Support and resources → API clients and keys)",
@@ -1884,7 +2074,8 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="/PasswordVault/API/Accounts?limit=1000",
                 list_key="value",
                 paging="odata",
-                max_records=5000,
+                next_link_base="/PasswordVault/",
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="the Safe permission List accounts on the Safes to monitor for the Hawk AI user",
             ),
             SignalMapping(
@@ -1897,7 +2088,8 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 endpoint="/PasswordVault/API/Safes?limit=1000",
                 list_key="value",
                 paging="odata",
-                max_records=5000,
+                next_link_base="/PasswordVault/",
+                max_records=INVENTORY_MAX_RECORDS,
                 permission="membership of the Safes to monitor for the Hawk AI user",
             ),
         ),
@@ -2031,10 +2223,12 @@ _SETUP_FIELDS: dict[str, list[dict[str, Any]]] = {
     "azure_openai": _AZURE_APP_FIELDS,
     "microsoft_foundry": _AZURE_APP_FIELDS,
     "aws": [
-        _field("region", "Region", help="Where your Bedrock and CloudTrail are, for example us-east-1 or eu-west-1."),
+        _field("region", "Regions", help="Where your Bedrock and CloudTrail are, for example us-east-1, or several separated by commas: us-east-1, eu-west-1."),
         _field("access_key_id", "Access key ID", "text", "secrets"),
         _field("secret_access_key", "Secret access key", "secret", "secrets"),
         _field("session_token", "Session token (temporary credentials only)", "secret", "secrets", required=False),
+        _field("role_arn", "Role to assume (optional)", required=False, help="arn:aws:iam::<account>:role/<name>: Hawk AI signs in with the access key, then assumes this role (sts:AssumeRole) and reads with it."),
+        _field("external_id", "External ID (optional)", required=False, help="The external ID the role's trust policy requires (sts:ExternalId)."),
     ],
     "slack": [
         _field("access_token", "Org Owner user token (xoxp-…)", "secret", "secrets", help="From a Slack app installed on the Enterprise organization with the user scope auditlogs:read, installed by the Org Owner. Bot tokens (xoxb-…) cannot read audit logs."),
@@ -2062,20 +2256,46 @@ _SETUP_FIELDS: dict[str, list[dict[str, Any]]] = {
         _field("api_key", "Gemini API key", "secret", "secrets", help="aistudio.google.com → Get API key (the key of the Google Cloud project to watch)."),
     ],
     "fortinet": [
-        _field("base_url", "FortiGate address", help="https://<FortiGate>:<admin port>. Hawk AI sends credentials only to public addresses."),
+        _field("base_url", "FortiGate address", help="https://<FortiGate>:<admin port>. Hawk AI sends credentials only to public addresses allowed by the outbound allowlist."),
         _field("access_token", "REST API administrator key", "secret", "secrets"),
         _field("vdom", "VDOM", required=False, help="Default root."),
+        _field("log_device", "Where the FortiGate keeps its logs", "select", required=False, options=[
+            {"value": "memory", "label": "Memory (default)"},
+            {"value": "disk", "label": "Disk"},
+            {"value": "fortianalyzer", "label": "FortiAnalyzer"},
+        ], help="Log & Report reads the logs from here: the FortiGate's memory, its disk, or a FortiAnalyzer it sends logs to."),
+        _field("ca_certificate", "Certificate or private CA (PEM)", "multiline", required=False, help="Only for a FortiGate with its own certificate: paste that certificate, or the CA that signed it. It is then the only certificate trusted for this address; the address must still be allowed."),
     ],
     "cyberark": [
+        _field("cyberark_variant", "CyberArk", "select", required=False, options=[
+            {"value": "privilege_cloud", "label": "Privilege Cloud (Identity service user)"},
+            {"value": "self_hosted", "label": "Self-hosted PVWA (CyberArk user)"},
+        ], help="Privilege Cloud signs in at your Identity tenant with a service user; a self-hosted PVWA with a CyberArk user."),
         _field("base_url", "PVWA or Privilege Cloud address", help="https://pvwa.example.com or https://<subdomain>.privilegecloud.cyberark.cloud."),
-        _field("username", "CyberArk user", "text", "secrets", required=False),
-        _field("password", "Password", "secret", "secrets", required=False),
+        _field("identity_tenant_url", "Identity tenant (Privilege Cloud)", required=False, help="https://<tenant ID>.id.cyberark.cloud: Identity Administration → Settings → Customization → Tenant URLs."),
+        _field("client_id", "Service user (Privilege Cloud)", "text", "secrets", required=False, help="An Identity service user (OAuth2 confidential client) that is a member of the Safes to monitor."),
+        _field("client_secret", "Service user password (Privilege Cloud)", "secret", "secrets", required=False),
+        _field("username", "CyberArk user (self-hosted)", "text", "secrets", required=False),
+        _field("password", "Password (self-hosted)", "secret", "secrets", required=False),
         _field("access_token", "Or a session token", "secret", "secrets", required=False),
     ],
+    "akamai": [
+        _field("base_url", "API host", help="The host of the API client's credentials: https://akab-….luna.akamaiapis.net."),
+        _field("client_token", "Client token", "secret", "secrets"),
+        _field("client_secret", "Client secret", "secret", "secrets"),
+        _field("access_token", "Access token", "secret", "secrets", help="Akamai Control Center → Identity & access → API clients → your client: Application Security READ-ONLY, and SIEM READ-WRITE for security events."),
+        _field("siem_config_id", "Security configuration ID for SIEM (optional)", required=False, help="The ID of a security configuration with the SIEM integration turned on; without it, security events are not read."),
+    ],
     "sailpoint": [
-        _field("base_url", "API address", help="https://<tenant>.api.identitynow.com (Identity Security Cloud)."),
-        _field("client_id", "Personal access token client ID", "text", "secrets"),
-        _field("client_secret", "Personal access token secret", "secret", "secrets"),
+        _field("api_variant", "SailPoint", "select", required=False, options=[
+            {"value": "identitynow_v3", "label": "Identity Security Cloud (IdentityNow)"},
+            {"value": "iiq_scim", "label": "IdentityIQ (SCIM 2.0)"},
+        ], help="Identity Security Cloud reads the v3 API with a personal access token; IdentityIQ its SCIM 2.0 API with a user and password."),
+        _field("base_url", "API address", help="Identity Security Cloud: https://<tenant>.api.identitynow.com. IdentityIQ: https://<server>/identityiq/scim/v2."),
+        _field("client_id", "Personal access token client ID (Identity Security Cloud)", "text", "secrets", required=False),
+        _field("client_secret", "Personal access token secret (Identity Security Cloud)", "secret", "secrets", required=False),
+        _field("username", "User (IdentityIQ)", "text", "secrets", required=False),
+        _field("password", "Password (IdentityIQ)", "secret", "secrets", required=False),
     ],
 }
 
@@ -2174,9 +2394,9 @@ def _extract_records(payload: Any, list_key: str | None) -> list[dict[str, Any]]
     if isinstance(payload, dict):
         if list_key and isinstance(payload.get(list_key), list):
             return _normalize_list(payload[list_key])
-        if list_key and list_key not in payload and ("kind" in payload or "ok" in payload or "meta" in payload or "has_more" in payload):
-            # An empty answer (Google Reports leaves "items" out, Slack/CrowdStrike/Anthropic list nothing): no records,
-            # not the envelope as one record.
+        if list_key:
+            # The read names its list: when the vendor leaves it out (Google Reports and Gmail leave "items" and
+            # "messages" out of an empty answer) there are no records, never the envelope as one record.
             return []
         for key in ("data", "value", "items", "records", "values", "resources", "results", "list", "models", "files", "tunedModels", "Resources"):
             value = payload.get(key)
@@ -2657,9 +2877,17 @@ def _load_signal_module_map() -> dict[tuple[str, str], list[str]]:
     return mapping
 
 
+#: Reads renamed in HK-00.03.36 for what they really read; they feed the same modules as before.
+_RENAMED_SIGNAL_TYPES: dict[tuple[str, str], str] = {
+    ("zscaler", "network.zscaler.url_filtering_rules"): "network.zscaler.audit_logs",
+    ("fortinet", "network.fortinet.app_control_logs"): "network.fortinet.interfaces",
+    ("anthropic", "ai.anthropic.workspaces"): "ai.anthropic.workspace.membership",
+}
+
+
 def modules_for_signal(provider_key: str, signal_type: str) -> list[str]:
     module_map = _load_signal_module_map()
-    modules = module_map.get((provider_key, signal_type), [])
+    modules = module_map.get((provider_key, signal_type)) or module_map.get((provider_key, _RENAMED_SIGNAL_TYPES.get((provider_key, signal_type), "")), [])
     return list(modules)
 
 
@@ -2777,6 +3005,8 @@ def validate_monitoring_connector_destination(
 
     if provider.auth_mode == "zscaler_oneapi":
         policy.validate(_zscaler_token_url(connector_config), source=source)
+    if provider_key == "cyberark" and cyberark_variant(connector_config) == "privilege_cloud" and cyberark_identity_url(connector_config):
+        policy.validate(cyberark_identity_url(connector_config), source=source)
     if is_microsoft_graph_provider(provider_key):
         tenant_id = str(connector_config.get("tenant_id") or "common").strip()
         token_url = _resolve_endpoint(
@@ -2822,13 +3052,12 @@ def _oauth_client_credentials_token(
     if scope:
         form_data["scope"] = scope
 
-    response = request_with_redirect_validation(
+    response = _send(
         "POST",
         token_url,
         source=destination_source,
         policy=destination_policy,
         timeout=20.0,
-        client_factory=httpx.Client,
         data=form_data,
     )
     if response.status_code >= 400:
@@ -2886,13 +3115,12 @@ def _cyberark_logon_token(
     destination_policy: OutboundDestinationPolicy,
     destination_source: str,
 ) -> str:
-    response = request_with_redirect_validation(
+    response = _send(
         "POST",
         f"{base_url}{logon_path}",
         source=destination_source,
         policy=destination_policy,
         timeout=20.0,
-        client_factory=httpx.Client,
         json={"username": username, "password": password},
     )
     response.raise_for_status()
@@ -2906,6 +3134,56 @@ def _cyberark_logon_token(
     if not token:
         raise ValueError("CyberArk logon response missing token")
     return token
+
+
+def cyberark_variant(connector_config: dict[str, Any]) -> str:
+    """privilege_cloud (Identity platform token) or self_hosted (PVWA Logon). A connector saved before the choice
+    existed is Privilege Cloud only if it names an Identity tenant under cyberark.cloud; a PVWA address (with or
+    without /PasswordVault) and no tenant is self-hosted."""
+
+    variant = str(connector_config.get("cyberark_variant") or "").strip().lower()
+    if variant in {"privilege_cloud", "self_hosted"}:
+        return variant
+    return "privilege_cloud" if _cyberark_has_identity_tenant(connector_config) else "self_hosted"
+
+
+def _cyberark_has_identity_tenant(connector_config: dict[str, Any]) -> bool:
+    try:
+        return bool(cyberark_identity_url(connector_config))
+    except ValueError:
+        return False
+
+
+def cyberark_saved_config(config: dict[str, Any], previous: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The configuration a CyberArk connector is saved with (created, or repaired: ``config`` is the merged result
+    and ``previous`` what was stored), always naming its variant. A form's select left untouched sends its first
+    option, Privilege Cloud: without an Identity tenant that never switches a self-hosted connector (stored, or
+    worked out for one saved before the choice existed) nor makes a PVWA outside cyberark.cloud Privilege Cloud."""
+
+    out = dict(config)
+    requested = str(out.get("cyberark_variant") or "").strip().lower()
+    if requested not in {"privilege_cloud", "self_hosted"}:
+        out["cyberark_variant"] = cyberark_variant(out)
+        return out
+    out["cyberark_variant"] = requested
+    if requested == "privilege_cloud" and not _cyberark_has_identity_tenant(out):
+        was_self_hosted = previous is not None and cyberark_variant(previous) == "self_hosted"
+        host = (urlsplit(str(out.get("base_url") or "").strip()).hostname or "").lower()
+        if was_self_hosted or (host and not host.endswith(".cyberark.cloud")):
+            out["cyberark_variant"] = "self_hosted"
+    return out
+
+
+def cyberark_identity_url(connector_config: dict[str, Any]) -> str:
+    """https://<tenant>.id.cyberark.cloud from what was entered (the address, the host, or the tenant ID alone)."""
+
+    raw = str(connector_config.get("identity_tenant_url") or "").strip().lower().removeprefix("https://").split("/")[0]
+    if not raw:
+        return ""
+    host = raw if "." in raw else f"{raw}.id.cyberark.cloud"
+    if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.cyberark\.cloud", host):
+        raise ValueError("CyberArk: the Identity tenant must be an address under cyberark.cloud, such as https://abc1234.id.cyberark.cloud.")
+    return f"https://{host}"
 
 
 def _zscaler_token_url(connector_config: dict[str, Any]) -> str:
@@ -2962,13 +3240,12 @@ def _google_service_account_auth(
         algorithm="RS256",
         headers={"kid": str(key.get("private_key_id") or "")} if key.get("private_key_id") else None,
     )
-    response = request_with_redirect_validation(
+    response = _send(
         "POST",
         GOOGLE_TOKEN_URL,
         source=destination_source,
         policy=destination_policy,
         timeout=20.0,
-        client_factory=httpx.Client,
         data={"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion},
     )
     if response.status_code >= 400:
@@ -3219,8 +3496,40 @@ def _authenticate_http(
         except (ValueError, CheckmarxAuthError) as exc:
             return "", {}, f"Checkmarx One authentication failed: {exc}"
 
+    if provider.auth_mode == "edgegrid":
+        client_token = _first_non_empty(secrets, ["client_token"])
+        client_secret = _first_non_empty(secrets, ["client_secret"])
+        access_token = _first_non_empty(secrets, ["access_token"])
+        if not client_token or not client_secret or not access_token:
+            return "", {}, "Akamai: enter the API client's client token, client secret and access token (Identity & access → API clients → the client → Credentials)."
+        if not urlsplit(base_url).netloc.lower().endswith(".akamaiapis.net"):
+            return "", {}, "Akamai: the address is the API client's host, https://akab-….luna.akamaiapis.net."
+        headers = SignedHeaders({"Accept": "application/json"})
+        headers.auth = EdgeGridAuth(client_token=client_token, client_secret=client_secret, access_token=access_token)
+        return base_url, headers, ""
+
     if provider.auth_mode == "cyberark_logon":
         token = _first_non_empty(secrets, ["access_token", "token"])
+        if cyberark_variant(connector_config) == "privilege_cloud":
+            # Privilege Cloud (Shared Services): a platform token from the Identity tenant, sent as a Bearer token.
+            if token:
+                return base_url, {"Authorization": f"Bearer {token.removeprefix('Bearer ').strip()}"}, ""
+            identity = cyberark_identity_url(connector_config)
+            client_id = _first_non_empty(secrets, ["client_id"]) or _first_non_empty(connector_config, ["client_id"])
+            client_secret = _first_non_empty(secrets, ["client_secret"])
+            if not identity or not client_id or not client_secret:
+                return "", {}, (
+                    "CyberArk Privilege Cloud: enter the Identity tenant (https://<tenant>.id.cyberark.cloud) and the client ID "
+                    "and secret of a service user (OAuth2 confidential client) that can read the Safes to monitor."
+                )
+            token = _oauth_client_credentials_token(
+                token_url=f"{identity}/oauth2/platformtoken",
+                client_id=client_id,
+                client_secret=client_secret,
+                destination_policy=destination_policy,
+                destination_source=destination_source,
+            )
+            return base_url, {"Authorization": f"Bearer {token}"}, ""
         if token:
             return base_url, {"Authorization": token}, ""
         username = _first_non_empty(secrets, ["username"])
@@ -3354,7 +3663,14 @@ def _scalar_details(record: dict[str, Any], *, limit: int = 30) -> dict[str, Any
 
 
 def _record_item(provider: ProviderDefinition, mapping: SignalMapping, record: dict[str, Any], *, details: dict[str, Any]) -> dict[str, Any]:
-    external_id = next((str(record[k]) for k in _ITEM_ID_KEYS if isinstance(record.get(k), (str, int)) and str(record.get(k)).strip()), "")
+    external_id = ""
+    if mapping.id_fields:
+        # A usage or cost bucket: the same bucket (start, model, project or workspace, key) read again updates its row.
+        parts = [f"{k}={record.get(k)}" for k in mapping.id_fields if record.get(k) not in (None, "")]
+        if parts:
+            external_id = hashlib.sha256("|".join([mapping.signal_key, *parts]).encode("utf-8")).hexdigest()[:32]
+    if not external_id:
+        external_id = next((str(record[k]) for k in _ITEM_ID_KEYS if isinstance(record.get(k), (str, int)) and str(record.get(k)).strip()), "")
     if not external_id:
         import json as _json
 
@@ -3405,15 +3721,45 @@ def _with_query(url: str, **params: str) -> str:
     return urlunsplit(parts._replace(query=urlencode(query, safe="[]$,:'()")))
 
 
+def _query_int(url: str, name: str, default: int = 0) -> int:
+    from urllib.parse import parse_qsl
+
+    for key, value in parse_qsl(urlsplit(url).query, keep_blank_values=True):
+        if key == name and value.strip().lstrip("-").isdigit():
+            return int(value)
+    return default
+
+
+def _without_query(url: str, *names: str) -> str:
+    from urllib.parse import parse_qsl, urlencode, urlunsplit
+
+    parts = urlsplit(url)
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in names]
+    return urlunsplit(parts._replace(query=urlencode(query, safe="[]$,:'()")))
+
+
 def _next_page_url(mapping: SignalMapping, url: str, payload: Any, records_on_page: int) -> str | None:
     """The next page of one read, as the vendor says it (same origin only)."""
 
+    paging = mapping.paging
+    if paging == "limit_offset":
+        # SailPoint Identity Security Cloud: a bare array; a full page (limit rows) means there may be more.
+        limit = _query_int(url, "limit")
+        if not records_on_page or (limit and records_on_page < limit):
+            return None
+        return _with_query(url, offset=str(_query_int(url, "offset") + records_on_page))
     if not isinstance(payload, dict):
         return None
-    paging = mapping.paging
     if paging == "odata":
         link = payload.get("@odata.nextLink") or payload.get("nextLink")
-        if isinstance(link, str) and link.lower().startswith("https://") and canonical_origin(link) == canonical_origin(url):
+        if not isinstance(link, str) or not link.strip():
+            return None
+        if not link.lower().startswith("https://") and mapping.next_link_base:
+            # CyberArk answers a relative nextLink ("api/Accounts?offset=…"), relative to {base}/PasswordVault/.
+            from urllib.parse import urljoin
+
+            link = urljoin(f"{_origin(url)}{mapping.next_link_base}", link.lstrip("/"))
+        if link.lower().startswith("https://") and _origin(link).lower() == _origin(url).lower():
             return link
         return None
     if paging == "google":
@@ -3442,15 +3788,44 @@ def _next_page_url(mapping: SignalMapping, url: str, payload: Any, records_on_pa
             return None
         return _with_query(url, startAt=str(start))
     if paging == "offset":
+        # CrowdStrike: meta.pagination {offset, limit, total}; Jira audit: offset/limit/total at the top. The next
+        # offset is counted from the offset this page was asked for (CrowdStrike's meta.pagination.offset is not
+        # documented as the next one), and CrowdStrike's query reads stop at offset + limit = 10,000.
         meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
-        # CrowdStrike: meta.pagination {offset, limit, total}; Jira audit: offset/limit/total at the top.
         pagination = meta.get("pagination") if isinstance(meta.get("pagination"), dict) else payload
-        total, offset = pagination.get("total"), pagination.get("offset")
-        if isinstance(total, int) and isinstance(offset, (int, str)) and str(offset).isdigit():
-            nxt = int(offset) + records_on_page
-            return _with_query(url, offset=str(nxt)) if records_on_page and nxt < total else None
-        return None
+        total = pagination.get("total")
+        if not records_on_page:
+            return None
+        nxt = _query_int(url, "offset") + records_on_page
+        if isinstance(total, int) and nxt >= total:
+            return None
+        if mapping.offset_limit and nxt + _query_int(url, "limit", 1) > mapping.offset_limit:
+            return None
+        return _with_query(url, offset=str(nxt))
+    if paging == "scim":
+        # SCIM 2.0 (RFC 7644 §3.4.2.4): startIndex is 1-based; totalResults is the number of matching resources.
+        if not records_on_page:
+            return None
+        start = int(payload.get("startIndex") or _query_int(url, "startIndex", 1))
+        nxt = start + records_on_page
+        total = payload.get("totalResults")
+        if isinstance(total, int) and nxt > total:
+            return None
+        return _with_query(url, startIndex=str(nxt))
+    if paging == "netskope":
+        # The data-export iterator answers up to 10,000 records a call; a full page means more are waiting.
+        return _with_query(url, operation="next") if records_on_page >= NETSKOPE_PAGE else None
+    if paging == "akamai_siem":
+        meta = payload.get("_meta") if isinstance(payload.get("_meta"), dict) else {}
+        limit = int(meta.get("limit") or _query_int(url, "limit") or 0)
+        offset = meta.get("offset")
+        if not offset or not records_on_page or (limit and records_on_page < limit):
+            return None
+        return _with_query(_without_query(url, "from", "to"), offset=str(offset))
     return None
+
+
+NETSKOPE_PAGE = 10000
 
 
 def _flatten(records: list[dict[str, Any]], key: str) -> list[dict[str, Any]]:
@@ -3545,33 +3920,36 @@ def _matches(record: dict[str, Any], words: tuple[str, ...], fields: tuple[str, 
     return any(word.lower() in text for word in words)
 
 
-def _fetch_records(
+def _fetch_raw(
     provider: ProviderDefinition,
     mapping: SignalMapping,
     *,
     url: str,
     headers: dict[str, str],
     destination_policy: OutboundDestinationPolicy,
+    outcome: dict[str, Any] | None = None,
+    base_url: str = "",
+    max_pages: int | None = None,
 ) -> list[dict[str, Any]]:
-    """The records of one read, following the vendor's next-page links (same origin only) up to max_records."""
+    """Every record of one read (flattened and normalized, not yet filtered by match_any), following the vendor's
+    next pages (same origin only) until there are none or the read's safety cap (max_records, or max_pages pages) is
+    reached. ``outcome`` is told whether the read was read to its end (``complete``), where it stopped
+    (``next_url``), and the newest and oldest values of the read's cursor field among the records."""
 
     records: list[dict[str, Any]] = []
     next_url: str | None = url
     pages = 0
+    page_cap = max(1, int(max_pages or MAX_PAGES_PER_READ))
     source = _monitoring_destination_source(provider.key)
-    while next_url and len(records) < mapping.max_records and pages < 20:
+    complete = True
+    while next_url:
+        if len(records) >= mapping.max_records or pages >= page_cap:
+            complete = False
+            break
         pages += 1
-        response = request_with_redirect_validation(
-            "GET",
-            next_url,
-            source=source,
-            policy=destination_policy,
-            timeout=30.0,
-            client_factory=httpx.Client,
-            headers=headers,
-        )
+        response = _send("GET", next_url, source=source, policy=destination_policy, headers=headers)
         response.raise_for_status()
-        payload = response.json()
+        payload = _response_payload(response, mapping)
         refused = _vendor_refusal(payload)
         if refused:
             needed = payload.get("needed") if isinstance(payload, dict) else ""
@@ -3581,26 +3959,372 @@ def _fetch_records(
             ids = [str(row.get("value") if "value" in row and len(row) == 1 else row.get("id") or "") for row in page]
             ids = [i for i in ids if i]
             if ids:
-                detail = request_with_redirect_validation(
+                parts = urlsplit(next_url)
+                detail = _send(
                     "POST",
-                    f"{url.split('/', 3)[0]}//{url.split('/', 3)[2]}{mapping.detail_endpoint}",
+                    f"{parts.scheme}://{parts.netloc}{mapping.detail_endpoint}",
                     source=source,
                     policy=destination_policy,
-                    timeout=30.0,
-                    client_factory=httpx.Client,
                     headers={**headers, "Content-Type": "application/json"},
                     json={mapping.detail_body_key: ids},
                 )
                 detail.raise_for_status()
                 page = _extract_records(detail.json(), mapping.list_key)
         records.extend(page)
-        next_url = _next_page_url(mapping, next_url, payload, len(page))
+        following = _next_page_url(mapping, next_url, payload, len(page))
+        if following and mapping.paging == "netskope":
+            # Netskope says how long to wait before asking the iterator again (wait_time, in seconds).
+            try:
+                wait = float(payload.get("wait_time") or 0) if isinstance(payload, dict) else 0.0
+            except (TypeError, ValueError):
+                wait = 0.0
+            if wait > 0:
+                _pause(min(wait, 30.0))
+        next_url = following
+    if mapping.detail_get and records:
+        if len(records) > mapping.detail_max:
+            complete = False
+            records = records[: mapping.detail_max]
+        records = _fetch_details(provider, mapping, records, base_url=base_url or _origin(url), headers=headers, destination_policy=destination_policy)
+    if outcome is not None:
+        newest: datetime | None = None
+        oldest: datetime | None = None
+        if mapping.cursor_field:
+            for row in records:
+                moment = _parse_time(_dig(row, mapping.cursor_field))
+                if moment is None:
+                    continue
+                newest = moment if newest is None or moment > newest else newest
+                oldest = moment if oldest is None or moment < oldest else oldest
+        outcome.update(complete=complete, next_url=next_url if not complete else None, newest=newest, oldest=oldest, pages=pages)
     if mapping.flatten_key:
         records = _flatten(records, mapping.flatten_key)
-    records = [_normalize_record(row) for row in records]
+    return [_normalize_record(row) for row in records]
+
+
+def _fetch_records(
+    provider: ProviderDefinition,
+    mapping: SignalMapping,
+    *,
+    url: str,
+    headers: dict[str, str],
+    destination_policy: OutboundDestinationPolicy,
+    outcome: dict[str, Any] | None = None,
+    base_url: str = "",
+    max_pages: int | None = None,
+) -> list[dict[str, Any]]:
+    """The records of one read (see _fetch_raw), keeping only those naming one of match_any."""
+
+    records = _fetch_raw(provider, mapping, url=url, headers=headers, destination_policy=destination_policy, outcome=outcome, base_url=base_url, max_pages=max_pages)
     if mapping.match_any:
         records = [row for row in records if _matches(row, mapping.match_any, mapping.match_fields)]
-    return records[: mapping.max_records]
+    return records
+
+
+def _response_payload(response: Any, mapping: SignalMapping) -> Any:
+    if mapping.paging != "akamai_siem":
+        return response.json()
+    # Akamai SIEM answers one JSON object per line: the security events, then {total, offset, limit}.
+    import json as _json
+
+    rows: list[Any] = []
+    for line in str(response.text or "").splitlines():
+        line = line.strip()
+        if line:
+            try:
+                rows.append(_json.loads(line))
+            except ValueError:
+                continue
+    meta = rows.pop() if rows and isinstance(rows[-1], dict) and "offset" in rows[-1] else {}
+    return {"events": [row for row in rows if isinstance(row, dict)], "_meta": meta}
+
+
+def _fetch_details(
+    provider: ProviderDefinition,
+    mapping: SignalMapping,
+    records: list[dict[str, Any]],
+    *,
+    base_url: str,
+    headers: dict[str, str],
+    destination_policy: OutboundDestinationPolicy,
+) -> list[dict[str, Any]]:
+    """One GET per record for what the list leaves out (Gmail's messages.list answers ids only: the Subject, From, To
+    and Date headers come from messages.get with format=metadata)."""
+
+    from urllib.parse import quote
+
+    source = _monitoring_destination_source(provider.key)
+    out: list[dict[str, Any]] = []
+    for row in records:
+        rid = str(row.get("id") or "").strip()
+        if not rid:
+            continue
+        response = _send("GET", f"{base_url}{mapping.detail_get.replace('{{id}}', quote(rid, safe=''))}", source=source, policy=destination_policy, headers=headers)
+        if response.status_code == 404:  # gone since it was listed
+            continue
+        response.raise_for_status()
+        detail = response.json()
+        if isinstance(detail, dict):
+            out.append(_message_metadata(detail) if provider.key == "gmail" else detail)
+    return out
+
+
+def _message_metadata(message: dict[str, Any]) -> dict[str, Any]:
+    """A Gmail message as metadata only: its ids, labels, size and the Subject/From/To/Date headers."""
+
+    out: dict[str, Any] = {k: message.get(k) for k in ("id", "threadId", "labelIds", "internalDate", "sizeEstimate") if k in message}
+    headers = (message.get("payload") or {}).get("headers") if isinstance(message.get("payload"), dict) else None
+    for header in headers or []:
+        if isinstance(header, dict) and str(header.get("name") or "").lower() in {"subject", "from", "to", "date"}:
+            out[str(header["name"]).lower()] = str(header.get("value") or "")[:500]
+    if isinstance(out.get("labelIds"), list):
+        out["labelIds"] = ", ".join(str(x) for x in out["labelIds"][:20])
+    if out.get("subject"):
+        out["title"] = out["subject"]
+    if out.get("internalDate"):
+        out["observed_time"] = _epoch_iso(out["internalDate"])
+    return out
+
+
+def _dig(record: dict[str, Any], path: str) -> Any:
+    """A field of a record, dotted for nested ones (Google Reports: id.time)."""
+
+    value: Any = record
+    for part in path.split("."):
+        value = value.get(part) if isinstance(value, dict) else None
+    return value
+
+
+def _origin(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+# ── Incremental cursors ─────────────────────────────────────────────────────────────────────────────────────────
+#
+# Each timed read keeps where it got to in the connector's metadata_json.pull_state["reads"][<key>], as Microsoft
+# Defender for Endpoint does: {"since": ISO, "until": ISO (a backlog still to read), "hwm": ISO}. The first pull looks
+# back lookback_days (7); later pulls read everything newer than the cursor less an overlap (records that arrive late
+# are not lost; reading one twice updates it in place). A read that reaches its safety cap carries on from there at
+# the next pull instead of dropping the rest: a newest-first read keeps its "since" and reads below the oldest record
+# it got ("until"), an oldest-first read moves "since" to the newest record it got.
+
+CURSOR_FIRST_LOOKBACK_DAYS = 7
+CURSOR_MAX_AGE_DAYS = 30
+MAX_PAGES_PER_READ = 200
+
+
+@dataclass
+class ReadWindow:
+    since: datetime
+    until: datetime
+    hwm: datetime | None = None
+    started: bool = False
+
+
+def _parse_time(value: Any) -> datetime | None:
+    """A record's time: ISO 8601 (Graph's 7 fractional digits, offsets with or without a colon) or epoch seconds or
+    milliseconds."""
+
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) or (isinstance(value, str) and re.fullmatch(r"\d{9,13}(\.\d+)?", value.strip())):
+        number = float(value)
+        if number > 1e12:
+            number /= 1000
+        return datetime.fromtimestamp(number, tz=timezone.utc) if number > 0 else None
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip().replace(" ", "T", 1) if re.match(r"\d{4}-\d\d-\d\d \d", value.strip()) else value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    text = re.sub(r"(\.\d{6})\d+", r"\1", text)
+    text = re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", text)
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _lookback_days(connector_config: dict[str, Any]) -> int:
+    try:
+        return max(1, min(int(connector_config.get("lookback_days") or CURSOR_FIRST_LOOKBACK_DAYS), CURSOR_MAX_AGE_DAYS))
+    except (TypeError, ValueError):
+        return CURSOR_FIRST_LOOKBACK_DAYS
+
+
+def read_state_key(provider_key: str, endpoint: str) -> str:
+    return hashlib.sha256(f"{provider_key}|{endpoint}".encode("utf-8")).hexdigest()[:16]
+
+
+def _is_timed(mapping: SignalMapping) -> bool:
+    return bool(mapping.cursor_field) or mapping.paging == "netskope" or "{{since_" in mapping.endpoint or "{{until_" in mapping.endpoint
+
+
+def read_window(entry: Any, *, now: datetime, lookback_days: int, max_age_seconds: int = 0) -> ReadWindow:
+    entry = entry if isinstance(entry, dict) else {}
+    floor = now - (timedelta(seconds=max_age_seconds) if max_age_seconds else timedelta(days=CURSOR_MAX_AGE_DAYS))
+    since = _parse_time(entry.get("since")) or (now - timedelta(days=lookback_days))
+    since = min(max(since, floor), now)
+    until = _parse_time(entry.get("until"))
+    if until is None or until <= since or until > now:
+        until = now
+    return ReadWindow(since=since, until=until, hwm=_parse_time(entry.get("hwm")), started=bool(entry.get("started")))
+
+
+def window_fields(window: ReadWindow) -> dict[str, str]:
+    """The {{since_*}} and {{until_*}} templates of one read."""
+
+    since, until = window.since, window.until
+    return {
+        "since_iso": _iso(since),
+        "since_unix": str(int(since.timestamp())),
+        "since_ms": str(int(since.timestamp() * 1000)),
+        "since_date": since.strftime("%Y-%m-%d"),
+        "until_iso": _iso(until),
+        "until_unix": str(int(until.timestamp())),
+        "until_ms": str(int(until.timestamp() * 1000)),
+        "until_date": until.strftime("%Y-%m-%d"),
+    }
+
+
+def advance_window(mapping: SignalMapping, window: ReadWindow, outcome: dict[str, Any], *, now: datetime) -> dict[str, Any]:
+    """Where the read starts next time, after a successful read."""
+
+    if mapping.paging == "netskope":
+        # Netskope's iterator remembers where the index stopped; the first pull starts it at the lookback time.
+        return {"started": True}
+    overlap = timedelta(seconds=max(0, int(mapping.cursor_overlap)))
+    floor = now - (timedelta(seconds=mapping.cursor_max_age_seconds) if mapping.cursor_max_age_seconds else timedelta(days=CURSOR_MAX_AGE_DAYS))
+    newest, oldest = outcome.get("newest"), outcome.get("oldest")
+    if outcome.get("complete", True):
+        top = window.hwm or window.until
+        return {"since": _iso(max(min(top, now) - overlap, floor))}
+    if mapping.cursor_order == "asc":
+        since = newest if newest is not None and newest > window.since else window.since
+        return {"since": _iso(max(since, floor))}
+    # Newest first and capped: the records between "since" and the oldest one read are next.
+    hwm = window.hwm or window.until
+    if oldest is None or oldest >= window.until:
+        oldest = window.until - timedelta(seconds=1)
+    if oldest <= window.since:
+        return {"since": _iso(max(min(hwm, now) - overlap, floor))}
+    return {"since": _iso(window.since), "until": _iso(oldest), "hwm": _iso(hwm)}
+
+
+# ── One HTTP client per pull ────────────────────────────────────────────────────────────────────────────────────
+
+_PULL_HTTP: contextvars.ContextVar[ConnectorHttp | None] = contextvars.ContextVar("connector_pull_http", default=None)
+
+
+@contextmanager
+def connector_http_session(policy: OutboundDestinationPolicy, *, source: str, verify: Any = True) -> Iterator[ConnectorHttp]:
+    """The client the requests of one pull (or Test connection, or health probe) share; see connector_http.py."""
+
+    current = _PULL_HTTP.get()
+    if current is not None and current.policy is policy and current.verify is verify:
+        yield current
+        return
+    http = ConnectorHttp(policy=policy, source=source, verify=verify)
+    token = _PULL_HTTP.set(http)
+    try:
+        yield http
+    finally:
+        _PULL_HTTP.reset(token)
+        http.close()
+
+
+def _send(
+    method: str,
+    url: str,
+    *,
+    source: str,
+    policy: OutboundDestinationPolicy,
+    timeout: float = 30.0,
+    retry: bool = True,
+    retry_if: Any = None,
+    **kwargs: Any,
+) -> Any:
+    """One request of a connector, through the pull's client when there is one (retries, Retry-After, timeouts; the
+    destination policy checked on the request and each redirect)."""
+
+    signer = getattr(kwargs.get("headers"), "auth", None)
+    if signer is not None:
+        # Signed per request (Akamai EdgeGrid): the signature covers the path, the query and a fresh timestamp.
+        kwargs["headers"] = dict(kwargs["headers"])
+        kwargs["auth"] = signer
+    http = _PULL_HTTP.get()
+    if http is not None and http.policy is policy:
+        return http.request(method, url, timeout=timeout, retry=retry, retry_if=retry_if, **kwargs)
+    with ConnectorHttp(policy=policy, source=source) as one:
+        return one.request(method, url, timeout=timeout, retry=retry, retry_if=retry_if, **kwargs)
+
+
+def _pause(seconds: float) -> None:
+    http = _PULL_HTTP.get()
+    if http is not None:
+        http.sleep(seconds)
+    else:
+        _connector_http._sleep(seconds)
+
+
+class SignedHeaders(dict):
+    """Headers whose requests are also signed one by one (``auth``: an httpx.Auth)."""
+
+    auth: Any = None
+
+
+class EdgeGridAuth(httpx.Auth):
+    """Akamai EdgeGrid (EG1-HMAC-SHA256), as techdocs.akamai.com/developer/docs/authenticate-with-edgegrid describes:
+    the signing key is HMAC-SHA256(client_secret, timestamp) in base64; the signature is HMAC-SHA256(signing key, the
+    tab-joined method, scheme, host, path and query, canonical headers (none), the body's SHA-256 in base64 (POST
+    only) and the Authorization header so far) in base64."""
+
+    MAX_BODY = 131072
+
+    def __init__(self, *, client_token: str, client_secret: str, access_token: str) -> None:
+        self.client_token, self.client_secret, self.access_token = client_token, client_secret, access_token
+
+    def header(self, method: str, url: str, body: bytes = b"", *, timestamp: str | None = None, nonce: str | None = None) -> str:
+        import hmac
+        import uuid
+
+        moment = timestamp or datetime.now(timezone.utc).strftime("%Y%m%dT%H:%M:%S+0000")
+        unsigned = f"EG1-HMAC-SHA256 client_token={self.client_token};access_token={self.access_token};timestamp={moment};nonce={nonce or uuid.uuid4()};"
+        parts = urlsplit(url)
+        content_hash = ""
+        if method.upper() == "POST" and body:
+            content_hash = base64.b64encode(hashlib.sha256(body[: self.MAX_BODY]).digest()).decode()
+        data = "\t".join([method.upper(), parts.scheme, parts.netloc.lower(), parts.path + (f"?{parts.query}" if parts.query else ""), "", content_hash, unsigned])
+        signing_key = base64.b64encode(hmac.new(self.client_secret.encode(), moment.encode(), hashlib.sha256).digest())
+        signature = base64.b64encode(hmac.new(signing_key, data.encode(), hashlib.sha256).digest()).decode()
+        return f"{unsigned}signature={signature}"
+
+    def auth_flow(self, request: httpx.Request) -> Any:
+        request.headers["Authorization"] = self.header(request.method, str(request.url), request.content or b"")
+        yield request
+
+
+def _connector_verify(provider: ProviderDefinition, connector_config: dict[str, Any]) -> Any:
+    """TLS verification for the connector: the public roots (and the administrator's trusted certificates), or, for
+    a self-hosted Fortinet with its own certificate, that certificate or private CA (PEM) as the only trust anchor.
+    The address is still checked by the destination policy (allowlist, public addresses) as for every connector."""
+
+    pem = str(connector_config.get("ca_certificate") or "").strip()
+    if provider.key != "fortinet" or not pem:
+        return True
+    import ssl
+
+    if "-----BEGIN CERTIFICATE-----" not in pem:
+        raise ValueError("Fortinet: the certificate must be in PEM form (-----BEGIN CERTIFICATE----- …).")
+    context = ssl.create_default_context(cadata=pem)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
 
 
 #: Defaults for the templates of some reads, overridden by the connector's config.
@@ -3608,26 +4332,42 @@ _READ_DEFAULTS: dict[str, str] = {"log_device": "memory", "vdom": "root"}
 
 
 def _time_fields(connector_config: dict[str, Any]) -> dict[str, str]:
-    """Templates the reads may use for "since when": {{since_unix}}, {{since_iso}}, {{since_date}} (the last N days)."""
+    """Templates the reads may use for "since when" without a cursor: the last lookback_days (7) up to now."""
 
-    from datetime import timedelta
-
-    try:
-        days = max(1, min(int(connector_config.get("lookback_days") or 7), 30))
-    except (TypeError, ValueError):
-        days = 7
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).replace(minute=0, second=0, microsecond=0)
-    return {
-        "since_unix": str(int(since.timestamp())),
-        "since_iso": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "since_date": since.strftime("%Y-%m-%d"),
-    }
+    now = datetime.now(timezone.utc)
+    since = (now - timedelta(days=_lookback_days(connector_config))).replace(minute=0, second=0, microsecond=0)
+    return window_fields(ReadWindow(since=since, until=now))
 
 
 def read_context(connector_config: dict[str, Any], secrets: dict[str, Any]) -> dict[str, Any]:
     """What the reads' {{templates}} are filled from."""
 
     return {**_READ_DEFAULTS, **_time_fields(connector_config), **connector_config, **secrets}
+
+
+def _mapping_fields(mapping: SignalMapping, fields: dict[str, Any], window: ReadWindow | None = None, *, probe: bool = False) -> dict[str, Any]:
+    out = dict(fields)
+    if window is not None:
+        out.update(window_fields(window))
+    if mapping.paging == "netskope":
+        kind = mapping.endpoint.split("/dataexport/events/")[-1].split("?")[0]
+        if probe:
+            # Its own index, started a minute ago: the pull's iterator is never moved by the health probe.
+            out.update(netskope_index=f"hawkaihealth_{kind}", netskope_operation=str(int(datetime.now(timezone.utc).timestamp()) - 60))
+        else:
+            started = bool(window and window.started)
+            out.update(netskope_index=f"hawkai_{kind}", netskope_operation="next" if started else str(int((window.since if window else datetime.now(timezone.utc)).timestamp())))
+    return out
+
+
+def small_page_endpoint(endpoint: str) -> str:
+    """The same read with a page of one (Test connection and the health probe): every other parameter as the pull
+    sends it, so a parameter the vendor refuses shows."""
+
+    endpoint = re.sub(r"(\$top=)\d+", r"\g<1>1", endpoint)
+    # Netskope's data-export iterator remembers where an index stopped: a test reads its own index, not the pull's.
+    endpoint = endpoint.replace("index=hawkai_", "index=hawkaitest_")
+    return re.sub(r"(?<![a-z_])(limit=|maxResults=|count=|pageSize=|rows=|MaxResults=)\d+", r"\g<1>1", endpoint)
 
 
 def _endpoint_urls(
@@ -3637,16 +4377,24 @@ def _endpoint_urls(
     context_fields: dict[str, Any],
     parents: dict[str, list[dict[str, Any]] | None],
 ) -> list[str]:
+    if mapping.paging == "netskope" and "netskope_index" not in context_fields:
+        context_fields = _mapping_fields(mapping, context_fields)
     endpoint = _resolve_endpoint(mapping.endpoint, context_fields)
     if not mapping.per_parent:
         return [endpoint if endpoint.startswith("https://") else f"{base_url}{endpoint}"]
     urls = []
-    for parent in (parents.get(mapping.per_parent) or [])[:50]:
-        parent_id = str(parent.get("id") or "")
+    for parent in (parents.get(mapping.per_parent) or [])[:MAX_PARENTS]:
+        parent_id = str(parent.get(mapping.parent_id_key) or "")
         if parent_id:
             resolved = endpoint.replace("{{parent_id}}", parent_id.rstrip("/"))
+            for key, value in parent.items():
+                if isinstance(value, (str, int)) and "{{parent." in resolved:
+                    resolved = resolved.replace("{{parent." + str(key) + "}}", str(value))
             urls.append(resolved if resolved.startswith("https://") else f"{base_url}{resolved}")
     return urls
+
+
+MAX_PARENTS = 50
 
 
 def _pull_http_signals(
@@ -3660,20 +4408,37 @@ def _pull_http_signals(
     destination_policy: OutboundDestinationPolicy,
     items: list[dict[str, Any]] | None = None,
     errors: list[str] | None = None,
+    state: dict[str, Any] | None = None,
+    new_state: dict[str, Any] | None = None,
+    stats: dict[str, int] | None = None,
 ) -> list[PullSignal]:
-    """Each read on its own: one refused read (a permission not granted) no longer loses the others. Failures go to
-    ``errors`` in plain words; when ``errors`` is None the first failure is raised, as before."""
+    """Each read on its own: one refused read (a permission not granted) does not lose the others. Failures go to
+    ``errors`` in plain words; when ``errors`` is None the first failure is raised. Timed reads start from their cursor
+    in ``state["reads"]`` and leave the next one in ``new_state["reads"]`` (a failed read keeps its cursor)."""
 
     output: list[PullSignal] = []
+    now = datetime.now(timezone.utc)
+    lookback = _lookback_days(connector_config)
     context_fields = read_context(connector_config, secrets)
     forbidden_query_markers = ("access_token=", "token=", "api_key=", "client_secret=", "password=")
     selected_mappings = tuple(m for m in (mappings or provider.signal_mappings) if not m.source)
+    old_reads = (state or {}).get("reads") if isinstance((state or {}).get("reads"), dict) else {}
+    next_reads: dict[str, Any] = dict(old_reads)
     fetched: dict[tuple[str, ...], list[dict[str, Any]] | None] = {}
+    itemized: set[tuple[str, ...]] = set()
     by_signal: dict[str, list[dict[str, Any]] | None] = {}
     for mapping in selected_mappings:
         if mapping.endpoint.startswith("custom:"):
             continue
-        urls = _endpoint_urls(mapping, base_url=base_url, context_fields=context_fields, parents=by_signal)
+        window: ReadWindow | None = None
+        key = ""
+        if _is_timed(mapping) and not mapping.per_parent:
+            key = read_state_key(provider.key, mapping.endpoint)
+            window = read_window(old_reads.get(key), now=now, lookback_days=lookback, max_age_seconds=mapping.cursor_max_age_seconds)
+        if mapping.needs_config and not str(connector_config.get(mapping.needs_config) or "").strip():
+            continue  # an optional read the connector has not been set up for
+        fields = _mapping_fields(mapping, context_fields, window)
+        urls = _endpoint_urls(mapping, base_url=base_url, context_fields=fields, parents=by_signal)
         if mapping.per_parent and by_signal.get(mapping.per_parent) is None and errors is not None:
             # Its parent read failed: this one could not be asked either (counted, so all-failed is an error).
             errors.append(errors[-1] if errors else f"{provider.display_name}: {mapping.per_parent} could not be read.")
@@ -3685,31 +4450,40 @@ def _pull_http_signals(
                 raise ValueError(
                     f"Transport security violation for provider {provider.key}: sensitive token material in query string."
                 )
-        # The same read asked by two mappings is fetched once; a filtered read (match_any) is its own.
-        cache_key = (*urls, *mapping.match_any, mapping.flatten_key)
-        first_read = cache_key not in fetched
-        if first_read:
-            records: list[dict[str, Any]] = []
+        # The same read asked by two mappings is fetched once; each keeps the records naming its words (match_any).
+        raw_key = (mapping.endpoint, *urls, mapping.flatten_key)
+        if raw_key not in fetched:
+            raw: list[dict[str, Any]] = []
             try:
+                outcome: dict[str, Any] = {}
                 for url in urls:
-                    records.extend(
-                        _fetch_records(provider, mapping, url=url, headers=headers, destination_policy=destination_policy)
+                    raw.extend(
+                        _fetch_raw(provider, mapping, url=url, headers=headers, destination_policy=destination_policy, outcome=outcome, base_url=base_url)
                     )
-                fetched[cache_key] = records
+                fetched[raw_key] = raw
+                if stats is not None:
+                    stats["ok"] = stats.get("ok", 0) + 1
+                if key and window is not None:
+                    next_reads[key] = advance_window(mapping, window, outcome, now=now)
             except Exception as exc:  # noqa: BLE001 - said on the connector, per read
-                fetched[cache_key] = None
+                fetched[raw_key] = None
                 by_signal[mapping.signal_key] = None
                 if errors is None:
                     raise
-                label = _resolve_endpoint(mapping.endpoint, context_fields).split("?")[0].replace("{{parent_id}}", "(each account)")
+                label = _resolve_endpoint(mapping.endpoint, fields).split("?")[0].replace("{{parent_id}}", "(each account)")
                 errors.append(explain_connector_error(provider, exc, what=label, permission=mapping.permission))
                 continue
-        records_or_none = fetched[cache_key]
-        by_signal[mapping.signal_key] = records_or_none
-        if not records_or_none:
+        raw_records = fetched[raw_key]
+        if raw_records is None:
+            by_signal[mapping.signal_key] = None
             continue
-        records = records_or_none
-        if first_read and items is not None:
+        records = [row for row in raw_records if _matches(row, mapping.match_any, mapping.match_fields)] if mapping.match_any else raw_records
+        by_signal[mapping.signal_key] = records
+        if not records:
+            continue
+        item_key = (*raw_key, *mapping.match_any)
+        if item_key not in itemized and items is not None:
+            itemized.add(item_key)
             for record in records:
                 if is_microsoft_graph_provider(provider.key):
                     details = metadata_only_graph_record(record=record, provider_key=provider.key, signal_type=mapping.signal_type)
@@ -3723,12 +4497,15 @@ def _pull_http_signals(
                 observed_at=datetime.now(timezone.utc),
             )
         )
+    if new_state is not None:
+        new_state["reads"] = next_reads
     return output
 
 
 PURVIEW_QUERY_PREFIX = "Hawk AI AI interactions"
 #: Operations of Microsoft Purview audit records for Copilot and other AI apps (keywordless, indexed).
 PURVIEW_AI_OPERATIONS = ["CopilotInteraction", "AIAppInteraction", "ConnectedAIAppInteraction"]
+PURVIEW_MAX_RECORDS = 10000
 
 
 def _pull_purview_audit(
@@ -3740,56 +4517,84 @@ def _pull_purview_audit(
     destination_policy: OutboundDestinationPolicy,
     items: list[dict[str, Any]],
     errors: list[str],
+    state: dict[str, Any] | None = None,
+    new_state: dict[str, Any] | None = None,
+    stats: dict[str, int] | None = None,
 ) -> list[PullSignal]:
     """Microsoft Purview audit through the Graph Audit Log Query API, which answers asynchronously: each pull reads the
-    records of Hawk AI's latest finished query and starts the next one (unless one is still running), so records
-    arrive one pull (15 minutes) after they are asked for. Copilot and AI app interactions only (operations
-    CopilotInteraction, AIAppInteraction, ConnectedAIAppInteraction)."""
+    records of Hawk AI's latest finished query (every page, up to 10,000 a pull; the rest at the next pull) and starts
+    the next query (unless one is still running) from where the last one ended, so records arrive one pull after they
+    are asked for. The first query looks back lookback_days (7). Copilot and AI app interactions only (operations
+    CopilotInteraction, AIAppInteraction, ConnectedAIAppInteraction). Its cursor is pull_state["purview"]."""
 
     mapping = next(m for m in provider.signal_mappings if m.signal_key == "purview_audit")
     source = _monitoring_destination_source(provider.key)
     queries_url = f"{base_url}/security/auditLog/queries"
+    prior = (state or {}).get("purview") if isinstance((state or {}).get("purview"), dict) else {}
+    cursor = dict(prior)
+    now = datetime.now(timezone.utc)
     records: list[dict[str, Any]] = []
     try:
-        listing = request_with_redirect_validation(
-            "GET", queries_url, source=source, policy=destination_policy, timeout=30.0, client_factory=httpx.Client, headers=headers
-        )
-        listing.raise_for_status()
-        ours = [q for q in _extract_records(listing.json(), "value") if str(q.get("displayName") or "").startswith(PURVIEW_QUERY_PREFIX)]
+        listing = _fetch_raw(provider, replace(mapping, endpoint="", paging="odata", max_records=1000, cursor_field=""), url=queries_url, headers=headers, destination_policy=destination_policy)
+        ours = [q for q in listing if str(q.get("displayName") or "").startswith(PURVIEW_QUERY_PREFIX)]
         ours.sort(key=lambda q: str(q.get("displayName") or ""), reverse=True)
-        finished = next((q for q in ours if q.get("status") == "succeeded"), None)
+        by_id = {str(q.get("id") or ""): q for q in ours}
         pending = any(q.get("status") in {"notStarted", "running"} for q in ours)
-        if finished:
-            records = _fetch_records(
+        target: dict[str, Any] | None = None
+        url = ""
+        resume = str(cursor.get("records_next") or "")
+        if resume and str(cursor.get("query_id") or "") in by_id and _origin(resume) == _origin(queries_url):
+            target, url = by_id[str(cursor["query_id"])], resume
+        else:
+            cursor.pop("records_next", None)
+            cursor.pop("query_id", None)
+            target = next((q for q in ours if q.get("status") == "succeeded" and str(q.get("id")) != str(cursor.get("done_id") or "")), None)
+            if target is not None:
+                url = f"{queries_url}/{target['id']}/records?$top=1000"
+        if target is not None and url:
+            outcome: dict[str, Any] = {}
+            records = _fetch_raw(
                 provider,
-                replace(mapping, endpoint="", max_records=5000),
-                url=f"{queries_url}/{finished['id']}/records?$top=1000",
+                replace(mapping, endpoint="", paging="odata", max_records=PURVIEW_MAX_RECORDS, cursor_field=""),
+                url=url,
                 headers=headers,
                 destination_policy=destination_policy,
+                outcome=outcome,
             )
-        if not pending:
-            window = _time_fields({"lookback_days": 1})
-            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            created = request_with_redirect_validation(
+            if outcome.get("complete", True):
+                cursor["done_id"] = str(target.get("id") or "")
+                cursor.pop("records_next", None)
+                cursor.pop("query_id", None)
+                end = _parse_time(target.get("filterEndDateTime"))
+                if end is not None:
+                    cursor["since"] = _iso(end - timedelta(minutes=15))
+            else:
+                cursor["query_id"] = str(target.get("id") or "")
+                cursor["records_next"] = str(outcome.get("next_url") or "")
+        if not pending and not cursor.get("records_next"):
+            window = read_window({"since": cursor.get("since")}, now=now, lookback_days=_lookback_days(connector_config))
+            created = _send(
                 "POST",
                 queries_url,
                 source=source,
                 policy=destination_policy,
-                timeout=30.0,
-                client_factory=httpx.Client,
                 headers={**headers, "Content-Type": "application/json"},
                 json={
                     "@odata.type": "#microsoft.graph.security.auditLogQuery",
-                    "displayName": f"{PURVIEW_QUERY_PREFIX} {now}",
-                    "filterStartDateTime": window["since_iso"],
-                    "filterEndDateTime": now,
+                    "displayName": f"{PURVIEW_QUERY_PREFIX} {_iso(now)}",
+                    "filterStartDateTime": _iso(window.since),
+                    "filterEndDateTime": _iso(now),
                     "operationFilters": PURVIEW_AI_OPERATIONS,
                 },
             )
             created.raise_for_status()
-    except Exception as exc:  # noqa: BLE001 - said on the connector
+    except Exception as exc:  # noqa: BLE001 - said on the connector; the cursor stays where it was
         errors.append(explain_connector_error(provider, exc, what="Purview audit (/security/auditLog/queries)", permission=mapping.permission))
         return []
+    if stats is not None:
+        stats["ok"] = stats.get("ok", 0) + 1
+    if new_state is not None:
+        new_state["purview"] = cursor
     for record in records:
         items.append(_record_item(provider, mapping, record, details=metadata_only_graph_record(record=record, provider_key=provider.key, signal_type=mapping.signal_type)))
     if not records:
@@ -3898,6 +4703,53 @@ def _defender_endpoint_signals(collection: Any) -> list[PullSignal]:
     return out
 
 
+#: CloudTrail events of one read in one region per pull (at 2 LookupEvents a second, 50 events each: under a minute);
+#: the rest is read at the next pull, from where this one stopped.
+AWS_MAX_EVENTS = 5000
+AWS_MAX_REGIONS = 20
+
+
+def _aws_regions(connector_config: dict[str, Any], secrets: dict[str, Any]) -> list[str]:
+    raw = connector_config.get("regions") or connector_config.get("region") or secrets.get("region") or "us-east-1"
+    values = raw if isinstance(raw, list) else re.split(r"[,\s]+", str(raw))
+    return list(dict.fromkeys(str(v).strip().lower() for v in values if str(v).strip()))
+
+
+def aws_client_from_connector(
+    secrets: dict[str, Any],
+    connector_config: dict[str, Any],
+    *,
+    destination_policy: OutboundDestinationPolicy,
+    http: Any = None,
+) -> tuple[Any, list[str], str | None]:
+    """The AWS client of a connector (its access key, or the role it assumes with an external ID), its regions, or
+    what is wrong in plain words."""
+
+    from app.services.aws_connector_service import AwsClient
+
+    access_key = _first_non_empty(secrets, ["access_key_id", "aws_access_key_id"])
+    secret_key = _first_non_empty(secrets, ["secret_access_key", "aws_secret_access_key"])
+    session_token = _first_non_empty(secrets, ["session_token", "aws_session_token"]) or ""
+    regions = _aws_regions(connector_config, secrets)
+    if not access_key or not secret_key:
+        return None, regions, "AWS: enter the access key ID and secret access key of the Hawk AI IAM user."
+    bad = [r for r in regions if not re.fullmatch(r"[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d", r)]
+    if bad or not regions:
+        return None, regions, f"AWS: '{(bad or [''])[0]}' is not an AWS region (for example us-east-1, eu-west-1)."
+    if len(regions) > AWS_MAX_REGIONS:
+        return None, regions, f"AWS: at most {AWS_MAX_REGIONS} regions."
+    client = AwsClient(access_key=access_key, secret_key=secret_key, session_token=session_token, region=regions[0], policy=destination_policy, http=http)
+    role_arn = str(connector_config.get("role_arn") or "").strip()
+    if role_arn:
+        external_id = str(connector_config.get("external_id") or secrets.get("external_id") or "").strip()
+        client = client.assume_role(role_arn=role_arn, external_id=external_id)
+    return client, regions, None
+
+
+def _aws_cursor_mapping() -> SignalMapping:
+    return replace(PROVIDERS["aws"].signal_mappings[0], cursor_field="time", cursor_order="desc", cursor_overlap=1800)
+
+
 def _pull_aws_signals(
     secrets: dict[str, Any],
     connector_config: dict[str, Any],
@@ -3905,60 +4757,132 @@ def _pull_aws_signals(
     destination_policy: OutboundDestinationPolicy | None = None,
     items: list[dict[str, Any]] | None = None,
     errors: list[str] | None = None,
+    state: dict[str, Any] | None = None,
+    new_state: dict[str, Any] | None = None,
 ) -> tuple[list[PullSignal], str | None]:
-    """CloudTrail (all, and Amazon Bedrock's), IAM roles and Bedrock posture, each read on its own."""
+    """CloudTrail (all, and Amazon Bedrock's) per region from its cursor in pull_state["aws"], IAM roles once, and
+    Bedrock posture per region; each read on its own. LookupEvents is paced to 2 calls a second per region and a
+    throttled call is tried again."""
 
-    from app.services.aws_connector_service import AwsClient
-
-    access_key = _first_non_empty(secrets, ["access_key_id", "aws_access_key_id"])
-    secret_key = _first_non_empty(secrets, ["secret_access_key", "aws_secret_access_key"])
-    session_token = _first_non_empty(secrets, ["session_token", "aws_session_token"]) or ""
-    region = str(connector_config.get("region") or secrets.get("region") or "us-east-1").strip().lower()
-    if not access_key or not secret_key:
-        return [], "AWS: enter the access key ID and secret access key of the Hawk AI IAM user."
-    if not re.fullmatch(r"[a-z]{2}(-gov|-iso[a-z]*)?-[a-z]+-\d", region):
-        return [], f"AWS: '{region}' is not an AWS region (for example us-east-1, eu-west-1)."
-    client = AwsClient(
-        access_key=access_key,
-        secret_key=secret_key,
-        session_token=session_token,
-        region=region,
-        policy=destination_policy or build_monitoring_destination_policy(),
-    )
-    try:
-        days = max(1, min(int(connector_config.get("lookback_days") or 7), 90))
-    except (TypeError, ValueError):
-        days = 7
     provider = PROVIDERS["aws"]
-    reads = {
-        "cloudtrail_events": lambda: client.lookup_events(days=days),
-        "bedrock_events": lambda: client.lookup_events(days=days, event_source="bedrock.amazonaws.com"),
-        "iam_roles": lambda: client.list_roles(),
-        "bedrock_logging": lambda: [client.bedrock_logging()],
-        "bedrock_guardrails": lambda: client.list_guardrails(),
-    }
-    pulled: list[PullSignal] = []
+    policy = destination_policy or build_monitoring_destination_policy()
+    http = _PULL_HTTP.get()
+    try:
+        client, regions, problem = aws_client_from_connector(secrets, connector_config, destination_policy=policy, http=http if http is not None and http.policy is policy else None)
+    except Exception as exc:  # noqa: BLE001 - AssumeRole refused, or the network
+        return [], str(exc) if type(exc).__name__ == "AwsError" else explain_connector_error(provider, exc, what="sts:AssumeRole")
+    if problem:
+        return [], problem
     now = datetime.now(timezone.utc)
+    lookback = _lookback_days(connector_config)
+    old_reads = ((state or {}).get("aws") or {}).get("reads") if isinstance((state or {}).get("aws"), dict) else None
+    old_reads = old_reads if isinstance(old_reads, dict) else {}
+    next_reads: dict[str, Any] = dict(old_reads)
+    cursor_mapping = _aws_cursor_mapping()
+    by_key: dict[str, list[dict[str, Any]]] = {m.signal_key: [] for m in provider.signal_mappings}
     failures: list[str] = []
-    for mapping in provider.signal_mappings:
+    worked = 0
+
+    def run(label: str, fn: Any) -> Any:
+        nonlocal worked
         try:
-            records = reads[mapping.signal_key]()
+            out = fn()
+            worked += 1
+            return out
         except Exception as exc:  # noqa: BLE001 - said per read
-            failures.append(str(exc) if type(exc).__name__ == "AwsError" else explain_connector_error(provider, exc, what=mapping.signal_key))
-            continue
+            failures.append(str(exc) if type(exc).__name__ == "AwsError" else explain_connector_error(provider, exc, what=label))
+            return None
+
+    for region in regions:
+        regional = client.in_region(region)
+        for signal_key, event_source in (("cloudtrail_events", ""), ("bedrock_events", "bedrock.amazonaws.com")):
+            key = f"{region}|{event_source or 'all'}"
+            window = read_window(old_reads.get(key), now=now, lookback_days=lookback)
+            got = run(f"{signal_key} ({region})", lambda: regional.lookup_window(start=window.since, end=window.until, event_source=event_source, max_records=AWS_MAX_EVENTS))
+            if got is None:
+                continue
+            events, complete = got
+            times = [t for t in (_parse_time(e.get("time")) for e in events) if t is not None]
+            outcome = {"complete": complete, "newest": max(times) if times else None, "oldest": min(times) if times else None}
+            next_reads[key] = advance_window(cursor_mapping, window, outcome, now=now)
+            by_key[signal_key].extend(events)
+        logging_row = run(f"bedrock_logging ({region})", regional.bedrock_logging)
+        if logging_row:
+            by_key["bedrock_logging"].append(logging_row)
+        guardrails = run(f"bedrock_guardrails ({region})", regional.list_guardrails)
+        if guardrails:
+            by_key["bedrock_guardrails"].extend(guardrails)
+    roles = run("iam_roles", client.list_roles)
+    if roles:
+        by_key["iam_roles"].extend(roles)
+
+    failures = list(dict.fromkeys(failures))
+    if failures and not worked:
+        return [], " ".join(failures)
+    if new_state is not None:
+        new_state["aws"] = {"reads": next_reads}
+    pulled: list[PullSignal] = []
+    for mapping in provider.signal_mappings:
+        records = by_key.get(mapping.signal_key) or []
         if not records:
             continue
         if items is not None:
             for record in records:
                 items.append(_record_item(provider, mapping, record, details=_scalar_details(record)))
         pulled.append(PullSignal(signal_key=mapping.signal_key, payload={**records[0], "_record_count": len(records)}, observed_at=now))
-    every_read_failed = bool(failures) and len(failures) >= len(provider.signal_mappings)
-    failures = list(dict.fromkeys(failures))
-    if every_read_failed:
-        return [], " ".join(failures)
     if errors is not None:
         errors.extend(failures)
     return pulled, None
+
+
+def aws_test_steps(secrets: dict[str, Any], connector_config: dict[str, Any], *, destination_policy: OutboundDestinationPolicy) -> list[dict[str, Any]]:
+    """Test connection for AWS: sign in (and assume the role), then each read once per region with the pull's own
+    parameters and a page of one. No pull runs and nothing is kept."""
+
+    provider = PROVIDERS["aws"]
+    http = _PULL_HTTP.get()
+    try:
+        client, regions, problem = aws_client_from_connector(secrets, connector_config, destination_policy=destination_policy, http=http if http is not None and http.policy is destination_policy else None)
+    except Exception as exc:  # noqa: BLE001
+        return [{"step": "Sign-in", "ok": False, "message": str(exc) if type(exc).__name__ == "AwsError" else explain_connector_error(provider, exc)}]
+    if problem:
+        return [{"step": "Configuration", "ok": False, "message": problem}]
+    steps: list[dict[str, Any]] = []
+    if str(connector_config.get("role_arn") or "").strip():
+        steps.append({"step": "Sign-in", "ok": True, "message": f"AWS accepted the access key and Hawk AI assumed {connector_config.get('role_arn')}."})
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(days=_lookback_days(connector_config))
+
+    def check(label: str, fn: Any) -> None:
+        try:
+            fn()
+            steps.append({"step": label, "ok": True, "message": f"Read {label}."})
+        except Exception as exc:  # noqa: BLE001
+            steps.append({"step": label, "ok": False, "message": str(exc) if type(exc).__name__ == "AwsError" else explain_connector_error(provider, exc, what=label)})
+
+    for region in regions:
+        regional = client.in_region(region)
+        check(f"CloudTrail events in {region}", lambda: regional.lookup_window(start=since, end=now, max_records=1, page_size=1, max_pages=1))
+        check(f"Bedrock events in {region}", lambda: regional.lookup_window(start=since, end=now, event_source="bedrock.amazonaws.com", max_records=1, page_size=1, max_pages=1))
+        check(f"Bedrock invocation logging in {region}", regional.bedrock_logging)
+        check(f"Bedrock guardrails in {region}", lambda: regional.list_guardrails(max_records=1, page_size=1))
+    check("IAM roles", lambda: client.list_roles(max_records=1, page_size=1))
+    if not any(step["step"] == "Sign-in" for step in steps):
+        signed = any(step["ok"] for step in steps)
+        steps.insert(0, {"step": "Sign-in", "ok": signed, "message": "AWS accepted the access key." if signed else "No read answered."})
+    return steps
+
+
+def _merged_state(state: dict[str, Any] | None, endpoint_collection: Any, new_state: dict[str, Any]) -> dict[str, Any] | None:
+    """The connector's pull_state after a pull: Defender for Endpoint's own keys, the reads' cursors ("reads"),
+    Purview's ("purview") and AWS's ("aws"); what this pull did not touch is kept."""
+
+    if endpoint_collection is not None and getattr(endpoint_collection, "state", None) is not None:
+        merged = dict(endpoint_collection.state)
+    else:
+        merged = dict(state or {})
+    merged.update(new_state)
+    return merged if (merged or state is not None) else None
 
 
 def run_provider_pull(
@@ -3996,89 +4920,99 @@ def run_provider_pull(
     items: list[dict[str, Any]] = []
     read_errors: list[str] = []
     endpoint_collection: Any = None
+    new_state: dict[str, Any] = {}
+    stats: dict[str, int] = {"ok": 0}
     try:
-        if provider.auth_mode == "aws_sdk":
-            aws_policy = destination_policy or build_monitoring_destination_policy()
-            pulled, aws_error = _pull_aws_signals(secrets, connector_config, destination_policy=aws_policy, items=items, errors=read_errors)
-            if aws_error:
-                logger.warning("Connector pull failed: %s: %s", provider_key, aws_error, extra={"provider_key": provider_key, "reason_code": "aws_pull_error"})
-                return ConnectorPullResult(
-                    status="error",
-                    is_stub=False,
-                    stub_reason="",
-                    error=aws_error,
-                    pulled_count=0,
-                    normalized_signals=[],
+        with ExitStack() as stack:
+            if provider.auth_mode == "aws_sdk":
+                aws_policy = destination_policy or build_monitoring_destination_policy()
+                stack.enter_context(connector_http_session(aws_policy, source=_monitoring_destination_source(provider_key)))
+                pulled, aws_error = _pull_aws_signals(secrets, connector_config, destination_policy=aws_policy, items=items, errors=read_errors, state=state, new_state=new_state)
+                if aws_error:
+                    logger.warning("Connector pull failed: %s: %s", provider_key, aws_error, extra={"provider_key": provider_key, "reason_code": "aws_pull_error"})
+                    return ConnectorPullResult(
+                        status="error",
+                        is_stub=False,
+                        stub_reason="",
+                        error=aws_error,
+                        pulled_count=0,
+                        normalized_signals=[],
+                    )
+            elif provider.auth_mode == "checkmarx_one_oauth":
+                policy = validate_monitoring_connector_destination(
+                    provider_key=provider_key,
+                    connector_config=connector_config,
+                    destination_policy=destination_policy,
                 )
-        elif provider.auth_mode == "checkmarx_one_oauth":
-            policy = validate_monitoring_connector_destination(
-                provider_key=provider_key,
-                connector_config=connector_config,
-                destination_policy=destination_policy,
-            )
-            pulled, items, read_errors = _pull_checkmarx(connector_config, secrets, destination_policy=policy)
-        else:
-            policy = validate_monitoring_connector_destination(
-                provider_key=provider_key,
-                connector_config=connector_config,
-                destination_policy=destination_policy,
-            )
-            base_url, headers, auth_error = _authenticate_http(
-                provider,
-                connector_config,
-                secrets,
-                destination_policy=policy,
-            )
-            if auth_error:
-                logger.warning("Connector sign-in failed: %s: %s", provider_key, auth_error, extra={"provider_key": provider_key, "reason_code": "auth_error"})
-                return ConnectorPullResult(
-                    status="error",
-                    is_stub=False,
-                    stub_reason="",
-                    error=auth_error,
-                    pulled_count=0,
-                    normalized_signals=[],
+                pulled, items, read_errors = _pull_checkmarx(connector_config, secrets, destination_policy=policy)
+            else:
+                policy = validate_monitoring_connector_destination(
+                    provider_key=provider_key,
+                    connector_config=connector_config,
+                    destination_policy=destination_policy,
                 )
-            if provider.key == "sailpoint":
-                active_mappings = _sailpoint_signal_mappings(connector_config, secrets)
-            pulled = _pull_http_signals(
-                provider,
-                connector_config=connector_config,
-                secrets=secrets,
-                headers=headers,
-                base_url=base_url,
-                destination_policy=policy,
-                mappings=active_mappings,
-                items=items,
-                errors=read_errors,
-            )
-            if provider.key == "microsoft_365":
-                pulled.extend(_pull_purview_audit(provider, base_url=base_url, headers=headers, connector_config=connector_config, destination_policy=policy, items=items, errors=read_errors))
-            distinct_reads = {(_resolve_endpoint(m.endpoint, read_context(connector_config, secrets)), m.match_any) for m in active_mappings if not m.source}
-            graph_failed = bool(read_errors) and len(read_errors) >= len(distinct_reads)
-            if provider.key == "microsoft_defender":
-                endpoint_collection = _pull_defender_endpoint(
-                    connector_config, secrets, destination_policy=policy, state=state, graph_headers=headers
+                stack.enter_context(
+                    connector_http_session(policy, source=_monitoring_destination_source(provider_key), verify=_connector_verify(provider, connector_config))
                 )
-                if endpoint_collection is not None:
-                    items.extend(endpoint_collection.items)
-                    pulled.extend(_defender_endpoint_signals(endpoint_collection))
-                    endpoint_worked = any(value == "ok" for value in endpoint_collection.parts.values())
-                    read_errors.extend(endpoint_collection.warnings)
-                    if graph_failed and endpoint_worked:
-                        graph_failed = False
-            if read_errors and graph_failed:
-                error_text = " ".join(dict.fromkeys(read_errors))
-                logger.warning("Connector pull failed: %s: %s", provider_key, error_text, extra={"provider_key": provider_key, "reason_code": "pull_error"})
-                return ConnectorPullResult(
-                    status="error",
-                    is_stub=False,
-                    stub_reason="",
-                    error=error_text,
-                    pulled_count=0,
-                    normalized_signals=[],
-                    state=endpoint_collection.state if endpoint_collection is not None else None,
+                base_url, headers, auth_error = _authenticate_http(
+                    provider,
+                    connector_config,
+                    secrets,
+                    destination_policy=policy,
                 )
+                if auth_error:
+                    logger.warning("Connector sign-in failed: %s: %s", provider_key, auth_error, extra={"provider_key": provider_key, "reason_code": "auth_error"})
+                    return ConnectorPullResult(
+                        status="error",
+                        is_stub=False,
+                        stub_reason="",
+                        error=auth_error,
+                        pulled_count=0,
+                        normalized_signals=[],
+                    )
+                if provider.key == "sailpoint":
+                    active_mappings = _sailpoint_signal_mappings(connector_config, secrets)
+                pulled = _pull_http_signals(
+                    provider,
+                    connector_config=connector_config,
+                    secrets=secrets,
+                    headers=headers,
+                    base_url=base_url,
+                    destination_policy=policy,
+                    mappings=active_mappings,
+                    items=items,
+                    errors=read_errors,
+                    state=state,
+                    new_state=new_state,
+                    stats=stats,
+                )
+                if provider.key == "microsoft_365":
+                    pulled.extend(_pull_purview_audit(provider, base_url=base_url, headers=headers, connector_config=connector_config, destination_policy=policy, items=items, errors=read_errors, state=state, new_state=new_state, stats=stats))
+                # Every read failed (none answered): the pull failed. Some failed: it is partial.
+                graph_failed = bool(read_errors) and not stats.get("ok")
+                if provider.key == "microsoft_defender":
+                    endpoint_collection = _pull_defender_endpoint(
+                        connector_config, secrets, destination_policy=policy, state=state, graph_headers=headers
+                    )
+                    if endpoint_collection is not None:
+                        items.extend(endpoint_collection.items)
+                        pulled.extend(_defender_endpoint_signals(endpoint_collection))
+                        endpoint_worked = any(value == "ok" for value in endpoint_collection.parts.values())
+                        read_errors.extend(endpoint_collection.warnings)
+                        if graph_failed and endpoint_worked:
+                            graph_failed = False
+                if read_errors and graph_failed:
+                    error_text = " ".join(dict.fromkeys(read_errors))
+                    logger.warning("Connector pull failed: %s: %s", provider_key, error_text, extra={"provider_key": provider_key, "reason_code": "pull_error"})
+                    return ConnectorPullResult(
+                        status="error",
+                        is_stub=False,
+                        stub_reason="",
+                        error=error_text,
+                        pulled_count=0,
+                        normalized_signals=[],
+                        state=_merged_state(state, endpoint_collection, new_state),
+                    )
     except Exception as exc:  # noqa: BLE001
         message = explain_connector_error(provider, exc)
         logger.warning(
@@ -4252,7 +5186,7 @@ def run_provider_pull(
         normalized_signals=normalized,
         items=items,
         warnings=warnings,
-        state=endpoint_collection.state if endpoint_collection is not None else None,
+        state=_merged_state(state, endpoint_collection, new_state),
         discovery=list(endpoint_collection.discovery) if endpoint_collection is not None else [],
         carried_counts=dict(endpoint_collection.carried_counts) if endpoint_collection is not None else {},
     )
@@ -4273,6 +5207,20 @@ def has_health_check(provider_key: str) -> bool:
     return bool(provider and provider.supports_live_pull and provider.auth_mode != "aws_sdk" and provider.signal_mappings)
 
 
+def _probe_mapping(mappings: tuple[SignalMapping, ...]) -> SignalMapping | None:
+    return next((m for m in mappings if not m.source and m.endpoint and not m.endpoint.startswith("custom:") and not m.per_parent), None)
+
+
+def probe_url(provider: ProviderDefinition, mapping: SignalMapping, *, base_url: str, fields: dict[str, Any]) -> str:
+    """The health probe's one read: the first read of the pull over the last hour, a page of one, no server-side
+    filter, and for Netskope an index of its own started a minute ago (never the pull's iterator, never "next")."""
+
+    now = datetime.now(timezone.utc)
+    resolved = _mapping_fields(mapping, fields, ReadWindow(since=now - timedelta(hours=1), until=now), probe=True)
+    endpoint = small_page_endpoint(_resolve_endpoint(mapping.endpoint, resolved))
+    return endpoint if endpoint.startswith("https://") else f"{base_url}{endpoint}"
+
+
 def check_connector_health(
     *,
     provider_key: str,
@@ -4280,9 +5228,10 @@ def check_connector_health(
     secrets: dict[str, Any],
     destination_policy: OutboundDestinationPolicy | None = None,
 ) -> None:
-    """One small look with the connector's own credentials, as its live pull starts: sign in, then the first read of
-    the pull. Nothing is kept. Raises ConnectorHealthError (with the far side's status when it answered); the timeouts
-    and refused connections of httpx are left as they are, so the self-check can tell an outage from a refusal."""
+    """A light look with the connector's own credentials, every few minutes: sign in, then one tiny read (a page of
+    one, the last hour). Nothing is kept and nothing moves: no pull cursor, no vendor iterator. Raises
+    ConnectorHealthError (with the far side's status when it answered); the timeouts and refused connections of httpx
+    are left as they are, so the self-check can tell an outage from a refusal."""
 
     provider = PROVIDERS.get(provider_key)
     if provider is None or not has_health_check(provider_key):
@@ -4292,20 +5241,17 @@ def check_connector_health(
         connector_config=connector_config,
         destination_policy=destination_policy,
     )
-    base_url, headers, auth_error = _authenticate_http(provider, connector_config, secrets, destination_policy=policy)
-    if auth_error:
-        found = re.search(r"\((\d{3})\)", auth_error)
-        raise ConnectorHealthError(auth_error, int(found.group(1)) if found else None)
-    mappings = _sailpoint_signal_mappings(connector_config, secrets) if provider.key == "sailpoint" else provider.signal_mappings
-    endpoint = _resolve_endpoint(mappings[0].endpoint, read_context(connector_config, secrets))
-    response = request_with_redirect_validation(
-        "GET",
-        f"{base_url}{endpoint}",
-        source=_monitoring_destination_source(provider.key),
-        policy=policy,
-        timeout=20.0,
-        client_factory=httpx.Client,
-        headers=headers,
-    )
+    source = _monitoring_destination_source(provider.key)
+    with connector_http_session(policy, source=source, verify=_connector_verify(provider, connector_config)):
+        base_url, headers, auth_error = _authenticate_http(provider, connector_config, secrets, destination_policy=policy)
+        if auth_error:
+            found = re.search(r"\((\d{3})\)", auth_error)
+            raise ConnectorHealthError(auth_error, int(found.group(1)) if found else None)
+        mappings = _sailpoint_signal_mappings(connector_config, secrets) if provider.key == "sailpoint" else provider.signal_mappings
+        mapping = _probe_mapping(tuple(mappings))
+        if mapping is None:
+            return
+        url = probe_url(provider, mapping, base_url=base_url, fields=read_context(connector_config, secrets))
+        response = _send("GET", url, source=source, policy=policy, timeout=20.0, retry=False, headers=headers)
     if response.status_code >= 400:
         raise ConnectorHealthError(f"{provider.display_name} answered {response.status_code}.", response.status_code)

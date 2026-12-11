@@ -391,12 +391,16 @@ def test_a_connector_health_check_signs_in_and_reads_once(monkeypatch):
 
     monkeypatch.setattr(integration_connector_service, "validate_monitoring_connector_destination", lambda **kw: type("Policy", (), {"validate": lambda self, url, source=None: None})())
     status = {"now": 200}
-    monkeypatch.setattr(integration_connector_service, "request_with_redirect_validation", lambda method, url, **kw: calls.append((method, url, kw["headers"])) or Answer(status["now"]))
+    from app.services import connector_http
+
+    monkeypatch.setattr(connector_http, "request_with_redirect_validation", lambda method, url, **kw: calls.append((method, url, kw["headers"])) or Answer(status["now"]))
     assert integration_connector_service.has_health_check("entra_id") and not integration_connector_service.has_health_check("checkmarx_nope")
     integration_connector_service.check_connector_health(provider_key="entra_id", connector_config={}, secrets={"access_token": "tok"})
+    # One tiny read: a page of one over the last hour, not the pull's read.
+    assert len(calls) == 1
     method, url, sent = calls[-1]
     assert (method, sent) == ("GET", {"Authorization": "Bearer tok"})
-    assert url.startswith("https://graph.microsoft.com/v1.0/auditLogs/signIns?$top=500&$filter=createdDateTime ge ")
+    assert url.startswith("https://graph.microsoft.com/v1.0/auditLogs/signIns?$top=1&$filter=createdDateTime ge ")
     status["now"] = 503
     with pytest.raises(integration_connector_service.ConnectorHealthError) as error:
         integration_connector_service.check_connector_health(provider_key="entra_id", connector_config={}, secrets={"access_token": "tok"})

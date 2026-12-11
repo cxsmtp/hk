@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { shouldApplyConnectorOperation } from "@/lib/connector-control-room-state";
+import { repairSetupValues } from "@/lib/connector-setup-prefill";
 import type { Connector, ConnectorEvaluation, ConnectorProviderCatalogItem, EnterpriseDenominatorItem, EnterpriseDenominatorStatus, SourceConnectionSetupFamily, SourceConnectionSetupFlow } from "@/lib/types";
 
 const MICROSOFT_GRAPH_PROVIDERS = new Set([
@@ -381,6 +382,12 @@ export default function IntegrationsPage() {
     const selected = connectors.find((connector) => connector.id === selectedConnectorId);
     return selected?.provider_key === selectedProvider ? selected : null;
   }, [connectors, selectedConnectorId, selectedProvider, setupFields.length]);
+  /** A repair's selects start from what the connector is saved with (CyberArk's variant worked out for one saved
+   * before the choice existed), so saving without touching them never changes them. */
+  const repairDefaults = useMemo(
+    () => (setupRepairTarget ? repairSetupValues(setupRepairTarget.provider_key, setupFields, setupRepairTarget.config) : {}),
+    [setupFields, setupRepairTarget],
+  );
 
   function setupPayload(): { config: Record<string, unknown>; secrets: Record<string, string>; missing: string[] } {
     const config: Record<string, unknown> = {};
@@ -392,7 +399,7 @@ export default function IntegrationsPage() {
       return { config, secrets, missing };
     }
     for (const field of setupFields) {
-      const value = (setupValues[field.key] ?? (field.kind === "select" ? field.options?.[0]?.value ?? "" : "")).trim();
+      const value = (setupValues[field.key] ?? (field.kind === "select" ? repairDefaults[field.key] ?? field.options?.[0]?.value ?? "" : "")).trim();
       if (!value) {
         if (field.required && !setupRepairTarget) missing.push(field.label);
         continue;
@@ -866,11 +873,21 @@ export default function IntegrationsPage() {
                     <select
                       id={`setup-${field.key}`}
                       className="mt-1 h-10 w-full rounded-md border border-[#303a50] bg-[#0b1018] px-3 text-sm text-slate-200"
-                      value={setupValues[field.key] ?? field.options?.[0]?.value ?? ""}
+                      value={setupValues[field.key] ?? repairDefaults[field.key] ?? field.options?.[0]?.value ?? ""}
                       onChange={(event) => setSetupValues((current) => ({ ...current, [field.key]: event.target.value }))}
                     >
                       {(field.options ?? []).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
+                  ) : field.kind === "multiline" ? (
+                    <textarea
+                      id={`setup-${field.key}`}
+                      className="mt-1 h-24 w-full rounded-md border border-[#1e2433] bg-[#0e1018] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+                      value={setupValues[field.key] ?? ""}
+                      onChange={(event) => setSetupValues((current) => ({ ...current, [field.key]: event.target.value }))}
+                      spellCheck={false}
+                      autoComplete="off"
+                      placeholder="-----BEGIN CERTIFICATE-----"
+                    />
                   ) : field.kind === "secret_multiline" ? (
                     <textarea
                       id={`setup-${field.key}`}

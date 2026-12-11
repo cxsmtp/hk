@@ -267,15 +267,24 @@ def _handler(state: State):
                 if path.endswith("/labels"):
                     return self._send(200, {"labels": [{"id": "INBOX", "name": "INBOX", "type": "system"}]})
                 if path.endswith("/messages"):
+                    # messages.list answers ids only, newest first; an empty answer has no "messages" key.
+                    if "after:" not in query.get("q", ""):
+                        return self._send(400, {"error": {"code": 400, "message": "Invalid query"}})
                     return self._send(200, {"messages": [{"id": "m1", "threadId": "t1"}], "resultSizeEstimate": 1})
+                if "/messages/" in path:
+                    if query.get("format") != "metadata":
+                        return self._send(403, {"error": {"code": 403, "message": "Metadata scope does not allow format FULL"}})
+                    return self._send(200, {"id": path.rsplit("/", 1)[-1], "threadId": "t1", "labelIds": ["INBOX"], "snippet": "secret body text", "internalDate": "1765300000000", "payload": {"headers": [{"name": "Subject", "value": "Try ChatGPT for the board pack"}, {"name": "From", "value": "cfo@acme.example"}, {"name": "To", "value": "ceo@acme.example"}, {"name": "Date", "value": "Tue, 9 Dec 2026 17:06:40 +0000"}]}})
             app = path.rsplit("/", 1)[-1]
-            assert query.get("startTime", "").endswith("Z")
+            assert query.get("startTime", "").endswith("Z") and query.get("endTime", "").endswith("Z")
             if app == "drive" and query.get("pageToken") != "p2":
                 return self._send(200, {"kind": "admin#reports#activities", "nextPageToken": "p2", "items": [_gact("drive", 1, "change_user_access", {"doc_title": "Budget", "visibility": "people_with_link"})]})
             if app == "drive":
                 return self._send(200, {"kind": "admin#reports#activities", "items": [_gact("drive", 2, "download", {"doc_title": "Roadmap"})]})
             if app == "gemini_in_workspace_apps":
                 return self._send(200, {"kind": "admin#reports#activities", "items": [_gact("gemini_in_workspace_apps", 3, "feature_utilization", {"app_name": "docs", "action": "summarize", "event_category": "active"})]})
+            if app == "gemini_notebook":  # NotebookLM (a documented applicationName)
+                return self._send(200, {"kind": "admin#reports#activities"})
             if app == "token":
                 return self._send(200, {"kind": "admin#reports#activities", "items": [_gact("token", 4, "authorize", {"app_name": "Otter.ai", "client_id": "otter-123", "scope": "https://www.googleapis.com/auth/calendar"})]})
             if app in {"admin", "login"}:
@@ -323,6 +332,9 @@ def _handler(state: State):
                 return self._send(200, {"data": [{"starting_at": "2026-12-08T00:00:00Z", "ending_at": "2026-12-09T00:00:00Z", "results": [{"currency": "USD", "amount": "1234.5", "workspace_id": "wrkspc_1", "description": "Claude Opus 5.5 Usage - Input Tokens"}]}], "has_more": False})
             if path == "/v1/organizations/workspaces":
                 return self._send(200, {"data": [{"id": "wrkspc_1", "type": "workspace", "name": "Support", "created_at": "2026-01-01T00:00:00Z", "archived_at": None}], "has_more": False, "first_id": "wrkspc_1", "last_id": "wrkspc_1"})
+            if path.startswith("/v1/organizations/workspaces/") and path.endswith("/members"):
+                workspace = path.split("/")[4]
+                return self._send(200, {"data": [{"type": "workspace_member", "user_id": "user_1", "workspace_id": workspace, "workspace_role": "workspace_admin"}], "has_more": False, "first_id": "user_1", "last_id": "user_1"})
             if path == "/v1/organizations/api_keys":
                 if query.get("after_id") == "apikey_1":
                     return self._send(200, {"data": [{"id": "apikey_2", "type": "api_key", "name": "old ci key", "status": "active", "created_at": "2025-01-01T00:00:00Z", "workspace_id": None, "partial_key_hint": "sk-ant-api03-R2D...igAA"}], "has_more": False, "last_id": "apikey_2"})
@@ -545,7 +557,7 @@ def test_teams_no_longer_asks_for_chats_which_app_only_tokens_cannot_read(env, v
     connector_id = _graph(env, "teams")
     card = _pull(env, connector_id)
     assert card["last_pull_status"] == "success", (card["last_pull_message"], card.get("last_pull_error"))
-    assert card["item_counts"] == {"chat_messages": 1, "channel_messages": 1, "ai_usage": 2}
+    assert card["item_counts"] == {"teams_apps": 1, "teams_inventory": 1, "ai_usage": 2}
     assert "/v1.0/chats" not in " ".join(_paths(vendors, "graph.microsoft.com"))
 
 
@@ -626,6 +638,10 @@ def test_gmail_reads_the_chosen_mailbox_as_the_service_account(env, vendors) -> 
     assert card["last_pull_status"] == "success", (card["last_pull_message"], card.get("last_pull_error"))
     assert card["item_counts"] == {"messages": 1, "labels": 1, "ai_usage": 1}
     assert any(p.startswith("/gmail/v1/users/me/messages?") for p in _paths(vendors, "gmail.googleapis.com"))
+    # messages.list answers ids only: each message's headers come from messages.get (format=metadata), no body.
+    message = _items(env, connector_id, item_type="messages")["items"][0]
+    assert message["title"] == "Try ChatGPT for the board pack" and message["details"]["from"] == "cfo@acme.example"
+    assert "secret body text" not in json.dumps(message)
 
 
 # ── OpenAI / Anthropic ──────────────────────────────────────────────────────────────────────────────────────────
@@ -656,7 +672,10 @@ def test_anthropic_admin_key_reads_usage_report_workspaces_keys_users_and_costs(
     connector_id = _create(env, "anthropic", {}, {"api_key": "sk-ant-admin01-hawk"})
     card = _pull(env, connector_id)
     assert card["last_pull_status"] == "success", (card["last_pull_message"], card.get("last_pull_error"))
-    assert card["item_counts"] == {"usage": 1, "workspace_membership": 1, "api_keys": 2, "users": 1, "costs": 1}
+    # Workspaces, then each workspace's members (/v1/organizations/workspaces/{id}/members).
+    assert card["item_counts"] == {"usage": 1, "workspaces": 1, "workspace_membership": 1, "api_keys": 2, "users": 1, "costs": 1}
+    member = _items(env, connector_id, item_type="workspace_membership")["items"][0]
+    assert member["details"]["workspace_role"] == "workspace_admin" and member["details"]["workspace_id"] == "wrkspc_1"
     paths = _paths(vendors, "api.anthropic.com")
     assert any(p.startswith("/v1/organizations/usage_report/messages?") and "starting_at=" in p for p in paths)
     assert not any(p.startswith("/v1/organizations/usage?") for p in paths)
@@ -759,7 +778,7 @@ def test_zscaler_oneapi_signs_in_at_zidentity_with_the_audience(env, vendors) ->
     connector_id = _create(env, "zscaler", {"vanity_domain": "acme"}, {"client_id": "zs-client", "client_secret": "zs-secret"})
     card = _pull(env, connector_id)
     assert card["last_pull_status"] == "success", (card["last_pull_message"], card.get("last_pull_error"))
-    assert card["item_counts"] == {"audit_logs": 1, "firewall_rules": 1, "url_categories": 1}
+    assert card["item_counts"] == {"url_filtering_rules": 1, "firewall_rules": 1, "url_categories": 1}
     bad = _create(env, "zscaler", {"vanity_domain": "acme"}, {"client_id": "zs-client", "client_secret": "nope"})
     assert "refused" in _pull(env, bad)["last_pull_error"]
 

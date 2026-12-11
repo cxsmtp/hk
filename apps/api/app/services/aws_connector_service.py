@@ -17,14 +17,18 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 import httpx
 
-from app.services.outbound_destination_policy import OutboundDestinationPolicy, request_with_redirect_validation
+from app.services import connector_http
+from app.services.connector_http import ConnectorHttp
+from app.services.outbound_destination_policy import OutboundDestinationPolicy
 
 SOURCE = "monitoring:aws"
 CLOUDTRAIL_TARGET = "com.amazonaws.cloudtrail.v20131101.CloudTrail_20131101.LookupEvents"
@@ -136,10 +140,55 @@ def _explain(response: httpx.Response, *, permission: str) -> AwsError:
     return AwsError(f"AWS answered {response.status_code}{' ' + code if code else ''}.{said}", response.status_code)
 
 
+#: CloudTrail LookupEvents: 2 requests per second per account per region (docs.aws.amazon.com/awscloudtrail/latest/
+#: APIReference/API_LookupEvents.html); calls in one region are spaced by at least this.
+LOOKUP_INTERVAL_SECONDS = 0.5
+LOOKUP_MAX_PAGES = 400
+_clock = time.monotonic
+
+#: AWS answers a throttled request 400 (JSON __type ThrottlingException, XML Code Throttling) or 429/503.
+_THROTTLE_CODES = ("ThrottlingException", "Throttling", "TooManyRequestsException", "RequestLimitExceeded", "SlowDown")
+
+
+def _throttled(response: Any) -> bool:
+    if int(getattr(response, "status_code", 0) or 0) not in {400, 429, 503}:
+        return False
+    try:
+        text = str(response.text or "")[:4000]
+    except Exception:  # noqa: BLE001
+        return False
+    return any(f'"{code}"' in text or f"#{code}" in text or f"<Code>{code}</Code>" in text for code in _THROTTLE_CODES)
+
+
+ROLE_ARN = re.compile(r"arn:aws[a-z-]*:iam::\d{12}:role/[\w+=,.@/-]{1,512}")
+
+
 class AwsClient:
-    def __init__(self, *, access_key: str, secret_key: str, session_token: str, region: str, policy: OutboundDestinationPolicy) -> None:
+    def __init__(
+        self,
+        *,
+        access_key: str,
+        secret_key: str,
+        session_token: str,
+        region: str,
+        policy: OutboundDestinationPolicy,
+        http: ConnectorHttp | None = None,
+    ) -> None:
         self.access_key, self.secret_key, self.session_token = access_key, secret_key, session_token
         self.region, self.policy = region, policy
+        self.http = http
+        self._last_lookup: dict[str, float] = {}
+
+    def in_region(self, region: str) -> "AwsClient":
+        other = AwsClient(access_key=self.access_key, secret_key=self.secret_key, session_token=self.session_token, region=region, policy=self.policy, http=self.http)
+        other._last_lookup = self._last_lookup  # the pacing is per account and region, whichever client asks
+        return other
+
+    def _sleep(self, seconds: float) -> None:
+        if self.http is not None:
+            self.http.sleep(seconds)
+        else:
+            connector_http._sleep(seconds)
 
     def call(self, method: str, url: str, *, service: str, region: str | None = None, body: bytes = b"", headers: dict[str, str] | None = None, permission: str) -> httpx.Response:
         signed = signed_headers(
@@ -153,30 +202,47 @@ class AwsClient:
             body=body,
             headers=headers,
         )
-        response = request_with_redirect_validation(
-            method,
-            url,
-            source=SOURCE,
-            policy=self.policy,
-            timeout=30.0,
-            client_factory=httpx.Client,
-            headers=signed,
-            content=body if body else None,
-        )
+        kwargs: dict[str, Any] = {"headers": signed, "content": body if body else None, "retry_if": _throttled}
+        if self.http is not None:
+            response = self.http.request(method, url, **kwargs)
+        else:
+            with ConnectorHttp(policy=self.policy, source=SOURCE) as http:
+                response = http.request(method, url, **kwargs)
         if response.status_code >= 400:
             raise _explain(response, permission=permission)
         return response
 
-    def lookup_events(self, *, days: int, event_source: str = "", max_records: int = 500) -> list[dict[str, Any]]:
+    def _pace(self) -> None:
+        last = self._last_lookup.get(self.region)
+        if last is not None:
+            wait = LOOKUP_INTERVAL_SECONDS - (_clock() - last)
+            if wait > 0:
+                self._sleep(wait)
+        self._last_lookup[self.region] = _clock()
+
+    def lookup_window(
+        self,
+        *,
+        start: datetime,
+        end: datetime,
+        event_source: str = "",
+        max_records: int = 5000,
+        page_size: int = 50,
+        max_pages: int = LOOKUP_MAX_PAGES,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """CloudTrail events between start and end (inclusive), newest first, every page until max_records; and
+        whether every page was read. Bedrock's stream-completion records (eventType AwsServiceEvent, the same
+        eventName as the InvokeModelWithResponseStream or ConverseStream call they complete) are left out, so each
+        call counts once."""
+
         url = f"https://cloudtrail.{self.region}.amazonaws.com/"
-        request: dict[str, Any] = {
-            "MaxResults": 50,
-            "StartTime": int((datetime.now(timezone.utc) - timedelta(days=days)).timestamp()),
-        }
+        request: dict[str, Any] = {"MaxResults": max(1, min(int(page_size), 50)), "StartTime": int(start.timestamp()), "EndTime": int(end.timestamp())}
         if event_source:
             request["LookupAttributes"] = [{"AttributeKey": "EventSource", "AttributeValue": event_source}]
         events: list[dict[str, Any]] = []
-        for _ in range(20):
+        complete = True
+        for page in range(max(1, int(max_pages))):
+            self._pace()
             body = json.dumps(request).encode()
             response = self.call(
                 "POST",
@@ -188,18 +254,60 @@ class AwsClient:
             )
             payload = response.json()
             for event in payload.get("Events") or []:
-                events.append(_event_record(event))
+                record = _event_record(event)
+                if record.get("eventType") == "AwsServiceEvent":
+                    continue
+                events.append(record)
             token = payload.get("NextToken")
-            if not token or len(events) >= max_records:
+            if not token:
+                break
+            if len(events) >= max_records or page + 1 >= max_pages:
+                complete = False
                 break
             request["NextToken"] = token
-        return events[:max_records]
+        return events, complete
 
-    def list_roles(self, *, max_records: int = 2000) -> list[dict[str, Any]]:
+    def lookup_events(self, *, days: int, event_source: str = "", max_records: int = 500) -> list[dict[str, Any]]:
+        end = datetime.now(timezone.utc)
+        return self.lookup_window(start=end - timedelta(days=days), end=end, event_source=event_source, max_records=max_records)[0]
+
+    def assume_role(self, *, role_arn: str, external_id: str = "", session_name: str = "HawkAI", duration_seconds: int = 3600) -> "AwsClient":
+        """sts:AssumeRole (Query API, Version 2011-06-15) at the regional STS endpoint, signed with these credentials;
+        the role's temporary credentials sign every later read."""
+
+        if not ROLE_ARN.fullmatch(role_arn):
+            raise AwsError(f"AWS: '{role_arn[:200]}' is not a role ARN (arn:aws:iam::<account>:role/<name>).")
+        if external_id and not re.fullmatch(r"[\w+=,.@:/-]{2,1224}", external_id):
+            raise AwsError("AWS: the external ID must be 2 to 1,224 letters, digits or +=,.@:/-_.")
+        form = {"Action": "AssumeRole", "Version": "2011-06-15", "RoleArn": role_arn, "RoleSessionName": session_name, "DurationSeconds": str(duration_seconds)}
+        if external_id:
+            form["ExternalId"] = external_id
+        body = urlencode(form).encode()
+        response = self.call(
+            "POST",
+            f"https://sts.{self.region}.amazonaws.com/",
+            service="sts",
+            body=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded; charset=utf-8"},
+            permission=f"sts:AssumeRole on {role_arn} (and the role's trust policy must allow this user{' with this external ID' if external_id else ''})",
+        )
+        root = _parse_xml(response.text)
+
+        def text(name: str) -> str:
+            return next((el.text or "" for el in root.iter() if el.tag.endswith(name)), "")
+
+        access, secret, token = text("AccessKeyId"), text("SecretAccessKey"), text("SessionToken")
+        if not access or not secret or not token:
+            raise AwsError("AWS: AssumeRole answered without credentials.")
+        assumed = AwsClient(access_key=access, secret_key=secret, session_token=token, region=self.region, policy=self.policy, http=self.http)
+        assumed._last_lookup = self._last_lookup
+        return assumed
+
+    def list_roles(self, *, max_records: int = 2000, page_size: int = 1000) -> list[dict[str, Any]]:
         roles: list[dict[str, Any]] = []
         marker = ""
-        for _ in range(20):
-            query = "Action=ListRoles&Version=2010-05-08&MaxItems=1000" + (f"&Marker={quote(marker, safe='')}" if marker else "")
+        for _ in range(50):
+            query = f"Action=ListRoles&Version=2010-05-08&MaxItems={max(1, min(int(page_size), 1000))}" + (f"&Marker={quote(marker, safe='')}" if marker else "")
             response = self.call("GET", f"https://iam.amazonaws.com/?{query}", service="iam", region="us-east-1", permission="iam:ListRoles")
             root = _parse_xml(response.text)
             for member in root.iter():
@@ -240,14 +348,14 @@ class AwsClient:
             "embeddingDataDeliveryEnabled": config.get("embeddingDataDeliveryEnabled"),
         }
 
-    def list_guardrails(self, *, max_records: int = 500) -> list[dict[str, Any]]:
+    def list_guardrails(self, *, max_records: int = 500, page_size: int = 100) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         token = ""
-        for _ in range(10):
-            url = f"https://bedrock.{self.region}.amazonaws.com/guardrails?maxResults=100" + (f"&nextToken={quote(token, safe='')}" if token else "")
+        for _ in range(20):
+            url = f"https://bedrock.{self.region}.amazonaws.com/guardrails?maxResults={max(1, min(int(page_size), 1000))}" + (f"&nextToken={quote(token, safe='')}" if token else "")
             payload = self.call("GET", url, service="bedrock", permission="bedrock:ListGuardrails").json() or {}
             for row in payload.get("guardrails") or []:
-                rows.append({"id": row.get("arn") or row.get("id"), "name": row.get("name"), "status": row.get("status"), "version": row.get("version"), "updatedAt": row.get("updatedAt"), "createdAt": row.get("createdAt")})
+                rows.append({"id": row.get("arn") or row.get("id"), "name": row.get("name"), "status": row.get("status"), "version": row.get("version"), "updatedAt": row.get("updatedAt"), "createdAt": row.get("createdAt"), "region": self.region})
             token = str(payload.get("nextToken") or "")
             if not token or len(rows) >= max_records:
                 break
@@ -268,6 +376,7 @@ def _event_record(event: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": event.get("EventId"),
         "eventName": event.get("EventName"),
+        "eventType": detail.get("eventType"),
         "title": f"{event.get('EventName')} by {event.get('Username') or identity.get('arn') or 'unknown'}",
         "eventSource": event.get("EventSource"),
         "username": event.get("Username"),
