@@ -18,7 +18,10 @@ export default function OIDCCallbackPage() {
 
   useEffect(() => {
     const fragment = window.location.hash.startsWith("#") ? window.location.hash.slice(1) : "";
-    const ticket = new URLSearchParams(fragment).get("ticket");
+    const params = new URLSearchParams(fragment);
+    const ticket = params.get("ticket");
+    // A SAML sign-in (apps/api/app/api/routers/sso.py) hands its ticket over the same way, marked via=saml.
+    const viaSaml = params.get("via") === "saml";
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
     if (!ticket) {
       setMessage("Sign in could not be completed.");
@@ -26,7 +29,7 @@ export default function OIDCCallbackPage() {
       return;
     }
     let active = true;
-    api.oidcComplete(ticket).then((result) => {
+    (viaSaml ? api.samlComplete(ticket) : api.oidcComplete(ticket)).then((result) => {
       if (!active) return;
       const login = result as LoginResponse;
       const tenantId = login.selected_tenant_id || login.tenants?.[0]?.id;

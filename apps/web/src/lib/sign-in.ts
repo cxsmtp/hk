@@ -55,6 +55,10 @@ export const SSO_REFUSALS: Record<string, string> = {
   busy: "Too many sign-in attempts from this address. Wait a few minutes.",
   // Hawk's own rule: the identity provider must vouch for a second factor (amr).
   mfa: "The identity provider did not confirm a second factor for this sign-in. Ask an administrator.",
+  // SAML (apps/api/app/services/saml_service.py).
+  replay: "That sign-in answer was already used. Start again from this page.",
+  unsolicited: "Sign-in started at the identity provider is not allowed here. Use \"Sign in with SSO\" on this page.",
+  elsewhere: "You also belong to another workspace that does not use this identity provider. Sign in with that workspace's own sign-in.",
 };
 
 /** The sentence for a #sso=<code> address, or "" when the address has none. */

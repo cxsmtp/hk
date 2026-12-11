@@ -772,6 +772,11 @@ export const api = {
     request<LoginResponse>("/auth/select-tenant", { method: "POST", body: JSON.stringify({ tenant_id: tenantId }) }),
   oidcComplete: (ticket: string) =>
     request<LoginResponse>("/auth/oidc/complete", { method: "POST", body: JSON.stringify({ ticket }) }, false),
+  // SAML 2.0 (app/api/routers/sso.py): the workspace's identity provider, found by the email's domain.
+  samlStart: (workspace: string) =>
+    request<{ authorization_url: string }>(`/auth/saml/${encodeURIComponent(workspace)}/start`, undefined, false),
+  samlComplete: (ticket: string) =>
+    request<LoginResponse>("/auth/saml/complete", { method: "POST", body: JSON.stringify({ ticket }) }, false),
   me: () => request<CurrentUser>("/auth/me"),
   // Sign out: the API revokes this sign-in's refresh token and clears the session cookies.
   signOut: () => request<{ ok: boolean }>("/auth/refresh/sign-out", { method: "POST", body: "{}" }, false),

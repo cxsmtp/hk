@@ -18,6 +18,7 @@ import { errorMessageFrom } from "@/lib/licence";
 import { defaultRouteForRole } from "@/lib/navigation";
 import { rememberWorkspace, rememberedWorkspace, workspaceFromAddress, workspaceToOpen } from "@/lib/workspace";
 import { isTwoStepChallenge, refusalFrom, ssoRefusal, twoStepHint } from "@/lib/sign-in";
+import { samlWorkspace } from "@/lib/sso";
 import type { TwoStepChallenge } from "@/lib/sign-in";
 import type { LoginResponse } from "@/lib/types";
 import { SignInFrame } from "@/components/sign-in-frame";
@@ -113,7 +114,9 @@ export default function LoginPage() {
   async function startOIDC(providerKey: string) {
     setLoading(true);
     try {
-      const result = await api.oidcStart(providerKey, workspace);
+      // A workspace's own SAML identity provider ("saml:<workspace>", apps/api/app/api/routers/sso.py), or OpenID Connect.
+      const saml = samlWorkspace(providerKey);
+      const result = saml ? await api.samlStart(saml) : await api.oidcStart(providerKey, workspace);
       window.location.assign(result.authorization_url);
     } catch {
       toast.error("Single sign-on is unavailable");
@@ -125,7 +128,7 @@ export default function LoginPage() {
   async function discoverSSO() {
     const address = email.trim();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) {
-      setSsoStatus("Enter your work email first, then continue with single sign-on.");
+      setSsoStatus("Enter your work email first, then sign in with SSO.");
       return;
     }
     setSsoStatus("Looking up your organisation's single sign-on…");
@@ -464,9 +467,9 @@ export default function LoginPage() {
                     Continue with {provider.display_name}
                   </Button>
                 ))}
-                {ssoByEmail && !oidcProviders.length ? (
+                {ssoByEmail ? (
                   <Button type="button" variant="outline" className="w-full" disabled={loading} onClick={() => void discoverSSO()} data-ui="sso-by-email">
-                    Continue with single sign-on
+                    Sign in with SSO
                   </Button>
                 ) : null}
                 {ssoStatus ? <p role="status" aria-live="polite" className="text-sm text-slate-400">{ssoStatus}</p> : null}
