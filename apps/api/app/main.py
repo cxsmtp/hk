@@ -30,6 +30,7 @@ from app.api.routers import notifications
 from app.api.routers import scim, sso
 from app.core.access_gate import AccessRequired, access_required_response
 from app.services import extension_downloads
+from app.services.https_proxy import PERMISSIONS_POLICY
 from app.core.config import configured_secret_sources, settings
 from app.core.input_guard import INVALID_INPUT_MESSAGE, NUL_DETAIL, is_input_data_error, nul_refusal
 from app.core.licence_gate import licence_gate
@@ -724,7 +725,7 @@ async def production_security_headers_and_size_middleware(request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Permissions-Policy"] = PERMISSIONS_POLICY
     return response
 
 

@@ -37,6 +37,29 @@ CADDYFILE = "Caddyfile"
 CHALLENGE_PREFIX = "/.well-known/acme-challenge/"
 #: The evidence signing public keys (app/services/evidence_signing.py WELL_KNOWN_PATH), answered by the API.
 EVIDENCE_KEYS_PATH = "/.well-known/hawk-evidence-keys.json"
+# What the console never asks the browser for, on every response (the console's own copy: apps/web/src/lib/security-headers.mjs).
+PERMISSIONS_POLICY = ", ".join(
+    f"{feature}=()"
+    for feature in (
+        "accelerometer",
+        "autoplay",
+        "camera",
+        "display-capture",
+        "geolocation",
+        "gyroscope",
+        "magnetometer",
+        "microphone",
+        "midi",
+        "payment",
+        "usb",
+        "serial",
+        "hid",
+        "bluetooth",
+        "xr-spatial-tracking",
+        "interest-cohort",
+        "browsing-topics",
+    )
+)
 
 _RANGES = {
     "loopback": ["127.0.0.0/8", "::1/128"],
@@ -173,6 +196,7 @@ def render_caddyfile(
         "\t\tX-Content-Type-Options nosniff",
         "\t\tX-Frame-Options DENY",
         "\t\tReferrer-Policy no-referrer",
+        f"\t\tPermissions-Policy {_quote(PERMISSIONS_POLICY)}",
         "\t\t-Server",
         "\t}",
         "}",
