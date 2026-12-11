@@ -81,10 +81,13 @@ function text(value: unknown, limit = 255): string {
   return String(value ?? "").trim().slice(0, limit);
 }
 
+/** A rollout file's placeholder (__HAWK_ENROLLMENT_TOKEN__, __HAWK_TENANT_ID__) the administrator never filled in. */
+export const UNFILLED_PLACEHOLDER = /^__HAWK_[A-Z_]+__$/;
+
 function first(managed: Record<string, unknown>, keys: string[]): string {
   for (const key of keys) {
     const value = text(managed[key], 512);
-    if (value) return value;
+    if (value && !UNFILLED_PLACEHOLDER.test(value)) return value;
   }
   return "";
 }

@@ -90,6 +90,10 @@ $UpdateUrl = '{_safe(update_url, "update url")}'
 $ApiBaseUrl = '{_safe(api_base_url, "api url")}'
 $TenantId = '{_safe(tenant_id, "tenant id")}'
 $EnrollmentToken = '{_safe(token, "token")}'
+# A value still reading __HAWK_..._ was never filled in. The test is a pattern, so a find-and-replace of the
+# placeholder fills the value without also changing the test.
+if ($TenantId -like '__HAWK_*__') {{ $TenantId = '' }}
+if ($EnrollmentToken -like '__HAWK_*__') {{ $EnrollmentToken = '' }}
 $ExtensionSettingsEntry = '{settings_json}'
 # 1 = AI sites show a Hawk AI page ("protection isn't active on this browser yet") until the extension is signed in or
 # enrolled and has its policy. 0 (the default) = they open, with a "protection is not active" banner.
@@ -134,13 +138,13 @@ foreach ($Browser in $Browsers.Keys) {{
   if (-not (Test-Path $Policy)) {{ New-Item -Path $Policy -Force | Out-Null }}
   # The tenant only when the script names one: a placeholder would win over the tenant people sign in to.
   $Values = [ordered]@{{
-    'api_base_url' = $ApiBaseUrl; 'tenant_id' = $(if ($TenantId -ne '{TENANT_PLACEHOLDER}') {{ $TenantId }} else {{ '' }}); 'browser' = $Browser; 'hostname' = $Hostname
+    'api_base_url' = $ApiBaseUrl; 'tenant_id' = $TenantId; 'browser' = $Browser; 'hostname' = $Hostname
     'serial_number' = $Serial; 'asset_tag' = $AssetTag; 'os_version' = $OsVersion; 'os_user' = $OsUser
   }}
   foreach ($Name in $Values.Keys) {{
     if ($Values[$Name]) {{ Set-ItemProperty -Path $Policy -Name $Name -Value $Values[$Name] -Type String }}
   }}
-  if ($EnrollmentToken -ne '{TOKEN_PLACEHOLDER}') {{
+  if ($EnrollmentToken) {{
     Set-ItemProperty -Path $Policy -Name 'enrollment_token' -Value $EnrollmentToken -Type String
   }}
   Set-ItemProperty -Path $Policy -Name 'enterprise_managed' -Value 1 -Type DWord
@@ -148,7 +152,7 @@ foreach ($Browser in $Browsers.Keys) {{
   Set-ItemProperty -Path $Policy -Name 'block_ai_sites_when_unprotected' -Value $BlockAiSitesWhenUnprotected -Type DWord
   Write-Output "Hawk AI: policy written for $Browser."
 }}
-if ($EnrollmentToken -eq '{TOKEN_PLACEHOLDER}') {{
+if (-not $EnrollmentToken) {{
   Write-Output 'Hawk AI: no enrolment token in this script: the extension is installed, and people sign in in its options.'
 }}
 Write-Output "Hawk AI: done on $Hostname. The browsers pick the policy up within minutes (chrome://policy, edge://policy)."
@@ -181,6 +185,10 @@ UPDATE_URL='{_safe(update_url, "update url")}'
 API_BASE_URL='{_safe(api_base_url, "api url")}'
 TENANT_ID='{_safe(tenant_id, "tenant id")}'
 ENROLLMENT_TOKEN='{_safe(token, "token")}'
+# A value still reading __HAWK_..._ was never filled in. The test is a pattern, so a find-and-replace of the
+# placeholder fills the value without also changing the test.
+case "$TENANT_ID" in __HAWK_*__) TENANT_ID="" ;; esac
+case "$ENROLLMENT_TOKEN" in __HAWK_*__) ENROLLMENT_TOKEN="" ;; esac
 SETTINGS_DICT='{settings_dict}'
 # true = AI sites show a Hawk AI page ("protection isn't active on this browser yet") until the extension is signed in
 # or enrolled and has its policy. false (the default) = they open, with a "protection is not active" banner.
@@ -216,12 +224,12 @@ for DOMAIN in {domains}; do
   EXT="/Library/Managed Preferences/$DOMAIN.extensions.$EXTENSION_ID"
   defaults write "$EXT" api_base_url -string "$API_BASE_URL"
   # The tenant only when the script names one: a placeholder would win over the tenant people sign in to.
-  if [ "$TENANT_ID" != '{TENANT_PLACEHOLDER}' ]; then defaults write "$EXT" tenant_id -string "$TENANT_ID"; fi
+  if [ -n "$TENANT_ID" ]; then defaults write "$EXT" tenant_id -string "$TENANT_ID"; fi
   defaults write "$EXT" hostname -string "$HOST_VALUE"
   defaults write "$EXT" os_version -string "$OS_VERSION"
   if [ -n "$SERIAL" ]; then defaults write "$EXT" serial_number -string "$SERIAL"; fi
   if [ -n "$CONSOLE_USER" ]; then defaults write "$EXT" os_user -string "$CONSOLE_USER"; fi
-  if [ "$ENROLLMENT_TOKEN" != '{TOKEN_PLACEHOLDER}' ]; then
+  if [ -n "$ENROLLMENT_TOKEN" ]; then
     defaults write "$EXT" enrollment_token -string "$ENROLLMENT_TOKEN"
   fi
   defaults write "$EXT" enterprise_managed -bool true
@@ -232,7 +240,7 @@ for DOMAIN in {domains}; do
 done
 # Managed preferences are cached: make the browsers read the new values.
 killall cfprefsd 2>/dev/null || true
-if [ "$ENROLLMENT_TOKEN" = '{TOKEN_PLACEHOLDER}' ]; then
+if [ -z "$ENROLLMENT_TOKEN" ]; then
   echo "Hawk AI: no enrolment token in this script: the extension is installed, and people sign in in its options."
 fi
 echo "Hawk AI: done on $HOST_VALUE. Quit and reopen the browsers, or wait for their next policy refresh."
@@ -260,6 +268,10 @@ UPDATE_URL='{_safe(update_url, "update url")}'
 API_BASE_URL='{_safe(api_base_url, "api url")}'
 TENANT_ID='{_safe(tenant_id, "tenant id")}'
 ENROLLMENT_TOKEN='{_safe(token, "token")}'
+# A value still reading __HAWK_..._ was never filled in. The test is a pattern, so a find-and-replace of the
+# placeholder fills the value without also changing the test.
+case "$TENANT_ID" in __HAWK_*__) TENANT_ID="" ;; esac
+case "$ENROLLMENT_TOKEN" in __HAWK_*__) ENROLLMENT_TOKEN="" ;; esac
 EXTENSION_SETTINGS='{settings_json}'
 # true = AI sites show a Hawk AI page ("protection isn't active on this browser yet") until the extension is signed in
 # or enrolled and has its policy. false (the default) = they open, with a "protection is not active" banner.
@@ -281,11 +293,11 @@ OS_USER=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$3 != "root" && 
 
 # The tenant only when the script names one: a placeholder would win over the tenant people sign in to.
 TENANT_LINE=""
-if [ "$TENANT_ID" != '{TENANT_PLACEHOLDER}' ]; then
+if [ -n "$TENANT_ID" ]; then
   TENANT_LINE="\\"tenant_id\\": \\"$TENANT_ID\\","
 fi
 TOKEN_LINE=""
-if [ "$ENROLLMENT_TOKEN" != '{TOKEN_PLACEHOLDER}' ]; then
+if [ -n "$ENROLLMENT_TOKEN" ]; then
   TOKEN_LINE="\\"enrollment_token\\": \\"$ENROLLMENT_TOKEN\\","
 fi
 
@@ -325,7 +337,7 @@ EOF
   mv -f "$TMP" "$DIR/hawk-ai.json"
   echo "Hawk AI: policy written to $DIR/hawk-ai.json."
 done
-if [ "$ENROLLMENT_TOKEN" = '{TOKEN_PLACEHOLDER}' ]; then
+if [ -z "$ENROLLMENT_TOKEN" ]; then
   echo "Hawk AI: no enrolment token in this script: the extension is installed, and people sign in in its options."
 fi
 echo "Hawk AI: done on $HOST_VALUE. Restart the browsers, or wait for their next policy refresh."
@@ -351,10 +363,11 @@ def google_admin_policy(
 
 
 MANAGED_DEVICE_NOTE = (
-    "Browsers force-install an extension from outside their web store only on managed computers: on Windows, joined "
+    "On Windows and macOS, browsers force-install an extension from outside their web store only on managed "
+    "computers: on Windows, joined "
     "to an Active Directory or Microsoft Entra domain or enrolled in Intune (MDM); on a Mac, enrolled in MDM (Jamf, "
     "Kandji, Intune). Chrome Browser Cloud Management enrolment also counts. Elsewhere the policy is written but the "
-    "browser does not install the extension (chrome://policy shows the reason)."
+    "browser does not install the extension (chrome://policy shows the reason). Linux computers need no enrolment."
 )
 HTTPS_NOTE = (
     "The browsers fetch the extension from this server over HTTPS and must trust its certificate. With the "
@@ -362,8 +375,9 @@ HTTPS_NOTE = (
     "profile, a Group Policy, or a Jamf configuration profile), or use a certificate from your company's CA."
 )
 PLAIN_HTTP_NOTE = (
-    "This server's address starts with http://: the browsers refuse to install or update an extension from it. Turn "
-    "on HTTPS in Settings > HTTPS before you roll the extension out."
+    "This server's address starts with http://. The browsers still install the extension, since the update feed "
+    "gives the package's SHA-256, but the enrolment token and everything the extension reports cross the network "
+    "unencrypted. Turn on HTTPS in Settings > HTTPS before you roll the extension out."
 )
 
 

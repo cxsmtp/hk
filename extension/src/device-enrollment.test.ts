@@ -196,6 +196,17 @@ describe("silent rollout: device enrolment", () => {
     await expect(fetchWithTenantAuth("/extension/policy-sync")).rejects.toThrow(/Sign in/);
   });
 
+  it("treats a rollout placeholder nobody filled in as no token (a Google Admin file uploaded as downloaded)", async () => {
+    stubChrome({ managed: { api_base_url: API, tenant_id: "__HAWK_TENANT_ID__", enrollment_token: "__HAWK_ENROLLMENT_TOKEN__" } });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await ensureDeviceEnrollment()).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    // Nor is the tenant placeholder taken for a tenant: the extension asks for its settings instead.
+    expect((await getSettings()).tenantId).not.toContain("__HAWK_");
+    await expect(fetchWithTenantAuth("/extension/policy-sync")).rejects.toThrow(/tenant ID are required/);
+  });
+
   it("enrols again when the server refuses the saved credential", async () => {
     stubChrome({
       local: {

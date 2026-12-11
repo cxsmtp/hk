@@ -341,7 +341,7 @@ def test_scripts_carry_the_forcelist_and_the_token_only_when_made(test_env, capl
     for text in (windows, macos, linux):
         assert f"'{raw}'" in text
         assert "ExtensionInstallForcelist" in text
-        assert f"'{rollout.TOKEN_PLACEHOLDER}'" in text  # only in the "no token" check
+        assert rollout.TOKEN_PLACEHOLDER not in text  # the "no token" check is a pattern, not the placeholder
     assert "HKLM:\\SOFTWARE\\Policies\\Google\\Chrome" in windows and "Policies\\Microsoft\\Edge" in windows and "BraveSoftware" in windows
     assert "Win32_BIOS" in windows and "$env:COMPUTERNAME" in windows and "3rdparty\\extensions" in windows
     assert "IOPlatformSerialNumber" in macos and "scutil --get ComputerName" in macos and "LocalHostName" in macos
@@ -396,14 +396,36 @@ def test_scripts_without_a_tenant_leave_the_tenant_to_sign_in(tmp_path) -> None:
         assert settings["api_base_url"] == "https://hawk.example.com/api"
         assert policy["ExtensionInstallForcelist"] == ["a" * 32 + ";https://hawk.example.com/api/downloads/extension-updates.xml"]
     windows, macos = template["windows"]["text"], template["macos"]["text"]
-    assert f"'tenant_id' = $(if ($TenantId -ne '{rollout.TENANT_PLACEHOLDER}')" in windows
-    assert f"""if [ "$TENANT_ID" != '{rollout.TENANT_PLACEHOLDER}' ]; then defaults write "$EXT" tenant_id""" in macos
+    assert "if ($TenantId -like '__HAWK_*__') { $TenantId = '' }" in windows and "'tenant_id' = $TenantId;" in windows
+    assert 'case "$TENANT_ID" in __HAWK_*__) TENANT_ID="" ;; esac' in macos
+    assert 'if [ -n "$TENANT_ID" ]; then defaults write "$EXT" tenant_id' in macos
 
     named = rollout.scripts(**kwargs, tenant_id="tenant-1", token="hket" + "_" + "0" * 12 + "_" + "x" * 20)
     for folder, policy in _run_linux_script(named["linux"]["text"], tmp_path / "named").items():
         settings = policy["3rdparty"]["extensions"]["a" * 32]
         assert settings["tenant_id"] == "tenant-1" and settings["enrollment_token"].startswith("hket_"), folder
         assert settings["browser"] == ("edge" if "edge" in folder else "brave" if "brave" in folder else "chrome")
+
+
+def test_a_template_filled_in_by_find_and_replace_enrols(tmp_path) -> None:
+    # An administrator holding a token fills the downloaded template with a find-and-replace of the placeholders. The
+    # scripts compared the value with the placeholder itself, so the replace changed the test too: the token counted as
+    # "no token" and the computers installed the extension without enrolling (found running the Linux script for real).
+    kwargs = dict(extension_id="a" * 32, update_url="https://hawk.example.com/api/downloads/extension-updates.xml", api_base_url="https://hawk.example.com/api")
+    template = rollout.scripts(**kwargs, tenant_id=None, token=None)
+    token = "hket" + "_" + "1" * 12 + "_" + "y" * 20
+    fill = lambda text: text.replace(rollout.TOKEN_PLACEHOLDER, token).replace(rollout.TENANT_PLACEHOLDER, "tenant-7")  # noqa: E731
+    for folder, policy in _run_linux_script(fill(template["linux"]["text"]), tmp_path / "linux").items():
+        settings = policy["3rdparty"]["extensions"]["a" * 32]
+        assert settings["enrollment_token"] == token and settings["tenant_id"] == "tenant-7", folder
+    domains = _run_macos_script(fill(template["macos"]["text"]), tmp_path / "macos")
+    chrome = next(values for domain, values in domains.items() if "com.google.Chrome.extensions" in domain)
+    assert chrome["enrollment_token"] == token and chrome["tenant_id"] == "tenant-7"
+    windows = fill(template["windows"]["text"])
+    assert "if ($EnrollmentToken -like '__HAWK_*__') { $EnrollmentToken = '' }" in windows and f"$EnrollmentToken = '{token}'" in windows
+    for text in (template["windows"]["text"], template["macos"]["text"], template["linux"]["text"]):
+        # The only copies of the placeholders are the values themselves.
+        assert text.count(rollout.TOKEN_PLACEHOLDER) == 1 and text.count(rollout.TENANT_PLACEHOLDER) == 1
 
 
 _FAKE_DEFAULTS = r"""
