@@ -15,7 +15,10 @@ test("login is email and password only, with single sign-on found without a work
   assert.match(login, /api\.oidcStart\(providerKey, workspace\)/);
   // Several workspaces: the email's domain finds the provider.
   assert.match(login, /api\.oidcDiscover\(address\)/);
-  assert.match(login, /Continue with single sign-on/);
+  assert.match(login, /Sign in with SSO/);
+  // A workspace's SAML identity provider is started by its own address.
+  assert.match(login, /api\.samlStart\(saml\)/);
+  assert.match(api, /`\/auth\/saml\/\$\{encodeURIComponent\(workspace\)\}\/start`/);
   assert.match(api, /\/auth\/oidc\/providers\$\{workspace \? `\?workspace=/);
   assert.match(api, /"\/auth\/oidc\/discover"/);
   // The workspace used last in this browser is opened again.
@@ -26,5 +29,6 @@ test("OIDC callback removes fragment before completing a one-use ticket", () => 
   assert.match(callback, /window\.location\.hash/);
   assert.match(callback, /window\.history\.replaceState/);
   assert.match(callback, /api\.oidcComplete\(ticket\)/);
+  assert.match(callback, /viaSaml \? api\.samlComplete\(ticket\)/);
   assert.doesNotMatch(callback, /access_token.*location|refresh_token.*location/);
 });

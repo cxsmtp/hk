@@ -23,7 +23,7 @@ from app.db.session import get_db
 from app.services import activation_service, first_run_service, licence_usage_service, terms_service
 from app.services.audit_service import write_audit_log
 from app.services.auth_service import get_user_tenants, issue_tokens, refresh_tokens
-from app.services import account_security, mfa_service, oidc_auth_service, refusal_audit, sign_in_store
+from app.services import account_security, mfa_service, oidc_auth_service, refusal_audit, saml_service, sign_in_store
 from app.services.account_security import SignInRefused
 from app.services import password_policy
 from app.version import APP_VERSION
@@ -165,13 +165,19 @@ def _oidc_failure(exc: oidc_auth_service.OIDCError) -> HTTPException:
 
 
 @router.get("/oidc/providers")
-def oidc_providers(workspace: str = Query(default="", max_length=100)):
+def oidc_providers(workspace: str = Query(default="", max_length=100), db: Session = Depends(get_db)):
     """The sign-in page's single sign-on buttons. With ?workspace= (an optional pre-fill), that workspace's; without,
-    every provider when they all belong to one workspace, else none and byEmail: the page asks for the email first."""
+    every provider when they all belong to one workspace, else none and byEmail: the page asks for the email first.
+    A workspace's SAML (app/services/saml_service.py) is found by email domain: with any SAML set up, byEmail."""
     try:
         if workspace.strip():
-            return {"providers": oidc_auth_service.public_provider_rows(workspace_slug=workspace.strip()), "byEmail": False}
-        return oidc_auth_service.sign_in_providers()
+            found = {"providers": oidc_auth_service.public_provider_rows(workspace_slug=workspace.strip()), "byEmail": False}
+            found["providers"] = [*found["providers"], *saml_service.rows_for_workspace(db, workspace.strip())]
+        else:
+            found = dict(oidc_auth_service.sign_in_providers())
+        if saml_service.any_enabled(db):
+            found["byEmail"] = True
+        return found
     except oidc_auth_service.OIDCError as exc:
         raise _oidc_failure(exc) from exc
 
@@ -181,13 +187,14 @@ class OIDCDiscoverRequest(BaseModel):
 
 
 @router.post("/oidc/discover")
-def oidc_discover(payload: OIDCDiscoverRequest, request: Request):
-    """The providers for the domain of an email address (the sign-in page's "Continue with single sign-on"). The
-    answer depends on the domain only, never on whether the address has an account."""
+def oidc_discover(payload: OIDCDiscoverRequest, request: Request, db: Session = Depends(get_db)):
+    """The providers for the domain of an email address (the sign-in page's "Sign in with SSO"): OpenID Connect
+    providers and the SAML workspaces whose email domains hold it. The answer depends on the domain only, never on
+    whether the address has an account."""
     if account_security.too_many_sign_ins(request):
         raise HTTPException(status_code=429, detail=account_security.TOO_MANY)
     try:
-        return {"providers": oidc_auth_service.discover_providers(payload.email)}
+        return {"providers": [*saml_service.rows_for_email(db, payload.email), *oidc_auth_service.discover_providers(payload.email)]}
     except oidc_auth_service.OIDCError as exc:
         raise _oidc_failure(exc) from exc
 
@@ -450,6 +457,12 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
             audit_access(db, refusal.user, action="auth.sign_in.refused", reason=f"Sign-in refused for {refusal.user.email if refusal.user else 'an address with no account here'}: {refusal.message}{' Account locked.' if refusal.locked else ''}", request=request)
             db.commit()
             return refused(refusal.status_code, refusal.message)
+        # A workspace of theirs signs in with single sign-on only (Settings → Single sign-on → Enforce), and this is not
+        # its break-glass Owner: said only to someone who typed the right password.
+        if saml_service.password_refused(db, user):
+            audit_access(db, user, action="auth.sign_in.refused", reason=f"Sign-in refused for {user.email}: their workspace signs in with single sign-on only (the break-glass Owner alone may use a password).", request=request)
+            db.commit()
+            return refused(403, "Your organisation signs in with single sign-on. Use \"Sign in with SSO\".", sso=True)
         # Single sign-on is on and passwords are kept for Admins: said only to someone who typed the right password.
         if account_security.password_not_enough(db, user):
             audit_access(db, user, action="auth.sign_in.refused", reason=f"Sign-in refused for {user.email}: only Admins may sign in with a password; everyone else uses single sign-on.", request=request)

@@ -11,7 +11,7 @@ const labels = (groups) => groups.map((g) => [g.label, g.items.map((i) => i.labe
 
 test("the Settings menu has FTR's groups and items, in FTR's order, with Licensing where FTR has Pricing", () => {
   assert.deepEqual(labels(settingsNav(ALL)), [
-    ["People", ["People", "Teams", "Roles & permissions", "Sign-in"]],
+    ["People", ["People", "Teams", "Roles & permissions", "Sign-in", "Provisioning (SCIM)"]],
     ["Licensing", ["Licence"]],
     ["Records", ["Audit log", "Connector API activity", "Compliance"]],
     ["Workflow", ["AI system approvals"]],

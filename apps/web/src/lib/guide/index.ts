@@ -19,6 +19,7 @@ import { network } from "./topics/network";
 import { people } from "./topics/people";
 import { protectionModes } from "./topics/protection-modes";
 import { selfCheck } from "./topics/self-check";
+import { singleSignOn } from "./topics/single-sign-on";
 import { troubleshooting } from "./topics/troubleshooting";
 import { updates } from "./topics/updates";
 import type { GuideTopic } from "./types";
@@ -40,6 +41,7 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
   install,
   firstSignIn,
   people,
+  singleSignOn,
   https,
   email,
   backups,

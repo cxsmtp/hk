@@ -686,6 +686,11 @@ def callback(*, code: str, state: str, browser: str, db: Session | None = None, 
     if db is None:
         raise OIDCError("OIDC service unavailable", "provider")
     user = resolve_user(db, provider, identity)
+    # Identity-provider groups (a "groups" claim) give teams and roles through the tenant's group mappings.
+    if isinstance(claims.get("groups"), list):
+        from app.services import idp_groups
+
+        idp_groups.apply(db, provider.tenant_id, user, sso_groups=claims["groups"], source="oidc", actor="OpenID Connect sign-in")
     ticket = _b64(secrets.token_bytes(32))
     ticket_payload = _fernet_payload({"user_id": user.id, "tenant_id": provider.tenant_id, "workspace": provider.workspace_slug, "browser": _browser_hash(browser)})
     try:

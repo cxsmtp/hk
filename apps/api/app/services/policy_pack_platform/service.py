@@ -1923,6 +1923,11 @@ def resolve_group_refs_for_user(db: Session, *, tenant_id: str, user_id: str | N
     for group in groups[:200]:
         if user_id in resolve_group_member_ids(db, tenant_id=tenant_id, group_id=group.id):
             refs.extend([group.id, group.group_key])
+    # The person's team (and the teams above it) and identity-provider groups (app/services/idp_groups.py): a policy
+    # scoped to a team applies to everyone the identity provider's group mappings put in it.
+    from app.services import idp_groups
+
+    refs.extend(idp_groups.policy_refs(db, tenant_id, user_id))
     return sorted(set(refs))
 
 

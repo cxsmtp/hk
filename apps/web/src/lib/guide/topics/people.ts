@@ -151,7 +151,7 @@ export const people: GuideTopic = {
         },
         {
           kind: "p",
-          text: "The sign-in page has no workspace box: people type only their email and password, or press **Continue with …** for single sign-on. With one workspace on the installation (the usual case) its providers' buttons are shown straight away. With several (one installation serving several organisations), the page shows **Continue with single sign-on**: the person types their work email first, and the provider listed for that email's domain is used. The answer depends on the domain only, so it never tells anyone whether an address has an account. Someone who belongs to several workspaces signs in to the one they used last in that browser and changes it from the account menu (top right, **Workspace**).",
+          text: "The sign-in page has no workspace box: people type only their email and password, or press **Continue with …** for single sign-on. With one workspace on the installation (the usual case) its providers' buttons are shown straight away. With several (one installation serving several organisations), the page shows **Sign in with SSO**: the person types their work email first, and the provider listed for that email's domain is used. The answer depends on the domain only, so it never tells anyone whether an address has an account. Someone who belongs to several workspaces signs in to the one they used last in that browser and changes it from the account menu (top right, **Workspace**).",
         },
         {
           kind: "p",
