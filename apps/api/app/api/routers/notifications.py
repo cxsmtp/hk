@@ -28,12 +28,12 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.core.installation import is_installation_admin
-from app.core.rbac import require_permission
+from app.core.rbac import holds, require_permission
 from app.core.tenant import TenantContext
 from app.db.models.notifications import AlertDelivery
 from app.db.session import get_db
 from app.services.audit_service import write_audit_log
-from app.services.notifications import alerts, events, siem_stream
+from app.services.notifications import alerts, events, report_emails, siem_stream
 
 router = APIRouter(tags=["notifications"])
 ManageContext = Annotated[TenantContext, Depends(require_permission("settings.manage"))]
@@ -257,3 +257,98 @@ def test_stream(stream_id: str, ctx: ManageContext, db: Session = Depends(get_db
     _audit(db, ctx, "settings.siem.stream.tested", "siem_stream", row.id, {"ok": True})
     db.commit()
     return _answer({"message": f"A test event (hawk.siem.test) went to {row.name}."})
+
+
+# ---- Scheduled reports ----------------------------------------------------------------------------------------------
+
+
+def _may_schedule(db: Session, ctx: TenantContext, report: str) -> str:
+    """'' when this person may schedule this report; otherwise why not."""
+
+    meta = report_emails.REPORTS.get(report)
+    if meta is None:
+        return "Choose the value report, the compliance packs summary or the licence usage summary."
+    if not holds(ctx, meta["permission"]):
+        return "Your role cannot read that report, so it cannot schedule it."
+    if report == "usage" and not is_installation_admin(db, ctx):
+        return "The licence usage summary is the whole server's: only the server's administrators can schedule it."
+    return ""
+
+
+@router.get("/settings/report-schedules")
+def report_schedules_view(ctx: ManageContext, db: Session = Depends(get_db)):
+    from app.services import mailer
+
+    smtp = mailer.current()
+    schedules = report_emails.list_for(db, ctx.tenant.id)
+    return _answer(
+        {
+            "schedules": [report_emails.view(row) for row in schedules],
+            "reports": [{"id": key, "label": meta["label"], "allowed": not _may_schedule(db, ctx, key)} for key, meta in report_emails.REPORTS.items()],
+            "formats": list(report_emails.FORMATS),
+            "frequencies": list(report_emails.FREQUENCIES),
+            "limits": {"recipients": report_emails.MAX_RECIPIENTS, "schedules": report_emails.MAX_SCHEDULES_PER_TENANT},
+            "email": {"configured": mailer.configured(smtp), "verified": mailer.verified(db, smtp)},
+        }
+    )
+
+
+@router.post("/settings/report-schedules")
+def create_report_schedule(ctx: ManageContext, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+    data = _body(body)
+    why = _may_schedule(db, ctx, str(data.get("report") or ""))
+    if why:
+        return _refused(403 if "role" in why or "administrators" in why else 400, why)
+    try:
+        row = report_emails.create(db, tenant_id=ctx.tenant.id, body=data, by=_by(ctx))
+    except report_emails.ScheduleError as error:
+        db.rollback()
+        return _refused(400, str(error))
+    _audit(db, ctx, "settings.reports.schedule.created", "report_schedule", row.id, {"report": row.report, "format": row.format, "frequency": row.frequency, "recipients": len(row.recipients)})
+    db.commit()
+    return _answer({"schedule": report_emails.view(row)}, 201)
+
+
+@router.patch("/settings/report-schedules/{schedule_id}")
+def update_report_schedule(schedule_id: str, ctx: ManageContext, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+    row = report_emails.get(db, ctx.tenant.id, schedule_id)
+    if row is None:
+        return _refused(404, "No such report schedule in this workspace.")
+    why = _may_schedule(db, ctx, row.report)
+    if why:
+        return _refused(403, why)
+    try:
+        changed = report_emails.apply(row, _body(body), creating=False)
+    except report_emails.ScheduleError as error:
+        db.rollback()
+        return _refused(400, str(error))
+    _audit(db, ctx, "settings.reports.schedule.updated", "report_schedule", row.id, {"changed": changed, "name": row.name})
+    db.commit()
+    return _answer({"schedule": report_emails.view(row)})
+
+
+@router.delete("/settings/report-schedules/{schedule_id}")
+def delete_report_schedule(schedule_id: str, ctx: ManageContext, db: Session = Depends(get_db)):
+    row = report_emails.get(db, ctx.tenant.id, schedule_id)
+    if row is None:
+        return _refused(404, "No such report schedule in this workspace.")
+    _audit(db, ctx, "settings.reports.schedule.deleted", "report_schedule", row.id, {"report": row.report, "name": row.name})
+    db.delete(row)
+    db.commit()
+    return _answer({"ok": True})
+
+
+@router.post("/settings/report-schedules/{schedule_id}/send")
+def send_report_now(schedule_id: str, ctx: ManageContext, db: Session = Depends(get_db)):
+    row = report_emails.get(db, ctx.tenant.id, schedule_id)
+    if row is None:
+        return _refused(404, "No such report schedule in this workspace.")
+    why = _may_schedule(db, ctx, row.report)
+    if why:
+        return _refused(403, why)
+    result = report_emails.send(db, row)
+    _audit(db, ctx, "settings.reports.schedule.sent", "report_schedule", row.id, {"ok": result["ok"], "error": result.get("error", ""), "recipients": len(row.recipients or [])})
+    db.commit()
+    if not result["ok"]:
+        return _refused(400, f"The report was not sent: {result['error']}")
+    return _answer({"message": f"The report went to {len(row.recipients or [])} recipient(s).", "schedule": report_emails.view(row)})
