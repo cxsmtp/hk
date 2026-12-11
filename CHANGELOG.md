@@ -2,6 +2,11 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.52 — pending · [#61](https://github.com/cxsmtp/hk/pull/61)
+
+- **The rollout scripts remove Hawk AI too.** Run the same Windows script with `-Uninstall`, or the macOS or Linux script with `uninstall`, to end a trial or retire a computer. Only Hawk AI's policy entries are removed; other extensions' entries stay. The browsers then remove the extension: in a real Chromium it was gone about 10 seconds after the Linux script ran. On macOS, `uninstall` is found among Jamf's own arguments (Parameter 4). For Intune, which passes no arguments, upload a copy whose `param` line defaults `$Uninstall` to `$true`. Each rollout guide in the console now ends with this step, and the admin guide (Settings > Guide > Silent rollout) has a new section, Remove Hawk AI from machines. The guide's note on updates now describes the 0.3.51 behaviour: updates reach browsers within one policy sync.
+- **A failed enrolment is retried within 5 minutes.** If an installed extension could not enrol (a server error or outage), it used to wait for the 15-minute heartbeat to try again, running without the organisation's policy until then. Every 5-minute policy sync now retries first. Verified in a real Chromium: a browser started while the server was down installed, enrolled and synced policy within 32 seconds of the server coming back.
+
 ## HK-00.03.51 — 2026-12-11 15:19 UTC · [#60](https://github.com/cxsmtp/hk/pull/60)
 
 - **A new extension reaches the browsers within one policy sync.** Chrome checks a force-installed extension's update feed only every few hours. Policy sync, every 5 minutes, now says which version this server offers, and an older extension asks Chrome to fetch it at once, at most once an hour. With 0.3.50's instant apply and the open-tab handover, a fix released on the server is protecting browsers within minutes.

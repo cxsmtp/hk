@@ -370,7 +370,7 @@ def test_public_script_templates_carry_no_tenant_or_token(test_env) -> None:
     assert client.get("/downloads/silent-rollout/other.sh").status_code == 404
 
 
-def _run_linux_script(text: str, root: Path) -> dict[str, dict]:
+def _run_linux_script(text: str, root: Path, *args: str) -> dict[str, dict]:
     """The Linux script, run for real with sh, writing into folders under root instead of /etc (and not as root)."""
     import json as _json
     import subprocess
@@ -380,8 +380,8 @@ def _run_linux_script(text: str, root: Path) -> dict[str, dict]:
     script = script.replace('if [ "$(id -u)" -ne 0 ]; then', "if false; then")
     root.mkdir(parents=True, exist_ok=True)
     (root / "rollout.sh").write_text(script)
-    subprocess.run(["sh", str(root / "rollout.sh")], check=True, capture_output=True, timeout=30)
-    return {str(folder): _json.loads((folder / "hawk-ai.json").read_text()) for folder in folders}
+    subprocess.run(["sh", str(root / "rollout.sh"), *args], check=True, capture_output=True, timeout=30)
+    return {str(folder): _json.loads((folder / "hawk-ai.json").read_text()) for folder in folders if (folder / "hawk-ai.json").exists()}
 
 
 def test_scripts_without_a_tenant_leave_the_tenant_to_sign_in(tmp_path) -> None:
@@ -445,8 +445,19 @@ def save(domain, data):
     json.dump(data, open(path(domain), "w"))
 
 if os.path.basename(sys.argv[0]) == "PlistBuddy":
-    # PlistBuddy -c "Print :Key" FILE.plist, printed the way the real one prints an array.
+    # PlistBuddy -c "Print :Key" FILE.plist, printed the way the real one prints an array; "Delete :Key:Sub".
     key, file = sys.argv[2].split(":", 1)[1], sys.argv[3]
+    if sys.argv[2].startswith("Delete "):
+        data = load(file[: -len(".plist")])
+        *parents, last = key.split(":")
+        node = data
+        for part in parents:
+            node = node.get(part, {})
+        if last not in node:
+            sys.exit(1)
+        del node[last]
+        save(file[: -len(".plist")], data)
+        sys.exit(0)
     value = load(file[: -len(".plist")]).get(key)
     if value is None:
         sys.exit(1)
@@ -472,7 +483,7 @@ save(domain, data)
 """
 
 
-def _run_macos_script(text: str, root: Path) -> dict[str, dict]:
+def _run_macos_script(text: str, root: Path, *args: str) -> dict[str, dict]:
     """The macOS script, run for real with sh against stand-ins for defaults and PlistBuddy that keep each managed
     preferences domain as JSON under root (this is not a Mac); returns domain -> values."""
     import json as _json
@@ -490,7 +501,7 @@ def _run_macos_script(text: str, root: Path) -> dict[str, dict]:
     script = text.replace('if [ "$(id -u)" -ne 0 ]; then', "if false; then")
     (root / "rollout.sh").write_text(script)
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "PLISTBUDDY": str(bin_dir / "PlistBuddy"), "FAKE_PREFS": str(store)}
-    subprocess.run(["sh", str(root / "rollout.sh")], check=True, capture_output=True, timeout=30, env=env)
+    subprocess.run(["sh", str(root / "rollout.sh"), *args], check=True, capture_output=True, timeout=30, env=env)
     return {f.stem: _json.loads(f.read_text()) for f in store.glob("*.json")}
 
 
@@ -599,3 +610,38 @@ def test_policy_sync_names_the_extension_this_server_offers(test_env, monkeypatc
     monkeypatch.setattr(extension_downloads, "load_release", broken)
     sync = client.get("/extension/policy-sync", headers=device)
     assert sync.status_code == 200 and sync.json()["extension_version"] is None
+
+
+def test_the_scripts_remove_hawk_ai_and_leave_other_extensions(tmp_path) -> None:
+    # Ending a trial or retiring a computer: the same script, run with "uninstall" (-Uninstall on Windows), takes
+    # Hawk AI's policy away, and the browsers then remove the extension (checked in a real Chromium: about 10 s).
+    import json as _json
+
+    ext, other = "a" * 32, "b" * 32 + ";https://clients2.google.com/service/update2/crx"
+    made = rollout.scripts(extension_id=ext, update_url="https://hawk.example.com/api/downloads/extension-updates.xml", api_base_url="https://hawk.example.com/api", tenant_id="t1", token="hket" + "_" + "2" * 12 + "_" + "z" * 20)
+
+    linux = tmp_path / "linux"
+    assert len(_run_linux_script(made["linux"]["text"], linux)) == len(rollout.LINUX_POLICY_DIRS)
+    assert _run_linux_script(made["linux"]["text"], linux, "uninstall") == {}
+
+    mac = tmp_path / "mac"
+    installed = _run_macos_script(made["macos"]["text"], mac)
+    chrome = next(k for k in installed if k.endswith("com.google.Chrome"))
+    store = mac / "prefs" / f"{chrome}.json"
+    data = _json.loads(store.read_text())
+    data["ExtensionInstallForcelist"].append(other)
+    data["ExtensionSettings"]["b" * 32] = "<dict/>"
+    store.write_text(_json.dumps(data))
+    # Jamf passes its own three arguments first: "uninstall" is found among them (Parameter 4).
+    removed = _run_macos_script(made["macos"]["text"], mac, "/", "mac-01", "admin", "uninstall")
+    assert removed[chrome]["ExtensionInstallForcelist"] == [other]
+    assert removed[chrome]["ExtensionSettings"] == {"b" * 32: "<dict/>"}
+    edge = next(k for k in removed if k.endswith("com.microsoft.Edge"))
+    assert "ExtensionInstallForcelist" not in removed[edge] and ext not in removed[edge].get("ExtensionSettings", {})
+    assert 'rm -f "/Library/Managed Preferences/$DOMAIN.extensions.$EXTENSION_ID.plist"' in made["macos"]["text"]
+
+    windows = made["windows"]["text"]
+    assert "param([switch]$Uninstall = $false)" in windows
+    assert '-like "$ExtensionId;*") { Remove-ItemProperty' in windows
+    assert "$Settings.PSObject.Properties.Remove($ExtensionId)" in windows
+    assert 'Remove-Item -Path $Own -Recurse -Force' in windows

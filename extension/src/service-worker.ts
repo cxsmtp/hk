@@ -685,6 +685,12 @@ chrome.runtime.onStartup.addListener(() => {
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === POLICY_ALARM) {
     void (async () => {
+      // Enrolment that failed at startup (server unreachable, a 5xx) is retried here, every 5 minutes, so the
+      // organisation's policy applies within one sync of the server coming back, not at the next 15-minute heartbeat.
+      // A device that is already enrolled returns at once (device-enrollment.ts).
+      await ensureDeviceEnrollment().catch((error) => {
+        lastExtensionError = `device_enrollment_failed:${String(error)}`;
+      });
       const settings = await getSettings();
       if (!settings.tenantId || (!settings.accessToken && !settings.refreshToken && !settings.deviceToken)) await safeRefreshPublicCatalogue();
       await safeSyncPolicyNow();
