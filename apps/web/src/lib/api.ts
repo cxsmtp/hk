@@ -98,6 +98,7 @@ import type {
   ConnectorItemPage,
   ConnectorProviderCatalogItem,
   ConnectorTestResult,
+  ConnectorUpdatePayload,
   Control,
   ControlExplorerState,
   RuntimeControlViewState,
@@ -519,6 +520,8 @@ export async function request<T>(
         throw new ApiError(res.status, text);
       }
 
+      // 204 No Content (a delete) has no body to read.
+      if (res.status === 204) return undefined as T;
       const payload = (await res.json()) as T;
       if (DEMO_BUILD && isDemoFallbackEnabled() && (DEMO_FORCE || (DEMO_FILL_EMPTY && shouldUseFallbackForPayload(payload)))) {
         const fallback = demoFallbackRequest(path, init, session);
@@ -2754,8 +2757,11 @@ export const api = {
     params.set("offset", String(query.offset ?? 0));
     return request<ConnectorItemPage>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/items?${params.toString()}`);
   },
-  updateConnector: (connectorId: string, payload: { name?: string; enabled?: boolean; config?: Record<string, unknown>; secrets?: Record<string, string> }) =>
+  updateConnector: (connectorId: string, payload: ConnectorUpdatePayload) =>
     request<Connector>(`/monitoring/connectors/${encodeURIComponent(connectorId)}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  /** Removes the connector and what it fetched (admins and owners; written to the audit log). */
+  deleteConnector: (connectorId: string) =>
+    request<void>(`/monitoring/connectors/${encodeURIComponent(connectorId)}`, { method: "DELETE" }),
   // Integrations → Microsoft 365 agent access (apps/api/app/api/routers/integrations_m365.py).
   getM365Setup: () => request<SetupGuide>("/integrations/m365/setup"),
   listM365Connections: () => request<{ items: M365Connection[] }>("/integrations/m365/connections"),

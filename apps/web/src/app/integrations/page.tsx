@@ -11,8 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { shouldApplyConnectorOperation } from "@/lib/connector-control-room-state";
-import { repairSetupValues, setupFieldProblems, visibleSetupFields } from "@/lib/connector-setup-prefill";
-import type { Connector, ConnectorEvaluation, ConnectorProviderCatalogItem, EnterpriseDenominatorItem, EnterpriseDenominatorStatus, SourceConnectionSetupFamily, SourceConnectionSetupFlow } from "@/lib/types";
+import { defaultConnectorName, defaultMicrosoftRedirectUri, microsoftGraphFormProblems, providerLabel, repairSetupValues, setupCredentialProblems, setupFieldProblems, visibleSetupFields } from "@/lib/connector-setup-prefill";
+import type { Connector, ConnectorEvaluation, ConnectorProviderCatalogItem, ConnectorUpdatePayload, EnterpriseDenominatorItem, EnterpriseDenominatorStatus, SourceConnectionSetupFamily, SourceConnectionSetupFlow } from "@/lib/types";
 
 const MICROSOFT_GRAPH_PROVIDERS = new Set([
   "entra_id",
@@ -65,21 +65,8 @@ function githubProviderLabel(providerKey: string): string {
 
 function providerDisplayName(providerKey: string, providers: ConnectorProviderCatalogItem[]): string {
   const normalized = providerKey.trim().toLowerCase();
-  const known: Record<string, string> = {
-    hmair_microsoft365_copilot: "Microsoft 365 Copilot",
-    hmair_github_cloud: "GitHub Cloud",
-    hmair_github_ghes: "GitHub Enterprise Server",
-    microsoft_365: "Microsoft 365",
-    azure_openai: "Azure OpenAI",
-    chatgpt_enterprise: "ChatGPT Enterprise",
-    github_copilot: "GitHub Copilot",
-    vertex_ai: "Google Vertex AI",
-    google_workspace: "Google Workspace",
-  };
-  if (known[normalized]) return known[normalized];
   const provider = providers.find((item) => item.provider_key.toLowerCase() === normalized);
-  if (provider?.display_name && !/^[A-Z0-9_ -]+$/.test(provider.display_name)) return provider.display_name;
-  return githubProviderLabel(normalized).replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  return providerLabel(normalized, provider?.display_name);
 }
 
 const FALLBACK_SOURCE_SETUP_FLOWS: SourceConnectionSetupFlow[] = [
@@ -210,6 +197,18 @@ const FALLBACK_SOURCE_SETUP_FLOWS: SourceConnectionSetupFlow[] = [
   },
 ];
 
+/** What the form lacks, under it, in the words the API would use. */
+function FormProblems({ problems }: { problems: string[] }) {
+  return (
+    <div role="alert" data-ui="connector-form-problems" className="mt-3 border border-rose-400/30 bg-rose-400/[0.07] px-3 py-2 text-xs leading-5 text-rose-100">
+      <p className="font-semibold">Check the form</p>
+      <ul className="mt-1 list-disc pl-4">
+        {problems.map((problem) => <li key={problem}>{problem}</li>)}
+      </ul>
+    </div>
+  );
+}
+
 export default function IntegrationsPage() {
   const [connectors, setConnectors] = useState<Connector[]>([]);
   const [providers, setProviders] = useState<ConnectorProviderCatalogItem[]>([]);
@@ -221,7 +220,9 @@ export default function IntegrationsPage() {
   const [evaluating, setEvaluating] = useState(false);
   const [evaluationError, setEvaluationError] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string>("entra_id");
-  const [connectorName, setConnectorName] = useState("Enterprise Connector");
+  // The connector's name follows the provider chosen (or the source card picked) until someone types their own.
+  const [typedConnectorName, setTypedConnectorName] = useState<string | null>(null);
+  const [suggestedConnectorName, setSuggestedConnectorName] = useState<string | null>(null);
   const [baseUrl, setBaseUrl] = useState("");
   const [tokenValue, setTokenValue] = useState("");
   // Provider-specific fields (catalog setup_fields): Checkmarx One's region, tenant and API key or OAuth client.
@@ -230,13 +231,17 @@ export default function IntegrationsPage() {
   const [microsoftTenantId, setMicrosoftTenantId] = useState("");
   const [microsoftClientId, setMicrosoftClientId] = useState("");
   const [microsoftClientSecret, setMicrosoftClientSecret] = useState("");
-  const [microsoftRedirectUri, setMicrosoftRedirectUri] = useState("https://hawk.localhost:3443/integrations");
+  // This console's own address (set once the page runs in the browser), never a fixed host: Microsoft sends the admin
+  // back here after consent, so it must be the address the app registration lists.
+  const [microsoftRedirectUri, setMicrosoftRedirectUri] = useState("");
   const [microsoftPermissionMode, setMicrosoftPermissionMode] = useState("poc_safe");
   const [microsoftConsentUrl, setMicrosoftConsentUrl] = useState("");
   const [microsoftScopes, setMicrosoftScopes] = useState<string[]>([]);
   const [microsoftWorking, setMicrosoftWorking] = useState(false);
   // Microsoft Defender: the Defender for Endpoint API region (catalog setup_fields "defender_endpoint_region").
   const [defenderRegion, setDefenderRegion] = useState("");
+  // What the form lacks, said under it (as well as in a toast) until it is fixed.
+  const [formProblems, setFormProblems] = useState<string[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "loaded" | "error">("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
   const selectedConnectorRef = useRef<string | null>(null);
@@ -247,6 +252,19 @@ export default function IntegrationsPage() {
     [providers, selectedProvider],
   );
   const isMicrosoftProvider = MICROSOFT_GRAPH_PROVIDERS.has(selectedProvider);
+  const connectorName = typedConnectorName ?? suggestedConnectorName ?? defaultConnectorName(selectedProvider, provider?.display_name);
+
+  useEffect(() => {
+    setMicrosoftRedirectUri((current) => current || defaultMicrosoftRedirectUri(window.location.origin));
+  }, []);
+
+  /** A provider chosen in the form or from the catalog: its own name (unless one was typed) and a fresh form. */
+  const chooseProvider = useCallback((providerKey: string) => {
+    setSelectedProvider(providerKey);
+    setSuggestedConnectorName(null);
+    setSetupValues({});
+    setFormProblems([]);
+  }, []);
   const microsoftRepairTarget = useMemo(() => {
     const selected = connectors.find((connector) => connector.id === selectedConnectorId);
     if (selected?.provider_key === selectedProvider) return selected;
@@ -360,19 +378,19 @@ export default function IntegrationsPage() {
 
   const chooseSourceFlow = useCallback((flow: SourceConnectionSetupFlow) => {
     setSelectedSourceFamily(flow.family);
-    setConnectorName(SOURCE_FLOW_CONNECTOR_NAMES[flow.family]);
     const providerPreference = SOURCE_FLOW_PROVIDER_PREFERENCE[flow.family] || flow.provider_keys;
     const matchedProvider = providerPreference.find((providerKey) => (
       providers.some((providerItem) => providerItem.provider_key === providerKey)
     ));
     if (matchedProvider && flow.family !== "github") {
-      setSelectedProvider(matchedProvider);
+      chooseProvider(matchedProvider);
     }
+    setSuggestedConnectorName(SOURCE_FLOW_CONNECTOR_NAMES[flow.family]);
     if (flow.family === "m365_teams") {
       setMicrosoftPermissionMode("poc_safe");
     }
     toast.info(flow.family === "github" ? "Open GitHub controls to connect an account and choose a repository." : `${flow.title} setup selected`);
-  }, [providers]);
+  }, [chooseProvider, providers]);
 
   const setupFields = useMemo(() => (isMicrosoftProvider ? [] : provider?.setup_fields ?? []), [isMicrosoftProvider, provider]);
   const defenderRegionField = useMemo(
@@ -400,6 +418,7 @@ export default function IntegrationsPage() {
     if (!setupFields.length) {
       if (baseUrl.trim()) config.base_url = baseUrl.trim();
       if (tokenValue.trim()) secrets.access_token = tokenValue.trim();
+      else missing.push("Access token / API key: required");
       return { config, secrets, missing };
     }
     missing.push(...setupFieldProblems(setupFields, setupValues, { repairing: Boolean(setupRepairTarget), defaults: repairDefaults }));
@@ -410,16 +429,8 @@ export default function IntegrationsPage() {
       else config[field.key] = value;
     }
     if (!setupRepairTarget) {
-      // The sign-in chosen needs its own credentials (each field is optional on its own).
-      if (selectedProvider === "okta" && !secrets.api_token && !(secrets.client_id && secrets.private_key)) missing.push("Okta API token (or the service app's client ID and private key)");
-      if (selectedProvider === "github_copilot" && !secrets.access_token && !(config.app_id && secrets.private_key)) missing.push("GitHub token (or the App ID and private key)");
-      if (selectedProvider === "vertex_ai" && config.auth_method !== "workload_identity" && !secrets.service_account_json) missing.push("Service account JSON key");
-    }
-    if (selectedProvider === "checkmarx" && !setupRepairTarget && !secrets.api_key && !(secrets.client_id && secrets.client_secret)) {
-      missing.push("API key (or OAuth client ID and secret)");
-    }
-    if (selectedProvider === "cyberark" && !setupRepairTarget && !secrets.access_token && !(secrets.username && secrets.password)) {
-      missing.push("CyberArk user and password (or a session token)");
+      // The sign-in chosen needs its own credentials (each field is optional on its own); the API refuses the same.
+      missing.push(...setupCredentialProblems(selectedProvider, config, secrets));
     }
     return { config, secrets, missing };
   }
@@ -438,6 +449,7 @@ export default function IntegrationsPage() {
 
   async function createConnector() {
     const { config, secrets, missing } = setupPayload();
+    setFormProblems(missing);
     if (missing.length) {
       toast.error(`Check the form: ${missing.join("; ")}`);
       return;
@@ -456,10 +468,13 @@ export default function IntegrationsPage() {
       });
       setTokenValue("");
       setSetupValues({});
+      setTypedConnectorName(null);
       toast.info("Connector saved; running its first pull…");
       await pullAndReport(created.id);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Connector creation failed");
+      const message = error instanceof Error ? error.message : "Connector creation failed";
+      setFormProblems([message]);
+      toast.error(message);
     } finally {
       setSetupWorking(false);
     }
@@ -467,7 +482,12 @@ export default function IntegrationsPage() {
 
   async function updateSelectedConnector() {
     if (!setupRepairTarget) return;
-    const { config, secrets } = setupPayload();
+    const { config, secrets, missing } = setupPayload();
+    setFormProblems(missing);
+    if (missing.length) {
+      toast.error(`Check the form: ${missing.join("; ")}`);
+      return;
+    }
     setSetupWorking(true);
     try {
       await api.updateConnector(setupRepairTarget.id, { config, ...(Object.keys(secrets).length ? { secrets } : {}) });
@@ -500,7 +520,16 @@ export default function IntegrationsPage() {
     };
   }
 
+  /** The Graph form's own check, before anything is sent to Microsoft: said under the form and in a toast. */
+  function microsoftFormReady(needSecret: boolean): boolean {
+    const problems = microsoftGraphFormProblems({ tenantId: microsoftTenantId, clientId: microsoftClientId, redirectUri: microsoftRedirectUri, clientSecret: microsoftClientSecret, needSecret });
+    setFormProblems(problems);
+    if (problems.length) toast.error(`Check the form: ${problems.join("; ")}`);
+    return !problems.length;
+  }
+
   async function prepareMicrosoftConsent() {
+    if (!microsoftFormReady(false)) return;
     setMicrosoftWorking(true);
     try {
       const prepared = await api.bootstrapMicrosoftConnector({
@@ -513,13 +542,16 @@ export default function IntegrationsPage() {
     } catch (error) {
       setMicrosoftConsentUrl("");
       setMicrosoftScopes([]);
-      toast.error(error instanceof Error ? error.message : "Microsoft consent setup failed");
+      const message = error instanceof Error ? error.message : "Microsoft consent setup failed";
+      setFormProblems([message]);
+      toast.error(message);
     } finally {
       setMicrosoftWorking(false);
     }
   }
 
   async function saveAndVerifyMicrosoftConnector() {
+    if (!microsoftFormReady(true)) return;
     setMicrosoftWorking(true);
     try {
       const saved = await api.bootstrapMicrosoftConnector({
@@ -533,7 +565,9 @@ export default function IntegrationsPage() {
       await pullAndReport(saved.connector_id);
     } catch (error) {
       setMicrosoftClientSecret("");
-      toast.error(error instanceof Error ? error.message : "Microsoft connector verification failed");
+      const message = error instanceof Error ? error.message : "Microsoft connector verification failed";
+      setFormProblems([message]);
+      toast.error(message);
     } finally {
       setMicrosoftWorking(false);
     }
@@ -579,6 +613,23 @@ export default function IntegrationsPage() {
         setEvaluating(false);
       }
     }
+  }
+
+  /** Edit (name, settings, a replaced secret) or Disable / Enable, from the selected connector's workspace. The API
+   * refuses (422) a change that leaves the connector unable to sign in; the workspace shows why. */
+  async function updateConnectorSettings(connectorId: string, payload: ConnectorUpdatePayload) {
+    const updated = await api.updateConnector(connectorId, payload);
+    await load();
+    return updated;
+  }
+
+  /** Delete, once confirmed in the workspace: the connector and what it fetched. The next connector is selected. */
+  async function deleteConnector(connectorId: string) {
+    await api.deleteConnector(connectorId);
+    evaluationOperationRef.current += 1;
+    selectedConnectorRef.current = null;
+    setSelectedConnectorId(null);
+    await load();
   }
 
   const sourceSetupPanel = (
@@ -807,18 +858,18 @@ export default function IntegrationsPage() {
             id="connector-provider"
             className="mt-1 h-10 w-full rounded-md border border-[#303a50] bg-[#0b1018] px-3 text-sm text-slate-200 outline-none focus:border-brand-400/60 focus:ring-1 focus:ring-brand-400/30"
             value={selectedProvider}
-            onChange={(event) => setSelectedProvider(event.target.value)}
+            onChange={(event) => chooseProvider(event.target.value)}
           >
             {providers.map((item) => (
               <option key={item.provider_key} value={item.provider_key}>
-                {item.display_name}
+                {providerLabel(item.provider_key, item.display_name)}
               </option>
             ))}
           </select>
         </div>
         <div>
           <label htmlFor="connector-name" className="text-xs font-medium text-slate-400">Connector name</label>
-          <Input id="connector-name" className="mt-1" value={connectorName} onChange={(event) => setConnectorName(event.target.value)} />
+          <Input id="connector-name" className="mt-1" value={connectorName} onChange={(event) => setTypedConnectorName(event.target.value)} />
         </div>
       </div>
       {isMicrosoftProvider ? (
@@ -844,8 +895,8 @@ export default function IntegrationsPage() {
           <div className="grid gap-3 border-t border-white/[0.06] p-4 lg:grid-cols-[1fr_auto] lg:items-end">
             <div><label htmlFor="microsoft-client-secret" className="flex items-center gap-2 text-xs font-medium text-slate-400"><KeyRound className="h-3.5 w-3.5" /> Client secret</label><Input id="microsoft-client-secret" className="mt-1" value={microsoftClientSecret} onChange={(event) => setMicrosoftClientSecret(event.target.value)} type="password" autoComplete="new-password" placeholder="Used only for encrypted connector storage" /></div>
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" onClick={prepareMicrosoftConsent} disabled={microsoftWorking || !microsoftTenantId.trim() || !microsoftClientId.trim() || !microsoftRedirectUri.trim()}>Prepare admin consent</Button>
-              <Button onClick={saveAndVerifyMicrosoftConnector} disabled={microsoftWorking || loadState !== "loaded" || !provider || provider.is_stub || !microsoftTenantId.trim() || !microsoftClientId.trim() || !microsoftClientSecret || !microsoftRedirectUri.trim()}>Save credentials and verify</Button>
+              <Button variant="outline" onClick={prepareMicrosoftConsent} disabled={microsoftWorking}>Prepare admin consent</Button>
+              <Button onClick={saveAndVerifyMicrosoftConnector} disabled={microsoftWorking || loadState !== "loaded" || !provider || provider.is_stub}>Save credentials and verify</Button>
             </div>
           </div>
           {microsoftConsentUrl ? <div className="border-t border-cyan-400/15 bg-cyan-400/[0.035] p-4"><a href={microsoftConsentUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Open Microsoft admin consent <ExternalLink className="h-3.5 w-3.5" /></a><p className="mt-2 text-[11px] leading-5 text-slate-400">Microsoft must confirm consent. Returning to Hawk does not itself prove that the permissions were granted; only a successful live pull changes connector evidence.</p>{microsoftScopes.length ? <p className="mt-2 font-mono text-[9px] leading-4 text-slate-500">Requested: {microsoftScopes.join(" · ")}</p> : null}</div> : null}
@@ -866,7 +917,12 @@ export default function IntegrationsPage() {
                 </div>
               ) : null}
               <p><span className="font-semibold text-slate-200">Microsoft Defender reads alerts and incidents through Microsoft Graph,</span> and devices, AI apps installed on them, their vulnerabilities and endpoint alerts through the Defender for Endpoint API, with the same app registration. Add the Microsoft Graph <span className="font-semibold text-slate-200">application</span> permissions <span className="font-mono text-cyan-100">SecurityAlert.Read.All</span> and <span className="font-mono text-cyan-100">SecurityIncident.Read.All</span>, and under APIs my organization uses → <span className="font-mono text-cyan-100">WindowsDefenderATP</span> the application permissions <span className="font-mono text-cyan-100">Machine.Read.All</span>, <span className="font-mono text-cyan-100">Software.Read.All</span>, <span className="font-mono text-cyan-100">Vulnerability.Read.All</span>, <span className="font-mono text-cyan-100">Alert.Read.All</span> and optionally <span className="font-mono text-cyan-100">AdvancedQuery.Read.All</span>; then <span className="font-semibold text-slate-200">Grant admin consent</span>. The permission profile above does not change what Defender asks for.</p>
-              {provider?.setup_guide_href ? <a href={provider.setup_guide_href} className="mt-2 inline-flex text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Step-by-step setup for Microsoft Defender</a> : null}
+            </div>
+          ) : null}
+          {formProblems.length ? <FormProblems problems={formProblems} /> : null}
+          {provider?.setup_guide_href ? (
+            <div className="border-t border-cyan-400/15 px-4 py-3">
+              <a href={provider.setup_guide_href} className="text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Setup steps for {providerLabel(provider.provider_key, provider.display_name)}</a>
             </div>
           ) : null}
         </section>
@@ -924,14 +980,15 @@ export default function IntegrationsPage() {
           ) : (
             <div className="mt-3 grid gap-3 md:grid-cols-2">
               <div><label htmlFor="connector-base-url" className="text-xs font-medium text-slate-400">Base URL (optional)</label><Input id="connector-base-url" className="mt-1" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://…" /></div>
-              <div><label htmlFor="connector-token" className="text-xs font-medium text-slate-400">Access token / API key</label><Input id="connector-token" className="mt-1" value={tokenValue} onChange={(event) => setTokenValue(event.target.value)} type="password" autoComplete="off" /></div>
+              <div><label htmlFor="connector-token" className="text-xs font-medium text-slate-400">Access token / API key (required)</label><Input id="connector-token" className="mt-1" value={tokenValue} onChange={(event) => setTokenValue(event.target.value)} type="password" autoComplete="off" /></div>
             </div>
           )}
+          {formProblems.length ? <FormProblems problems={formProblems} /> : null}
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <Button onClick={createConnector} disabled={setupWorking || loadState !== "loaded" || !connectorName.trim() || !selectedProvider || !provider || provider.is_stub || !provider.supports_live_pull}>Create connector and pull</Button>
             {setupRepairTarget ? <Button variant="outline" onClick={updateSelectedConnector} disabled={setupWorking}>Update “{setupRepairTarget.name}” and pull</Button> : null}
             {provider ? <p className="text-xs text-slate-500">{provider.supports_live_pull && !provider.is_stub ? "Live pull supported" : `Unavailable for setup: ${provider.stub_reason || "provider catalog does not support writes"}`}</p> : <p className="text-xs text-amber-200">Integration provider catalog unavailable.</p>}
-            {provider?.setup_guide_href ? <a href={provider.setup_guide_href} className="text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Setup steps for {provider.display_name}</a> : null}
+            {provider?.setup_guide_href ? <a href={provider.setup_guide_href} className="text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Setup steps for {providerLabel(provider.provider_key, provider.display_name)}</a> : null}
           </div>
         </>
       )}
@@ -950,10 +1007,11 @@ export default function IntegrationsPage() {
         onSelect={selectConnector}
         onEvaluate={runLiveEvaluation}
         onConfigureProvider={(providerItem) => {
-          setSelectedProvider(providerItem.provider_key);
-          setConnectorName(`${providerDisplayName(providerItem.provider_key, providers)} Connector`);
+          chooseProvider(providerItem.provider_key);
           toast.info(`${providerDisplayName(providerItem.provider_key, providers)} setup selected`);
         }}
+        onUpdateConnector={updateConnectorSettings}
+        onDeleteConnector={deleteConnector}
         connectionGuide={sourceSetupPanel}
         loadState={loadState}
         loadError={loadError}

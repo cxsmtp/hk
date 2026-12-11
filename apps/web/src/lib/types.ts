@@ -2336,6 +2336,15 @@ export type Connector = {
   setup_guide_href?: string;
 };
 
+/** PATCH /monitoring/connectors/{id}: what changes (an empty value removes a setting or a secret). */
+export type ConnectorUpdatePayload = {
+  name?: string;
+  enabled?: boolean;
+  polling_interval_minutes?: number;
+  config?: Record<string, unknown>;
+  secrets?: Record<string, string>;
+};
+
 /** One record a connector fetched (GET /monitoring/connectors/{id}/items). */
 export type ConnectorItem = {
   id: string;

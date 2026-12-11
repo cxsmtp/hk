@@ -8,7 +8,7 @@ import { mayOpen, settingsNav } from "../src/lib/settings-menu.mjs";
 // Settings → Compliance (DESC ISR, UAE IA, CERT-In): the page, its helpers, the sign-in rule fields, the notice on the
 // sign-in page, the CEF export and the data location in About.
 registerProductionAliases();
-const { clockSentence, incidentQuery, retentionDays, STATUS_CHIP, STATUS_LABELS, filterRequirements, fixFor, packLine, evidenceQuery, REQUIREMENT_LABELS, REQUIREMENT_CHIP, STATUS_FILTERS, APPLICABILITY_LABELS } = await import("../src/lib/compliance.ts");
+const { gapCount, clockSentence, incidentQuery, retentionDays, STATUS_CHIP, STATUS_LABELS, filterRequirements, fixFor, packLine, evidenceQuery, REQUIREMENT_LABELS, REQUIREMENT_CHIP, STATUS_FILTERS, APPLICABILITY_LABELS } = await import("../src/lib/compliance.ts");
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 
 test("Compliance is under Records for those who may see the audit log", () => {
@@ -187,7 +187,7 @@ test("out-of-scope requirements show apart, last, and never count as met", () =>
   assert.deepEqual(filterRequirements(items, "out_of_scope", "all").map((r) => r.id), ["X"]);
   assert.deepEqual(filterRequirements(items, "all", "out_of_scope").map((r) => r.id), ["X"]);
   const counts = { total: 10, met: 3, attested: 0, not_applicable: 0, partly: 1, gap: 1, yours: 1, out_of_scope: 4 };
-  assert.equal(packLine(counts), "3 of 10 met or recorded · 1 partly · 1 gaps · 1 yours to record · 4 outside Hawk AI");
+  assert.equal(packLine(counts), "3 of 10 met or recorded · 1 partly · 1 gap · 1 yours to record · 4 outside Hawk AI");
 });
 
 test("the packs component renders the region filter, the region setting and the out-of-scope wording", () => {
@@ -210,4 +210,14 @@ test("every pack file says where it is used, and the US set is there", () => {
     for (const r of pack.requirements) if (r.applicability === "out_of_scope") assert.deepEqual(r.controls, [], `${file} ${r.id}`);
   }
   assert.deepEqual(us.sort(), ["cis-controls", "hipaa-security", "iso-42001", "nist-ai-600-1", "nist-ai-rmf", "nist-csf", "pci-dss", "soc2-tsc", "us-state-privacy"]);
+});
+
+test("a pack's gap count is said in plain English, and every pack shows one", () => {
+  assert.equal(gapCount(1), "1 gap");
+  assert.equal(gapCount(3), "3 gaps");
+  assert.equal(gapCount(0), "no gaps");
+  assert.equal(gapCount(undefined), "no gaps");
+  const picker = readFileSync(new URL("../src/components/compliance/framework-packs.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(picker, /\} gaps`/);
+  assert.match(picker, /gapCount\(p\.counts\.gap\)/);
 });

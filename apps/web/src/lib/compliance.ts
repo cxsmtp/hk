@@ -273,10 +273,17 @@ export function fixFor(item: PackRequirement): PackControl | null {
 }
 
 /** One line of counts for a pack (what is outside Hawk AI's scope is said apart, never counted as met). */
+/** A pack's gaps, said in plain English: "no gaps", "1 gap", "3 gaps" (every pack shows its count, none included). */
+export function gapCount(gaps: number | null | undefined): string {
+  const n = Number(gaps ?? 0) || 0;
+  if (n <= 0) return "no gaps";
+  return n === 1 ? "1 gap" : `${n} gaps`;
+}
+
 export function packLine(counts: PackCounts): string {
   const done = counts.met + counts.attested + counts.not_applicable;
   const outside = counts.out_of_scope ?? 0;
-  const line = `${done} of ${counts.total} met or recorded · ${counts.partly} partly · ${counts.gap} gaps · ${counts.yours} yours to record`;
+  const line = `${done} of ${counts.total} met or recorded · ${counts.partly} partly · ${gapCount(counts.gap)} · ${counts.yours} yours to record`;
   return outside ? `${line} · ${outside} outside Hawk AI` : line;
 }
 
