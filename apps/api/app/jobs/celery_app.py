@@ -387,3 +387,13 @@ celery_app.conf.beat_schedule["pov-report-snapshots"] = {
     "schedule": value_report_jobs.SNAPSHOT_EVERY_SECONDS,
     "options": {"queue": "default"},
 }
+
+# Alerts to Slack / Teams / webhooks, SIEM streaming and scheduled report emails (app/jobs/notification_jobs.py): every
+# minute, one run at a time.
+from app.jobs import notification_jobs  # noqa: E402
+
+celery_app.conf.beat_schedule["notifications-every-minute"] = {
+    "task": notification_jobs.NOTIFICATIONS_TASK,
+    "schedule": notification_jobs.NOTIFICATIONS_EVERY_SECONDS,
+    "options": {"queue": "default"},
+}
