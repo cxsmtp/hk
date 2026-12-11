@@ -2,12 +2,12 @@ import type { GuideTopic } from "../types";
 
 /** app/services/integration_connector_service.py, app/services/checkmarx_one_service.py, app/services/defender_endpoint_service.py,
  * app/services/connector_test_service.py, app/services/aws_connector_service.py, app/services/microsoft_graph_integration_service.py,
- * app/services/connector_item_service.py, Integrations (/integrations), deploy/.env.example.
+ * app/services/connector_item_service.py, app/services/connector_query_reads.py, Integrations (/integrations), deploy/.env.example.
  * Section ids match PROVIDER_SETUP_GUIDES in integration_connector_service.py. */
 export const integrations: GuideTopic = {
   slug: "integrations",
   title: "Integrations: setting up each connector",
-  summary: "Connecting Checkmarx One, Microsoft Defender and 365, Google Workspace, OpenAI, Anthropic, Azure AI, AWS, Slack, Jira, CrowdStrike, Netskope, Zscaler and the rest step by step: what each needs at the vendor, which permission to grant, and how to tell whether a connector is fetching.",
+  summary: "Connecting Checkmarx One, Microsoft Defender and 365, Google Workspace, OpenAI, Anthropic, Azure AI, AWS, Slack, Jira, CrowdStrike, Netskope, Zscaler, Okta, ChatGPT Enterprise, GitHub Copilot, Sentinel, Splunk, Vertex AI and the rest step by step: what each needs at the vendor, which permission to grant, and how to tell whether a connector is fetching.",
   sections: [
     {
       id: "how-connectors-work",
@@ -341,6 +341,137 @@ export const integrations: GuideTopic = {
       ],
     },
     {
+      id: "okta",
+      title: "Okta",
+      who: "Super admins",
+      blocks: [
+        {
+          kind: "p",
+          text: "Hawk AI reads the System Log for sign-ins to AI apps (single sign-on events whose app is ChatGPT, Claude, Copilot, Gemini and the like) and for admin events (apps, OAuth grants, policies and admin roles changed), page by page from where the last pull stopped, and lists the AI apps in your app catalogue. It waits when Okta says its rate limit is spent.",
+        },
+        {
+          kind: "steps",
+          items: [
+            "Preferred, an **API service app**: in the Admin Console open Applications → Applications → **Create App Integration** → **API Services**, name it Hawk AI and save. Copy its **Client ID**.",
+            "On the app's **General** tab under Client Credentials press Edit, choose **Public key / Private key**, then **Add key** → **Generate new key**. Copy the private key (**PEM**) now: Okta shows it once. Press Done and Save. If **Require Demonstrating Proof of Possession (DPoP) header in token requests** is ticked, clear it: Hawk AI does not send DPoP proofs.",
+            "On the **Okta API Scopes** tab press **Grant** next to `okta.logs.read` and `okta.apps.read`. On **Admin roles** assign the **Read-only Administrator** role (Okta asks service apps for a role as well as scopes).",
+            "Or an **API token**: sign in as an admin with the Read-only Administrator role, open Security → API → **Tokens** → Create token. It acts with that admin's role and stops working if the admin is deactivated.",
+            "In Hawk AI choose **Okta**, enter your Okta domain (`acme.okta.com`, without `-admin`), choose how it signs in and paste the token, or the client ID and private key. Press **Create connector and pull**, then **Test connection**.",
+          ],
+        },
+        {
+          kind: "list",
+          items: [
+            "invalid_scope: the scopes are not granted on the app's Okta API Scopes tab. 403 on the System Log: the role or the `okta.logs.read` scope is missing.",
+            "A custom domain (`login.acme.com`) also needs its address in `OUTBOUND_DESTINATION_ALLOWLIST`, for example `{\"monitoring:okta\": [\"https://login.acme.com\"]}`; `okta.com`, `oktapreview.com`, `okta-emea.com` and `okta-gov.com` are allowed already.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "chatgpt-enterprise",
+      title: "ChatGPT Enterprise",
+      who: "Workspace owners",
+      blocks: [
+        {
+          kind: "p",
+          text: "Hawk AI reads the workspace's members, custom GPTs, conversation metadata (title, owner, when) and audit log through OpenAI's Compliance API. Message text is read only if you turn on **Check message text for sensitive data**: it is checked on this server by the same detection as the gateway and only what was found (the kinds of data, categories and a score) is kept, never the text.",
+        },
+        {
+          kind: "steps",
+          items: [
+            "The Compliance API is for ChatGPT Enterprise and Edu workspaces. The workspace owner asks OpenAI to enable it (through the account team, or in the ChatGPT admin console under Settings → **Compliance API** where it is offered).",
+            "Create the **Compliance API key** where OpenAI's instructions for your workspace say: an API key of the API platform organization linked to the workspace, with compliance read access. A regular API key or an Admin key is refused.",
+            "Copy the **Workspace ID** from the ChatGPT admin console → Settings → Workspace → General.",
+            "In Hawk AI choose **ChatGPT Enterprise**, enter the workspace ID and the key, and choose whether to check message text. Turn that on only where your policy and works-council agreements allow reading employees' conversations.",
+          ],
+        },
+        {
+          kind: "note",
+          tone: "info",
+          text: "Not yet checked against a live workspace: if one read answers 404 (most likely the audit log), the card says so and the other reads still arrive. Tell support what your Compliance API documentation names for it.",
+        },
+      ],
+    },
+    {
+      id: "github-copilot",
+      title: "GitHub Copilot",
+      who: "Organization owners",
+      blocks: [
+        {
+          kind: "p",
+          text: "Hawk AI reads the organization's Copilot seat assignments (who has a seat and when they last used it), the daily usage metrics, and the Copilot events of the organization audit log (seat assignments and policy changes), page by page. It waits out GitHub's rate limits.",
+        },
+        {
+          kind: "steps",
+          items: [
+            "Preferred, a **GitHub App**: the organization → Settings → Developer settings → **GitHub Apps** → New GitHub App. Untick Webhook. Under **Organization permissions** set **GitHub Copilot Business** to Read-only and **Administration** to Read-only (for the audit log). Create it, note the **App ID**, and under **Private keys** press **Generate a private key** (a .pem file downloads).",
+            "On the app's page press **Install App** and install it on the organization.",
+            "Or a **fine-grained token**: github.com → Settings → Developer settings → Fine-grained tokens → Generate. Resource owner: the organization; Organization permissions **GitHub Copilot Business** and **Administration**: Read-only. Its owner must be an organization owner, and the organization may need to approve it.",
+            "For metrics, an owner turns on **Copilot Metrics API access** (organization Settings → Copilot → Policies). GitHub reports metrics only for organizations with five or more active Copilot users.",
+            "In Hawk AI choose **GitHub Copilot**, enter the organization's name and the App ID and private key (or the token), and create the connector.",
+          ],
+        },
+        {
+          kind: "list",
+          items: [
+            "404 on seats: GitHub hides an organization from a token that may not read it; check the token's resource owner and permissions, and that the organization has Copilot Business or Enterprise.",
+            "404 on the audit log: the audit log API is only on **GitHub Enterprise Cloud**; seats and metrics still arrive.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "sentinel-and-splunk",
+      title: "Microsoft Sentinel and Splunk as sources",
+      who: "SIEM administrators",
+      blocks: [
+        {
+          kind: "p",
+          text: "These connectors read AI-related events out of your SIEM into Hawk AI (to send Hawk AI's own audit log to a SIEM, see [Alerts and SIEM](/settings/guide/alerts-and-siem)). Each pull runs your saved query over the time since the last pull, so an event is read once; if a pull reaches 5,000 rows, the next one carries on from there.",
+        },
+        {
+          kind: "steps",
+          items: [
+            "**Sentinel**: in the Entra admin center register an app (App registrations → New registration), and under Certificates & secrets create a client secret; copy its **Value**. Note the Directory (tenant) ID and Application (client) ID.",
+            "In the Azure portal open the **Log Analytics workspace** of Microsoft Sentinel → Access control (IAM) → Add role assignment → **Log Analytics Reader** (or Microsoft Sentinel Reader) → the app. Copy the **Workspace ID** from the workspace's Overview.",
+            "In Hawk AI choose **Microsoft Sentinel (source)**, enter the workspace ID, tenant ID, client ID and secret, and optionally your own KQL. Without one Hawk AI runs a query over SigninLogs (AI apps), OfficeActivity (Copilot and AI app interactions) and CommonSecurityLog (traffic to AI services); tables your workspace lacks are skipped. Your query must keep the `TimeGenerated` column.",
+            "**Splunk**: Settings → **Tokens** → New Token for a user whose role has the `search` capability and may read the indexes your search names (Settings → Roles → Indexes). Turn on token authentication if Splunk asks.",
+            "Hawk AI talks to the REST API on the management port: `https://<host>:8089` (Splunk Cloud: `https://<stack>.splunkcloud.com:8089`, after Splunk opens the REST API to this server's address). Add that address to `OUTBOUND_DESTINATION_ALLOWLIST`, for example `{\"monitoring:splunk\": [\"https://splunk.acme.com:8089\"]}`, and restart.",
+            "In Hawk AI choose **Splunk (source)**, enter the address, the token and optionally your own search (without one: events naming AI services' domains in any index). If port 8089 has its own certificate, paste it or its CA.",
+          ],
+        },
+        {
+          kind: "list",
+          items: [
+            "403 from Sentinel: the app lacks Log Analytics Reader on that workspace. 400: the card shows Sentinel's own words about the query; fix it in the workspace's Logs blade first.",
+            "Searches that write or send (`collect`, `outputlookup`, `sendemail`, `delete`, `script`…) are refused: a connector only reads.",
+          ],
+        },
+      ],
+    },
+    {
+      id: "vertex-ai",
+      title: "Google Vertex AI",
+      who: "Google Cloud project owners",
+      blocks: [
+        {
+          kind: "p",
+          text: "Hawk AI lists the Vertex AI endpoints and models of one project and region and reads Vertex AI's Cloud Audit Logs (who created, deployed or changed what; and prediction calls where Data Access logs are on), page by page from where the last pull stopped.",
+        },
+        {
+          kind: "steps",
+          items: [
+            "In the Google Cloud console make sure the **Vertex AI API** is enabled in the project (APIs & Services → Enabled APIs).",
+            "IAM & Admin → Service accounts → **Create service account** (or use the one your server runs as). Grant it, on the project, **Vertex AI Viewer** (`roles/aiplatform.viewer`) and **Logs Viewer** (`roles/logging.viewer`); add **Private Logs Viewer** (`roles/logging.privateLogViewer`) to read Data Access logs.",
+            "To see prediction calls, turn on Data Access audit logs for Vertex AI: IAM & Admin → Audit Logs → Vertex AI API → Data Read.",
+            "With a key: the service account → Keys → Add key → **JSON**. With **workload identity** (Hawk AI runs on a Compute Engine VM, GKE with Workload Identity or Cloud Run): no key; the server's own service account needs the roles above.",
+            "In Hawk AI choose **Google Vertex AI**, enter the project ID (not its name) and the region (for example `us-central1`), choose how it signs in, paste the JSON key if you use one, and create the connector.",
+          ],
+        },
+      ],
+    },
+    {
       id: "other-connectors",
       title: "Gemini API, Fortinet, CyberArk, SailPoint and Akamai",
       who: "Owners and admins",
@@ -367,7 +498,7 @@ export const integrations: GuideTopic = {
           items: [
             "Select the connector under Integrations and press **Test connection**. Each step says what it checked.",
             "Could not connect, or a certificate not trusted: this server cannot reach the vendor. Set the company proxy and trust its certificate on [Settings → Network & proxy](/settings/network); see [Network, proxy and trusted certificates](/settings/guide/network#proxy).",
-            "Not allowed to send credentials to an address: vendor addresses (atlassian.net, goskope.com, zslogin.net, zsapi.net, amazonaws.com, cyberark.cloud, identitynow.com, akamaiapis.net and the CrowdStrike clouds) are allowed already. A self-hosted service (Jira Data Center, Fortinet, CyberArk PVWA, a Checkmarx One private cloud) needs its address in `OUTBOUND_DESTINATION_ALLOWLIST`, as the card's message shows. Add it to `deploy/.env` and run `sudo deploy/install.sh`; with the single-container install give it with `-e` once.",
+            "Not allowed to send credentials to an address: vendor addresses (atlassian.net, goskope.com, zslogin.net, zsapi.net, amazonaws.com, cyberark.cloud, identitynow.com, akamaiapis.net, okta.com, googleapis.com, api.github.com, api.chatgpt.com, api.loganalytics.io and the CrowdStrike clouds) are allowed already. A self-hosted service (Jira Data Center, Fortinet, CyberArk PVWA, Splunk, an Okta custom domain, a Checkmarx One private cloud) needs its address in `OUTBOUND_DESTINATION_ALLOWLIST`, as the card's message shows. Add it to `deploy/.env` and run `sudo deploy/install.sh`; with the single-container install give it with `-e` once.",
             "401 or refused sign-in: the credentials are wrong, expired or for another tenant. 403: the credentials work but lack the permission the message names.",
           ],
         },

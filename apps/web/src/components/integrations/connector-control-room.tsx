@@ -94,7 +94,9 @@ function friendlyProviderName(provider?: ConnectorProviderCatalogItem | null, pr
     hmair_github_ghes: "GitHub Enterprise Server",
     microsoft_365: "Microsoft 365",
     azure_openai: "Azure OpenAI",
-    openai_enterprise: "OpenAI Enterprise",
+    chatgpt_enterprise: "ChatGPT Enterprise",
+    github_copilot: "GitHub Copilot",
+    vertex_ai: "Google Vertex AI",
     google_workspace: "Google Workspace",
   };
   if (known[key]) return known[key];
