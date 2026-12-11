@@ -2,6 +2,15 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.45 — pending · [#54](https://github.com/cxsmtp/hk/pull/54)
+
+- **The browser extension installs again.** Since 0.3.44, Chrome and Edge refused the extension package ("Invalid match pattern"), whether pushed by policy or loaded unpacked, so nothing installed. The package is fixed, and every release build now checks it the way Chrome does before shipping it.
+- **Silent rollout works with your server's real address.** Before, a force-installed extension could not talk to a server outside localhost unless EXTENSION_CORS_ORIGINS was set by hand: machines never enrolled, pulled no policy and sent no activity. Hawk AI now always accepts its own extension.
+- **Machines enrol as soon as the browser starts.** Chrome hands a force-installed extension its settings a moment after it starts, and the extension used to miss them and wait up to 15 minutes. It now enrols, pulls its policy and appears on Browser devices within seconds, and again whenever you change the policy.
+- **Managed browsers now update the extension by themselves.** Every release used to ship the extension as version 0.1.9, so browsers never saw anything newer and kept the old one. The extension now carries the Hawk AI version (0.3.45), and browsers fetch each new release from your server within hours, with no one clicking anything.
+- The rollout script templates (without a workspace) no longer write a placeholder workspace into the browser, which made sign-in in the extension's options fail with "User not in tenant".
+- Tested end to end in a real Chromium on Linux with the generated policy: silent install, extension locked against removal and disabling, enrolment, policy sync, a card number blocked on an AI site, and an automatic update to a newer version. The guide explains how to check for an update now on one machine.
+
 ## HK-00.03.44 — 2026-12-11 10:15 UTC · [#53](https://github.com/cxsmtp/hk/pull/53)
 
 - **New connectors: Okta, ChatGPT Enterprise, GitHub Copilot and Google Vertex AI.** See who signs in to which AI apps, Copilot seats and usage, ChatGPT Enterprise users, GPTs and conversations, and the models and endpoints in your Google Cloud projects, pulled on a schedule without duplicates. ChatGPT Enterprise and the Copilot usage figures are early: please try them on your tenant and tell us what you see.
