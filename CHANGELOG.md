@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.43 — pending · [#52](https://github.com/cxsmtp/hk/pull/52)
+## HK-00.03.43 — 2026-12-11 09:36 UTC · [#52](https://github.com/cxsmtp/hk/pull/52)
 
 - **Sign in with your organisation's SAML 2.0 identity provider** (Okta, Microsoft Entra ID, Google Workspace, JumpCloud and others). Import its metadata, check it with Test sign-in, and people use "Sign in with SSO", found by their email domain.
 - **SCIM 2.0 provisioning keeps people and groups in step.** Tokens are made under Settings → Provisioning (SCIM), shown once, revocable, with when they were last used. Deactivating someone in the identity provider ends their console sessions and extension sign-ins.
