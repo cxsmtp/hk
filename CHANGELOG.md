@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.51 — pending · [#60](https://github.com/cxsmtp/hk/pull/60)
+## HK-00.03.51 — 2026-12-11 15:19 UTC · [#60](https://github.com/cxsmtp/hk/pull/60)
 
 - **A new extension reaches the browsers within one policy sync.** Chrome checks a force-installed extension's update feed only every few hours. Policy sync, every 5 minutes, now says which version this server offers, and an older extension asks Chrome to fetch it at once, at most once an hour. With 0.3.50's instant apply and the open-tab handover, a fix released on the server is protecting browsers within minutes.
 
