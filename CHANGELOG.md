@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.35 — pending · [#44](https://github.com/cxsmtp/hk/pull/44)
+## HK-00.03.35 — 2026-12-11 00:26 UTC · [#44](https://github.com/cxsmtp/hk/pull/44)
 
 - **The one-container install can now update itself.** Update now and automatic updates work once you start it with access to your container engine (rootless Podman recommended). Only Hawk AI's own signed image, pulled by its exact digest, can be started, with no more access than the container it replaces.
 - **If something goes wrong during an update, Hawk AI goes back to the version before by itself**, data included, and says why. A backup is taken first; if it fails, nothing changes.
