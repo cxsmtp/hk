@@ -296,10 +296,10 @@ def test_the_release_makes_signs_and_attaches_cyclonedx_sboms() -> None:
     assert "SYFT_FILE_METADATA_SELECTION: none" in source
 
 
-def test_every_signing_step_is_tried_four_times_when_the_transparency_log_fails() -> None:
+def test_every_signing_step_is_tried_five_times_when_the_transparency_log_fails() -> None:
     """Sigstore's transparency log (Rekor) sometimes answers 500, which cancelled whole release builds (0.3.41 and 0.3.42),
-    and on 0.3.44 a single retry after 30 s was not enough. Each signing step is tried again after 30 s, 120 s and 300 s;
-    only the last try may fail the build, and every try signs the same thing."""
+    on 0.3.44 a single retry after 30 s was not enough, and on 0.3.47 an outage outlasted 30 s, 120 s and 300 s. Each signing
+    step is tried again after 30 s, 120 s, 300 s and 900 s; only the last try may fail the build, and every try signs the same thing."""
 
     release = workflow("release.yml")
     for job_name, job in release["jobs"].items():
@@ -310,13 +310,13 @@ def test_every_signing_step_is_tried_four_times_when_the_transparency_log_fails(
                 continue
             assert step.get("continue-on-error") is True and step.get("id"), (job_name, step["name"])
             previous = step
-            for suffix, pause in (("(retry)", 30), ("(retry 2)", 120), ("(retry 3)", 300)):
+            for suffix, pause in (("(retry)", 30), ("(retry 2)", 120), ("(retry 3)", 300), ("(retry 4)", 900)):
                 at = next(i for i, s in enumerate(steps) if s.get("name") == f"{step['name']} {suffix}")
                 wait, retry = steps[at - 1], steps[at]
                 condition = f"steps.{previous['id']}.outcome == 'failure'"
                 assert wait["run"] == f"sleep {pause}" and wait["if"] == condition, (job_name, wait["name"])
                 assert retry["if"] == condition and retry["uses"] == uses and retry.get("with") == step.get("with")
-                if suffix == "(retry 3)":
+                if suffix == "(retry 4)":
                     assert "continue-on-error" not in retry, "the last failure must fail the build"
                 else:
                     assert retry.get("continue-on-error") is True and retry.get("id"), (job_name, retry["name"])
