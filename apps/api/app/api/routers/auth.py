@@ -12,7 +12,7 @@ from pydantic import AfterValidator, BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_rows
 from app.core import session_cookies
 from app.core.auth import get_current_user, oauth2_scheme
 from app.core.config import settings
@@ -623,8 +623,8 @@ def change_password(
 def my_tenants(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Session = Depends(get_db),
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
 ):
     memberships = get_user_tenants(db, current_user.id)
     out = []

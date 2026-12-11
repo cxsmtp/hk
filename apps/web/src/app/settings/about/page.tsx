@@ -13,8 +13,9 @@ import { inline, mdBlocks, MORE, SHOWN_OPEN, splitVersions } from "@/lib/changel
 import type { Version } from "@/lib/changelog";
 import { errorMessageFrom } from "@/lib/licence";
 import type { AboutView } from "@/lib/settings-console";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const date = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 const dateTime = (iso?: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 

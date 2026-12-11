@@ -140,7 +140,7 @@ export function errorMessageFrom(text: string, fallback = "This licence could no
     if (typeof body.detail === "string" && body.detail) return body.detail;
     return fallback;
   } catch {
-    return raw;
+    return raw.startsWith("<") ? fallback : raw;
   }
 }
 

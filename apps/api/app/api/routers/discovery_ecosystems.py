@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_rows
 from app.api.routers.discovery_assets import DiscoveryFindingResponse
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
@@ -380,7 +380,7 @@ def get_discovery_coverage(
 
 @router.get("/ecosystems", response_model=ListEnvelope[EcosystemResponse])
 def list_ecosystems(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     ctx: TenantContext = Depends(require_permission("discovery.view")),
     db: Session = Depends(get_db),
@@ -420,7 +420,7 @@ def get_ecosystem(
 
 @router.get("/unknown", response_model=ListEnvelope[UnknownAIResponse])
 def list_unknown_ai(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     ctx: TenantContext = Depends(require_permission("discovery.view")),
     db: Session = Depends(get_db),
@@ -524,7 +524,7 @@ def list_unknown_ai(
 def list_discovery_findings(
     status_filter: str | None = Query(default=None, max_length=32),
     severity: str | None = Query(default=None, max_length=16),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     ctx: TenantContext = Depends(require_permission("discovery.view")),
     db: Session = Depends(get_db),

@@ -3,12 +3,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.models.enforcement import EnforcementEvent
@@ -114,16 +114,18 @@ class ApprovalRequestResponse(BaseModel):
 
 @router.get("/events", response_model=ListEnvelope[EnforcementEventResponse])
 def list_events(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.review")),
     db: Session = Depends(get_db),
 ):
-    rows = db.scalars(
-        select(EnforcementEvent).where(EnforcementEvent.tenant_id == ctx.tenant.id).order_by(EnforcementEvent.timestamp.desc())
-    ).all()
-    dto_rows = [_event_response(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(EnforcementEvent).where(EnforcementEvent.tenant_id == ctx.tenant.id).order_by(EnforcementEvent.timestamp.desc(), EnforcementEvent.id),
+        page=page,
+        page_size=page_size,
+        transform=_event_response,
+    )
     return ListEnvelope[EnforcementEventResponse](
         items=page_items,
         total=total,
@@ -221,18 +223,20 @@ def _event_response(row: EnforcementEvent) -> EnforcementEventResponse:
 @router.get("/approvals", response_model=ListEnvelope[ApprovalRequestResponse])
 def list_approvals(
     status_filter: str = "pending",
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.review")),
     db: Session = Depends(get_db),
 ):
-    rows = db.scalars(
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
         select(ApprovalRequest)
         .where(ApprovalRequest.tenant_id == ctx.tenant.id, ApprovalRequest.status == status_filter)
-        .order_by(ApprovalRequest.created_at.desc())
-    ).all()
-    dto_rows = [ApprovalRequestResponse.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+        .order_by(ApprovalRequest.created_at.desc()),
+        page=page,
+        page_size=page_size,
+        transform=ApprovalRequestResponse.model_validate,
+    )
     return ListEnvelope[ApprovalRequestResponse](
         items=page_items,
         total=total,
@@ -268,7 +272,7 @@ def decide_approval(
     is_v2_request = req.authority_schema_version == "2.0"
     is_v2_payload = isinstance(payload, ApprovalDecisionRequestV2)
     if is_v2_request != is_v2_payload:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="approval decision body does not match stored request schema")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="approval decision body does not match stored request schema")
     if is_v2_request:
         provider = db.info.get("phase5_signing_provider") if isinstance(db.info, dict) else None
         provider = provider or KmsHsmSigningKeyProvider()

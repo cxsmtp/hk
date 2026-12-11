@@ -1,5 +1,7 @@
 import { clearSession, getSession, sessionHeaders } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/api-url";
+import { ApiError } from "@/lib/api-error";
+export { ApiError, apiErrorMessage, errorBody, errorText } from "@/lib/api-error";
 import type { AccountObservationList, AccountPolicyResponse } from "@/lib/account-identity";
 import type { AppAccess, AppPolicy, AppPolicySuggestion, AppProtectionList, AppProtectionMode, ProtectionModeResponse } from "@/lib/protection-modes";
 import type { AiUseNoticeBody, AiUseNoticeSettings } from "@/lib/ai-use-notice";
@@ -492,7 +494,7 @@ export async function request<T>(
 
       if (res.status === 503) {
         const text = await res.clone().text();
-        if (reportDeactivated(res.status, text)) throw new Error(text);
+        if (reportDeactivated(res.status, text)) throw new ApiError(res.status, text);
       }
 
       if (!res.ok) {
@@ -506,14 +508,14 @@ export async function request<T>(
         }
         if (res.status === 403) {
           const text = await res.clone().text();
-          if (reportAccessNeeded(res.status, text)) throw new Error(text);
+          if (reportAccessNeeded(res.status, text)) throw new ApiError(res.status, text);
         }
         if (DEMO_BUILD && isDemoFallbackEnabled()) {
           const fallback = demoFallbackRequest(path, init, session);
           if (fallback !== null) return fallback as T;
         }
         const text = await res.text();
-        throw new Error(text || `API ${res.status}`);
+        throw new ApiError(res.status, text);
       }
 
       const payload = (await res.json()) as T;
@@ -600,7 +602,7 @@ async function requestBlob(path: string, init?: RequestInit, allowRefresh = true
     const text = await res.text();
     reportDeactivated(res.status, text);
     reportAccessNeeded(res.status, text);
-    throw new Error(text || `API ${res.status}`);
+    throw new ApiError(res.status, text);
   }
 
   onResponse?.(res);
@@ -613,7 +615,7 @@ async function requestBlob(path: string, init?: RequestInit, allowRefresh = true
  */
 async function uploadLicence(file: File, allowRefresh = true): Promise<LicenceImported> {
   const session = getSession();
-  if (!session?.tenantId) throw new Error(JSON.stringify({ error: "Sign in first." }));
+  if (!session?.tenantId) throw new ApiError(401, JSON.stringify({ error: "Sign in first." }));
   const headers = sessionHeaders();
   headers.set("X-Tenant-ID", session.tenantId);
   const form = new FormData();
@@ -621,7 +623,7 @@ async function uploadLicence(file: File, allowRefresh = true): Promise<LicenceIm
   const res = await fetch(`${API_URL}/licence/import`, { method: "POST", headers, body: form, credentials: CREDENTIALS, cache: "no-store" });
   if (res.status === 401 && allowRefresh && (await tryRefreshToken())) return uploadLicence(file, false);
   const text = await res.text();
-  if (!res.ok) throw new Error(text || `API ${res.status}`);
+  if (!res.ok) throw new ApiError(res.status, text);
   return JSON.parse(text) as LicenceImported;
 }
 
@@ -643,18 +645,9 @@ async function requestMultipart<T>(path: string, form: FormData, allowRefresh = 
     if (await tryRefreshToken()) return requestMultipart<T>(path, form, false);
   }
   if (!res.ok) {
-    let message = `API ${res.status}`;
-    if (res.status === 503 && reportDeactivated(res.status, await res.clone().text())) throw new Error(message);
-    try {
-      const payload = await res.json() as { detail?: unknown; message?: unknown; code?: unknown };
-      const detail = payload.detail && typeof payload.detail === "object"
-        ? payload.detail as { code?: unknown; message?: unknown }
-        : null;
-      message = String(detail?.code || payload.code || message);
-    } catch {
-      // Keep the status code when the server does not return a JSON error envelope.
-    }
-    throw new Error(message);
+    const text = await res.text();
+    reportDeactivated(res.status, text);
+    throw new ApiError(res.status, text);
   }
   return await res.json() as T;
 }

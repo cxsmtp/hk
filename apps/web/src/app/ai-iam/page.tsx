@@ -44,6 +44,7 @@ import type {
   RuntimeChainGraph,
   RuntimeTimelineEvent,
 } from "@/lib/types";
+import { errorBody } from "@/lib/api-error";
 
 function formatDate(value?: string | null): string {
   if (!value) return "-";
@@ -436,7 +437,7 @@ export default function AIIAMPage() {
       setTokenApprovalId("");
       toast.success("Capability token made. Copy it now: it is shown only once.");
     } catch (err) {
-      const text = err instanceof Error ? err.message : "";
+      const text = errorBody(err);
       let detail: Record<string, unknown> = {};
       try {
         const parsed = JSON.parse(text) as { detail?: unknown };

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { loadGatewayChoiceLists, loadGatewayPolicyVersions } from "@/components/llm-gateway/document-control-load-state.mjs";
 import type { GatewayListStatus } from "@/components/llm-gateway/document-control-load-state.mjs";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import type { AISystem, PolicyPack, PolicyVersion } from "@/lib/types";
 
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
@@ -229,8 +229,9 @@ export function DocumentControl() {
       });
       toast.success(`Downloaded ${response.document.format.toUpperCase()} document after ${response.hawk.final_decision} controls.`);
     } catch (error) {
-      const code = error instanceof Error ? error.message : "document_request_failed";
-      toast.error(DOCUMENT_ERROR_COPY[code] || code, { description: DOCUMENT_ERROR_COPY[code] ? code : undefined });
+      const code = error instanceof ApiError ? error.code : "";
+      const text = DOCUMENT_ERROR_COPY[code] || (error instanceof Error ? error.message : DOCUMENT_ERROR_COPY.document_request_failed || "The document request failed.");
+      toast.error(text, { description: code || undefined });
     } finally {
       setSubmitting(false);
     }

@@ -18,6 +18,7 @@ import { api } from "@/lib/api";
 import type { AIOrchestrationResult, AISystem } from "@/lib/types";
 import type { PresentationState } from "@/lib/presentation-state";
 import { FilterInput, FilterLabel, FilterSelect, TableFilters } from "@/components/table-filters";
+import { errorBody } from "@/lib/api-error";
 
 export default function GovernancePage() {
   const [systems, setSystems] = useState<AISystem[]>([]);
@@ -107,7 +108,7 @@ export default function GovernancePage() {
       );
       await load();
     } catch (err) {
-      toast.error(refusalMessage(err instanceof Error ? err.message : String(err ?? ""), "Could not ask for approval"));
+      toast.error(refusalMessage(errorBody(err), "Could not ask for approval"));
     }
   }
 

@@ -7,9 +7,10 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { getSession } from "@/lib/auth";
 import { ALWAYS_ENFORCED_NOTE, PROTECTION_MODES, confirmedProtectionMode, type ProtectionMode } from "@/lib/protection-modes";
+import { errorBody } from "@/lib/api-error";
 
 function boundedError(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error || "Request failed");
+  const raw = errorBody(error) || "Request failed";
   try {
     const parsed = JSON.parse(raw) as { detail?: string };
     if (parsed.detail) return String(parsed.detail).slice(0, 240);

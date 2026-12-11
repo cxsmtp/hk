@@ -203,6 +203,6 @@ export function refusalMessage(text: string, fallback = "Something went wrong.")
     if (body.detail && typeof body.detail === "object" && typeof (body.detail as { message?: unknown }).message === "string") return (body.detail as { message: string }).message;
     return fallback;
   } catch {
-    return raw;
+    return raw.startsWith("<") ? fallback : raw;
   }
 }

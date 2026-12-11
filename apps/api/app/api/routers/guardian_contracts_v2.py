@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_rows
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.models.policy import GuardianContractBindingV2, GuardianContractV2
@@ -118,8 +118,8 @@ class GuardianContractDeleteResponse(BaseModel):
 
 @router.get("", response_model=ListEnvelope[GuardianContractV2Response])
 def list_contracts(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.view")),
     db: Session = Depends(get_db),
 ):
@@ -149,7 +149,7 @@ def create_contract(
     try:
         row = create_v2_contract(db, tenant_id=ctx.tenant.id, payload=payload.model_dump())
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,
@@ -169,8 +169,8 @@ def create_contract(
 def list_bindings(
     ai_system_id: str | None = None,
     policy_version_id: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.view")),
     db: Session = Depends(get_db),
 ):
@@ -244,8 +244,8 @@ def create_or_update_binding(
 def matrix(
     ai_system_id: str | None = None,
     policy_version_id: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.view")),
     db: Session = Depends(get_db),
 ):
@@ -299,7 +299,7 @@ def update_contract(
             payload=update_payload,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,

@@ -5,12 +5,14 @@ from datetime import datetime, timezone
 from io import StringIO
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
+from app.core.input_guard import column_max_length
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.models.policy import (
@@ -509,7 +511,7 @@ def write_ai_use_notice(
         db.commit()
     except AIUseNoticeError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
     return result
 
 
@@ -557,7 +559,7 @@ def write_topic_policies(
         db.commit()
     except topic_policy_service.TopicPolicyError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
     return result
 
 
@@ -573,7 +575,7 @@ def try_topic_policy_prompt(
             db, tenant_id=ctx.tenant.id, text=body.text, category_id=body.category_id, ai_system_id=body.ai_system_id
         )
     except topic_policy_service.TopicPolicyError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
 
 
 @router.get("/business-purpose/sector-packs")
@@ -599,8 +601,12 @@ def get_business_purpose_profile(
         .order_by(TenantSectorProfile.updated_at.desc())
     )
     if row is None:
-        ensure_business_purpose_defaults(db, tenant_id=ctx.tenant.id)
-        db.commit()
+        try:
+            ensure_business_purpose_defaults(db, tenant_id=ctx.tenant.id)
+            db.commit()
+        except IntegrityError:
+            # Another first read seeded the profile at the same time (one per tenant, migration 0129): read that one.
+            db.rollback()
         row = db.scalar(
             select(TenantSectorProfile)
             .where(TenantSectorProfile.tenant_id == ctx.tenant.id)
@@ -617,7 +623,7 @@ def upsert_business_purpose_profile(
     db: Session = Depends(get_db),
 ):
     if payload.sector not in SUPPORTED_SECTORS:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unsupported sector")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Unsupported sector")
     row = db.scalar(
         select(TenantSectorProfile)
         .where(TenantSectorProfile.tenant_id == ctx.tenant.id)
@@ -625,9 +631,18 @@ def upsert_business_purpose_profile(
     )
     if row is None:
         row = TenantSectorProfile(tenant_id=ctx.tenant.id, sector=payload.sector)
-        db.add(row)
+        try:
+            with db.begin_nested():
+                db.add(row)
+                db.flush()
+        except IntegrityError:
+            # Seeded at the same time by a first read (one profile per tenant): this save updates that one.
+            row = db.scalar(select(TenantSectorProfile).where(TenantSectorProfile.tenant_id == ctx.tenant.id))
+            if row is None:
+                raise
     for field, value in payload.model_dump().items():
         setattr(row, field, value)
+    db.flush()  # the new row's id, for the audit record
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,
@@ -645,8 +660,8 @@ def upsert_business_purpose_profile(
 
 @router.get("/business-purpose/functions", response_model=ListEnvelope[BusinessFunctionResponse])
 def list_business_purpose_functions(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.view")),
     db: Session = Depends(get_db),
 ):
@@ -668,7 +683,7 @@ def upsert_business_purpose_function(
 ):
     name = payload.name.strip().lower()
     if not name:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Function name is required")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Function name is required")
     row = db.scalar(
         select(BusinessFunctionProfile).where(
             BusinessFunctionProfile.tenant_id == ctx.tenant.id,
@@ -681,6 +696,7 @@ def upsert_business_purpose_function(
     for field, value in payload.model_dump(exclude={"name"}).items():
         setattr(row, field, value)
     row.name = name
+    db.flush()  # the new row's id, for the audit record
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,
@@ -698,8 +714,8 @@ def upsert_business_purpose_function(
 
 @router.get("/business-purpose/mappings", response_model=ListEnvelope[BusinessPurposeMappingResponse])
 def list_business_purpose_mappings(
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.view")),
     db: Session = Depends(get_db),
 ):
@@ -720,9 +736,10 @@ def create_business_purpose_mapping(
     db: Session = Depends(get_db),
 ):
     if not any([payload.user_id, payload.email, payload.group_name, payload.idp_group_id, payload.claim_name]):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="At least one match condition is required")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="At least one match condition is required")
     row = UserBusinessFunctionMapping(tenant_id=ctx.tenant.id, **payload.model_dump())
     db.add(row)
+    db.flush()  # the new row's id, for the audit record
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,
@@ -815,19 +832,70 @@ def test_business_purpose_mapping(
     )
 
 
+_CSV_TEXT_LIMITS = {
+    "email": column_max_length(UserBusinessFunctionMapping.email),
+    "business_function": column_max_length(UserBusinessFunctionMapping.business_function),
+    "role_name": column_max_length(UserBusinessFunctionMapping.role_name),
+    "department": column_max_length(UserBusinessFunctionMapping.department),
+    "team": column_max_length(UserBusinessFunctionMapping.team),
+}
+
+
+def _csv_refusal(line: int, message: str) -> HTTPException:
+    return HTTPException(status_code=422, detail={"code": "csv_invalid", "line": line, "message": f"Line {line}: {message}"})
+
+
+def _parse_business_purpose_csv(text: str) -> dict[str, dict[str, Any]]:
+    """The rows of a business-purpose CSV, one per email (a later line for the same email wins). A line that cannot
+    be stored is a 422 that names it, before anything is written."""
+
+    out: dict[str, dict[str, Any]] = {}
+    reader = csv.DictReader(StringIO(text))
+    try:
+        for row_payload in reader:
+            line = reader.line_num
+            email = str(row_payload.get("email") or "").strip().lower()
+            business_function = str(row_payload.get("business_function") or "").strip().lower()
+            if not email or not business_function:
+                continue
+            values: dict[str, Any] = {
+                "email": email,
+                "business_function": business_function,
+                "role_name": str(row_payload.get("role") or row_payload.get("role_name") or "").strip() or None,
+                "department": str(row_payload.get("department") or "").strip() or None,
+                "team": str(row_payload.get("team") or "").strip() or None,
+                "policy_groups": [
+                    item.strip()
+                    for item in str(row_payload.get("policy_group") or row_payload.get("policy_groups") or "").split(";")
+                    if item.strip()
+                ],
+            }
+            for field, limit in _CSV_TEXT_LIMITS.items():
+                if limit and values.get(field) and len(values[field]) > limit:
+                    raise _csv_refusal(line, f"{field} is longer than {limit} characters.")
+            raw_priority = str(row_payload.get("priority") or "").strip()
+            try:
+                values["priority"] = int(raw_priority) if raw_priority else 80
+            except ValueError:
+                raise _csv_refusal(line, f"priority must be a whole number, not {raw_priority[:40]!r}.") from None
+            if not -1_000_000 <= values["priority"] <= 1_000_000:
+                raise _csv_refusal(line, "priority is out of range.")
+            out.pop(email, None)
+            out[email] = values
+    except csv.Error as exc:
+        raise _csv_refusal(reader.line_num, f"the CSV could not be read ({exc}).") from None
+    return out
+
+
 @router.post("/business-purpose/csv-import")
 def import_business_purpose_mappings_csv(
     payload: BusinessPurposeCsvImportRequest,
     ctx: TenantContext = Depends(require_permission("policies.manage")),
     db: Session = Depends(get_db),
 ):
-    reader = csv.DictReader(StringIO(payload.csv_text))
+    rows = _parse_business_purpose_csv(payload.csv_text)
     created = 0
-    for row_payload in reader:
-        email = str(row_payload.get("email") or "").strip().lower()
-        business_function = str(row_payload.get("business_function") or "").strip().lower()
-        if not email or not business_function:
-            continue
+    for email, values in rows.items():
         existing = db.scalar(
             select(UserBusinessFunctionMapping).where(
                 UserBusinessFunctionMapping.tenant_id == ctx.tenant.id,
@@ -841,17 +909,15 @@ def import_business_purpose_mappings_csv(
             target = UserBusinessFunctionMapping(tenant_id=ctx.tenant.id, email=email, source="csv")
             db.add(target)
             created += 1
-        target.business_function = business_function
-        target.role_name = str(row_payload.get("role") or row_payload.get("role_name") or "").strip() or None
-        target.department = str(row_payload.get("department") or "").strip() or None
-        target.team = str(row_payload.get("team") or "").strip() or None
-        target.policy_groups = [
-            item.strip()
-            for item in str(row_payload.get("policy_group") or row_payload.get("policy_groups") or "").split(";")
-            if item.strip()
-        ]
-        target.priority = int(row_payload.get("priority") or 80)
+        for field, value in values.items():
+            setattr(target, field, value)
         target.enabled = True
+    try:
+        db.flush()
+    except IntegrityError:
+        # Another import of the same emails at the same time (one imported mapping per email, migration 0129).
+        db.rollback()
+        raise HTTPException(status_code=409, detail={"code": "csv_import_conflict", "message": "Another import of these emails ran at the same time. Import the file again."}) from None
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,
@@ -859,7 +925,7 @@ def import_business_purpose_mappings_csv(
         actor_type="human",
         action="business_purpose.mapping.csv_import",
         resource_type="user_business_function_mapping",
-        resource_id=None,
+        resource_id=ctx.tenant.id,
         payload={"created_or_updated": created},
     )
     db.commit()
@@ -905,6 +971,7 @@ def create_business_purpose_exception(
         expires_at=payload.expires_at,
     )
     db.add(row)
+    db.flush()  # the new row's id, for the audit record
     write_audit_log(
         db,
         tenant_id=ctx.tenant.id,
@@ -922,14 +989,18 @@ def create_business_purpose_exception(
 
 @router.get("/packs", response_model=ListEnvelope[PolicyPackResponse])
 def list_packs(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.view")),
     db: Session = Depends(get_db),
 ):
-    rows = db.scalars(select(PolicyPack).where(PolicyPack.tenant_id == ctx.tenant.id)).all()
-    dto_rows = [PolicyPackResponse.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(PolicyPack).where(PolicyPack.tenant_id == ctx.tenant.id),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: PolicyPackResponse.model_validate(row),
+    )
     return ListEnvelope[PolicyPackResponse](items=page_items, total=total, page=safe_page, page_size=safe_page_size)
 
 
@@ -1023,8 +1094,8 @@ def update_pack(
 @router.get("/packs/{pack_id}/versions", response_model=ListEnvelope[PolicyVersionResponse])
 def list_versions(
     pack_id: str,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.view")),
     db: Session = Depends(get_db),
 ):
@@ -1052,7 +1123,7 @@ def create_version(
         scoped_errors = validate_scoped_rule_list(incoming_scope.get("scoped_rules"))
         if scoped_errors:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail={"message": "Invalid scoped_rules payload", "errors": scoped_errors},
             )
         incoming_scope["scoped_rules"] = normalize_scoped_rule_list(incoming_scope.get("scoped_rules"))
@@ -1144,7 +1215,7 @@ def update_scoped_rules(
     validation_errors = validate_scoped_rule_list(payload.scoped_rules)
     if validation_errors:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"message": "Invalid scoped_rules payload", "errors": validation_errors},
         )
     normalized_rules = normalize_scoped_rule_list(payload.scoped_rules)
@@ -1467,8 +1538,8 @@ def update_intent_aware_action_control(
 @router.get("/guardian-matrix", response_model=ListEnvelope[GuardianMatrixItemResponse])
 def guardian_matrix(
     policy_version_id: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("policies.view")),
     db: Session = Depends(get_db),
 ):
@@ -1554,16 +1625,20 @@ def scan_agentic_approval(
     ctx: TenantContext = Depends(require_permission("policies.operate")),
     db: Session = Depends(get_db),
 ):
-    return scan_approval_request(
-        db,
-        tenant_id=ctx.tenant.id,
-        chain_id=payload.chain_id,
-        canonical_action=payload.canonical_action,
-        original_user_intent=payload.original_user_intent,
-        agent_summary=payload.agent_summary,
-        source_context_type=payload.source_context_type,
-        source_trust_level=payload.source_trust_level,
-    )
+    try:
+        return scan_approval_request(
+            db,
+            tenant_id=ctx.tenant.id,
+            chain_id=payload.chain_id,
+            canonical_action=payload.canonical_action,
+            original_user_intent=payload.original_user_intent,
+            agent_summary=payload.agent_summary,
+            source_context_type=payload.source_context_type,
+            source_trust_level=payload.source_trust_level,
+        )
+    except ValueError as exc:
+        # The canonical action's shape is checked in the service ("arguments must be an object"): bad input, a 422.
+        raise HTTPException(status_code=422, detail={"code": "invalid_canonical_action", "message": str(exc)[:300]}) from None
 
 
 @router.post("/approvals/bind")

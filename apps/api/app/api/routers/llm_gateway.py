@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Callable, Literal
+from typing import Annotated, Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
 from fastapi.encoders import jsonable_encoder
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, StringConstraints, ValidationError, field_validator
 from starlette.responses import JSONResponse
 from sqlalchemy import desc, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -88,6 +88,12 @@ def _validate_actor_claim(value: Any, *, allow_empty: bool = False) -> Any:
     return value
 
 
+#: The ids a gateway call names are stored in VARCHAR(128) columns (ai_systems.id, audit_logs.resource_id, ...):
+#: longer ones are a 422 when the request is read (app/core/input_guard.py), never a database error later.
+GatewayId = Annotated[str, StringConstraints(max_length=128)]
+GatewayName = Annotated[str, StringConstraints(max_length=255)]
+
+
 class LLMGatewayMessage(BaseModel):
     role: str
     content: str
@@ -107,9 +113,9 @@ class _LLMGatewayActorClaimPayload(BaseModel):
 
 class LLMGatewayRequestPayload(_LLMGatewayActorClaimPayload):
     # Required, except with an application key, whose AI system and policy version stand in (_bind_payload_ids).
-    tenant_id: str = ""
-    ai_system_id: str = ""
-    policy_version_id: str = ""
+    tenant_id: GatewayId = ""
+    ai_system_id: GatewayId = ""
+    policy_version_id: GatewayId = ""
     provider: Literal[
         "openai",
         "anthropic",
@@ -124,9 +130,9 @@ class LLMGatewayRequestPayload(_LLMGatewayActorClaimPayload):
         "azure-openai",
         "openai_compatible",
     ] = "openai"
-    model: str | None = None
+    model: GatewayName | None = None
     actor_type: Literal["human", "agent", "system"] = "human"
-    request_id: str | None = None
+    request_id: GatewayId | None = None
     chain_id: OpaqueProvenanceId | None = None
     parent_action_id: OpaqueProvenanceId | None = None
     prompt: str
@@ -137,9 +143,9 @@ class LLMGatewayRequestPayload(_LLMGatewayActorClaimPayload):
 
 class LLMGatewayResponsePayload(_LLMGatewayActorClaimPayload):
     # Required, except with an application key, whose AI system and policy version stand in (_bind_payload_ids).
-    tenant_id: str = ""
-    ai_system_id: str = ""
-    policy_version_id: str = ""
+    tenant_id: GatewayId = ""
+    ai_system_id: GatewayId = ""
+    policy_version_id: GatewayId = ""
     provider: Literal[
         "openai",
         "anthropic",
@@ -154,9 +160,9 @@ class LLMGatewayResponsePayload(_LLMGatewayActorClaimPayload):
         "azure-openai",
         "openai_compatible",
     ] = "openai"
-    model: str | None = None
+    model: GatewayName | None = None
     actor_type: Literal["human", "agent", "system"] = "human"
-    request_id: str | None = None
+    request_id: GatewayId | None = None
     chain_id: OpaqueProvenanceId | None = None
     parent_action_id: OpaqueProvenanceId | None = None
     prompt: str | None = None
@@ -169,9 +175,9 @@ class LLMGatewayResponsePayload(_LLMGatewayActorClaimPayload):
 
 class LLMGatewayChatCompletePayload(_LLMGatewayActorClaimPayload):
     # Required, except with an application key, whose AI system and policy version stand in (_bind_payload_ids).
-    tenant_id: str = ""
-    ai_system_id: str = ""
-    policy_version_id: str = ""
+    tenant_id: GatewayId = ""
+    ai_system_id: GatewayId = ""
+    policy_version_id: GatewayId = ""
     provider: Literal[
         "openai",
         "anthropic",
@@ -186,9 +192,9 @@ class LLMGatewayChatCompletePayload(_LLMGatewayActorClaimPayload):
         "azure-openai",
         "openai_compatible",
     ] = "openai"
-    model: str | None = None
+    model: GatewayName | None = None
     actor_type: Literal["human", "agent", "system"] = "human"
-    request_id: str | None = None
+    request_id: GatewayId | None = None
     chain_id: OpaqueProvenanceId | None = None
     parent_action_id: OpaqueProvenanceId | None = None
     system_prompt: str | None = None
@@ -202,9 +208,9 @@ class LLMGatewayChatCompletePayload(_LLMGatewayActorClaimPayload):
 
 
 class OpenAICompatibleChatCompletionPayload(BaseModel):
-    tenant_id: str | None = None
-    ai_system_id: str | None = None
-    policy_version_id: str | None = None
+    tenant_id: GatewayId | None = None
+    ai_system_id: GatewayId | None = None
+    policy_version_id: GatewayId | None = None
     provider: Literal[
         "openai",
         "anthropic",
@@ -219,7 +225,7 @@ class OpenAICompatibleChatCompletionPayload(BaseModel):
         "azure-openai",
         "openai_compatible",
     ] = "openai"
-    model: str | None = None
+    model: GatewayName | None = None
     chain_id: OpaqueProvenanceId | None = None
     parent_action_id: OpaqueProvenanceId | None = None
     messages: list[LLMGatewayMessage]

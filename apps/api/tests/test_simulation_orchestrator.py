@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from app.core.config import settings
 from app.services.simulation_orchestrator import (
     build_execution_support_matrix,
@@ -70,7 +72,7 @@ def test_browser_step_request_includes_extension_profile_and_api_metadata(monkey
         request_file = args[-1]
         import json
 
-        request_payload = json.loads(open(request_file, encoding="utf-8").read())
+        request_payload = json.loads(Path(request_file).read_text(encoding="utf-8"))
         captured["request"] = request_payload
         captured["env"] = dict(env)
 

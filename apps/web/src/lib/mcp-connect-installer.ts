@@ -373,7 +373,9 @@ export function buildInstaller(input: InstallerInput): InstallerFile {
 
 /** The refusal in an API error (the client throws the answer's text): its code, message and any approval to wait for. */
 export function connectionRefusal(error: unknown): { code: string; message: string; approvalRequestId: string; agentId: string } {
-  const text = error instanceof Error ? error.message : String(error || "");
+  // An ApiError (lib/api-error.ts) keeps the API's answer in body; its message is the readable sentence.
+  const body = (error as { body?: unknown } | null)?.body;
+  const text = typeof body === "string" && body ? body : error instanceof Error ? error.message : String(error || "");
   try {
     const parsed = JSON.parse(text) as { detail?: unknown };
     const detail = parsed && typeof parsed.detail === "object" && parsed.detail ? (parsed.detail as Record<string, unknown>) : {};

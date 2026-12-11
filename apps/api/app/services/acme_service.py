@@ -278,7 +278,8 @@ class AcmeService:
         self.file = Path(data_dir) / "acme.json"
         self.key_dir = Path(data_dir) / "tls" / "acme"
         self.https = https
-        self.http = http or httpx.Client(follow_redirects=False)
+        # An explicit timeout (connect 10 s, read 30 s): a stalled ACME server never holds the renewal thread for good.
+        self.http = http or httpx.Client(follow_redirects=False, timeout=httpx.Timeout(30.0, connect=10.0))
         self.directories = directories or dict(DIRECTORIES)
         self.poll_seconds = poll_seconds
         self.challenges: dict[str, str] = {}

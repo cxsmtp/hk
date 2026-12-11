@@ -25,6 +25,7 @@ import {
 } from "@/lib/licence";
 import type { LicenceImported, LicenceView } from "@/lib/licence";
 import { SET_BY_SERVER } from "@/lib/settings-console";
+import { errorBody } from "@/lib/api-error";
 
 /**
  * Settings → Licence (/settings/guide/licence): this installation's ID, its 3-day trial or the licence in force and
@@ -42,7 +43,7 @@ export default function LicencePage() {
       setView(await api.getLicenceStatus());
       setLoadError("");
     } catch (error) {
-      setLoadError(errorMessageFrom(error instanceof Error ? error.message : "", "The licence is unavailable."));
+      setLoadError(errorMessageFrom(errorBody(error), "The licence is unavailable."));
     }
   }, []);
 

@@ -55,6 +55,7 @@ services:
       context: ..
       dockerfile: infra/Dockerfile.api
     container_name: ai_control_api
+    restart: unless-stopped
     env_file:
       - ../.env
     depends_on:
@@ -84,6 +85,7 @@ services:
       context: ..
       dockerfile: infra/Dockerfile.api
     container_name: ai_control_worker
+    restart: unless-stopped
     env_file:
       - ../.env
     depends_on:
@@ -112,6 +114,7 @@ services:
       context: ..
       dockerfile: infra/Dockerfile.api
     container_name: ai_control_celery_beat
+    restart: unless-stopped
     env_file:
       - ../.env
     depends_on:
@@ -140,6 +143,7 @@ services:
       context: ..
       dockerfile: infra/Dockerfile.web
     container_name: ai_control_web
+    restart: unless-stopped
     env_file:
       - ../.env
     environment:

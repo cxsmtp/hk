@@ -6,13 +6,13 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
 from app.core.deps_control_plane import require_control_plane_healthy
 from app.core.deps_governance import governance_payload_dependency
 from app.core.config import settings
@@ -463,7 +463,7 @@ def data_flow_trace(
 ):
     normalized_correlation = str(correlation_id or "").strip()
     if not normalized_correlation:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="correlation_id is required")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="correlation_id is required")
 
     audits = db.scalars(
         select(AuditLog)
@@ -1539,17 +1539,21 @@ def download_snapshot_artifact(
 @router.get("/conflicts", response_model=ListEnvelope[ControlConflictResponse])
 def list_conflicts(
     status_filter: str = "open",
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("evidence.export")),
     db: Session = Depends(get_db),
 ):
     query = select(ControlConflict).where(ControlConflict.tenant_id == ctx.tenant.id)
     if status_filter != "all":
         query = query.where(ControlConflict.status == status_filter)
-    rows = db.scalars(query.order_by(ControlConflict.detected_at.desc())).all()
-    dto_rows = [ControlConflictResponse.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        query.order_by(ControlConflict.detected_at.desc()),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: ControlConflictResponse.model_validate(row),
+    )
     return ListEnvelope[ControlConflictResponse](
         items=page_items,
         total=total,
@@ -1592,7 +1596,7 @@ def create_challenge(
     missing_ids = [node_id for node_id in payload.evidence_node_ids if node_id not in found_ids]
     if missing_ids:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Unknown evidence_node_ids for tenant: {', '.join(missing_ids)}",
         )
 

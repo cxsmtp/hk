@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, ForeignKeyConstraint, Index, JSON, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, ForeignKeyConstraint, Index, JSON, String, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.models.base import TimestampMixin, UUIDPrimaryKeyMixin
@@ -43,6 +43,8 @@ class ApprovalRequest(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "approval_requests"
     __table_args__ = (
         Index("idx_approval_tenant_status", "tenant_id", "status"),
+        # The approval timeout job reads every tenant's pending requests, oldest first (migration 0129).
+        Index("idx_approval_status_created", "status", "created_at"),
         UniqueConstraint("tenant_id", "id", name="uq_approval_requests_tenant_id"),
         ForeignKeyConstraint(
             ["tenant_id", "decision_receipt_id"],
@@ -152,6 +154,8 @@ class TenantSectorProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __table_args__ = (
         Index("idx_tenant_sector_profiles_tenant", "tenant_id"),
         Index("idx_tenant_sector_profiles_tenant_sector", "tenant_id", "sector"),
+        # One profile per tenant (migration 0129): two first reads at once can no longer seed two.
+        Index("uq_tenant_sector_profiles_tenant", "tenant_id", unique=True),
     )
 
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
@@ -197,6 +201,16 @@ class UserBusinessFunctionMapping(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         Index("idx_user_business_function_mappings_user", "tenant_id", "user_id"),
         Index("idx_user_business_function_mappings_email", "tenant_id", "email"),
         Index("idx_user_business_function_mappings_claim", "tenant_id", "claim_name", "claim_value"),
+        # One imported mapping per email (migration 0129): a CSV that repeats an email, or two imports at once, cannot
+        # make two. Mappings made by hand are not limited.
+        Index(
+            "uq_user_business_function_mappings_csv_email",
+            "tenant_id",
+            "email",
+            unique=True,
+            postgresql_where=text("source = 'csv' AND email IS NOT NULL"),
+            sqlite_where=text("source = 'csv' AND email IS NOT NULL"),
+        ),
     )
 
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)

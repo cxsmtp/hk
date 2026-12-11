@@ -10,8 +10,9 @@ import { api } from "@/lib/api";
 import { errorMessageFrom } from "@/lib/licence";
 import type { GeneralView } from "@/lib/settings-console";
 import { ALWAYS_ENFORCED_NOTE, PROTECTION_MODES, confirmedProtectionMode, type ProtectionMode } from "@/lib/protection-modes";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const savedAt = () => `Saved ✓ ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
 
 /**

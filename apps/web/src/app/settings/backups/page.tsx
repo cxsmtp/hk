@@ -18,8 +18,9 @@ import type { SelfCheckHealth } from "@/lib/hands-off-settings";
 import { errorMessageFrom } from "@/lib/licence";
 import { bundleFileName, historyLine, recoveryChip, STATUS_TONE } from "@/lib/self-recovery";
 import type { DiagnosticsView } from "@/lib/self-recovery";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 
 /** The same troubleshooting report as Settings → Updates (versions, health, settings in force, recent errors; no secrets). */
 async function downloadReport() {

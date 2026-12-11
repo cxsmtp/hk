@@ -163,7 +163,9 @@ export default function JoinPage() {
             <CardHeader>
               <CardTitle>Join</CardTitle>
               <CardDescription>
-                {available?.available
+                {token === null || (token === "" && available === null) || (token && !link && !err)
+                  ? "Checking…"
+                  : available?.available
                   ? `Enter your ${available.domains.map((d) => `@${d}`).join(" or ")} email. If you already have access, you are told how to sign in; if you are new, a link to finish joining: your team, your role and a password.`
                   : token
                     ? ""

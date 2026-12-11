@@ -9,6 +9,7 @@ import { RecoveryCodes, TwoStepKey } from "@/components/two-step-key";
 import { api } from "@/lib/api";
 import { refusalFrom } from "@/lib/sign-in";
 import type { TwoStepSetup, TwoStepState } from "@/lib/sign-in";
+import { errorBody } from "@/lib/api-error";
 
 type Step = "idle" | "setup" | "off" | "codes";
 
@@ -32,7 +33,7 @@ export default function TwoStepPage() {
       const me = await api.me();
       setState(me.two_step ?? null);
     } catch (error) {
-      setStatus({ text: refusalFrom(error instanceof Error ? error.message : "").message, bad: true });
+      setStatus({ text: refusalFrom(errorBody(error)).message, bad: true });
     }
   }, []);
 
@@ -47,7 +48,7 @@ export default function TwoStepPage() {
       setStep("setup");
       setCode("");
     } catch (error) {
-      setStatus({ text: refusalFrom(error instanceof Error ? error.message : "").message, bad: true });
+      setStatus({ text: refusalFrom(errorBody(error)).message, bad: true });
     }
   }
 
@@ -69,7 +70,7 @@ export default function TwoStepPage() {
       setSetup(null);
       setStep("idle");
     } catch (error) {
-      const refusal = refusalFrom(error instanceof Error ? error.message : "");
+      const refusal = refusalFrom(errorBody(error));
       setStatus({ text: refusal.message, bad: true });
       if (refusal.restart) {
         setSetup(null);
@@ -129,6 +130,8 @@ export default function TwoStepPage() {
                 </>
               ) : null}
             </dl>
+          ) : !status.text ? (
+            <p className="muted small">Loading…</p>
           ) : null}
 
           {codes ? (

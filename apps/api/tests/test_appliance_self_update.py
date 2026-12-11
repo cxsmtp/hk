@@ -398,6 +398,26 @@ def test_a_version_that_does_not_come_up_is_rolled_back_with_its_database_and_ne
     assert again["state"] == "refused" and "never installed automatically again" in again["error"]
 
 
+def test_when_the_data_kept_aside_cannot_be_put_back_the_version_before_stays_stopped(tmp_path, updater):
+    fake = FakeEngine(updater, comes_up=False)
+    database = data_volume(tmp_path)
+    host = fake.me["Id"][:12]
+    selfupdate.heartbeat(fake.client(), updater, hostname=host)
+    (updater / "request.json").write_text(json.dumps(request()))
+    status = selfupdate.tick(fake.client(), updater, beat=False, backup=lambda _r: "/data/backups/b.hkbackup", hostname=host)
+    helper = fake.named(status["helper"])
+
+    def put_back_fails() -> bool:
+        raise OSError("disk full")
+
+    database.put_back = put_back_fails  # type: ignore[method-assign]
+    result = run_helper(fake, helper, updater, database)
+    assert result["state"] == "rolled-back" and result["databaseRestored"] is False, result
+    assert result["needsAttention"] is True and result["stopped"] is True and "left stopped" in result["error"]
+    # The container before has its name back but is not started on the new version's data.
+    assert fake.named("hawk-ai") is fake.me and fake.me["State"]["Running"] is False
+
+
 def test_an_unhealthy_or_slow_new_version_is_rolled_back_within_150_seconds(tmp_path, updater):
     for health, comes_up, why in (("unhealthy", True, "unhealthy"), ("starting", False, "did not come up within 150 s")):
         fake = FakeEngine(updater, health=health, comes_up=comes_up)

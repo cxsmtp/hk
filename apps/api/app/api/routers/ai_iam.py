@@ -4,13 +4,13 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
 from app.core.deps_control_plane import require_control_plane_healthy
 from app.core.control_engine.canonical_action import CanonicalProjectionError
 from app.core.observability import get_correlation_id, log_structured
@@ -487,8 +487,8 @@ class DelegateTokenResponse(BaseModel):
 
 @router.get("/agents", response_model=ListEnvelope[AgentIdentityResponse])
 def list_agents(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("identities.view")),
     db: Session = Depends(get_db),
 ):
@@ -500,9 +500,13 @@ def list_agents(
         # Not an action of one AI system (fail_secure_service.NO_AI_SYSTEM_CONTEXT_REASONS).
         no_ai_system_context_reason="tenant_registry",
     )
-    rows = db.scalars(select(AgentIdentity).where(AgentIdentity.tenant_id == ctx.tenant.id)).all()
-    dto_rows = [AgentIdentityResponse.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(AgentIdentity).where(AgentIdentity.tenant_id == ctx.tenant.id),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: AgentIdentityResponse.model_validate(row),
+    )
     return ListEnvelope[AgentIdentityResponse](
         items=page_items,
         total=total,
@@ -621,8 +625,8 @@ def get_agent_activity(
 @router.get("/users", response_model=ListEnvelope[dict[str, Any]])
 def list_ai_iam_users_registry(
     q: str | None = None,
-    page: int = 1,
-    page_size: int = 100,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(100, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("identities.view")),
     db: Session = Depends(get_db),
 ):
@@ -706,7 +710,7 @@ def create_purpose_session(
         if agent.status != "active":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Agent must be active")
     elif identity_type:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unsupported purpose identity_type")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Unsupported purpose identity_type")
 
     # An application key never grants a purpose: only a person does (with identities.manage), for themselves or for a
     # key's service principal.
@@ -762,8 +766,8 @@ def create_purpose_session(
 
 @router.get("/identities", response_model=ListEnvelope[AgentIdentityProfileResponse])
 def list_identities(
-    page: int = 1,
-    page_size: int = 25,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(25, ge=1, le=MAX_PAGE_SIZE),
     q: str | None = None,
     lookback_hours: int = 24 * 30,
     ctx: TenantContext = Depends(require_permission("identities.view")),
@@ -823,7 +827,7 @@ def get_identity(
         detail = str(exc)
         if "not found" in detail.lower():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail) from exc
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=detail) from exc
     return AgentIdentityProfileResponse.model_validate(profile)
 
 
@@ -1119,7 +1123,7 @@ def delegate_token(
 
     requested_scopes = sorted({str(scope).strip() for scope in payload.action_scope if str(scope).strip()})
     if not requested_scopes:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="action_scope must contain at least one scope")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="action_scope must contain at least one scope")
 
     parent_token_row: CapabilityToken | None = None
     for scope in requested_scopes:

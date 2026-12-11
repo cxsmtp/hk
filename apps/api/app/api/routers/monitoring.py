@@ -10,7 +10,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.models.monitoring import Connector, DriftAlert
@@ -335,7 +335,7 @@ def _create_connector_record(
 ) -> Connector:
     provider_key = (payload.provider_key or payload.connector_type or "").strip()
     if not provider_key:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="provider_key or connector_type is required")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="provider_key or connector_type is required")
     config = dict(payload.config or {})
     metadata_json: dict = {}
     normalized_provider_key = provider_key.lower()
@@ -494,14 +494,18 @@ class ConnectorCoverageSummaryResponse(BaseModel):
 
 @router.get("/connectors", response_model=ListEnvelope[ConnectorResponse])
 def list_connectors(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("monitoring.view")),
     db: Session = Depends(get_db),
 ):
-    rows = db.scalars(select(Connector).where(Connector.tenant_id == ctx.tenant.id)).all()
-    dto_rows = [ConnectorResponse.model_validate(_connector_response_payload(row)) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(Connector).where(Connector.tenant_id == ctx.tenant.id),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: ConnectorResponse.model_validate(_connector_response_payload(row)),
+    )
     return ListEnvelope[ConnectorResponse](
         items=page_items,
         total=total,
@@ -512,8 +516,8 @@ def list_connectors(
 
 @router.get("/connectors/providers", response_model=ListEnvelope[dict])
 def list_connector_providers(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("monitoring.view")),
 ):
     items = connector_catalog()
@@ -523,8 +527,8 @@ def list_connector_providers(
 
 @router.get("/connectors/microsoft/permission-modes", response_model=ListEnvelope[dict])
 def list_microsoft_permission_modes(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("monitoring.view")),
 ):
     del ctx
@@ -542,7 +546,7 @@ def resolve_microsoft_scopes(
     provider_key = str(payload.provider_key or "").strip().lower()
     if not is_microsoft_graph_provider(provider_key):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="provider_key must be one of entra_id, microsoft_365, outlook, teams, onedrive_sharepoint, office_apps, microsoft_defender, power_platform",
         )
     try:
@@ -552,7 +556,7 @@ def resolve_microsoft_scopes(
             include_optional=bool(payload.include_optional),
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     return MicrosoftScopesResponse(
         provider_key=resolved["provider_key"],
         permission_mode=resolved["permission_mode"],
@@ -577,7 +581,7 @@ def microsoft_admin_consent_url(
             state=payload.state,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     return MicrosoftConsentUrlResponse(
         consent_url=consent_url,
         tenant_id=payload.tenant_id,
@@ -683,7 +687,7 @@ def bootstrap_microsoft_connector(
     provider_key = str(payload.provider_key or "").strip().lower()
     if not is_microsoft_graph_provider(provider_key):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="provider_key must be one of entra_id, microsoft_365, outlook, teams, onedrive_sharepoint, office_apps, microsoft_defender, power_platform",
         )
     try:
@@ -699,7 +703,7 @@ def bootstrap_microsoft_connector(
             state=payload.state,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     connector_response: ConnectorResponse | None = None
     connector_id: str | None = None
@@ -713,13 +717,13 @@ def bootstrap_microsoft_connector(
         credential_mode = str(payload.credential_mode or "client_secret").strip().lower()
         if credential_mode == "client_assertion":
             if not str(payload.client_assertion or "").strip():
-                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="client_assertion is required when credential_mode=client_assertion")
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="client_assertion is required when credential_mode=client_assertion")
             secrets["client_assertion"] = str(payload.client_assertion or "").strip()
             if payload.client_assertion_type:
                 secrets["client_assertion_type"] = str(payload.client_assertion_type).strip()
         else:
             if not str(payload.client_secret or "").strip():
-                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="client_secret is required when credential_mode=client_secret")
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="client_secret is required when credential_mode=client_secret")
             secrets["client_secret"] = str(payload.client_secret or "").strip()
 
         connector_config = {
@@ -740,7 +744,7 @@ def bootstrap_microsoft_connector(
             region = str(payload.defender_endpoint_region or "").strip().lower()
             if region and region not in MDE_REGIONS and region != REGION_OFF:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=f"defender_endpoint_region must be one of {', '.join([*MDE_REGIONS, REGION_OFF])}",
                 )
             if not region and payload.connector_id:
@@ -761,7 +765,7 @@ def bootstrap_microsoft_connector(
                 )
             if not is_microsoft_graph_provider(row.provider_key) or row.provider_key != provider_key:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Existing connector provider does not match the Microsoft bootstrap request",
                 )
             row.name = payload.name
@@ -1088,17 +1092,21 @@ def ingest_shadow(
 @router.get("/drift-alerts", response_model=ListEnvelope[DriftAlertResponse])
 def list_drift_alerts(
     status_filter: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("monitoring.review")),
     db: Session = Depends(get_db),
 ):
     query = select(DriftAlert).where(DriftAlert.tenant_id == ctx.tenant.id)
     if status_filter:
         query = query.where(DriftAlert.status == status_filter)
-    rows = db.scalars(query.order_by(DriftAlert.created_at.desc())).all()
-    dto_rows = [DriftAlertResponse.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        query.order_by(DriftAlert.created_at.desc()),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: DriftAlertResponse.model_validate(row),
+    )
     return ListEnvelope[DriftAlertResponse](
         items=page_items,
         total=total,
@@ -1110,8 +1118,8 @@ def list_drift_alerts(
 @router.get("/connectors/coverage", response_model=ListEnvelope[ConnectorCoverageResponse])
 def list_connector_coverage(
     provider_key: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("monitoring.view")),
     db: Session = Depends(get_db),
 ):

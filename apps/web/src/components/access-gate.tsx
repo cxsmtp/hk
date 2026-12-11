@@ -15,6 +15,7 @@ import {
 } from "@/lib/access";
 import type { AccessNeeded, TermsState, TermsView } from "@/lib/access";
 import { errorMessageFrom } from "@/lib/licence";
+import { errorBody } from "@/lib/api-error";
 
 /**
  * First sign-in (/settings/guide/install), ported from CxMissionZero's public/app/session.js: someone with a temporary
@@ -108,7 +109,7 @@ function ChangePasswordScreen({ email, fromInstaller, onDone }: { email: string;
       await api.changePassword(current, next);
       onDone();
     } catch (error) {
-      setStatus(errorMessageFrom(error instanceof Error ? error.message : "", "The password could not be changed."));
+      setStatus(errorMessageFrom(errorBody(error), "The password could not be changed."));
       setBusy(false);
     }
   }
@@ -207,7 +208,7 @@ function TermsScreen({ state, onDone }: { state: TermsState | null; onDone: () =
       );
       onDone();
     } catch (error) {
-      setStatus(errorMessageFrom(error instanceof Error ? error.message : "", "The terms could not be accepted."));
+      setStatus(errorMessageFrom(errorBody(error), "The terms could not be accepted."));
       setBusy(false);
     }
   }
@@ -218,7 +219,7 @@ function TermsScreen({ state, onDone }: { state: TermsState | null; onDone: () =
       if (me?.terms?.organisationAccepted) onDone();
       else setStatus("Not accepted yet.");
     } catch (error) {
-      setStatus(errorMessageFrom(error instanceof Error ? error.message : "", "Not accepted yet."));
+      setStatus(errorMessageFrom(errorBody(error), "Not accepted yet."));
     }
   }
 

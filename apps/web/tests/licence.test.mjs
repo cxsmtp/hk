@@ -111,7 +111,7 @@ test("the console shows the deactivation page with the installation ID, sign-in 
   assert.match(copy, /navigator\.clipboard/);
   assert.match(copy, /document\.execCommand\("copy"\)/);
   const api = source("lib/api.ts");
-  assert.match(api, /reportDeactivated\(res\.status, text\)\) throw new Error\(text\)/);
+  assert.match(api, /reportDeactivated\(res\.status, text\)\) throw new ApiError\(res\.status, text\)/);
   assert.match(api, /`\$\{API_URL\}\/licence\/import`/);
   assert.match(api, /requestBlob\("\/licence\/request"\)/);
   assert.match(api, /request<LicenceView>\("\/licence\/status"\)/);

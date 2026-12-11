@@ -136,16 +136,27 @@ def _run_monitoring_cycle(
         total_simulation_coverage_remediations = 0
 
         for tenant in tenants:
-            connector_result = (
-                run_all_connectors(tenant.id)
-                if run_connectors
-                else {
-                    "tenant_id": tenant.id,
-                    "connectors": 0,
-                    "executed_connectors": 0,
-                    "signals_generated": 0,
-                }
-            )
+            connector_result = {
+                "tenant_id": tenant.id,
+                "connectors": 0,
+                "executed_connectors": 0,
+                "signals_generated": 0,
+            }
+            if run_connectors:
+                # One tenant's connectors failing as a whole never stops the cycle for the tenants after it (and the
+                # cycle's retry would otherwise run every tenant again).
+                try:
+                    connector_result = run_all_connectors(tenant.id)
+                except Exception as exc:  # noqa: BLE001
+                    connector_result = {**connector_result, "error": str(exc)[:300]}
+                    log_structured(
+                        "monitoring_connectors_failed",
+                        module="monitoring_jobs",
+                        tenant_id=tenant.id,
+                        signal_type=f"monitoring.cadence.{cadence_key}",
+                        correlation_id=None,
+                        error=str(exc),
+                    )
             total_connectors += int(connector_result.get("connectors", 0))
             total_signals += int(connector_result.get("signals_generated", 0))
 

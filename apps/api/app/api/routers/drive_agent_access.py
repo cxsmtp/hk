@@ -167,7 +167,7 @@ def save_google_drive(
     try:
         row = connections.save_google(db, tenant_id=ctx.tenant.id, actor_user_id=_actor(ctx), payload=body.model_dump())
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
     db.commit()
     return connections.public_view(row, provider=gdrive.PROVIDER)
 
@@ -250,7 +250,7 @@ def save_zoho_workdrive(
     try:
         row = connections.save_zoho(db, tenant_id=ctx.tenant.id, actor_user_id=_actor(ctx), payload=body.model_dump())
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
     except ProviderHttpError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from None
     db.commit()

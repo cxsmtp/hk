@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
 from app.core.auth import get_current_user
 from app.core.observability import get_correlation_id
 from app.core.rbac import require_permission
@@ -64,22 +64,26 @@ class KBSearchResponse(BaseModel):
 
 @router.get("/frameworks", response_model=ListEnvelope[KBFrameworkDTO])
 def list_frameworks(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     _ctx: TenantContext = Depends(require_permission("assistant.use")),
     db: Session = Depends(get_db),
 ):
-    rows = db.scalars(select(KBFramework).order_by(KBFramework.name.asc(), KBFramework.version.asc())).all()
-    dto_rows = [KBFrameworkDTO.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(KBFramework).order_by(KBFramework.name.asc(), KBFramework.version.asc()),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: KBFrameworkDTO.model_validate(row),
+    )
     return ListEnvelope[KBFrameworkDTO](items=page_items, total=total, page=safe_page, page_size=safe_page_size)
 
 
 @router.get("/controls", response_model=ListEnvelope[KBControlDTO])
 def list_controls(
     framework: str | None = Query(default=None),
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     _ctx: TenantContext = Depends(require_permission("assistant.use")),
     db: Session = Depends(get_db),
 ):
@@ -95,9 +99,13 @@ def list_controls(
             return ListEnvelope[KBControlDTO](items=[], total=0, page=max(1, page), page_size=max(1, page_size))
         query = query.where(KBControl.framework_id.in_(framework_ids))
 
-    rows = db.scalars(query).all()
-    dto_rows = [KBControlDTO.model_validate(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        query,
+        page=page,
+        page_size=page_size,
+        transform=lambda row: KBControlDTO.model_validate(row),
+    )
     return ListEnvelope[KBControlDTO](items=page_items, total=total, page=safe_page, page_size=safe_page_size)
 
 

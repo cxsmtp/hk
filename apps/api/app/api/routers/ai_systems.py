@@ -3,12 +3,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
 from app.core.rbac import holds, require_permission
 from app.core.tenant import TenantContext
 from app.db.models.ai_system import AISystem
@@ -202,14 +202,18 @@ def _to_ai_system_response(row: AISystem) -> AISystemResponse:
 
 @router.get("", response_model=ListEnvelope[AISystemResponse])
 def list_ai_systems(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("discovery.view")),
     db: Session = Depends(get_db),
 ):
-    rows = db.scalars(select(AISystem).where(AISystem.tenant_id == ctx.tenant.id)).all()
-    dto_rows = [_to_ai_system_response(row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        select(AISystem).where(AISystem.tenant_id == ctx.tenant.id),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: _to_ai_system_response(row),
+    )
     return ListEnvelope[AISystemResponse](items=page_items, total=total, page=safe_page, page_size=safe_page_size)
 
 

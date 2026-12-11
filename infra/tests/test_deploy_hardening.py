@@ -85,6 +85,21 @@ def test_every_long_running_service_has_a_health_check_and_a_restart_policy(name
     assert service.get("logging", {}).get("options", {}).get("max-size"), f"{name} has no log rotation"
 
 
+@pytest.mark.parametrize("name", ["api", "worker", "beat"])
+def test_hawk_services_restart_themselves_when_they_stay_unhealthy(name: str) -> None:
+    """Docker and Podman never restart an unhealthy container: the health check stops it (app/cli/self_heal.py)."""
+
+    assert "--heal-after" in SERVICES[name]["healthcheck"]["test"], name
+    assert SERVICES[name]["restart"] == "unless-stopped", name
+
+
+def test_the_proxy_waits_for_a_healthy_api_and_web_app() -> None:
+    depends = SERVICES["proxy"]["depends_on"]
+    assert depends["api"]["condition"] == "service_healthy"
+    assert depends["web"]["condition"] == "service_healthy"
+    assert "--heal-after 5" in text("infra/Dockerfile.appliance")
+
+
 def test_third_party_images_are_pinned_by_digest_and_hawk_images_are_ours() -> None:
     """CIS 4.2 / 5.28 (trusted, verified base images): postgres and redis by digest."""
 

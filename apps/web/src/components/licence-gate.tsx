@@ -12,6 +12,7 @@ import type { LicenceView } from "@/lib/licence";
 import { isTwoStepChallenge, refusalFrom } from "@/lib/sign-in";
 import type { TwoStepChallenge } from "@/lib/sign-in";
 import type { LoginResponse } from "@/lib/types";
+import { errorBody } from "@/lib/api-error";
 
 /**
  * The deactivation page (/settings/guide/licence): once the installation's 3-day trial is over without a licence, or
@@ -128,7 +129,7 @@ function DeactivatedScreen({ installationId }: { installationId: string }) {
       }
       await signedIn(result);
     } catch (error) {
-      setMessage({ text: refusalFrom(error instanceof Error ? error.message : "", "Sign-in failed.").message, kind: "error" });
+      setMessage({ text: refusalFrom(errorBody(error), "Sign-in failed.").message, kind: "error" });
     } finally {
       setBusy(false);
     }
@@ -144,7 +145,7 @@ function DeactivatedScreen({ installationId }: { installationId: string }) {
       setChallenge(null);
       await signedIn(result);
     } catch (error) {
-      const refusal = refusalFrom(error instanceof Error ? error.message : "");
+      const refusal = refusalFrom(errorBody(error));
       setMessage({ text: refusal.message, kind: "error" });
       if (refusal.restart) {
         setChallenge(null);

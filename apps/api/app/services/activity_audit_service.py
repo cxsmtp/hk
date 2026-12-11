@@ -8,7 +8,8 @@ from typing import Any
 from urllib.parse import urlparse
 from uuid import uuid4
 
-from sqlalchemy import and_, desc, func, or_, select
+from sqlalchemy import and_, desc, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.envelopes import paginate_rows
@@ -742,9 +743,22 @@ def _upsert_user_registry(
             first_seen_at=timestamp,
             last_seen_at=timestamp,
         )
-        db.add(registry)
-        db.flush()
-        return registry
+        # Two first actions of one user at once both find no row: the second insert loses the race on
+        # uq_user_registry_tenant_user, which is then the row to update (in a savepoint, so the request goes on).
+        try:
+            with db.begin_nested():
+                db.add(registry)
+                db.flush()
+            return registry
+        except IntegrityError:
+            registry = db.scalar(
+                select(UserRegistry).where(
+                    UserRegistry.tenant_id == tenant_id,
+                    UserRegistry.user_id == user_id,
+                )
+            )
+            if registry is None:
+                raise
 
     if user_row is not None:
         registry.display_name = str(getattr(user_row, "full_name", "") or registry.display_name or "")
@@ -754,13 +768,20 @@ def _upsert_user_registry(
         registry.role = str(getattr(role_row, "role", "") or registry.role or "")
     registry.last_seen_at = timestamp
     registry.risk_score = max(float(registry.risk_score or 0.0), max(0.0, min(1.0, float(risk_score))))
-    if violation_increment > 0:
-        registry.violation_count = int(registry.violation_count or 0) + violation_increment
     surfaces = set(str(item).strip() for item in (registry.deployment_surfaces or []) if str(item).strip())
     if deployment_surface:
         surfaces.add(deployment_surface)
     registry.deployment_surfaces = sorted(surfaces)
     db.flush()
+    if violation_increment > 0:
+        # Counted in the database, so two requests at once both count (a read-modify-write lost one).
+        db.execute(
+            update(UserRegistry)
+            .where(UserRegistry.id == registry.id)
+            .values(violation_count=func.coalesce(UserRegistry.violation_count, 0) + int(violation_increment))
+            .execution_options(synchronize_session=False)
+        )
+        db.refresh(registry, attribute_names=["violation_count"])
     return registry
 
 

@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_query, paginate_rows
 from app.core.auth import get_current_user
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
@@ -262,7 +262,7 @@ def _action_to_response(db: Session, *, tenant_id: str, payload: dict[str, Any])
         requires_evidence_display=bool(payload.get("requires_evidence_display")),
         requires_diff_preview=bool(payload.get("requires_diff_preview")),
         side_effect_level=_clean(payload.get("side_effect_level")),
-        created_at=payload.get("created_at") or datetime.utcnow(),
+        created_at=payload.get("created_at") or datetime.now(timezone.utc),
         source_summary=summary,
         proof_timeline_url=_proof_timeline_url(source_object_type, source_object_id),
     )
@@ -298,8 +298,8 @@ def _decision_to_response(db: Session, *, tenant_id: str, row: AGUIDecision) -> 
 def list_actions(
     source_module: str | None = None,
     action_prefix: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("assistant.use")),
     db: Session = Depends(get_db),
 ):
@@ -340,8 +340,8 @@ def list_decisions(
     source_module: str | None = None,
     source_object_type: str | None = None,
     source_object_id: str | None = None,
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("assistant.use")),
     db: Session = Depends(get_db),
 ):
@@ -355,9 +355,13 @@ def list_decisions(
     if source_object_id:
         query = query.where(AGUIDecision.source_object_id == _clean(source_object_id))
 
-    rows = db.scalars(query.order_by(AGUIDecision.decided_at.desc())).all()
-    dto_rows = [_decision_to_response(db, tenant_id=ctx.tenant.id, row=row) for row in rows]
-    page_items, total, safe_page, safe_page_size = paginate_rows(dto_rows, page=page, page_size=page_size)
+    page_items, total, safe_page, safe_page_size = paginate_query(
+        db,
+        query.order_by(AGUIDecision.decided_at.desc()),
+        page=page,
+        page_size=page_size,
+        transform=lambda row: _decision_to_response(db, tenant_id=ctx.tenant.id, row=row),
+    )
     return ListEnvelope[AGUIDecisionResponse](
         items=page_items,
         total=total,
@@ -413,7 +417,7 @@ def decide_action(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except ValueError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     decision_row = db.scalar(
         select(AGUIDecision).where(

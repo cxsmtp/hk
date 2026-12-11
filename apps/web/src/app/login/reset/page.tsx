@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { passwordProblem } from "@/lib/access";
 import { refusalFrom, resetLinkToken } from "@/lib/sign-in";
 import { SignInFrame } from "@/components/sign-in-frame";
+import { errorBody } from "@/lib/api-error";
 
 /**
  * Choose a new password from the emailed link (/settings/guide/people-and-access, CxMissionZero's showReset): /login/reset#reset=<token>.
@@ -44,7 +45,7 @@ export default function ResetPasswordPage() {
       })
       .catch((error) => {
         setToken("");
-        setNote(refusalFrom(error instanceof Error ? error.message : "").message);
+        setNote(refusalFrom(errorBody(error)).message);
         setDead(true);
       });
   }, []);
@@ -70,7 +71,7 @@ export default function ResetPasswordPage() {
       setStatus({ text: "Your password was changed. Sign in with the new one.", bad: false });
       setTimeout(() => router.push("/login"), 1500);
     } catch (error) {
-      setStatus({ text: refusalFrom(error instanceof Error ? error.message : "").message, bad: true });
+      setStatus({ text: refusalFrom(errorBody(error)).message, bad: true });
     } finally {
       setBusy(false);
     }

@@ -31,6 +31,7 @@ import {
 } from "@/lib/redteam-validation";
 import type { AISystem } from "@/lib/types";
 import type { PresentationState } from "@/lib/presentation-state";
+import { errorText } from "@/lib/api-error";
 
 type Tab = "runs" | "expectations" | "targets" | "schedules";
 const TABS: Array<{ id: Tab; label: string }> = [
@@ -44,13 +45,7 @@ const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Satur
 const field = "w-full rounded-md border border-[#2a3348] bg-[#0d131d] px-3 py-2 text-sm text-slate-100";
 
 function message(err: unknown): string {
-  const text = err instanceof Error ? err.message : String(err);
-  try {
-    const parsed = JSON.parse(text);
-    return typeof parsed.detail === "string" ? parsed.detail : JSON.stringify(parsed.detail ?? parsed);
-  } catch {
-    return text;
-  }
+  return errorText(err);
 }
 
 function when(value: string | null | undefined): string {

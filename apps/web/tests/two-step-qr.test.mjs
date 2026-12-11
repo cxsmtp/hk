@@ -102,7 +102,7 @@ test("the sign-in page shows the lock and limits, the two-step code, and Forgot 
   assert.match(login, /Use a recovery code/);
   assert.match(login, /Forgot your password\?/);
   assert.match(login, /api\.askPasswordReset/);
-  assert.match(login, /refusalFrom\(err instanceof Error \? err\.message : "", "Login failed"\)/);
+  assert.match(login, /refusalFrom\(errorBody\(err\), "Login failed"\)/);
   assert.match(login, /ssoRefusal\(window\.location\.hash\)/);
   assert.match(login, /<TwoStepKey setup=\{challenge\.setup\} \/>/);
 });

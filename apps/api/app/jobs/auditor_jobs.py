@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -9,6 +10,8 @@ from app.db.session import SessionLocal
 from app.jobs.celery_app import celery_app
 from app.services.job_run_service import tracked_scheduled_job
 from app.services.snapshot_service import cleanup_auditor_artifacts, create_auditor_snapshot, export_audit_artifacts
+
+logger = logging.getLogger(__name__)
 
 
 @celery_app.task(name="app.jobs.auditor_jobs.export_audit_snapshot")
@@ -54,11 +57,20 @@ def run_daily_snapshot_pack() -> dict:
             db.close()
 
         results: list[dict] = []
+        failed = 0
         for tenant in tenants:
-            result = export_audit_snapshot(tenant_id=tenant.id, ai_system_id=None)
+            # One tenant's failure is said on it and the others still get their snapshot. Nothing is raised, so the
+            # task's retry never runs the whole pack again (it would make a second snapshot for every tenant before).
+            try:
+                result = export_audit_snapshot(tenant_id=tenant.id, ai_system_id=None)
+            except Exception as exc:  # noqa: BLE001 - one tenant never stops the pack
+                failed += 1
+                logger.warning("Daily snapshot not made: %s", exc, extra={"tenant_id": tenant.id, "reason_code": "daily_snapshot_failed"})
+                results.append({"tenant_id": tenant.id, "snapshot_id": None, "error": str(exc)[:300]})
+                continue
             results.append({"tenant_id": tenant.id, "snapshot_id": result.get("snapshot_id")})
 
-        return {"tenants_processed": len(tenants), "results": results}
+        return {"tenants_processed": len(tenants), "tenants_failed": failed, "results": results}
 
 
 @celery_app.task(name="app.jobs.auditor_jobs.cleanup_auditor_export_artifacts")

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -632,7 +633,7 @@ def _list_paths(
 
 @router.get("/paths", response_model=CoveragePathListResponse)
 def control_coverage_paths(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     dimension: DimensionLiteral | None = Query(default=None),
     state: StateLiteral | None = Query(default=None),
@@ -686,7 +687,7 @@ def control_coverage_path_detail(
 @router.get("/assets/{asset_ref:path}", response_model=CoveragePathListResponse)
 def control_coverage_asset(
     asset_ref: str,
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     ctx: TenantContext = Depends(require_permission("deployments.view")),
     db: Session = Depends(get_db),
@@ -701,7 +702,7 @@ def control_coverage_asset(
 def control_coverage_identity(
     identity_type: IdentityTypeLiteral,
     identity_ref: str,
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     ctx: TenantContext = Depends(require_permission("deployments.view")),
     db: Session = Depends(get_db),

@@ -32,6 +32,7 @@ import type {
   UserVisibilityPrompt,
   UserVisibilityUser,
 } from "@/lib/types";
+import { errorBody } from "@/lib/api-error";
 
 type WorkspaceView = "users" | "departments" | "organization" | "actions" | "groups";
 type RevealPurpose = "security_investigation" | "audit" | "incident_response" | "privacy_review";
@@ -226,7 +227,11 @@ function promptSummary(prompt?: UserVisibilityPrompt | null): string {
 }
 
 function errorMessage(error: unknown): string {
-  const value = error instanceof Error ? error.message : "Unknown request failure";
+  const raw = errorBody(error) || "Unknown request failure";
+  const value = error instanceof Error ? error.message : raw;
+  if (raw.includes("visibility_capability_required")) return "Your role does not currently have this visibility capability.";
+  if (raw.includes("visibility_department_scope_denied")) return "This view is outside your approved department scope.";
+  if (raw.includes("visibility_content_retention_disabled")) return "Privileged content reveal is disabled by the tenant retention policy.";
   if (value.includes("visibility_capability_required")) return "Your role does not currently have this visibility capability.";
   if (value.includes("visibility_department_scope_denied")) return "This view is outside your approved department scope.";
   if (value.includes("visibility_content_retention_disabled")) return "Privileged content reveal is disabled by the tenant retention policy.";

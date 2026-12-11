@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -382,7 +383,7 @@ def deployment_overview(
 
 @router.get("/families", response_model=DeploymentFamilyListResponse)
 def deployment_families(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     ctx: TenantContext = Depends(require_permission("deployments.view")),
     db: Session = Depends(get_db),
@@ -397,7 +398,7 @@ def deployment_families(
 
 @router.get("/instances", response_model=DeploymentInstanceListResponse)
 def deployment_instances(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     deployment_family: DeploymentFamilyLiteral | None = Query(default=None),
     technical_surface_type: str | None = Query(
@@ -526,7 +527,7 @@ def deployment_blind_spots(
 
 @router.get("/health", response_model=DeploymentHealthResponse)
 def deployment_health(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=200),
     ctx: TenantContext = Depends(require_permission("deployments.view")),
     db: Session = Depends(get_db),

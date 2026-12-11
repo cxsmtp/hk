@@ -116,7 +116,7 @@ def _error(exc: Exception) -> HTTPException:
     elif "entitlement" in detail or "package_tier" in detail:
         code = status.HTTP_403_FORBIDDEN
     else:
-        code = status.HTTP_422_UNPROCESSABLE_ENTITY
+        code = status.HTTP_422_UNPROCESSABLE_CONTENT
     return HTTPException(status_code=code, detail=detail)
 
 

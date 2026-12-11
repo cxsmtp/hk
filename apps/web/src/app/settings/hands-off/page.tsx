@@ -11,8 +11,9 @@ import { SelfCheckBox } from "@/components/self-check-box";
 import { DAYS, HOURS, handsOffPayload, readiness } from "@/lib/hands-off-settings";
 import type { HandsOffView, SelfCheckHealth } from "@/lib/hands-off-settings";
 import { errorMessageFrom } from "@/lib/licence";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => errorMessageFrom(error instanceof Error ? error.message : String(error ?? ""), "Something went wrong.");
+const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 
 type Form = { status: boolean; statusTo: string; statusDay: number; statusHour: number; replies: boolean; imapHost: string; imapPort: string };
 

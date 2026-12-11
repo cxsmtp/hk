@@ -24,8 +24,9 @@ import {
   withRuleChange,
 } from "@/lib/ai-system-approvals";
 import type { ApprovalGrantView, ApprovalPolicy, ApprovalPolicyView, ApprovalRequestView, ApprovalScope, ApprovalTier, TierRule } from "@/lib/ai-system-approvals";
+import { errorBody } from "@/lib/api-error";
 
-const message = (error: unknown) => refusalMessage(error instanceof Error ? error.message : String(error ?? ""));
+const message = (error: unknown) => refusalMessage(errorBody(error));
 
 type Line = { text: string; bad: boolean };
 type Choice = { scope: ApprovalScope; hours: string };

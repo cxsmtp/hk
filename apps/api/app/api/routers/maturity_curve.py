@@ -98,7 +98,7 @@ def _service_error(exc: Exception) -> HTTPException:
     if isinstance(exc, MaturityEntitlementError):
         return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
     detail = str(exc)
-    code = status.HTTP_404_NOT_FOUND if detail.endswith("_not_found") else status.HTTP_422_UNPROCESSABLE_ENTITY
+    code = status.HTTP_404_NOT_FOUND if detail.endswith("_not_found") else status.HTTP_422_UNPROCESSABLE_CONTENT
     return HTTPException(status_code=code, detail=detail)
 
 

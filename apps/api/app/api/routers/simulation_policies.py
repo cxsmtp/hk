@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.api.envelopes import ListEnvelope, paginate_rows
+from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope, paginate_rows
 from app.core.deps_control_plane import require_control_plane_healthy
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
@@ -119,13 +119,13 @@ class SimulationExecutorResponse(BaseModel):
 
 def _raise_policy_validation(error_text: str) -> None:
     details = [item for item in str(error_text or "").split(";") if item]
-    raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail={"errors": details})
+    raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail={"errors": details})
 
 
 @router.get("", response_model=ListEnvelope[SimulationPolicyResponse])
 def list_policies(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("simulations.view")),
     db: Session = Depends(get_db),
 ):
@@ -180,8 +180,8 @@ def get_active(
 
 @router.get("/executors", response_model=ListEnvelope[SimulationExecutorResponse])
 def get_executors(
-    page: int = 1,
-    page_size: int = 50,
+    page: int = Query(1, ge=1, le=MAX_PAGE),
+    page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
     ctx: TenantContext = Depends(require_permission("simulations.view")),
     db: Session = Depends(get_db),
 ):

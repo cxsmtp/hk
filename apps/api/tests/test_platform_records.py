@@ -743,6 +743,7 @@ def http_proxy(answer_status: int = 200, *, need_auth: str = ""):
     listener.settimeout(0.2)
     stop = threading.Event()
     seen: list[str] = []
+    opened: list[socket.socket] = []  # closed when the proxy stops, so no socket is left to the garbage collector
 
     def pipe(a: socket.socket, b: socket.socket) -> None:
         try:
@@ -781,6 +782,7 @@ def http_proxy(answer_status: int = 200, *, need_auth: str = ""):
             return
         host, port = target.rsplit(":", 1)
         upstream = socket.create_connection((host, int(port)), timeout=5)
+        opened.append(upstream)
         conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
         conn.settimeout(None)
         upstream.settimeout(None)
@@ -793,6 +795,7 @@ def http_proxy(answer_status: int = 200, *, need_auth: str = ""):
                 conn, _ = listener.accept()
             except (socket.timeout, OSError):
                 continue
+            opened.append(conn)
             threading.Thread(target=handle, args=(conn,), daemon=True).start()
 
     thread = threading.Thread(target=serve, daemon=True)
@@ -803,6 +806,8 @@ def http_proxy(answer_status: int = 200, *, need_auth: str = ""):
         stop.set()
         listener.close()
         thread.join(2)
+        for sock in opened:
+            sock.close()
 
 
 @contextmanager

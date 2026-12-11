@@ -786,6 +786,7 @@ def test_scope_and_conflict_failures_do_not_disclose_secret_material(
     assert "secret-token-value" not in repr(conflict_error.value)
 
 
+@pytest.mark.filterwarnings("ignore:New instance .* conflicts with persistent instance:sqlalchemy.exc.SAWarning")  # the race is simulated on purpose
 def test_unique_conflict_race_returns_savepoint_winner_without_session_rollback(
     db: TrackingSession,
     hmair_seed: HMAIRSeed,
@@ -816,6 +817,7 @@ def test_unique_conflict_race_returns_savepoint_winner_without_session_rollback(
     assert persisted.payload_digest == winner.payload_digest
 
 
+@pytest.mark.filterwarnings("ignore:New instance .* conflicts with persistent instance:sqlalchemy.exc.SAWarning")  # the race is simulated on purpose
 def test_altered_digest_unique_race_is_an_idempotency_conflict_without_rollback(
     db: TrackingSession,
     hmair_seed: HMAIRSeed,

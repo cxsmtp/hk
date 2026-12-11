@@ -21,6 +21,7 @@ import { isTwoStepChallenge, refusalFrom, ssoRefusal, twoStepHint } from "@/lib/
 import type { TwoStepChallenge } from "@/lib/sign-in";
 import type { LoginResponse } from "@/lib/types";
 import { SignInFrame } from "@/components/sign-in-frame";
+import { errorBody } from "@/lib/api-error";
 
 /** What the sign-in page shows (/settings/guide/people-and-access, CxMissionZero's public/app/session.js). */
 type Box = "signin" | "forgot" | "twostep" | "recovery";
@@ -181,7 +182,7 @@ export default function LoginPage() {
       }
       signedIn(result);
     } catch (err) {
-      toast.error(errorMessageFrom(err instanceof Error ? err.message : "", "The administrator could not be created."));
+      toast.error(errorMessageFrom(errorBody(err), "The administrator could not be created."));
     } finally {
       setLoading(false);
     }
@@ -206,7 +207,7 @@ export default function LoginPage() {
       signedIn(result);
     } catch (err) {
       // Wrong email or password, the lock after five wrong ones, or too many attempts from this address.
-      setStatus({ text: refusalFrom(err instanceof Error ? err.message : "", "Login failed").message, kind: "error" });
+      setStatus({ text: refusalFrom(errorBody(err), "Login failed").message, kind: "error" });
     } finally {
       setLoading(false);
     }
@@ -234,7 +235,7 @@ export default function LoginPage() {
       setRecoveryCodes(codes);
       setBox("recovery");
     } catch (err) {
-      const refusal = refusalFrom(err instanceof Error ? err.message : "");
+      const refusal = refusalFrom(errorBody(err));
       setTwoStepCode("");
       if (refusal.restart || /Too many sign-in attempts/.test(refusal.message)) {
         // The five minutes or the tries are over: back to the password.
@@ -259,7 +260,7 @@ export default function LoginPage() {
       // One link a minute is all the server sends anyway.
       setTimeout(() => setForgotWait(false), 60_000);
     } catch (err) {
-      setForgotStatus({ text: refusalFrom(err instanceof Error ? err.message : "").message, kind: "error" });
+      setForgotStatus({ text: refusalFrom(errorBody(err)).message, kind: "error" });
       setForgotWait(false);
     }
   }

@@ -55,7 +55,7 @@ def _bounded_path(value: str, *, name: str, maximum: int = 128) -> str:
 
 
 def _value_error(exc: ValueError) -> HTTPException:
-    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
 
 
 @router.get("/runtime-events/{runtime_event_id}")
