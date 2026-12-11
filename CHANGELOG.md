@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.48 — pending · [#57](https://github.com/cxsmtp/hk/pull/57)
+## HK-00.03.48 — 2026-12-11 14:15 UTC · [#57](https://github.com/cxsmtp/hk/pull/57)
 
 - **Release signing waits out longer outages.** On 0.3.47 the signing log (Sigstore Rekor) was down for more than 8 minutes, so all four tries failed and the web image was left unsigned. Each signing step now gets a fifth try after a further 15 minutes, and the image build time limit is raised to match. Only the last failure fails the build.
 
