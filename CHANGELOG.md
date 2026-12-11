@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.45 — pending · [#54](https://github.com/cxsmtp/hk/pull/54)
+## HK-00.03.45 — 2026-12-11 10:46 UTC · [#54](https://github.com/cxsmtp/hk/pull/54)
 
 - **The browser extension installs again.** Since 0.3.39, Chrome and Edge refused the extension package ("Invalid match pattern"), whether pushed by policy or loaded unpacked, so nothing installed. The package is fixed, and every release build now checks it the way Chrome does before shipping it.
 - **Silent rollout works with your server's real address.** Before, a force-installed extension could not talk to a server outside localhost unless EXTENSION_CORS_ORIGINS was set by hand: machines never enrolled, pulled no policy and sent no activity. Hawk AI now always accepts its own extension.
