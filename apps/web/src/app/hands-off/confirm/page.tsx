@@ -10,6 +10,8 @@ import { errorMessageFrom } from "@/lib/licence";
 import { errorBody } from "@/lib/api-error";
 
 const EXPIRED = { title: "This link has expired", message: "Links in Hawk AI emails work for 30 days. The next email has fresh ones." };
+/** Opened without a link's token (typed, bookmarked, or the link cut short): not an expired link. */
+const NO_LINK = { title: "This page needs the link from your email", message: "Open it with a button in one of Hawk AI's emails: the link carries what it does and for whom. If the link was cut short, copy all of it." };
 
 /**
  * The page a button in one of Hawk AI's emails opens (CxMissionZero's /a/:token, src/routes/hands-off.js):
@@ -29,8 +31,8 @@ export default function HandsOffConfirmPage() {
     const found = linkToken(window.location.hash);
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
     if (!found) {
-      setTitle(EXPIRED.title);
-      setText(EXPIRED.message);
+      setTitle(NO_LINK.title);
+      setText(NO_LINK.message);
       return;
     }
     api

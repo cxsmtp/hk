@@ -14,6 +14,7 @@ import { PageHeader } from "@/components/page-header";
 import { SimpleTable } from "@/components/simple-table";
 import { Button } from "@/components/ui/button";
 import { RankedBarsCard, TrendSparkCard } from "@/components/visual-metrics";
+import { localFileDate } from "@/lib/file-date";
 import { api } from "@/lib/api";
 import { resolvePresentationState } from "@/lib/presentation-state";
 import type { AuditEvidenceExplanation, AuditorControlPostureView, AuditorDashboard } from "@/lib/types";
@@ -93,10 +94,19 @@ function AuditorContent() {
       });
   }, [requestedEvidenceId]);
 
-  async function exportSnapshot() {
+  /** A new audit snapshot, downloaded in the format chosen (CSV for a spreadsheet, JSON for tools). */
+  async function exportSnapshot(format: "csv" | "json") {
     try {
-      const result = (await api.exportAudit({})) as { artifacts: { json: string; csv: string; hash: string } };
-      toast.success(`Exported JSON: ${result.artifacts.json}`);
+      const result = await api.exportAudit({});
+      const path = result.download_urls?.[format];
+      if (!path) throw new Error(`The snapshot was made, but it has no ${format.toUpperCase()} file.`);
+      const blob = await api.downloadAuditorArtifact(path);
+      const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `audit-snapshot-${localFileDate()}.${format}` });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+      toast.success(`Audit snapshot downloaded as ${format.toUpperCase()}.`);
       await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Export failed");
@@ -272,7 +282,8 @@ function AuditorContent() {
 
         <PageSection title="Audit Actions" description="Generate export packs and adjudicate contested evidence.">
           <div className="flex flex-wrap gap-2">
-            <Button onClick={exportSnapshot}>Export Audit Snapshot (CSV/JSON)</Button>
+            <Button onClick={() => void exportSnapshot("csv")} data-ui="auditor-export-csv">Export audit snapshot as CSV</Button>
+            <Button variant="outline" onClick={() => void exportSnapshot("json")} data-ui="auditor-export-json">Export audit snapshot as JSON</Button>
             <Button asChild variant="outline">
               <Link href="/auditor/conflicts">Resolve Evidence Conflicts</Link>
             </Button>

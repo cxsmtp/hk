@@ -66,7 +66,7 @@ export const LIFECYCLE_NAV_ITEMS = [
   {
     href: "/deploy",
     label: "Deployments",
-    description: "Set up the four control methods",
+    description: "Set up the three control methods",
     children: [
       { href: "/deploy", label: "Deployment Overview", description: "Control coverage and blind spots" },
       { href: "/surface-coverage", label: "Surface Coverage", description: "Inline, monitor-only and outside control" },
