@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.37 — pending · [#46](https://github.com/cxsmtp/hk/pull/46)
+## HK-00.03.37 — 2026-12-11 02:26 UTC · [#46](https://github.com/cxsmtp/hk/pull/46)
 
 - **Connectors no longer drop data.** Each pull now reads everything new since the last pull, every page, instead of a fixed 7 days with low caps that kept only the newest records (Microsoft Graph kept only the newest 200). A large backlog carries on at the next pull instead of being lost.
 - **Connectors cope with busy vendors.** Requests are retried when the vendor is busy or briefly down, waiting as long as the vendor asks. The 5-minute health check now makes one tiny read and no longer moves Netskope's position, which used to swallow events before the pull could read them. Test connection uses the same settings as the real pull, so a wrong setting shows up there.
