@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.40 — pending · [#49](https://github.com/cxsmtp/hk/pull/49)
+## HK-00.03.40 — 2026-12-11 06:19 UTC · [#49](https://github.com/cxsmtp/hk/pull/49)
 
 - **Text in screenshots, photos and scanned PDFs is now checked.** The server reads the text in images and in scanned PDF pages (English, Arabic, Hindi, Urdu, Persian, Marathi, Bengali, Gujarati, Tamil, Telugu and Malayalam automatically; French, German, Spanish, Italian, Portuguese and Dutch when switched on) and checks it for card numbers, keys and customer data like any other file. Before, the shipped server could not read text in images at all.
 - **A file that can't be read in full says why.** When text recognition is missing, runs out of time or a picture is too large, the file is marked as not checked with the reason, and in Block and Mask mode it still needs a business reason.
