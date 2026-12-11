@@ -2,6 +2,27 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.55 — pending · [#64](https://github.com/cxsmtp/hk/pull/64)
+
+Fixes from the browser test report of 0.3.30 (42 findings). Each was checked against the current code first; the ones already fixed are noted.
+
+- **Red team works in the one container.** The API image never included the validation packs, so Validation > Red team failed with a container path. They are now in the image and in the integrity check, and a test fails if the API ever reads a folder the image does not copy. With no packs, Run is greyed out and the page says why.
+- **Pages for modules that are off say so.** Discovery scans, endpoint inventory, policy packs, maturity, control coverage and similar pages called routes that answer "not found" while their module is turned off. The server now says which modules are on, and these pages show "not turned on on this server" instead of errors.
+- **The Owner sees people totals.** Organisation and department totals no longer need a visibility grant; named people still do, and the page says how to grant it.
+- **The estate counts the same open findings as Findings.**
+- **Integrations: edit, disable and delete a connector.** Saving a connector that cannot sign in is refused, with a plain reason, both in the form and by the API. The name follows the provider, Microsoft's redirect address uses this server's address, Microsoft tenant and client IDs are checked before sending, and Microsoft's errors show once, in plain words. Every provider has its own guide section, and "Connect AWS" is spelled right. Compliance packs say "1 gap" and show every pack's count.
+- **Copy buttons say "Copied".** Every command in the guide can be copied, and container commands come as Podman, Docker and Docker Compose tabs.
+- **In-app confirmations.** All browser "OK / Cancel" pop-ups are replaced by Hawk AI's own dialog, which Escape closes. The account menu closes with Escape too.
+- **The version under Settings opens Updates**, not About.
+- **Plainer messages.** An empty sign-in form says what is missing; reset and confirm links opened without their token say to use the link from the email; Updates retries on its own while Hawk AI is starting; the email test names a host it cannot find instead of an "Errno"; a missing transaction says "not found"; raw status words such as NO_DATA are now readable.
+- **People and roles.** Names longer than allowed are refused instead of cut short, two roles cannot share a name, and the Roles page explains Save.
+- **Exports.** The audit CSV starts with its header row, the auditor snapshot downloads as CSV or JSON, and exported files are named with your local date.
+- **Backups.** A backup that cannot be deleted is logged, and the page explains when the folder holds more files than the newest kept.
+- **Security headers.** Console pages send a Content-Security-Policy with a per-page nonce, and the console, proxy and API send a Permissions-Policy. HSTS stays as it was: sent over HTTPS only, and never with a self-signed certificate.
+- **Pages load their data once.** AI IAM, Assets, the activity map, the Command Center and Discovery findings fetched everything twice on load.
+- **Every page is reachable from the menu.** Discovery, Validation, Review queues and Browser extension pages get tabs, and the menu has new Discovery, AI footprint, Review queues, Downloads and Analytics entries. Short guide addresses such as /settings/guide/people go to the right topic. Runtime Intelligence gets a Transactions list.
+- **Keyboard and headings.** Evidence River events show focus and read as words, not IDs, and every page has one heading of its own.
+
 ## HK-00.03.54 — 2026-12-11 17:57 UTC · [#63](https://github.com/cxsmtp/hk/pull/63)
 
 - **Hawk AI keeps itself up to date.** Auto-update is now on by default (it can still be turned off under Settings > Updates). The update commands Settings > Updates and the install guide give now start the one container with the container engine's socket, so once it has been updated that way it updates itself from then on: a backup first, the new version checked, and the old one put back if the new one does not start.

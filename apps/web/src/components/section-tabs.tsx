@@ -12,8 +12,8 @@ export function SectionTabs() {
   const group = sectionTabsFor(pathname);
   if (!group) return null;
   return (
-    <nav data-ui="section-tabs" aria-label={`${group.label} pages`} className="mb-4 overflow-x-auto">
-      <ul className="flex min-w-max gap-1 border-b border-white/[0.07]">
+    <nav data-ui="section-tabs" aria-label={`${group.label} pages`} className="mb-4">
+      <ul className="flex flex-wrap gap-x-1 border-b border-white/[0.07]">
         {group.tabs.map((tab) => {
           const current = isLifecyclePathActive(pathname, tab.href);
           return (
