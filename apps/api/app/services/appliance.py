@@ -106,6 +106,7 @@ def socket_option(engine: str = "docker", socket: str | None = None) -> str:
     """The options that give the container the engine's socket (self-update): the socket, the label it finds itself by,
     and SELinux's label turned off for it (Fedora and RHEL refuse a container the socket otherwise)."""
 
+    engine = "podman-rootless" if engine == "podman" else engine
     path = socket if socket and _SOCKET_PATH.match(socket) else SOCKETS.get(engine, SOCKETS["docker"])
     mount = f'"{path}:{ENGINE_SOCKET}"' if "$" in path else f"{path}:{ENGINE_SOCKET}"
     return f"--label {SELF_LABEL} --security-opt label=disable -v {mount}"
@@ -115,10 +116,11 @@ def socket_option(engine: str = "docker", socket: str | None = None) -> str:
 _SOCKET_PATH = re.compile(r"^/[A-Za-z0-9_./-]{1,200}\.sock$")
 
 
-def run_command(tag: str = "latest", env: Mapping[str, str] | None = None, *, engine: str = "docker", self_update: bool = False, socket: str | None = None) -> str:
+def run_command(tag: str = "latest", env: Mapping[str, str] | None = None, *, engine: str = "docker", self_update: bool = True, socket: str | None = None) -> str:
     """The container as the install command makes it. Its settings (HAWK_HOST and the others given with -e) are kept
     in the volume, so the same short command brings it back on another version. ``engine``: docker, podman (rootless),
-    podman-rootful, podman-mac or podman-windows; ``self_update`` adds the engine's socket (opt-in)."""
+    podman-rootful, podman-mac or podman-windows; ``self_update`` (on unless asked otherwise) adds the engine's socket,
+    so the container made again keeps itself up to date from then on."""
 
     env = _env(env)
     https_port = _port(env, "PORT", 443)
@@ -130,7 +132,7 @@ def run_command(tag: str = "latest", env: Mapping[str, str] | None = None, *, en
     )
 
 
-def update_commands(tag: str = "latest", env: Mapping[str, str] | None = None, *, engine: str = "docker", self_update: bool = False, socket: str | None = None) -> list[str]:
+def update_commands(tag: str = "latest", env: Mapping[str, str] | None = None, *, engine: str = "docker", self_update: bool = True, socket: str | None = None) -> list[str]:
     """The two commands that update (or roll back) the appliance to ``tag``, typed on the machine that runs it."""
 
     env = _env(env)
@@ -142,7 +144,7 @@ def update_commands(tag: str = "latest", env: Mapping[str, str] | None = None, *
     ]
 
 
-def update_command_sets(tag: str = "latest", env: Mapping[str, str] | None = None, *, self_update: bool = False, socket: str | None = None) -> dict[str, list[str]]:
+def update_command_sets(tag: str = "latest", env: Mapping[str, str] | None = None, *, self_update: bool = True, socket: str | None = None) -> dict[str, list[str]]:
     """The same two commands for Podman and for Docker (Podman first): {"podman": [...], "docker": [...]}. With
     self-update on, each keeps the engine's socket (Podman's as the engine reported it, else rootless Podman's)."""
 

@@ -151,6 +151,7 @@ FROM base AS runtime
 COPY --from=integrity /image/appliance/integrity.json /integrity.json
 
 ENV PATH=/command:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
+    PYTHONDONTWRITEBYTECODE=1 \
     HAWK_APPLIANCE=1 \
     ENV=production \
     PYTHONPATH=/workspace/apps/api \

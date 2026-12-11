@@ -1,4 +1,4 @@
-#!/usr/local/bin/python3 -I
+#!/usr/local/bin/python3 -IB
 """Hawk AI in one container (infra/Dockerfile.appliance): what runs as root before any service starts, and the few
 maintenance commands an administrator types.
 

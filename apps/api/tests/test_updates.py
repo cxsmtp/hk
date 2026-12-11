@@ -293,15 +293,20 @@ def rolled_back(updater: Path, version: str):
         file.write(json.dumps({"at": "2026-11-25T09:00:00Z", "type": "rolled-back", "to": version, "from": "0.2.0", "automatic": True}) + "\n")
 
 
-def test_auto_update_is_off_by_default_installs_a_newer_release_in_its_hour_and_never_one_that_failed(tmp_path):
+def test_auto_update_is_on_by_default_installs_a_newer_release_in_its_hour_and_never_one_that_failed(tmp_path):
     ghcr = FakeGhcr(make_world())
     updater = tmp_path / "updater"
     heartbeat(updater)
     service = make_service(tmp_path, ghcr)
     now = dt.datetime(2026, 11, 25, 2, 10, tzinfo=UTC)
-    assert service.settings() == {"auto": False, "windowHour": None, "channel": "latest", "lastAutoAt": None, "lastAutoResult": ""}
-    assert service.auto_update(now) is None and not (updater / "request.json").exists() and ghcr.calls == []
-    # On, in any hour: the newest release.
+    assert service.settings() == {"auto": True, "windowHour": None, "channel": "latest", "lastAutoAt": None, "lastAutoResult": ""}
+    # Turned off: nothing is installed, but what is published is still looked up, at most once an hour.
+    service.save_settings({"auto": False})
+    assert service.auto_update(now) is None and not (updater / "request.json").exists() and ghcr.calls
+    assert service.status()["updateAvailable"] is True
+    ghcr.calls.clear()
+    assert service.auto_update(now + dt.timedelta(minutes=10)) is None and ghcr.calls == []
+    # On (the default), in any hour: the newest release.
     service.save_settings({"auto": True})
     assert service.auto_update(now)["version"] == "0.3.0"
     assert json.loads((updater / "request.json").read_text())["automatic"] is True
@@ -457,7 +462,7 @@ def test_the_page_checks_installs_saves_settings_and_reports(api):
     headers = owner(c)
     status = c.get("/updates", headers=headers).json()
     assert status["running"] == {"version": "0.2.0", "label": "HK-00.02.00"} and status["lastCheck"] is None
-    assert status["integrity"]["state"] == "checking" and status["settings"]["auto"] is False
+    assert status["integrity"]["state"] == "checking" and status["settings"]["auto"] is True
     checked = c.post("/updates/check", headers=headers).json()
     assert [v["version"] for v in checked["lastCheck"]["versions"]] == ["0.3.0", "0.2.0", "0.1.0"] and checked["updateAvailable"] is True
     refused = c.post("/updates/install", json={"version": "0.3.0"}, headers=headers)
@@ -503,7 +508,7 @@ def test_the_one_container_install_lists_its_own_image_and_shows_the_two_command
     assert status["mode"] == "appliance" and status["updateAvailable"] is True
     assert status["appliance"]["commandTemplate"] == [
         "docker pull ghcr.io/cxsmtp/hk-appliance:{tag}",
-        "docker stop -t 60 hawk-ai && docker rm hawk-ai && docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:{tag}",
+        "docker stop -t 60 hawk-ai && docker rm hawk-ai && docker run -d --name hawk-ai --restart unless-stopped --label ai.hawk.appliance=app --security-opt label=disable -v /var/run/docker.sock:/run/hawk/engine.sock -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:{tag}",
     ]
     assert status["appliance"]["restart"] == "docker restart -t 60 hawk-ai"
 
@@ -532,10 +537,10 @@ def test_appliance_commands_keep_the_chosen_names_and_ports_and_refuse_anything_
     assert appliance.is_appliance(env) and not appliance.is_appliance({})
     assert appliance.update_commands("0.4.0", env) == [
         "docker pull registry.example.com/hawk/hk-appliance:0.4.0",
-        "docker stop -t 60 hawk-prod && docker rm hawk-prod && docker run -d --name hawk-prod --restart unless-stopped -p 8443:8443 -p 8080:8080 -v hawk_data:/data registry.example.com/hawk/hk-appliance:0.4.0",
+        "docker stop -t 60 hawk-prod && docker rm hawk-prod && docker run -d --name hawk-prod --restart unless-stopped --label ai.hawk.appliance=app --security-opt label=disable -v /var/run/docker.sock:/run/hawk/engine.sock -p 8443:8443 -p 8080:8080 -v hawk_data:/data registry.example.com/hawk/hk-appliance:0.4.0",
     ]
     bad = {"HAWK_APPLIANCE_CONTAINER": "x; rm -rf /", "HAWK_APPLIANCE_VOLUME": "$(id)", "PORT": "99999", "UPDATE_IMAGE": "evil image`"}
-    assert appliance.run_command("latest", bad) == "docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
+    assert appliance.run_command("latest", bad, self_update=False) == "docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
     assert appliance.exec_command("python -m app.cli.reset_admin", env) == "docker exec -it hawk-prod hawk python -m app.cli.reset_admin"
 
 

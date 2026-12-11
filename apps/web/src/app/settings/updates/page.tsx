@@ -205,7 +205,7 @@ export default function UpdatesSettingsPage() {
   const newest = u?.lastCheck?.versions?.[0] ?? null;
   const lastSwitch = u?.events.find((e) => e.type === "switch" && e.to === u.running.version);
   const oneContainer = isAppliance(u);
-  // The one container updates itself when it was started with the container engine's socket (self-update, opt-in).
+  // The one container updates itself when it was started with the container engine's socket (self-update: the install and update commands give it the socket).
   const selfUp = selfUpdates(u);
   const byCommands = oneContainer && !selfUp;
   const callout = u && !oneContainer ? updaterCallout(u.updater, u.installer) : "";
@@ -328,6 +328,10 @@ export default function UpdatesSettingsPage() {
                     <p className="muted small">
                       The socket lets Hawk AI make and replace its own container, and nothing else (it only ever touches containers labelled for it). Prefer <b>rootless Podman</b>: its socket gives no
                       more than your own user has. Docker&apos;s and rootful Podman&apos;s are as powerful as root on the machine.
+                    </p>
+                    <p className="muted small" data-ui="self-update-script">
+                      Or in one go with Podman: <code>bash hawk-ai-update.sh</code> on macOS or Linux, <code>hawk-ai-update.ps1</code> on Windows (in <code>deploy/appliance</code>): it updates,
+                      keeps the volume and the ports, and turns self-update on.
                     </p>
                     <CommandTabs variants={selfUpdate.enable} ui="self-update-commands" />
                   </div>

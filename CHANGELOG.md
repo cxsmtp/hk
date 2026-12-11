@@ -2,6 +2,16 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.54 — 2026-12-11 17:57 UTC · [#63](https://github.com/cxsmtp/hk/pull/63)
+
+- **Hawk AI keeps itself up to date.** Auto-update is now on by default (it can still be turned off under Settings > Updates). The update commands Settings > Updates and the install guide give now start the one container with the container engine's socket, so once it has been updated that way it updates itself from then on: a backup first, the new version checked, and the old one put back if the new one does not start.
+- **One-go update scripts for Podman.** `deploy/appliance/hawk-ai-update.sh` (macOS and Linux) and `hawk-ai-update.ps1` (Windows) download the version, keep the volume and the ports, make the container again with self-update on, and wait until it answers. Give a version (`0.3.54`) to go to it or back to it.
+- **"Latest published" was stale.** With auto-update off, the page showed a check made days before (it said 0.3.30 was the newest). The server now looks every hour either way.
+- **The update check is fast.** It read up to 150 image tags one after another and could take 40 seconds or more, which also broke the 0.3.53 image build. It now reads the newest 60, eight at a time.
+- **No false "files added" from the integrity check.** In the one container, the self-update service wrote Python cache files beside the code, which the check reported as "6 added". Nothing writes them any more. To clear the message on 0.3.52 or 0.3.53, update to this version.
+- **Podman's update commands named Docker's socket.** They now give rootless Podman's.
+- This release also publishes 0.3.53's logo, whose image build failed.
+
 ## HK-00.03.53 — 2026-12-11 16:44 UTC · [#62](https://github.com/cxsmtp/hk/pull/62)
 
 - **Hawk AI has its logo: a hawk in flight over a gold globe.** It sits top-left in the console menu (desktop and phone), on the sign-in page, on the landing page and on the browser tab (favicon and home-screen icon). The browser extension uses it as its toolbar icon and on its blocked and settings pages; browsers get it with this release's extension update.
