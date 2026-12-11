@@ -106,6 +106,19 @@ def _text(value: Any, limit: int) -> str | None:
     return text[:limit] or None
 
 
+# Values firmware ships when nobody filled the field in. Kept as a serial they would merge unrelated machines into one
+# device (enrolment finds a device by its serial), and as an asset tag they mean nothing in the inventory.
+_HARDWARE_PLACEHOLDERS = frozenset({
+    "0", "none", "unknown", "default string", "to be filled by o.e.m.", "system serial number", "chassis serial number",
+    "no asset tag", "asset-1234567890", "not specified", "not applicable", "n/a", "0123456789", "123456789",
+})
+
+
+def _hardware_fact(value: Any) -> str | None:
+    text = _text(value, 128)
+    return None if text is None or text.lower() in _HARDWARE_PLACEHOLDERS else text
+
+
 def _iso(value: datetime | None) -> str | None:
     value = _aware(value)
     return value.isoformat() if value else None
@@ -360,14 +373,13 @@ def normalize_facts(payload: dict[str, Any]) -> dict[str, Any]:
     os_type = str(payload.get("os_type") or payload.get("os") or "").strip().lower()
     os_type = {"mac": "macos", "darwin": "macos", "osx": "macos", "win": "windows", "cros": "chromeos"}.get(os_type, os_type)
     browser = str(payload.get("browser_type") or payload.get("browser") or "").strip().lower()
-    serial = _text(payload.get("serial_number"), 128)
-    if serial and serial.lower() in {"0", "none", "default string", "to be filled by o.e.m.", "system serial number", "unknown"}:
-        serial = None
+    serial = _hardware_fact(payload.get("serial_number"))
+    asset_tag = _hardware_fact(payload.get("asset_tag"))
     return {
         "endpoint_id": _text(payload.get("endpoint_id") or payload.get("device_id"), 64),
         "hostname": _text(payload.get("hostname"), 255),
         "serial_number": serial,
-        "asset_tag": _text(payload.get("asset_tag"), 128),
+        "asset_tag": asset_tag,
         "os_type": os_type[:32] or None,
         "os_version": _text(payload.get("os_version"), 64),
         "os_user": _text(payload.get("os_user"), 128),

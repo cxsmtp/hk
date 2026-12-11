@@ -104,6 +104,7 @@ $AssetTag = Get-Text {{ (Get-CimInstance -ClassName Win32_SystemEnclosure).SMBIO
 $OsVersion = Get-Text {{ $os = Get-CimInstance -ClassName Win32_OperatingSystem; "$($os.Caption) $($os.Version)" }}
 $OsUser = Get-Text {{ (Get-CimInstance -ClassName Win32_ComputerSystem).UserName }}
 if ($Serial -in @('0', 'Default string', 'To be filled by O.E.M.', 'System Serial Number')) {{ $Serial = '' }}
+if ($AssetTag -in @('0', 'Default string', 'To be filled by O.E.M.', 'No Asset Tag', 'Asset-1234567890')) {{ $AssetTag = '' }}
 
 $Browsers = [ordered]@{{
 {keys}
@@ -274,7 +275,7 @@ HOST_VALUE=$(hostname -f 2>/dev/null || hostname)
 SERIAL=$(read_dmi product_serial)
 ASSET_TAG=$(read_dmi chassis_asset_tag)
 case "$SERIAL" in ""|0|"Default string"|"To be filled by O.E.M."|"System Serial Number") SERIAL="" ;; esac
-case "$ASSET_TAG" in ""|0|"Default string"|"To be filled by O.E.M."|"No Asset Tag") ASSET_TAG="" ;; esac
+case "$ASSET_TAG" in ""|0|"Default string"|"To be filled by O.E.M."|"No Asset Tag"|"Asset-1234567890") ASSET_TAG="" ;; esac
 OS_VERSION=$( (. /etc/os-release 2>/dev/null && printf '%s' "${{PRETTY_NAME:-Linux}}") || uname -sr)
 OS_USER=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$3 != "root" && $3 != "gdm" {{print $3; exit}}' || true)
 

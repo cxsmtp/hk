@@ -2,6 +2,10 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.47 — pending · [#56](https://github.com/cxsmtp/hk/pull/56)
+
+- **Device inventory no longer shows firmware filler as an asset tag.** Many PCs ship "To be filled by O.E.M." or "Default string" in the asset tag. The Windows rollout script only cleaned the serial number, so the filler reached the Devices page. The Windows script and the server now drop these values for both fields, and the server also ignores a few more common filler serials, so unrelated machines are never merged into one device.
+
 ## HK-00.03.46 — 2026-12-11 11:53 UTC · [#55](https://github.com/cxsmtp/hk/pull/55)
 
 - **Moving the Hawk AI server no longer strands Macs on the old address.** Running the macOS rollout script again after the server's address changed kept the browser fetching the extension from the old server. It now replaces Hawk AI's own entry and leaves other force-installed extensions as they are.
