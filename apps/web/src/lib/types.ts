@@ -2376,6 +2376,12 @@ export type ConnectorSetupField = {
   required: boolean;
   help?: string;
   options?: Array<{ value: string; label: string }>;
+  /** A regular expression the whole value must match, and what to say when it does not (checked again by the API). */
+  pattern?: string;
+  pattern_message?: string;
+  placeholder?: string;
+  /** Shown only while another field has this value ({field: value}). */
+  show_when?: Record<string, string>;
 };
 
 export type ConnectorCoverageState = "covered" | "not_covered" | "unknown";

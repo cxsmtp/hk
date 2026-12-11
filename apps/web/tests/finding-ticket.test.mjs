@@ -8,10 +8,10 @@ import { registerProductionAliases } from "./fixtures/ts-alias-hooks.mjs";
 registerProductionAliases();
 const { ticketResultMessage, LOCAL_TICKET_NOTE_MESSAGE } = await import("../src/lib/finding-ticket.ts");
 
-test("a local note says so and points at Integrations", () => {
+test("a local note says so and points at the server settings", () => {
   assert.equal(
     ticketResultMessage({ delivery: "local_note", ticket_id: "", ticket_system: "jira", message: "" }),
-    "Saved as a local note — connect Jira or ServiceNow under Integrations to create real tickets",
+    "Saved as a local note — to create real tickets, an administrator sets the JIRA_ or SERVICENOW_ settings in deploy/.env",
   );
   assert.equal(ticketResultMessage({ ticket_id: "", ticket_system: "jira" }), LOCAL_TICKET_NOTE_MESSAGE);
 });

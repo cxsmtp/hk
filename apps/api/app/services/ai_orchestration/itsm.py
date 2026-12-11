@@ -247,7 +247,7 @@ def create_ticket(
 
 #: The console's wording for a ticket kept only in Hawk AI.
 LOCAL_NOTE_MESSAGE = (
-    "Saved as a local note — connect Jira or ServiceNow under Integrations to create real tickets"
+    "Saved as a local note — to create real tickets, an administrator sets the JIRA_ or SERVICENOW_ settings in deploy/.env"
 )
 
 

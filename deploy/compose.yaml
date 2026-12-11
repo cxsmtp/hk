@@ -124,6 +124,17 @@ x-hawk-environment: &hawk-environment
   # Connector addresses of your own (Jira Cloud, Fortinet, Netskope…), as JSON (deploy/.env.example). Before
   # HK-00.03.30 compose did not pass it on, so those connectors could never be allowed.
   OUTBOUND_DESTINATION_ALLOWLIST: ${OUTBOUND_DESTINATION_ALLOWLIST:-}
+  # Findings → Create ticket opens a real Jira or ServiceNow ticket only when these are set (deploy/.env.example).
+  # Before 0.3.44 compose did not pass them on, so every ticket stayed a local note.
+  JIRA_BASE_URL: ${JIRA_BASE_URL:-}
+  JIRA_PROJECT_KEY: ${JIRA_PROJECT_KEY:-SEC}
+  JIRA_ISSUE_TYPE: ${JIRA_ISSUE_TYPE:-Task}
+  JIRA_USER_EMAIL: ${JIRA_USER_EMAIL:-}
+  JIRA_API_TOKEN: ${JIRA_API_TOKEN:-}
+  SERVICENOW_BASE_URL: ${SERVICENOW_BASE_URL:-}
+  SERVICENOW_USERNAME: ${SERVICENOW_USERNAME:-}
+  SERVICENOW_PASSWORD: ${SERVICENOW_PASSWORD:-}
+  SERVICENOW_TABLE: ${SERVICENOW_TABLE:-incident}
   # Text in images (/settings/guide/troubleshooting#text-in-images): OCR of screenshots and scanned PDFs by the api
   # image's tesseract; Settings → About says whether it is available.
   OCR_ENABLED: ${OCR_ENABLED:-true}

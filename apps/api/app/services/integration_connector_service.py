@@ -64,6 +64,25 @@ NETSKOPE_MAX_RECORDS = 50000
 #: sign-in reads read every sign-in of the cursor's window, every page (one shared read and cursor per connector),
 #: and keep their apps here with match_any over both fields.
 
+#: Words naming AI applications (Okta app labels and sign-in targets, among others).
+AI_APP_WORDS: tuple[str, ...] = ("chatgpt", "openai", "copilot", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "huggingface", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "cursor", "poe", "character.ai", "glean", "jenni", "grammarly")
+#: Okta's own domains, under which each organization has its host (acme.okta.com); a custom domain needs an allowlist entry.
+OKTA_DOMAINS: tuple[str, ...] = ("okta.com", "oktapreview.com", "okta-emea.com", "okta-gov.com", "okta.mil")
+#: System Log filters (SCIM filter expressions, URL-encoded): single sign-on to apps; app, policy and privilege changes.
+OKTA_SSO_FILTER = "eventType%20eq%20%22user.authentication.sso%22"
+OKTA_ADMIN_FILTER = (
+    "eventType%20sw%20%22application.%22%20or%20eventType%20sw%20%22app.oauth2.%22%20or%20eventType%20sw%20%22policy.%22"
+    "%20or%20eventType%20sw%20%22user.account.privilege.%22%20or%20eventType%20sw%20%22group.privilege.%22"
+)
+#: GitHub's Copilot metrics answer at most 28 days back (since older than that is refused with 422).
+GITHUB_METRICS_MAX_AGE_SECONDS = 27 * 86400
+CHATGPT_PERMISSION = (
+    "a Compliance API key of this ChatGPT Enterprise workspace: the workspace owner asks OpenAI (their account team or "
+    "the Enterprise admin console → Settings → Compliance API) to enable the Compliance API, then creates the key in the "
+    "API platform organization linked to the workspace with the compliance read permission"
+)
+CHATGPT_NOT_FOUND = "no ChatGPT Enterprise workspace with this ID is reachable with this key. Copy the workspace ID from the admin console (Settings → Workspace → General) and check that the key belongs to the same workspace."
+
 
 @dataclass(frozen=True)
 class ConnectorSpec:
@@ -90,7 +109,7 @@ class SignalMapping:
     max_records: int = 5000
     #: How the vendor says there is a next page (see _next_page_url): odata (@odata.nextLink / ARM nextLink), google
     #: (nextPageToken), openai_page (has_more + next_page), after_id (has_more + last_id), slack (response_metadata
-    #: .next_cursor), start_at (Jira startAt / isLast), none.
+    #: .next_cursor), start_at (Jira startAt / isLast), link (RFC 8288 Link header rel="next": Okta, GitHub), none.
     paging: str = "odata"
     #: Each record's list under this key becomes the records (OpenAI and Anthropic usage buckets → their results), with
     #: the bucket's own scalars (start/end time) kept on each.
@@ -130,6 +149,11 @@ class SignalMapping:
     #: Where the read is made: "" is the provider's own HTTP API at ``endpoint``; "mde" is Microsoft Defender for
     #: Endpoint (app/services/defender_endpoint_service.py), read by its own client, not by ``endpoint``.
     source: str = ""
+    #: A record's own id and title when they are nested (GitHub Copilot seats: assignee.login); dotted paths.
+    id_path: str = ""
+    title_path: str = ""
+    #: What a 404 means for this read, in plain words (GitHub answers 404 for a token that may not see the org).
+    not_found: str = ""
 
 
 @dataclass(frozen=True)
@@ -2094,6 +2118,367 @@ PROVIDERS: dict[str, ProviderDefinition] = {
             ),
         ),
     ),
+    # ── HK-00.03.44 ──────────────────────────────────────────────────────────────────────────────────────────────
+    "okta": ProviderDefinition(
+        key="okta",
+        display_name="Okta",
+        category="identity",
+        # Reads as documented at developer.okta.com (System Log API, Apps API), December 2026; not run against a live org.
+        supports_live_pull=True,
+        base_url=None,
+        auth_mode="okta_token",
+        host_suffixes=OKTA_DOMAINS,
+        connector_spec=_spec(
+            auth_method="Okta API token (SSWS) of a read-only admin, or an API service app signing in with a private key (client credentials, private_key_jwt)",
+            scopes=("okta.logs.read", "okta.apps.read"),
+            data_pulled=("Sign-ins to AI apps (System Log, user.authentication.sso)", "Admin events: app, policy and privilege changes (System Log)", "AI apps in the app catalogue"),
+            polling_cadence_minutes=15,
+            evidence_nodes_produced=("connector.okta.ai_signins", "connector.okta.admin_events", "connector.okta.ai_apps"),
+        ),
+        signal_mappings=(
+            SignalMapping(
+                signal_key="ai_signins",
+                signal_type="identity.okta.ai_signins",
+                control_id="CTRL-AI-IAM-001",
+                severity="med",
+                evidence_signal_type="connector.okta.ai_signins",
+                drift_title="Okta sign-ins to AI apps",
+                endpoint="/api/v1/logs?since={{since_iso}}&until={{until_iso}}&sortOrder=ASCENDING&limit=1000&filter=" + OKTA_SSO_FILTER,
+                paging="link",
+                cursor_field="published",
+                cursor_order="asc",
+                cursor_overlap=300,
+                max_records=EVENT_MAX_RECORDS,
+                match_any=AI_APP_WORDS,
+                match_fields=("target_names", "displayMessage"),
+                permission="the scope okta.logs.read (API service app: Okta API Scopes → Grant), or an API token of an admin with at least the Read-only Administrator role",
+            ),
+            SignalMapping(
+                signal_key="admin_events",
+                signal_type="identity.okta.admin_events",
+                control_id="CTRL-AI-IAM-001",
+                severity="high",
+                evidence_signal_type="connector.okta.admin_events",
+                drift_title="Okta app, policy and privilege changes",
+                endpoint="/api/v1/logs?since={{since_iso}}&until={{until_iso}}&sortOrder=ASCENDING&limit=1000&filter=" + OKTA_ADMIN_FILTER,
+                paging="link",
+                cursor_field="published",
+                cursor_order="asc",
+                cursor_overlap=300,
+                max_records=EVENT_MAX_RECORDS,
+                permission="the scope okta.logs.read (API service app: Okta API Scopes → Grant), or an API token of an admin with at least the Read-only Administrator role",
+            ),
+            SignalMapping(
+                signal_key="ai_apps",
+                signal_type="identity.okta.ai_apps",
+                control_id="CTRL-TOOL-001",
+                severity="med",
+                evidence_signal_type="connector.okta.ai_apps",
+                drift_title="AI apps in the Okta app catalogue",
+                endpoint="/api/v1/apps?limit=200",
+                paging="link",
+                title_path="label",
+                max_records=INVENTORY_MAX_RECORDS,
+                match_any=AI_APP_WORDS,
+                match_fields=("label", "name"),
+                permission="the scope okta.apps.read (API service app: Okta API Scopes → Grant), or an API token of an admin with at least the Read-only Administrator role",
+            ),
+        ),
+    ),
+    "chatgpt_enterprise": ProviderDefinition(
+        key="chatgpt_enterprise",
+        display_name="ChatGPT Enterprise",
+        category="ai_platform",
+        # The Compliance API as OpenAI documents it for Enterprise and Edu workspaces (api.chatgpt.com/v1/compliance/…);
+        # paths and record shapes not checked against a live workspace (HK-00.03.44): see the report of that release.
+        supports_live_pull=True,
+        base_url="https://api.chatgpt.com/v1",
+        auth_mode="chatgpt_compliance",
+        connector_spec=_spec(
+            auth_method="Compliance API key of the ChatGPT Enterprise workspace (Bearer), with the workspace ID",
+            scopes=("Compliance API: read (conversations, users, GPTs, audit log)",),
+            data_pulled=("Users of the workspace", "Custom GPTs", "Conversation metadata (titles, owners, times)", "Workspace audit log", "Sensitive data found in message text (only when message scanning is on; the text is not kept)"),
+            polling_cadence_minutes=15,
+            evidence_nodes_produced=("connector.chatgpt.users", "connector.chatgpt.gpts", "connector.chatgpt.conversations", "connector.chatgpt.audit_logs", "connector.chatgpt.dlp"),
+        ),
+        signal_mappings=(
+            SignalMapping(
+                signal_key="users",
+                signal_type="ai.chatgpt_enterprise.users",
+                control_id="CTRL-AI-IAM-001",
+                severity="med",
+                evidence_signal_type="connector.chatgpt.users",
+                drift_title="ChatGPT Enterprise members drift",
+                endpoint="/compliance/workspaces/{{workspace_id}}/users?limit=200",
+                list_key="data",
+                paging="after_id",
+                max_records=INVENTORY_MAX_RECORDS,
+                title_path="email",
+                permission=CHATGPT_PERMISSION,
+                not_found=CHATGPT_NOT_FOUND,
+            ),
+            SignalMapping(
+                signal_key="gpts",
+                signal_type="ai.chatgpt_enterprise.gpts",
+                control_id="CTRL-TOOL-001",
+                severity="med",
+                evidence_signal_type="connector.chatgpt.gpts",
+                drift_title="ChatGPT Enterprise custom GPTs drift",
+                endpoint="/compliance/workspaces/{{workspace_id}}/gpts?limit=200",
+                list_key="data",
+                paging="after_id",
+                max_records=5000,
+                permission=CHATGPT_PERMISSION,
+                not_found=CHATGPT_NOT_FOUND,
+            ),
+            SignalMapping(
+                signal_key="conversations",
+                signal_type="ai.chatgpt_enterprise.conversations",
+                control_id="CTRL-INPUT-001",
+                severity="med",
+                evidence_signal_type="connector.chatgpt.conversations",
+                drift_title="ChatGPT Enterprise conversation activity",
+                endpoint="/compliance/workspaces/{{workspace_id}}/conversations?limit=100&since_timestamp={{since_unix}}",
+                list_key="data",
+                paging="after_id",
+                cursor_field="last_active_at",
+                cursor_order="asc",
+                cursor_overlap=900,
+                max_records=EVENT_MAX_RECORDS,
+                permission=CHATGPT_PERMISSION,
+                not_found=CHATGPT_NOT_FOUND,
+            ),
+            SignalMapping(
+                signal_key="audit_logs",
+                signal_type="ai.chatgpt_enterprise.audit_logs",
+                control_id="CTRL-AI-IAM-001",
+                severity="high",
+                evidence_signal_type="connector.chatgpt.audit_logs",
+                drift_title="ChatGPT Enterprise audit log drift",
+                # Least certain of the Compliance API paths (HK-00.03.44): a 404 here is named on the card.
+                endpoint="/compliance/workspaces/{{workspace_id}}/logs?limit=100&since_timestamp={{since_unix}}",
+                list_key="data",
+                paging="after_id",
+                cursor_field="created_at",
+                cursor_order="asc",
+                max_records=EVENT_MAX_RECORDS,
+                permission=CHATGPT_PERMISSION,
+                not_found="the workspace audit log is not offered at this address for this workspace. The other reads still work; tell Hawk AI support what your Compliance API documentation names for the audit log.",
+            ),
+            SignalMapping(
+                signal_key="sensitive_conversations",
+                signal_type="ai.chatgpt_enterprise.sensitive_conversations",
+                control_id="CTRL-DLP-001",
+                severity="high",
+                evidence_signal_type="connector.chatgpt.dlp",
+                drift_title="Sensitive data in ChatGPT Enterprise conversations",
+                endpoint="custom:chatgpt_dlp",
+                needs_config="scan_message_content",
+                needs="message scanning turned on in the connector (the text is checked on this server and not kept)",
+            ),
+        ),
+    ),
+    "github_copilot": ProviderDefinition(
+        key="github_copilot",
+        display_name="GitHub Copilot",
+        category="ai_platform",
+        # GitHub REST API version 2022-11-28 as documented at docs.github.com, December 2026; not run against a live org.
+        supports_live_pull=True,
+        base_url="https://api.github.com",
+        auth_mode="github",
+        connector_spec=_spec(
+            auth_method="GitHub App installed on the organization (app ID and private key), or a fine-grained personal access token",
+            scopes=("Organization permission: GitHub Copilot Business (read)", "Organization permission: Administration (read), for the audit log"),
+            data_pulled=("Copilot seat assignments and last activity", "Copilot usage metrics per day", "Copilot events in the organization audit log (GitHub Enterprise Cloud)"),
+            polling_cadence_minutes=15,
+            evidence_nodes_produced=("connector.github_copilot.seats", "connector.github_copilot.metrics", "connector.github_copilot.audit_events"),
+        ),
+        signal_mappings=(
+            SignalMapping(
+                signal_key="seats",
+                signal_type="ai.github_copilot.seats",
+                control_id="CTRL-AI-IAM-001",
+                severity="med",
+                evidence_signal_type="connector.github_copilot.seats",
+                drift_title="GitHub Copilot seat assignments drift",
+                endpoint="/orgs/{{org}}/copilot/billing/seats?per_page=100",
+                list_key="seats",
+                paging="link",
+                id_path="assignee.login",
+                title_path="assignee.login",
+                max_records=INVENTORY_MAX_RECORDS,
+                permission="the organization permission GitHub Copilot Business (read) for the GitHub App or fine-grained token (a classic token: manage_billing:copilot or read:org), held by an organization owner",
+                not_found="GitHub hides an organization from a token that may not read it, and answers 404 when the organization has no Copilot Business or Enterprise subscription. Check the organization name, the token's resource owner and the Copilot Business (read) permission.",
+            ),
+            SignalMapping(
+                signal_key="metrics",
+                signal_type="ai.github_copilot.metrics",
+                control_id="CTRL-INPUT-001",
+                severity="low",
+                evidence_signal_type="connector.github_copilot.metrics",
+                drift_title="GitHub Copilot usage metrics",
+                endpoint="/orgs/{{org}}/copilot/metrics?since={{since_iso}}&per_page=100",
+                paging="link",
+                id_fields=("date",),
+                title_path="date",
+                cursor_field="date",
+                cursor_order="asc",
+                cursor_overlap=USAGE_OVERLAP_SECONDS,
+                cursor_max_age_seconds=GITHUB_METRICS_MAX_AGE_SECONDS,
+                max_records=200,
+                permission="the organization permission GitHub Copilot Business (read), and the Copilot Metrics API access policy turned on (Organization settings → Copilot → Policies)",
+                not_found="the organization has no Copilot usage metrics (GitHub reports them only for organizations with five or more active Copilot licences) or the token may not read them.",
+            ),
+            SignalMapping(
+                signal_key="audit_events",
+                signal_type="ai.github_copilot.audit_events",
+                control_id="CTRL-AI-IAM-001",
+                severity="high",
+                evidence_signal_type="connector.github_copilot.audit_events",
+                drift_title="GitHub Copilot policy and seat changes",
+                endpoint="/orgs/{{org}}/audit-log?phrase=action%3Acopilot+created%3A%3E%3D{{since_iso}}&include=all&order=asc&per_page=100",
+                paging="link",
+                id_path="_document_id",
+                title_path="action",
+                cursor_field="@timestamp",
+                cursor_order="asc",
+                cursor_overlap=900,
+                max_records=EVENT_MAX_RECORDS,
+                permission="the organization permission Administration (read) for the GitHub App or fine-grained token (a classic token: read:audit_log), held by an organization owner",
+                not_found="the organization audit log API is only on GitHub Enterprise Cloud. Seats and metrics are still read.",
+                needs="GitHub Enterprise Cloud (the audit log API is not on Free or Team plans)",
+            ),
+        ),
+    ),
+    "sentinel": ProviderDefinition(
+        key="sentinel",
+        display_name="Microsoft Sentinel (source)",
+        category="siem",
+        # The Log Analytics query API (api.loganalytics.io/v1), as documented at learn.microsoft.com, December 2026.
+        supports_live_pull=True,
+        base_url="https://api.loganalytics.io/v1",
+        auth_mode="loganalytics",
+        extra_origins=("https://login.microsoftonline.com",),
+        connector_spec=_spec(
+            auth_method="Entra app registration (client credentials) with Log Analytics Reader on the Sentinel workspace",
+            scopes=("https://api.loganalytics.io/.default", "Azure role: Log Analytics Reader on the workspace"),
+            data_pulled=("Rows of a saved KQL query over Sentinel's workspace (default: AI sign-ins, Copilot and AI app interactions, proxy traffic to AI services)",),
+            polling_cadence_minutes=15,
+            evidence_nodes_produced=("connector.sentinel.ai_events",),
+        ),
+        signal_mappings=(
+            SignalMapping(
+                signal_key="ai_events",
+                signal_type="siem.sentinel.ai_events",
+                control_id="CTRL-INPUT-001",
+                severity="med",
+                evidence_signal_type="connector.sentinel.ai_events",
+                drift_title="AI events found in Microsoft Sentinel",
+                endpoint="custom:sentinel_query",
+                cursor_field="TimeGenerated",
+                cursor_order="asc",
+                cursor_overlap=900,
+                max_records=5000,
+                permission="the Azure role Log Analytics Reader (or Microsoft Sentinel Reader) on the workspace for the app registration: the workspace → Access control (IAM) → Add role assignment",
+                not_found="no Log Analytics workspace has this workspace ID. Copy the Workspace ID from the workspace's Overview page (not its resource ID or name).",
+            ),
+        ),
+    ),
+    "splunk": ProviderDefinition(
+        key="splunk",
+        display_name="Splunk (source)",
+        category="siem",
+        # The REST export endpoint (/services/search/jobs/export) as documented for Splunk Enterprise 9 and Splunk Cloud.
+        supports_live_pull=True,
+        base_url=None,
+        auth_mode="splunk_token",
+        connector_spec=_spec(
+            auth_method="Splunk authentication token (Bearer) of a user whose role may search the indexes holding AI events, on the management port (8089)",
+            scopes=("Capability: search", "Indexes: read on those the search names"),
+            data_pulled=("Results of a saved search over the pull's time window (default: events naming AI services' domains)",),
+            polling_cadence_minutes=15,
+            evidence_nodes_produced=("connector.splunk.ai_events",),
+        ),
+        signal_mappings=(
+            SignalMapping(
+                signal_key="ai_events",
+                signal_type="siem.splunk.ai_events",
+                control_id="CTRL-INPUT-001",
+                severity="med",
+                evidence_signal_type="connector.splunk.ai_events",
+                drift_title="AI events found in Splunk",
+                endpoint="custom:splunk_search",
+                cursor_field="_time",
+                cursor_order="desc",
+                cursor_overlap=900,
+                max_records=5000,
+                permission="a role with the search capability and read access to the indexes the search names (Settings → Roles → the token user's role → Indexes)",
+                not_found="this address has no Splunk REST API. Use the management port (https://<host>:8089), not the web port (8000).",
+            ),
+        ),
+    ),
+    "vertex_ai": ProviderDefinition(
+        key="vertex_ai",
+        display_name="Google Vertex AI",
+        category="ai_platform",
+        # aiplatform.googleapis.com v1 and logging.googleapis.com v2 as documented at cloud.google.com, December 2026.
+        supports_live_pull=True,
+        base_url="https://{{region}}-aiplatform.googleapis.com/v1",
+        auth_mode="google_cloud",
+        host_suffixes=("googleapis.com",),
+        extra_origins=("https://oauth2.googleapis.com", "https://logging.googleapis.com", "https://aiplatform.googleapis.com"),
+        connector_spec=_spec(
+            auth_method="Google Cloud service account (JSON key), or the workload identity of the server Hawk AI runs on",
+            scopes=("https://www.googleapis.com/auth/cloud-platform", "IAM roles: Vertex AI Viewer, Logs Viewer (and Private Logs Viewer for Data Access logs)"),
+            data_pulled=("Vertex AI endpoints in the project and region", "Vertex AI models in the project and region", "Vertex AI audit logs (Admin Activity; Data Access where turned on)"),
+            polling_cadence_minutes=15,
+            evidence_nodes_produced=("connector.vertex.endpoints", "connector.vertex.models", "connector.vertex.audit_logs"),
+        ),
+        signal_mappings=(
+            SignalMapping(
+                signal_key="endpoints",
+                signal_type="ai.vertex.endpoints",
+                control_id="CTRL-TOOL-001",
+                severity="med",
+                evidence_signal_type="connector.vertex.endpoints",
+                drift_title="Vertex AI endpoint inventory drift",
+                endpoint="/projects/{{project_id}}/locations/{{region}}/endpoints?pageSize=100",
+                list_key="endpoints",
+                paging="google",
+                max_records=INVENTORY_MAX_RECORDS,
+                permission="the IAM role Vertex AI Viewer (roles/aiplatform.viewer) on the project for the service account, and the Vertex AI API enabled",
+                not_found="the project or region has no Vertex AI. Check the project ID and the region (for example us-central1).",
+            ),
+            SignalMapping(
+                signal_key="models",
+                signal_type="ai.vertex.models",
+                control_id="CTRL-INPUT-001",
+                severity="med",
+                evidence_signal_type="connector.vertex.models",
+                drift_title="Vertex AI model inventory drift",
+                endpoint="/projects/{{project_id}}/locations/{{region}}/models?pageSize=100",
+                list_key="models",
+                paging="google",
+                max_records=INVENTORY_MAX_RECORDS,
+                permission="the IAM role Vertex AI Viewer (roles/aiplatform.viewer) on the project for the service account, and the Vertex AI API enabled",
+                not_found="the project or region has no Vertex AI. Check the project ID and the region (for example us-central1).",
+            ),
+            SignalMapping(
+                signal_key="audit_logs",
+                signal_type="ai.vertex.audit_logs",
+                control_id="CTRL-AI-IAM-001",
+                severity="high",
+                evidence_signal_type="connector.vertex.audit_logs",
+                drift_title="Vertex AI audit log drift",
+                endpoint="custom:gcp_audit_logs",
+                cursor_field="timestamp",
+                cursor_order="asc",
+                cursor_overlap=600,
+                max_records=5000,
+                permission="the IAM role Logs Viewer (roles/logging.viewer) on the project, and Private Logs Viewer (roles/logging.privateLogViewer) for Data Access logs",
+            ),
+        ),
+    ),
 }
 
 
@@ -2187,13 +2572,43 @@ PROVIDER_SETUP_GUIDES: dict[str, str] = {
     "cyberark": "/settings/guide/integrations#other-connectors",
     "sailpoint": "/settings/guide/integrations#other-connectors",
     "akamai": "/settings/guide/integrations#other-connectors",
+    "okta": "/settings/guide/integrations#okta",
+    "chatgpt_enterprise": "/settings/guide/integrations#chatgpt-enterprise",
+    "github_copilot": "/settings/guide/integrations#github-copilot",
+    "sentinel": "/settings/guide/integrations#sentinel-and-splunk",
+    "splunk": "/settings/guide/integrations#sentinel-and-splunk",
+    "vertex_ai": "/settings/guide/integrations#vertex-ai",
 }
 
 
-def _field(key: str, label: str, kind: str = "text", target: str = "config", required: bool = True, help: str = "", options: list[dict[str, str]] | None = None) -> dict[str, Any]:  # noqa: A002
+def _field(
+    key: str,
+    label: str,
+    kind: str = "text",
+    target: str = "config",
+    required: bool = True,
+    help: str = "",  # noqa: A002
+    options: list[dict[str, str]] | None = None,
+    *,
+    pattern: str = "",
+    pattern_message: str = "",
+    placeholder: str = "",
+    show_when: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """One field of a connector's form. ``pattern`` (a regular expression the whole value must match) and its
+    ``pattern_message`` are checked by the console before saving, and again by the API (new_connector_config_problem);
+    ``show_when`` ({field: value}) shows the field only for that choice of another."""
+
     row: dict[str, Any] = {"key": key, "label": label, "kind": kind, "target": target, "required": required, "help": help}
     if options is not None:
         row["options"] = options
+    if pattern:
+        row["pattern"] = pattern
+        row["pattern_message"] = pattern_message
+    if placeholder:
+        row["placeholder"] = placeholder
+    if show_when:
+        row["show_when"] = dict(show_when)
     return row
 
 
@@ -2285,6 +2700,58 @@ _SETUP_FIELDS: dict[str, list[dict[str, Any]]] = {
         _field("client_secret", "Client secret", "secret", "secrets"),
         _field("access_token", "Access token", "secret", "secrets", help="Akamai Control Center → Identity & access → API clients → your client: Application Security READ-ONLY, and SIEM READ-WRITE for security events."),
         _field("siem_config_id", "Security configuration ID for SIEM (optional)", required=False, help="The ID of a security configuration with the SIEM integration turned on; without it, security events are not read."),
+    ],
+    "okta": [
+        _field("okta_domain", "Okta domain", placeholder="acme.okta.com", pattern=r"^(https://)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+/?$", pattern_message="Enter a domain such as acme.okta.com.", help="The address you sign in to Okta at, without https:// and without -admin. A custom domain also needs an OUTBOUND_DESTINATION_ALLOWLIST entry."),
+        _field("auth_choice", "Sign in with", "select", options=[
+            {"value": "api_token", "label": "API token (SSWS)"},
+            {"value": "service_app", "label": "API service app (OAuth, private key)"},
+        ], help="A service app is preferred: it holds only okta.logs.read and okta.apps.read. An API token acts with its admin's role."),
+        _field("api_token", "API token", "secret", "secrets", required=False, show_when={"auth_choice": "api_token"}, help="Admin Console → Security → API → Tokens → Create token, as an admin with the Read-only Administrator role."),
+        _field("client_id", "Service app client ID", "text", "secrets", required=False, show_when={"auth_choice": "service_app"}, pattern=r"^0oa[A-Za-z0-9]{10,40}$", pattern_message="An Okta client ID starts with 0oa.", help="Applications → Create App Integration → API Services → the app's Client ID."),
+        _field("private_key", "Service app private key (PEM or JWK)", "secret_multiline", "secrets", required=False, show_when={"auth_choice": "service_app"}, help="General → Client Credentials → Public key / Private key → Add key → Generate new key: copy the private key (PEM) once, then Done and Save."),
+        _field("key_id", "Key ID (kid)", required=False, show_when={"auth_choice": "service_app"}, help="The key's KID shown under Public keys; needed when the app has more than one key."),
+    ],
+    "chatgpt_enterprise": [
+        _field("workspace_id", "Workspace ID", pattern=r"^[A-Za-z0-9_-]{6,64}$", pattern_message="The workspace ID has letters, digits and hyphens only.", help="ChatGPT admin console → Settings → Workspace → General: the Workspace ID."),
+        _field("api_key", "Compliance API key", "secret", "secrets", help="The key OpenAI enables for the workspace's Compliance API (created in the API platform organization linked to the workspace, with compliance read access). A regular API key is refused."),
+        _field("scan_message_content", "Check message text for sensitive data", "select", required=False, options=[
+            {"value": "off", "label": "Off: conversation metadata only"},
+            {"value": "on", "label": "On: check message text with Hawk AI's DLP (the text is not kept)"},
+        ], help="On: each conversation's message text is checked on this server for sensitive data; only what was found (types, categories, score) is kept. Turn on only where your policy allows reading employees' conversations."),
+    ],
+    "github_copilot": [
+        _field("org", "Organization", placeholder="acme", pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$", pattern_message="Enter the organization's name as in github.com/<organization>.", help="The organization whose Copilot seats, metrics and audit log Hawk AI reads."),
+        _field("auth_choice", "Sign in with", "select", options=[
+            {"value": "token", "label": "Fine-grained personal access token"},
+            {"value": "github_app", "label": "GitHub App (app ID and private key)"},
+        ], help="A GitHub App is preferred: it is not tied to one person and its token lasts an hour."),
+        _field("access_token", "Fine-grained token", "secret", "secrets", required=False, show_when={"auth_choice": "token"}, help="github.com → Settings → Developer settings → Fine-grained tokens: resource owner the organization; Organization permissions GitHub Copilot Business: Read-only and Administration: Read-only. The token's owner must be an organization owner."),
+        _field("app_id", "App ID", required=False, show_when={"auth_choice": "github_app"}, pattern=r"^\d{1,12}$", pattern_message="The App ID is a number.", help="The organization → Settings → Developer settings → GitHub Apps → the app → App ID."),
+        _field("private_key", "App private key (.pem)", "secret_multiline", "secrets", required=False, show_when={"auth_choice": "github_app"}, help="The app's page → Private keys → Generate a private key; paste the whole .pem file."),
+        _field("installation_id", "Installation ID (optional)", required=False, show_when={"auth_choice": "github_app"}, pattern=r"^\d{1,15}$", pattern_message="The installation ID is a number.", help="Found from the organization when empty."),
+    ],
+    "sentinel": [
+        _field("workspace_id", "Log Analytics Workspace ID", pattern=r"^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", pattern_message="The Workspace ID is a GUID.", help="Azure portal → Log Analytics workspaces → the workspace of Microsoft Sentinel → Overview → Workspace ID."),
+        _field("tenant_id", "Directory (tenant) ID", pattern=r"^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", pattern_message="The tenant ID is a GUID.", help="Entra admin center → App registrations → your app → Overview."),
+        _field("client_id", "Application (client) ID", pattern=r"^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", pattern_message="The client ID is a GUID.", help="Same Overview page. Give the app Log Analytics Reader on the workspace (Access control (IAM))."),
+        _field("client_secret", "Client secret value", "secret", "secrets", help="Certificates & secrets → New client secret: copy its Value, not its ID."),
+        _field("kql_query", "KQL query (optional)", "multiline", required=False, help="Runs over each pull's time window; keep the TimeGenerated column. Empty: AI sign-ins, Copilot and AI app interactions and proxy traffic to AI services."),
+    ],
+    "splunk": [
+        _field("base_url", "REST API address", placeholder="https://splunk.example.com:8089", pattern=r"^https://[A-Za-z0-9.-]+(:\d{2,5})?/?$", pattern_message="Enter https://<host>:8089 (the management port).", help="https://<host>:8089, or https://<stack>.splunkcloud.com:8089 (Splunk Cloud: ask Splunk to open the REST API to this server's address). The address must be in OUTBOUND_DESTINATION_ALLOWLIST."),
+        _field("token", "Authentication token", "secret", "secrets", help="Settings → Tokens → New Token, for a user whose role can search the indexes the search names."),
+        _field("spl_query", "Search (optional)", "multiline", required=False, help="Runs over each pull's time window. Commands that write or send (collect, outputlookup, sendemail, delete…) are refused. Empty: events naming AI services' domains."),
+        _field("ca_certificate", "Certificate or private CA (PEM, optional)", "multiline", required=False, help="Only for a Splunk with its own certificate on port 8089: paste it, or the CA that signed it. It is then the only certificate trusted for this address."),
+    ],
+    "vertex_ai": [
+        _field("project_id", "Project ID", placeholder="acme-ai-prod", pattern=r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$", pattern_message="A project ID is 6 to 30 lowercase letters, digits and hyphens.", help="Google Cloud console → the project picker: the ID column, not the name or number."),
+        _field("region", "Region", placeholder="us-central1", pattern=r"^(global|[a-z]+-[a-z]+\d{1,2})$", pattern_message="Enter a region such as us-central1 or europe-west4.", help="Where your Vertex AI endpoints and models are."),
+        _field("auth_method", "Sign in with", "select", options=[
+            {"value": "service_account_key", "label": "Service account JSON key"},
+            {"value": "workload_identity", "label": "Workload identity (Hawk AI runs on Google Cloud)"},
+        ], help="Workload identity uses the service account of the VM or GKE pod Hawk AI runs on; no key is stored."),
+        _field("service_account_json", "Service account JSON key", "secret_multiline", "secrets", required=False, show_when={"auth_method": "service_account_key"}, help="IAM & Admin → Service accounts → the account → Keys → Add key → JSON. Grant it Vertex AI Viewer and Logs Viewer on the project."),
     ],
     "sailpoint": [
         _field("api_variant", "SailPoint", "select", required=False, options=[
@@ -2941,6 +3408,16 @@ def provider_base_url(provider: ProviderDefinition, connector_config: dict[str, 
         tenant = str(connector_config.get("tenant") or "").strip().lower().removeprefix("https://").split("/")[0]
         if tenant:
             explicit = f"https://{tenant if '.' in tenant else tenant + '.goskope.com'}"
+    if provider.key == "okta":
+        host = okta_host(connector_config)
+        explicit = f"https://{host}" if host else ""
+    if provider.key == "vertex_ai":
+        region = vertex_region(connector_config)
+        if not region:
+            return ""
+        explicit = "https://aiplatform.googleapis.com/v1" if region == "global" else f"https://{region}-aiplatform.googleapis.com/v1"
+    if provider.key in {"chatgpt_enterprise", "github_copilot", "sentinel"}:
+        explicit = ""  # vendor-owned API hosts only: never a configured address for these credentials
     value = _resolve_endpoint(explicit or str(provider.base_url or ""), connector_config).rstrip("/")
     if provider.key == "cyberark" and value.lower().endswith("/passwordvault"):
         value = value[: -len("/passwordvault")]
@@ -2996,6 +3473,9 @@ def validate_monitoring_connector_destination(
         policy.validate(endpoints["api_url"], source=source)
         policy.validate(endpoints["iam_url"], source=source)
         return policy
+    problem = new_connector_config_problem(provider_key, connector_config)
+    if problem:
+        raise ValueError(problem)
     base_url = provider_base_url(provider, connector_config)
     if "{{" in base_url or "}}" in base_url:
         raise ValueError("Unresolved base_url template.")
@@ -3275,6 +3755,312 @@ def _google_service_account_auth(
     return base_url, {"Authorization": f"Bearer {token}"}, ""
 
 
+# ── Sign-in of the HK-00.03.44 connectors ───────────────────────────────────────────────────────────────────────
+
+_OKTA_HOST = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
+_GITHUB_ORG = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+_GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_GCP_PROJECT = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
+_GCP_REGION = re.compile(r"^(global|[a-z]+-[a-z]+\d{1,2})$")
+_CHATGPT_WORKSPACE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+GITHUB_API_VERSION = "2022-11-28"
+OKTA_SCOPES = "okta.logs.read okta.apps.read"
+GOOGLE_CLOUD_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+#: The metadata server of a Google Cloud VM or GKE pod (workload identity): fixed, link-local, never from the config.
+GCP_METADATA_TOKEN_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"  # nosec B105 - a URL, not a password
+
+
+def okta_host(connector_config: dict[str, Any]) -> str:
+    raw = str(connector_config.get("okta_domain") or connector_config.get("base_url") or "").strip().lower()
+    host = raw.removeprefix("https://").split("/")[0]
+    host = host.removesuffix("-admin.okta.com") + ".okta.com" if host.endswith("-admin.okta.com") else host
+    return host if _OKTA_HOST.match(host) else ""
+
+
+def vertex_region(connector_config: dict[str, Any]) -> str:
+    region = str(connector_config.get("region") or "").strip().lower()
+    return region if _GCP_REGION.match(region) else ""
+
+
+def new_connector_config_problem(provider_key: str, connector_config: dict[str, Any]) -> str:
+    """What is wrong with the form's settings of an HK-00.03.44 connector, in plain words ("" when nothing is)."""
+
+    if provider_key == "okta" and not okta_host(connector_config):
+        return "Okta: enter your Okta domain, for example acme.okta.com (the address you sign in to Okta at, without -admin)."
+    if provider_key == "github_copilot" and not _GITHUB_ORG.match(str(connector_config.get("org") or "").strip()):
+        return "GitHub Copilot: enter the organization's name as it appears in github.com/<organization> (letters, digits and hyphens)."
+    if provider_key == "chatgpt_enterprise" and not _CHATGPT_WORKSPACE.match(str(connector_config.get("workspace_id") or "").strip()):
+        return "ChatGPT Enterprise: enter the workspace ID (admin console → Settings → Workspace → General)."
+    if provider_key == "sentinel":
+        if not _GUID.match(str(connector_config.get("workspace_id") or "").strip()):
+            return "Microsoft Sentinel: enter the Log Analytics Workspace ID, a GUID from the workspace's Overview page."
+        if not _GUID.match(str(connector_config.get("tenant_id") or "").strip()):
+            return "Microsoft Sentinel: enter the Directory (tenant) ID, a GUID from the app registration's Overview page."
+    if provider_key == "splunk":
+        base = str(connector_config.get("base_url") or "").strip()
+        if not base.lower().startswith("https://"):
+            return "Splunk: enter the REST API address, https://<host>:8089 (Splunk Cloud: https://<stack>.splunkcloud.com:8089)."
+        if str(connector_config.get("spl_query") or "").strip():
+            from app.services.connector_query_reads import QueryRefusedError, saved_spl
+
+            try:
+                saved_spl(connector_config)
+            except QueryRefusedError as exc:
+                return str(exc)
+    if provider_key == "vertex_ai":
+        if not _GCP_PROJECT.match(str(connector_config.get("project_id") or "").strip()):
+            return "Vertex AI: enter the project ID (not its name or number), for example acme-ai-prod."
+        if not vertex_region(connector_config):
+            return "Vertex AI: enter the region of your endpoints, for example us-central1 or europe-west4 (or global)."
+    return ""
+
+
+def _load_rsa_key(raw: str) -> Any:
+    """A private key pasted as PEM, or as a JWK (Okta's admin console offers both)."""
+
+    text = str(raw or "").strip()
+    if text.startswith("{"):
+        import json as _json
+
+        from jwt.algorithms import RSAAlgorithm
+
+        return RSAAlgorithm.from_jwk(_json.loads(text))
+    if "PRIVATE KEY" not in text:
+        raise ConnectorSignInError("the private key must be the PEM file (-----BEGIN PRIVATE KEY-----) or the JWK the vendor gave.")
+    from cryptography.hazmat.primitives import serialization
+
+    return serialization.load_pem_private_key(text.encode(), password=None)
+
+
+def _okta_oauth_token(base_url: str, secrets: dict[str, Any], connector_config: dict[str, Any], *, destination_policy: OutboundDestinationPolicy, destination_source: str) -> str:
+    """Okta API service app: client credentials with private_key_jwt (developer.okta.com, "Implement OAuth for Okta with a
+    service app"): a JWT signed with the app's key (iss = sub = client ID, aud = the org's /oauth2/v1/token)."""
+
+    import time as _time
+    import uuid as _uuid
+
+    import jwt as _jwt
+
+    client_id = _first_non_empty(secrets, ["client_id"]) or _first_non_empty(connector_config, ["client_id"]) or ""
+    token_url = f"{base_url}/oauth2/v1/token"
+    try:
+        key = _load_rsa_key(str(secrets.get("private_key") or ""))
+    except ConnectorSignInError as exc:
+        raise ConnectorSignInError(f"Okta: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001 - a key that does not parse
+        raise ConnectorSignInError("Okta: the private key could not be read. Paste the PEM or JWK of the service app's key pair.") from exc
+    now = int(_time.time())
+    key_id = _first_non_empty(connector_config, ["key_id"]) or _first_non_empty(secrets, ["key_id"])
+    assertion = _jwt.encode(
+        {"iss": client_id, "sub": client_id, "aud": token_url, "iat": now, "exp": now + 300, "jti": str(_uuid.uuid4())},
+        key,
+        algorithm="RS256",
+        headers={"kid": key_id} if key_id else None,
+    )
+    response = _send(
+        "POST",
+        token_url,
+        source=destination_source,
+        policy=destination_policy,
+        timeout=20.0,
+        headers={"Accept": "application/json"},
+        data={
+            "grant_type": "client_credentials",
+            "scope": OKTA_SCOPES,
+            "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            "client_assertion": assertion,
+        },
+    )
+    if response.status_code >= 400:
+        try:
+            body = response.json()
+        except ValueError:
+            body = {}
+        body = body if isinstance(body, dict) else {}
+        error = str(body.get("error") or "")
+        description = str(body.get("error_description") or "")
+        if error == "invalid_scope":
+            reason = f"the app has not been granted its scopes. In the Admin Console open Applications → the service app → Okta API Scopes and Grant okta.logs.read and okta.apps.read ({description})"
+        elif "dpop" in error.lower() or "dpop" in description.lower():
+            reason = "the app requires DPoP. Open Applications → the service app → General → Client Credentials → Edit and clear Require Demonstrating Proof of Possession (DPoP) header in token requests"
+        elif error == "invalid_client":
+            reason = f"the client ID or key was not accepted: check the Client ID and that the public key of this private key is on the app (General → Public keys) and Active ({description})"
+        else:
+            reason = description or error or f"HTTP {response.status_code}"
+        raise ConnectorSignInError(f"Okta sign-in refused ({response.status_code}{', ' + error if error else ''}): {reason}.")
+    token = str(response.json().get("access_token") or "")
+    if not token:
+        raise ConnectorSignInError("Okta sign-in answered without an access token.")
+    return token
+
+
+def _github_app_token(base_url: str, org: str, secrets: dict[str, Any], connector_config: dict[str, Any], *, destination_policy: OutboundDestinationPolicy, destination_source: str) -> str:
+    """A GitHub App's installation token (docs.github.com, "Authenticating as a GitHub App installation"): a JWT signed with
+    the app's key (iss = app ID, at most 10 minutes), the organization's installation, then an hour's token for it."""
+
+    import time as _time
+
+    import jwt as _jwt
+
+    app_id = _first_non_empty(connector_config, ["app_id"]) or _first_non_empty(secrets, ["app_id"]) or ""
+    try:
+        key = _load_rsa_key(str(secrets.get("private_key") or ""))
+    except ConnectorSignInError as exc:
+        raise ConnectorSignInError(f"GitHub: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise ConnectorSignInError("GitHub: the private key could not be read. Paste the .pem file GitHub downloaded for the app.") from exc
+    now = int(_time.time())
+    app_jwt = _jwt.encode({"iat": now - 60, "exp": now + 540, "iss": str(app_id)}, key, algorithm="RS256")
+    headers = {"Authorization": f"Bearer {app_jwt}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": GITHUB_API_VERSION}
+    installation = _first_non_empty(connector_config, ["installation_id"])
+    if not installation:
+        found = _send("GET", f"{base_url}/orgs/{org}/installation", source=destination_source, policy=destination_policy, timeout=20.0, headers=headers)
+        if found.status_code == 401:
+            raise ConnectorSignInError("GitHub refused the app's sign-in (401): check the App ID and that the private key is one of the app's (Settings → Developer settings → GitHub Apps → the app → Private keys).")
+        if found.status_code == 404:
+            raise ConnectorSignInError(f"GitHub: the app is not installed on the organization {org}. Install it there (the app's page → Install App) with the permissions GitHub Copilot Business (read) and Administration (read).")
+        found.raise_for_status()
+        installation = str(found.json().get("id") or "")
+    issued = _send("POST", f"{base_url}/app/installations/{installation}/access_tokens", source=destination_source, policy=destination_policy, timeout=20.0, headers=headers)
+    if issued.status_code >= 400:
+        raise ConnectorSignInError(f"GitHub refused an installation token ({issued.status_code}): check the App ID, the private key and the installation ID.")
+    token = str(issued.json().get("token") or "")
+    if not token:
+        raise ConnectorSignInError("GitHub answered without an installation token.")
+    return token
+
+
+def _google_cloud_token(connector_config: dict[str, Any], secrets: dict[str, Any], *, destination_policy: OutboundDestinationPolicy, destination_source: str) -> str:
+    """Vertex AI: a service account's own token (no domain-wide delegation, no subject) for the cloud-platform scope, as
+    the Google Workspace connector signs its JWT; or the workload identity of the Google Cloud server Hawk AI runs on."""
+
+    import json as _json
+    import time as _time
+
+    import jwt as _jwt
+
+    if str(connector_config.get("auth_method") or "").strip() == "workload_identity":
+        # The metadata server answers only on Google Cloud (GCE, GKE with Workload Identity, Cloud Run): a fixed
+        # link-local address no connector setting can change, asked without redirects.
+        try:
+            with httpx.Client(timeout=5.0, follow_redirects=False, trust_env=False) as client:  # noqa: S113
+                answer = client.get(GCP_METADATA_TOKEN_URL, params={"scopes": GOOGLE_CLOUD_SCOPE}, headers={"Metadata-Flavor": "Google"})
+        except httpx.HTTPError as exc:
+            raise ConnectorSignInError("Vertex AI: workload identity needs Hawk AI to run on Google Cloud (the metadata server did not answer). Use a service account key instead.") from exc
+        if answer.status_code != 200:
+            raise ConnectorSignInError(f"Vertex AI: the metadata server refused a token ({answer.status_code}). Check that the server's service account is allowed (Workload Identity on GKE).")
+        token = str(answer.json().get("access_token") or "")
+        if not token:
+            raise ConnectorSignInError("Vertex AI: the metadata server answered without an access token.")
+        return token
+    raw = secrets.get("service_account_json")
+    if not raw:
+        raise ConnectorSignInError("Vertex AI: paste the service account's JSON key, or choose workload identity.")
+    try:
+        key = raw if isinstance(raw, dict) else _json.loads(str(raw))
+    except ValueError as exc:
+        raise ConnectorSignInError("Vertex AI: the service account key is not valid JSON. Paste the whole .json file Google downloaded.") from exc
+    client_email = str(key.get("client_email") or "").strip()
+    private_key = str(key.get("private_key") or "")
+    if key.get("type") != "service_account" or not client_email or "PRIVATE KEY" not in private_key:
+        raise ConnectorSignInError("Vertex AI: the JSON is not a service account key (it needs type service_account, client_email and private_key).")
+    now = int(_time.time())
+    assertion = _jwt.encode(
+        {"iss": client_email, "scope": GOOGLE_CLOUD_SCOPE, "aud": GOOGLE_TOKEN_URL, "iat": now, "exp": now + 3600},
+        private_key,
+        algorithm="RS256",
+        headers={"kid": str(key.get("private_key_id") or "")} if key.get("private_key_id") else None,
+    )
+    response = _send(
+        "POST",
+        GOOGLE_TOKEN_URL,
+        source=destination_source,
+        policy=destination_policy,
+        timeout=20.0,
+        data={"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion},
+    )
+    if response.status_code >= 400:
+        try:
+            body = response.json()
+        except ValueError:
+            body = {}
+        error = str((body or {}).get("error") or "")
+        description = str((body or {}).get("error_description") or "")
+        if "Invalid JWT Signature" in description or error == "invalid_client":
+            reason = "the service account key was deleted or disabled; create a new JSON key (IAM & Admin → Service accounts → Keys)"
+        else:
+            reason = description or error or f"HTTP {response.status_code}"
+        raise ConnectorSignInError(f"Google sign-in refused ({response.status_code}{', ' + error if error else ''}): {reason}.")
+    token = str(response.json().get("access_token") or "")
+    if not token:
+        raise ConnectorSignInError("Google sign-in answered without an access token.")
+    return token
+
+
+def _authenticate_new(
+    provider: ProviderDefinition,
+    base_url: str,
+    connector_config: dict[str, Any],
+    secrets: dict[str, Any],
+    *,
+    destination_policy: OutboundDestinationPolicy,
+    destination_source: str,
+) -> tuple[str, dict[str, str], str] | None:
+    """Sign-in of the HK-00.03.44 connectors (None for the others)."""
+
+    mode = provider.auth_mode
+    if mode not in {"okta_token", "chatgpt_compliance", "github", "loganalytics", "splunk_token", "google_cloud"}:
+        return None
+    problem = new_connector_config_problem(provider.key, connector_config)
+    if problem:
+        return "", {}, problem
+    if mode == "okta_token":
+        token = _first_non_empty(secrets, ["api_token", "token"])
+        if token:
+            return base_url, {"Authorization": f"SSWS {token.removeprefix('SSWS ').strip()}", "Accept": "application/json"}, ""
+        if _first_non_empty(secrets, ["private_key"]) and (_first_non_empty(secrets, ["client_id"]) or _first_non_empty(connector_config, ["client_id"])):
+            token = _okta_oauth_token(base_url, secrets, connector_config, destination_policy=destination_policy, destination_source=destination_source)
+            return base_url, {"Authorization": f"Bearer {token}", "Accept": "application/json"}, ""
+        return "", {}, "Okta: enter an API token, or the client ID and private key of an API service app."
+    if mode == "chatgpt_compliance":
+        token = _first_non_empty(secrets, ["api_key", "access_token", "token"])
+        if not token:
+            return "", {}, "ChatGPT Enterprise: enter the Compliance API key."
+        return base_url, {"Authorization": f"Bearer {token}"}, ""
+    if mode == "github":
+        org = str(connector_config.get("org") or "").strip()
+        github_headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": GITHUB_API_VERSION}
+        token = _first_non_empty(secrets, ["access_token", "token"])
+        if token:
+            return base_url, {**github_headers, "Authorization": f"Bearer {token}"}, ""
+        if _first_non_empty(secrets, ["private_key"]) and (_first_non_empty(connector_config, ["app_id"]) or _first_non_empty(secrets, ["app_id"])):
+            token = _github_app_token(base_url, org, secrets, connector_config, destination_policy=destination_policy, destination_source=destination_source)
+            return base_url, {**github_headers, "Authorization": f"Bearer {token}"}, ""
+        return "", {}, "GitHub Copilot: enter a fine-grained token, or the App ID and private key of a GitHub App installed on the organization."
+    if mode == "loganalytics":
+        client_id = _first_non_empty(connector_config, ["client_id"]) or _first_non_empty(secrets, ["client_id"])
+        client_secret = _first_non_empty(secrets, ["client_secret"])
+        if not client_id or not client_secret:
+            return "", {}, "Microsoft Sentinel: enter the app registration's Application (client) ID and client secret."
+        tenant_id = str(connector_config.get("tenant_id") or "").strip()
+        token = _oauth_client_credentials_token(
+            token_url=f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token",
+            client_id=client_id,
+            client_secret=client_secret,
+            scope="https://api.loganalytics.io/.default",
+            destination_policy=destination_policy,
+            destination_source=destination_source,
+        )
+        return base_url, {"Authorization": f"Bearer {token}"}, ""
+    if mode == "splunk_token":
+        token = _first_non_empty(secrets, ["api_token", "token", "access_token"])
+        if not token:
+            return "", {}, "Splunk: enter an authentication token (Settings → Tokens)."
+        return base_url, {"Authorization": f"Bearer {token.removeprefix('Bearer ').strip()}"}, ""
+    token = _google_cloud_token(connector_config, secrets, destination_policy=destination_policy, destination_source=destination_source)
+    return base_url, {"Authorization": f"Bearer {token}"}, ""
+
+
 def _authenticate_http(
     provider: ProviderDefinition,
     connector_config: dict[str, Any],
@@ -3332,6 +4118,10 @@ def _authenticate_http(
         )
         return base_url, {"Authorization": f"Bearer {token}"}, ""
 
+    signed_in = _authenticate_new(provider, base_url, connector_config, secrets, destination_policy=destination_policy, destination_source=destination_source)
+    if signed_in is not None:
+        return signed_in
+
     if provider.auth_mode == "google_service_account":
         return _google_service_account_auth(provider, base_url, connector_config, secrets, destination_policy, destination_source)
 
@@ -3384,12 +4174,6 @@ def _authenticate_http(
                 "Enterprise organization's Owner, from an app installed on the organization with the scope auditlogs:read."
             )
         return base_url, {"Authorization": f"Bearer {token}"}, ""
-
-    if provider.auth_mode == "okta_token":
-        token = _first_non_empty(secrets, ["api_token", "token"])
-        if not token:
-            return "", {}, "Missing Okta API token."
-        return base_url, {"Authorization": f"SSWS {token}"}, ""
 
     if provider.auth_mode == "jira_basic":
         email = _first_non_empty(secrets, ["email", "username"])
@@ -3553,7 +4337,7 @@ def _authenticate_http(
     return base_url, {"Authorization": f"Bearer {token}"}, ""
 
 
-def explain_connector_error(provider: ProviderDefinition | None, exc: BaseException, *, what: str = "", permission: str = "") -> str:
+def explain_connector_error(provider: ProviderDefinition | None, exc: BaseException, *, what: str = "", permission: str = "", not_found: str = "") -> str:
     """One failed read or sign-in, in words a person can act on: what was refused, by whom, and what to change."""
 
     from app.services.outbound_destination_policy import OutboundDestinationPolicyError
@@ -3576,6 +4360,8 @@ def explain_connector_error(provider: ProviderDefinition | None, exc: BaseExcept
         if code == "https_required":
             return f"{name}'s address must start with https://."
         return f"Hawk AI refused to contact {name}: {code}."
+    if isinstance(exc, VendorMalformedError):
+        return f"{name} answered{target} with something Hawk AI cannot read ({exc}): not the answer its API documents. Nothing from this read was kept; the next pull tries again."
     if isinstance(exc, VendorRefusedError):
         hints = {
             "missing_scope": f"the token lacks the scope {exc.needed or 'this read needs'}",
@@ -3601,9 +4387,15 @@ def explain_connector_error(provider: ProviderDefinition | None, exc: BaseExcept
                 elif isinstance(err, str):
                     vendor_message = str(body.get("error_description") or body.get("message") or err)
                 else:
-                    vendor_message = str(body.get("message") or "")
+                    vendor_message = str(body.get("message") or body.get("errorSummary") or "")
         except Exception:  # noqa: BLE001
             vendor_message = ""
+        if not vendor_message and exc.response is not None and "xml" in str(exc.response.headers.get("content-type") or ""):
+            # Splunk answers its REST errors in XML: <response><messages><msg type="ERROR">…</msg></messages></response>
+            found = re.search(r"<msg[^>]*>([^<]{1,300})</msg>", exc.response.text or "")
+            vendor_message = found.group(1).strip() if found else ""
+        if code == 403 and _connector_http.rate_limited_403(exc.response):
+            return f"{name} is limiting requests (403, rate limit){target}; the next pull carries on from where this one stopped."
         said = f' ({name} said: "{vendor_message[:240]}")' if vendor_message else ""
         if code == 401:
             return f"{name} answered 401{target}: the credentials were not accepted.{said}"
@@ -3615,6 +4407,8 @@ def explain_connector_error(provider: ProviderDefinition | None, exc: BaseExcept
                 return f"{name} answered 403{target}: the connection lacks {permission}. Grant {grant}.{said}"
             return f"{name} answered 403{target}: the credentials lack a permission for this read.{said}"
         if code == 404:
+            if not_found:
+                return f"{name} answered 404{target}: {not_found}{said}"
             return f"{name} answered 404{target}: the address was not found. Check the base URL or region.{said}"
         if code == 429:
             return f"{name} is limiting requests (429){target}; the next pull tries again."
@@ -3703,6 +4497,10 @@ def _vendor_refusal(payload: Any) -> str:
     return ""
 
 
+class VendorMalformedError(RuntimeError):
+    """The vendor answered 200 with something that is not what its API documents (not JSON, no list of records)."""
+
+
 class VendorRefusedError(RuntimeError):
     """The vendor answered 200 but said no (Slack's {"ok": false, "error": "missing_scope"})."""
 
@@ -3738,10 +4536,26 @@ def _without_query(url: str, *names: str) -> str:
     return urlunsplit(parts._replace(query=urlencode(query, safe="[]$,:'()")))
 
 
-def _next_page_url(mapping: SignalMapping, url: str, payload: Any, records_on_page: int) -> str | None:
+def _link_next(link_header: str) -> str:
+    """The rel="next" target of an RFC 8288 Link header (Okta, GitHub): <https://…>; rel="next", <…>; rel="self"."""
+
+    for part in str(link_header or "").split(","):
+        found = re.match(r'\s*<([^>]+)>\s*;(.*)$', part)
+        if found and re.search(r'rel\s*=\s*"?([^";]*\s)?next(\s[^";]*)?"?', found.group(2)):
+            return found.group(1).strip()
+    return ""
+
+
+def _next_page_url(mapping: SignalMapping, url: str, payload: Any, records_on_page: int, link_header: str = "") -> str | None:
     """The next page of one read, as the vendor says it (same origin only)."""
 
     paging = mapping.paging
+    if paging == "link":
+        # Okta's System Log always links a next page while polling; an empty page is the end of what exists now.
+        link = _link_next(link_header)
+        if not records_on_page or not link.lower().startswith("https://") or _origin(link).lower() != _origin(url).lower():
+            return None
+        return link
     if paging == "limit_offset":
         # SailPoint Identity Security Cloud: a bare array; a full page (limit rows) means there may be more.
         limit = _query_int(url, "limit")
@@ -3871,8 +4685,28 @@ def _normalize_record(record: dict[str, Any]) -> dict[str, Any]:
         api_key = actor.get("api_key") if isinstance(actor.get("api_key"), dict) else {}
         api_key_user = api_key.get("user") if isinstance(api_key.get("user"), dict) else {}
         email = actor.get("email") or user.get("email") or session_user.get("email") or api_key_user.get("email")
+        if not email and isinstance(actor.get("alternateId"), str) and "@" in actor["alternateId"]:
+            email = actor["alternateId"]  # Okta System Log
         if email:
             out.setdefault("actor_email", email)
+    elif isinstance(actor, str) and actor:
+        out.setdefault("actor_login", actor)  # GitHub audit log
+    targets = record.get("target")
+    if isinstance(targets, list) and record.get("eventType"):  # Okta System Log
+        names = [str(t.get("displayName") or "") for t in targets if isinstance(t, dict) and t.get("displayName")]
+        if names:
+            out.setdefault("target_names", ", ".join(names[:10]))
+        outcome = record.get("outcome")
+        if isinstance(outcome, dict) and outcome.get("result"):
+            out.setdefault("outcome_result", outcome.get("result"))
+        client = record.get("client")
+        if isinstance(client, dict) and client.get("ipAddress"):
+            out.setdefault("client_ip", client.get("ipAddress"))
+        if record.get("displayMessage") and not out.get("title"):
+            apps = [str(t.get("displayName")) for t in targets if isinstance(t, dict) and t.get("type") == "AppInstance" and t.get("displayName")]
+            out["title"] = f"{record['displayMessage']}: {apps[0]}" if apps else str(record["displayMessage"])
+        if record.get("published"):
+            out.setdefault("observed_time", record.get("published"))
     events = record.get("events")
     if isinstance(events, list) and events and isinstance(events[0], dict):
         first = events[0]
@@ -3949,7 +4783,14 @@ def _fetch_raw(
         pages += 1
         response = _send("GET", next_url, source=source, policy=destination_policy, headers=headers)
         response.raise_for_status()
-        payload = _response_payload(response, mapping)
+        try:
+            payload = _response_payload(response, mapping)
+        except ValueError as exc:
+            raise VendorMalformedError("not JSON") from exc
+        if not isinstance(payload, (dict, list)) or (
+            mapping.list_key and isinstance(payload, dict) and payload.get(mapping.list_key) is not None and not isinstance(payload.get(mapping.list_key), list)
+        ):
+            raise VendorMalformedError(f"no list of records{' under ' + mapping.list_key if mapping.list_key else ''}")
         refused = _vendor_refusal(payload)
         if refused:
             needed = payload.get("needed") if isinstance(payload, dict) else ""
@@ -3971,7 +4812,7 @@ def _fetch_raw(
                 detail.raise_for_status()
                 page = _extract_records(detail.json(), mapping.list_key)
         records.extend(page)
-        following = _next_page_url(mapping, next_url, payload, len(page))
+        following = _next_page_url(mapping, next_url, payload, len(page), _response_link(response))
         if following and mapping.paging == "netskope":
             # Netskope says how long to wait before asking the iterator again (wait_time, in seconds).
             try:
@@ -3999,7 +4840,33 @@ def _fetch_raw(
         outcome.update(complete=complete, next_url=next_url if not complete else None, newest=newest, oldest=oldest, pages=pages)
     if mapping.flatten_key:
         records = _flatten(records, mapping.flatten_key)
-    return [_normalize_record(row) for row in records]
+    return [_apply_paths(mapping, _normalize_record(row)) for row in records]
+
+
+def _response_link(response: Any) -> str:
+    headers = getattr(response, "headers", None)
+    try:
+        return str(headers.get("Link") or headers.get("link") or "") if headers is not None else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _apply_paths(mapping: SignalMapping, record: dict[str, Any]) -> dict[str, Any]:
+    """A read's nested id and title (id_path, title_path), and its cursor time as observed_time."""
+
+    if mapping.id_path:
+        value = _dig(record, mapping.id_path)
+        if isinstance(value, (str, int)) and str(value).strip():
+            record["id"] = str(value)
+    if mapping.title_path:
+        value = _dig(record, mapping.title_path)
+        if isinstance(value, (str, int)) and str(value).strip():
+            record["title"] = str(value)
+    if mapping.cursor_field and not record.get("observed_time"):
+        moment = _parse_time(_dig(record, mapping.cursor_field))
+        if moment is not None:
+            record["observed_time"] = _iso(moment)
+    return record
 
 
 def _fetch_records(
@@ -4316,12 +5183,12 @@ def _connector_verify(provider: ProviderDefinition, connector_config: dict[str, 
     The address is still checked by the destination policy (allowlist, public addresses) as for every connector."""
 
     pem = str(connector_config.get("ca_certificate") or "").strip()
-    if provider.key != "fortinet" or not pem:
+    if provider.key not in {"fortinet", "splunk"} or not pem:
         return True
     import ssl
 
     if "-----BEGIN CERTIFICATE-----" not in pem:
-        raise ValueError("Fortinet: the certificate must be in PEM form (-----BEGIN CERTIFICATE----- …).")
+        raise ValueError(f"{provider.display_name}: the certificate must be in PEM form (-----BEGIN CERTIFICATE----- …).")
     context = ssl.create_default_context(cadata=pem)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     return context
@@ -4367,7 +5234,7 @@ def small_page_endpoint(endpoint: str) -> str:
     endpoint = re.sub(r"(\$top=)\d+", r"\g<1>1", endpoint)
     # Netskope's data-export iterator remembers where an index stopped: a test reads its own index, not the pull's.
     endpoint = endpoint.replace("index=hawkai_", "index=hawkaitest_")
-    return re.sub(r"(?<![a-z_])(limit=|maxResults=|count=|pageSize=|rows=|MaxResults=)\d+", r"\g<1>1", endpoint)
+    return re.sub(r"(?<![a-z_])(limit=|maxResults=|count=|pageSize=|rows=|MaxResults=|per_page=)\d+", r"\g<1>1", endpoint)
 
 
 def _endpoint_urls(
@@ -4395,6 +5262,34 @@ def _endpoint_urls(
 
 
 MAX_PARENTS = 50
+
+
+def config_on(connector_config: dict[str, Any], key: str) -> bool:
+    """Whether the connector names a setting: a value, and not one of the form's "off" choices."""
+
+    value = str(connector_config.get(key) or "").strip().lower()
+    return bool(value) and value not in {"off", "false", "0", "no", "none"}
+
+
+def _query_read(mapping: SignalMapping) -> Any:
+    if not mapping.endpoint.startswith("custom:"):
+        return None
+    from app.services.connector_query_reads import QUERY_READS
+
+    return QUERY_READS.get(mapping.endpoint.removeprefix("custom:"))
+
+
+#: How Test connection and the card name a query read.
+_QUERY_READ_LABELS = {
+    "sentinel_query": "the saved KQL query (Log Analytics query API)",
+    "splunk_search": "the saved search (/services/search/jobs/export)",
+    "gcp_audit_logs": "Vertex AI audit logs (Cloud Logging entries:list)",
+    "chatgpt_dlp": "message text checks (DLP)",
+}
+
+
+def query_read_label(mapping: SignalMapping) -> str:
+    return _QUERY_READ_LABELS.get(mapping.endpoint.removeprefix("custom:"), mapping.signal_key.replace("_", " "))
 
 
 def _pull_http_signals(
@@ -4428,15 +5323,45 @@ def _pull_http_signals(
     itemized: set[tuple[str, ...]] = set()
     by_signal: dict[str, list[dict[str, Any]] | None] = {}
     for mapping in selected_mappings:
-        if mapping.endpoint.startswith("custom:"):
+        query_read = _query_read(mapping)
+        if mapping.endpoint.startswith("custom:") and query_read is None:
             continue
         window: ReadWindow | None = None
         key = ""
         if _is_timed(mapping) and not mapping.per_parent:
             key = read_state_key(provider.key, mapping.endpoint)
             window = read_window(old_reads.get(key), now=now, lookback_days=lookback, max_age_seconds=mapping.cursor_max_age_seconds)
-        if mapping.needs_config and not str(connector_config.get(mapping.needs_config) or "").strip():
+        if mapping.needs_config and not config_on(connector_config, mapping.needs_config):
             continue  # an optional read the connector has not been set up for
+        if query_read is not None:
+            # A POSTed query (Sentinel KQL, Splunk search, Cloud Logging) or a check of what another read fetched.
+            try:
+                records, outcome = query_read(
+                    provider=provider,
+                    mapping=mapping,
+                    base_url=base_url,
+                    headers=headers,
+                    connector_config=connector_config,
+                    window=window or ReadWindow(since=now - timedelta(days=lookback), until=now),
+                    policy=destination_policy,
+                    parents=by_signal,
+                )
+                if stats is not None:
+                    stats["ok"] = stats.get("ok", 0) + 1
+                if key and window is not None:
+                    next_reads[key] = advance_window(mapping, window, outcome, now=now)
+            except Exception as exc:  # noqa: BLE001 - said on the connector, per read
+                by_signal[mapping.signal_key] = None
+                if errors is None:
+                    raise
+                errors.append(explain_connector_error(provider, exc, what=query_read_label(mapping), permission=mapping.permission, not_found=mapping.not_found))
+                continue
+            by_signal[mapping.signal_key] = records
+            if records and items is not None:
+                items.extend(_record_item(provider, mapping, record, details=_scalar_details(record)) for record in records)
+            if records:
+                output.append(PullSignal(signal_key=mapping.signal_key, payload={**records[0], "_record_count": len(records)} if len(records) > 1 else records[0], observed_at=datetime.now(timezone.utc)))
+            continue
         fields = _mapping_fields(mapping, context_fields, window)
         urls = _endpoint_urls(mapping, base_url=base_url, context_fields=fields, parents=by_signal)
         if mapping.per_parent and by_signal.get(mapping.per_parent) is None and errors is not None:
@@ -4471,7 +5396,7 @@ def _pull_http_signals(
                 if errors is None:
                     raise
                 label = _resolve_endpoint(mapping.endpoint, fields).split("?")[0].replace("{{parent_id}}", "(each account)")
-                errors.append(explain_connector_error(provider, exc, what=label, permission=mapping.permission))
+                errors.append(explain_connector_error(provider, exc, what=label, permission=mapping.permission, not_found=mapping.not_found))
                 continue
         raw_records = fetched[raw_key]
         if raw_records is None:

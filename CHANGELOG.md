@@ -2,6 +2,15 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.44 — 2026-12-11 10:15 UTC · [#53](https://github.com/cxsmtp/hk/pull/53)
+
+- **New connectors: Okta, ChatGPT Enterprise, GitHub Copilot and Google Vertex AI.** See who signs in to which AI apps, Copilot seats and usage, ChatGPT Enterprise users, GPTs and conversations, and the models and endpoints in your Google Cloud projects, pulled on a schedule without duplicates. ChatGPT Enterprise and the Copilot usage figures are early: please try them on your tenant and tell us what you see.
+- **Microsoft Sentinel and Splunk as sources:** Hawk AI runs a KQL or SPL search you control and picks up where it left off.
+- **Test connection explains each failure in plain words** (wrong credentials, missing permission, wrong workspace, rate limit, an answer it can't read), and connectors wait out a vendor's rate limit instead of failing.
+- The connector setup form shows only the fields for the sign-in method you chose and checks them before saving; the guide has step-by-step setup for each new connector.
+- **Tickets from findings reach Jira or ServiceNow in Docker installs**, whose settings were not passed through before; they're documented in deploy/.env.example. Setup screens no longer list connectors that don't exist.
+- **Release builds ride out signing outages.** Each signing step is tried again once, after 30 seconds, when Sigstore's public transparency log is briefly unavailable; the 0.3.41 and 0.3.42 image builds failed this way.
+
 ## HK-00.03.43 — 2026-12-11 09:36 UTC · [#52](https://github.com/cxsmtp/hk/pull/52)
 
 - **Sign in with your organisation's SAML 2.0 identity provider** (Okta, Microsoft Entra ID, Google Workspace, JumpCloud and others). Import its metadata, check it with Test sign-in, and people use "Sign in with SSO", found by their email domain.

@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { shouldApplyConnectorOperation } from "@/lib/connector-control-room-state";
-import { repairSetupValues } from "@/lib/connector-setup-prefill";
+import { repairSetupValues, setupFieldProblems, visibleSetupFields } from "@/lib/connector-setup-prefill";
 import type { Connector, ConnectorEvaluation, ConnectorProviderCatalogItem, EnterpriseDenominatorItem, EnterpriseDenominatorStatus, SourceConnectionSetupFamily, SourceConnectionSetupFlow } from "@/lib/types";
 
 const MICROSOFT_GRAPH_PROVIDERS = new Set([
@@ -36,9 +36,9 @@ const SOURCE_FLOW_ICON: Record<SourceConnectionSetupFamily, typeof Github> = {
 const SOURCE_FLOW_PROVIDER_PREFERENCE: Record<SourceConnectionSetupFamily, string[]> = {
   github: ["hmair_github_cloud", "hmair_github_ghes"],
   m365_teams: ["teams", "microsoft_365", "entra_id", "hmair_microsoft365_copilot"],
-  identity: ["entra_id", "scim", "okta", "google_workspace"],
-  saas: ["slack", "google_workspace", "jira", "salesforce", "microsoft_365"],
-  cloud: ["aws", "azure_openai", "microsoft_foundry", "gcp", "openai_enterprise"],
+  identity: ["entra_id", "okta", "google_workspace"],
+  saas: ["slack", "google_workspace", "jira", "microsoft_365", "github_copilot", "chatgpt_enterprise"],
+  cloud: ["aws", "azure_openai", "microsoft_foundry", "vertex_ai"],
 };
 
 const SOURCE_FLOW_CONNECTOR_NAMES: Record<SourceConnectionSetupFamily, string> = {
@@ -71,7 +71,9 @@ function providerDisplayName(providerKey: string, providers: ConnectorProviderCa
     hmair_github_ghes: "GitHub Enterprise Server",
     microsoft_365: "Microsoft 365",
     azure_openai: "Azure OpenAI",
-    openai_enterprise: "OpenAI Enterprise",
+    chatgpt_enterprise: "ChatGPT Enterprise",
+    github_copilot: "GitHub Copilot",
+    vertex_ai: "Google Vertex AI",
     google_workspace: "Google Workspace",
   };
   if (known[normalized]) return known[normalized];
@@ -136,7 +138,7 @@ const FALLBACK_SOURCE_SETUP_FLOWS: SourceConnectionSetupFlow[] = [
     title: "Identity and groups",
     summary: "Connect the directory source that proves users, departments, groups, managers, contractors, and service identities.",
     entrypoint_href: "#advanced-source-setup",
-    provider_keys: ["entra_id", "scim", "okta", "google_workspace"],
+    provider_keys: ["entra_id", "okta", "google_workspace"],
     visibility: [
       "Authoritative user and group denominator",
       "Department, manager, contractor, and service-account context",
@@ -144,10 +146,10 @@ const FALLBACK_SOURCE_SETUP_FLOWS: SourceConnectionSetupFlow[] = [
     ],
     required_authority: [
       "Identity administrator approval",
-      "Read-only directory or SCIM source credentials",
+      "Read-only directory credentials",
     ],
     credential_requirements: [
-      "Directory tenant or SCIM endpoint",
+      "Directory tenant or Okta domain",
       "Approved service credential with read access",
     ],
     validation_mode: "Pull a bounded directory snapshot and reconcile users/groups against observed AI activity.",
@@ -161,7 +163,7 @@ const FALLBACK_SOURCE_SETUP_FLOWS: SourceConnectionSetupFlow[] = [
     title: "SaaS applications",
     summary: "Connect approved SaaS systems so AI actions can be tied to real business apps, records, resources, and destinations.",
     entrypoint_href: "#advanced-source-setup",
-    provider_keys: ["slack", "google_workspace", "jira", "salesforce", "microsoft_365"],
+    provider_keys: ["slack", "google_workspace", "jira", "microsoft_365", "github_copilot", "chatgpt_enterprise"],
     visibility: [
       "AI access to SaaS records and destinations",
       "External sharing, upload/download, and app-account context",
@@ -186,7 +188,7 @@ const FALLBACK_SOURCE_SETUP_FLOWS: SourceConnectionSetupFlow[] = [
     title: "Cloud and AI runtimes",
     summary: "Connect cloud projects, AI gateways, provider workspaces, and runtime logs for model, agent, and workload visibility.",
     entrypoint_href: "#advanced-source-setup",
-    provider_keys: ["aws", "gcp", "azure_openai", "openai_enterprise", "microsoft_foundry"],
+    provider_keys: ["aws", "vertex_ai", "azure_openai", "microsoft_foundry"],
     visibility: [
       "Cloud projects, model APIs, provider workspaces, and workload identities",
       "Runtime agents, tools, MCP servers, and API destinations",
@@ -388,6 +390,8 @@ export default function IntegrationsPage() {
     () => (setupRepairTarget ? repairSetupValues(setupRepairTarget.provider_key, setupFields, setupRepairTarget.config) : {}),
     [setupFields, setupRepairTarget],
   );
+  /** The fields shown for the sign-in chosen (Okta's API token or service app, GitHub's token or App…). */
+  const shownSetupFields = useMemo(() => visibleSetupFields(setupFields, setupValues, repairDefaults), [setupFields, setupValues, repairDefaults]);
 
   function setupPayload(): { config: Record<string, unknown>; secrets: Record<string, string>; missing: string[] } {
     const config: Record<string, unknown> = {};
@@ -398,14 +402,18 @@ export default function IntegrationsPage() {
       if (tokenValue.trim()) secrets.access_token = tokenValue.trim();
       return { config, secrets, missing };
     }
-    for (const field of setupFields) {
+    missing.push(...setupFieldProblems(setupFields, setupValues, { repairing: Boolean(setupRepairTarget), defaults: repairDefaults }));
+    for (const field of shownSetupFields) {
       const value = (setupValues[field.key] ?? (field.kind === "select" ? repairDefaults[field.key] ?? field.options?.[0]?.value ?? "" : "")).trim();
-      if (!value) {
-        if (field.required && !setupRepairTarget) missing.push(field.label);
-        continue;
-      }
+      if (!value) continue;
       if (field.target === "secrets") secrets[field.key] = value;
       else config[field.key] = value;
+    }
+    if (!setupRepairTarget) {
+      // The sign-in chosen needs its own credentials (each field is optional on its own).
+      if (selectedProvider === "okta" && !secrets.api_token && !(secrets.client_id && secrets.private_key)) missing.push("Okta API token (or the service app's client ID and private key)");
+      if (selectedProvider === "github_copilot" && !secrets.access_token && !(config.app_id && secrets.private_key)) missing.push("GitHub token (or the App ID and private key)");
+      if (selectedProvider === "vertex_ai" && config.auth_method !== "workload_identity" && !secrets.service_account_json) missing.push("Service account JSON key");
     }
     if (selectedProvider === "checkmarx" && !setupRepairTarget && !secrets.api_key && !(secrets.client_id && secrets.client_secret)) {
       missing.push("API key (or OAuth client ID and secret)");
@@ -431,7 +439,7 @@ export default function IntegrationsPage() {
   async function createConnector() {
     const { config, secrets, missing } = setupPayload();
     if (missing.length) {
-      toast.error(`Fill in: ${missing.join(", ")}`);
+      toast.error(`Check the form: ${missing.join("; ")}`);
       return;
     }
     setSetupWorking(true);
@@ -866,7 +874,7 @@ export default function IntegrationsPage() {
         <>
           {setupFields.length ? (
             <div className="mt-3 grid gap-3 md:grid-cols-2" data-ui="provider-setup-fields">
-              {setupFields.map((field) => (
+              {shownSetupFields.map((field) => (
                 <div key={field.key}>
                   <label htmlFor={`setup-${field.key}`} className="text-xs font-medium text-slate-400">{field.label}{field.required ? "" : " (optional)"}</label>
                   {field.kind === "select" ? (
@@ -886,7 +894,7 @@ export default function IntegrationsPage() {
                       onChange={(event) => setSetupValues((current) => ({ ...current, [field.key]: event.target.value }))}
                       spellCheck={false}
                       autoComplete="off"
-                      placeholder="-----BEGIN CERTIFICATE-----"
+                      placeholder={field.placeholder || (field.key === "ca_certificate" ? "-----BEGIN CERTIFICATE-----" : undefined)}
                     />
                   ) : field.kind === "secret_multiline" ? (
                     <textarea
@@ -896,7 +904,7 @@ export default function IntegrationsPage() {
                       onChange={(event) => setSetupValues((current) => ({ ...current, [field.key]: event.target.value }))}
                       spellCheck={false}
                       autoComplete="off"
-                      placeholder={setupRepairTarget ? "Saved; leave empty to keep" : "{ \"type\": \"service_account\", … }"}
+                      placeholder={setupRepairTarget ? "Saved; leave empty to keep" : field.placeholder || (field.key === "service_account_json" ? "{ \"type\": \"service_account\", … }" : "-----BEGIN PRIVATE KEY-----")}
                     />
                   ) : (
                     <Input
@@ -906,7 +914,7 @@ export default function IntegrationsPage() {
                       onChange={(event) => setSetupValues((current) => ({ ...current, [field.key]: event.target.value }))}
                       type={field.kind === "secret" ? "password" : "text"}
                       autoComplete={field.kind === "secret" ? "new-password" : "off"}
-                      placeholder={setupRepairTarget && field.target === "secrets" ? "Saved; leave empty to keep" : undefined}
+                      placeholder={setupRepairTarget && field.target === "secrets" ? "Saved; leave empty to keep" : field.placeholder}
                     />
                   )}
                   {field.help ? <p className="mt-1 text-[10px] leading-4 text-slate-500">{field.help}</p> : null}

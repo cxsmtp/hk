@@ -8,9 +8,12 @@ probe):
   address, pins the approved IP and refuses a redirect to another origin. Only the HTTP client is reused: one per
   validated destination (origin and pinned address), kept for the pull instead of one per request.
 - A request answered 429, 502, 503 or 504, or one that could not connect, is tried again (4 tries in all), after the
-  wait the vendor asks for (Retry-After, RateLimit-Reset, X-RateLimit-Reset or X-RateLimit-RetryAfter) or, when it
-  names none, an exponential backoff with jitter; no single wait is longer than 30 seconds. A POST is retried only
-  when it cannot have been acted on (429, 503 or no connection).
+  wait the vendor asks for (Retry-After, RateLimit-Reset, X-RateLimit-Reset, Okta's X-Rate-Limit-Reset or
+  X-RateLimit-RetryAfter) or, when it names none, an exponential backoff with jitter; no single wait is longer than 30
+  seconds. A POST is retried only when it cannot have been acted on (429, 503 or no connection). A GET answered 403
+  because of a rate limit (GitHub: X-RateLimit-Remaining 0, or a Retry-After on a secondary limit) is a 429 too.
+- An answer that says the vendor's request budget is spent (X-RateLimit-Remaining or Okta's X-Rate-Limit-Remaining
+  0) makes the next request wait until the budget resets (at most 30 seconds), instead of being refused.
 - Every request has a timeout.
 
 ``_sleep`` (and ``sleep=`` on the client) is how tests skip the waits.
@@ -45,6 +48,11 @@ BASE_BACKOFF_SECONDS = 1.0
 DEFAULT_TIMEOUT_SECONDS = 30.0
 MAX_POOLED_CLIENTS = 16
 
+#: Where vendors say when to try again (Retry-After first); Okta spells it X-Rate-Limit-Reset (an epoch time).
+RESET_HEADERS = ("Retry-After", "RateLimit-Reset", "X-RateLimit-Reset", "X-Rate-Limit-Reset", "X-RateLimit-RetryAfter")
+#: Where vendors say how many requests are left in the current window (GitHub, Okta, CrowdStrike…).
+REMAINING_HEADERS = ("X-RateLimit-Remaining", "X-Rate-Limit-Remaining", "RateLimit-Remaining")
+
 _sleep: Callable[[float], None] = time.sleep
 _random: Callable[[], float] = random.random  # nosec B311 - jitter, not security
 
@@ -74,6 +82,34 @@ def _seconds(raw: str, *, now: float) -> float | None:
     return value
 
 
+def budget_spent(response: Any) -> bool:
+    """The vendor said no request is left in this window (GitHub, Okta: the remaining header is 0)."""
+
+    return any(_header(response, name) == "0" for name in REMAINING_HEADERS)
+
+
+def rate_limited_403(response: Any) -> bool:
+    """A 403 that is a rate limit, not a missing permission: GitHub answers its primary limit with 403 and
+    X-RateLimit-Remaining 0, and its secondary limits with 403 and Retry-After."""
+
+    if int(getattr(response, "status_code", 0) or 0) != 403:
+        return False
+    return budget_spent(response) or bool(_header(response, "Retry-After"))
+
+
+def budget_wait(response: Any, *, now: float | None = None) -> float:
+    """After an answer that spent the budget: how long until it resets (0 when the vendor did not say)."""
+
+    if not budget_spent(response):
+        return 0.0
+    moment = time.time() if now is None else now
+    for name in RESET_HEADERS[1:]:
+        wait = _seconds(_header(response, name), now=moment)
+        if wait is not None:
+            return max(0.0, min(float(wait), MAX_WAIT_SECONDS))
+    return 0.0
+
+
 def retry_wait(response: Any, attempt: int, *, now: float | None = None) -> float:
     """How long to wait before try ``attempt + 2``: the vendor's word if it gave one, else backoff with jitter; at most
     MAX_WAIT_SECONDS."""
@@ -81,7 +117,7 @@ def retry_wait(response: Any, attempt: int, *, now: float | None = None) -> floa
     moment = time.time() if now is None else now
     wait: float | None = None
     if response is not None:
-        for name in ("Retry-After", "RateLimit-Reset", "X-RateLimit-Reset", "X-RateLimit-RetryAfter"):
+        for name in RESET_HEADERS:
             wait = _seconds(_header(response, name), now=moment)
             if wait is not None:
                 break
@@ -133,6 +169,8 @@ class ConnectorHttp:
         #: Requests sent (tries included) and the waits made, for the tests and the logs.
         self.calls = 0
         self.waits: list[float] = []
+        #: The vendor's budget was spent by the last answer: the next request first waits this long.
+        self._pending_wait = 0.0
 
     # The pool --------------------------------------------------------------------------------------------------
 
@@ -196,6 +234,10 @@ class ConnectorHttp:
         upper = str(method or "GET").upper()
         statuses = RETRY_STATUSES if upper in {"GET", "HEAD"} else POST_RETRY_STATUSES
         tries = self.max_tries if retry else 1
+        if self._pending_wait > 0:
+            wait, self._pending_wait = self._pending_wait, 0.0
+            logger.info("Connector request budget spent; waiting %.1fs before %s", wait, url.split("?")[0])
+            self.sleep(wait)
         for attempt in range(tries):
             self.calls += 1
             try:
@@ -218,12 +260,14 @@ class ConnectorHttp:
                 self.sleep(wait)
                 continue
             status = int(getattr(response, "status_code", 0) or 0)
-            again = status in statuses or bool(retry_if and retry_if(response))
+            again = status in statuses or bool(retry_if and retry_if(response)) or (upper in {"GET", "HEAD"} and rate_limited_403(response))
             if again and attempt + 1 < tries:
                 wait = retry_wait(response, attempt)
                 logger.info("Connector request to %s answered %s; trying again in %.1fs", url.split("?")[0], status, wait)
                 self.sleep(wait)
                 continue
+            if status < 400:
+                self._pending_wait = budget_wait(response)
             return response
         raise RuntimeError("unreachable")  # pragma: no cover
 

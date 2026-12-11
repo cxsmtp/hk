@@ -318,19 +318,19 @@ SOURCE_CONNECTION_SETUP_CATALOG = (
         title="Identity directory",
         summary="Connect the authoritative directory so users, groups, departments, managers and tenant membership can be resolved safely.",
         entrypoint_href="/integrations?source=identity",
-        provider_keys=["entra_id", "scim", "okta", "google_workspace"],
+        provider_keys=["entra_id", "okta", "google_workspace"],
         visibility=[
             "Users, service accounts, groups, departments and manager relationships",
             "Department-to-policy and group-to-policy assignment denominators",
             "Cross-tenant identity boundaries and explicit revocation state",
         ],
         required_authority=[
-            "Customer-owned IdP administrator approval for read-only directory or SCIM access",
+            "Customer-owned IdP administrator approval for read-only directory access",
             "Tenant-scoped attribute mapping confirmation before assignments are inferred",
         ],
         credential_requirements=[
             "IdP tenant or base URL",
-            "SCIM token, OAuth client or directory app credential",
+            "OAuth client or directory app credential",
             "Approved attribute mapping",
         ],
         validation_mode="Run a bounded directory metadata pull and reconcile user/group denominators.",
@@ -345,7 +345,7 @@ SOURCE_CONNECTION_SETUP_CATALOG = (
         title="SaaS applications",
         summary="Connect approved SaaS systems to discover AI activity, collaboration context, exports, uploads and business-system actions.",
         entrypoint_href="/integrations?source=saas",
-        provider_keys=["slack", "jira", "salesforce", "google_workspace", "microsoft_365"],
+        provider_keys=["slack", "jira", "google_workspace", "microsoft_365", "github_copilot", "chatgpt_enterprise"],
         visibility=[
             "SaaS application usage and AI-adjacent activity metadata",
             "Business-system actions, exports, uploads and sharing destinations where APIs support it",
@@ -372,7 +372,7 @@ SOURCE_CONNECTION_SETUP_CATALOG = (
         title="Cloud / AI runtimes",
         summary="Connect cloud and AI runtime inventories to discover model endpoints, agents, workload identities, gateways and data destinations.",
         entrypoint_href="/integrations?source=cloud",
-        provider_keys=["aws", "azure_openai", "microsoft_foundry", "gcp", "openai_enterprise"],
+        provider_keys=["aws", "azure_openai", "microsoft_foundry", "vertex_ai"],
         visibility=[
             "Cloud-hosted model endpoints, gateways, runtimes and workload identities",
             "AI agents, tools, execution resources and destinations where control-plane APIs expose them",
@@ -440,7 +440,7 @@ def get_enterprise_denominator_authority_status(
             connection_count=0,
             fresh_at=None,
             evidence=[],
-            next_action="Connect an authoritative IdP or SCIM directory and validate user, group, department and revocation denominators.",
+            next_action="Connect an authoritative IdP directory (Entra ID, Okta or Google Workspace) and validate user, group, department and revocation denominators.",
             limitation="Browser or AI-client observations can identify activity, but they cannot prove the full employee population.",
         ),
         _denominator_item(
@@ -501,7 +501,7 @@ def get_enterprise_denominator_authority_status(
                 if not m365_authoritative
                 else "Microsoft 365 denominator is authoritative for the validated permission scope; add other SaaS sources as needed."
             ),
-            limitation="M365 visibility is limited by Graph permissions; Slack, Salesforce, Jira and other SaaS need their own source contracts.",
+            limitation="M365 visibility is limited by Graph permissions; Slack, Jira and other SaaS need their own connectors.",
         ),
         _denominator_item(
             domain="cloud_runtimes",
@@ -513,7 +513,7 @@ def get_enterprise_denominator_authority_status(
             connection_count=0,
             fresh_at=None,
             evidence=[],
-            next_action="Connect AWS, Azure/OpenAI Foundry, GCP or other runtime inventories with explicit account/subscription/project scope.",
+            next_action="Connect AWS, Azure OpenAI, Microsoft Foundry or Google Vertex AI runtime inventories with explicit account/subscription/project scope.",
             limitation="Observed runtime calls do not prove the full cloud estate without cloud-account denominators.",
         ),
         _denominator_item(
@@ -546,7 +546,7 @@ def get_enterprise_denominator_authority_status(
         total_domains=len(items),
         items=items,
         how_to_get_full_authority=[
-            "Connect identity/SCIM or IdP first for users, groups, departments and revocation.",
+            "Connect the identity provider (IdP) first for users, groups, departments and revocation.",
             "Connect endpoint fleet and managed-browser/MDM inventory for device and extension denominators.",
             "Connect GitHub App or GHES on selected repositories for repository and developer access authority.",
             "Connect M365/Teams and other SaaS admin APIs for collaboration, files, meetings and account context.",
