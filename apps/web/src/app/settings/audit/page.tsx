@@ -12,6 +12,7 @@ import { errorMessageFrom } from "@/lib/licence";
 import { ALGORITHM_LABELS, AUDIT_GROUPS, auditBase, auditDetails, auditGroups, auditLabel, auditRefused, FILTER_KEYS, queryString, shortFingerprint, signatureFile, verifyVerdict } from "@/lib/records";
 import type { AuditEvent, AuditPage, AuditVerify, EvidenceSigning } from "@/lib/records";
 import { errorBody } from "@/lib/api-error";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const dateTime = (iso?: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
@@ -80,7 +81,7 @@ function EvidenceSigningPanel() {
   }, []);
 
   async function rotate() {
-    if (!window.confirm("Make a new evidence signing key? Evidence signed before stays verifiable: the old public key stays published.")) return;
+    if (!(await askConfirm("Make a new evidence signing key? Evidence signed before stays verifiable: the old public key stays published."))) return;
     setBusy(true);
     try {
       const out = await api.rotateEvidenceSigning();

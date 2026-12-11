@@ -11,6 +11,7 @@ import { errorBody } from "@/lib/api-error";
 import { errorMessageFrom } from "@/lib/licence";
 import { SIEM_FIELDS, siemConfig, streamState, type SiemKind, type SiemStream, type SiemView } from "@/lib/notifications";
 import { useMyPermissions } from "@/lib/settings-console";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
@@ -74,7 +75,7 @@ function Streams({ view, reload }: { view: SiemView; reload: () => Promise<void>
   const [editing, setEditing] = useState<string | null>(null);
 
   const act = async (stream: SiemStream, what: "test" | "toggle" | "delete") => {
-    if (what === "delete" && !window.confirm(`Delete "${stream.name}"? Its place in the audit log is forgotten.`)) return;
+    if (what === "delete" && !(await askConfirm(`Delete "${stream.name}"? Its place in the audit log is forgotten.`))) return;
     setBusy(stream.id + what);
     setNote("");
     setError("");

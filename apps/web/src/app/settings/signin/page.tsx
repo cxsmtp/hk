@@ -13,6 +13,7 @@ import { autosave, SAVES_AS_YOU_TYPE } from "@/lib/ftr-autosave";
 import { idleHours, refusalFrom, RESET_POLICY_OPTIONS } from "@/lib/sign-in";
 import type { SignInPerson, SignInSettings } from "@/lib/sign-in";
 import { errorBody } from "@/lib/api-error";
+import { askConfirm } from "@/components/confirm-dialog";
 
 /**
  * Settings → Sign-in, for owners and admins (/settings/guide/people-and-access). The page is FTR Command Center's People → Sign-in
@@ -91,7 +92,7 @@ export default function SignInSettingsPage() {
   }
 
   async function resetTwoStep(person: SignInPerson) {
-    if (!window.confirm(`Reset two-step sign-in for ${person.email}? They set it up again at their next sign-in.`)) return;
+    if (!(await askConfirm(`Reset two-step sign-in for ${person.email}? They set it up again at their next sign-in.`))) return;
     try {
       setPeople((await api.resetPersonTwoStep(person.id)).people);
       setPeopleNote(`Two-step sign-in was reset for ${person.email}.`);
@@ -101,7 +102,7 @@ export default function SignInSettingsPage() {
   }
 
   async function resetSsoLink(person: SignInPerson) {
-    if (!window.confirm(`Reset the single sign-on link of ${person.email}? Their next single sign-on links them again by their email address.`)) return;
+    if (!(await askConfirm(`Reset the single sign-on link of ${person.email}? Their next single sign-on links them again by their email address.`))) return;
     try {
       setPeople((await api.resetPersonSsoLink(person.id)).people);
       setPeopleNote(`The single sign-on link of ${person.email} was reset.`);

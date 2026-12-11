@@ -11,6 +11,7 @@ import { errorBody } from "@/lib/api-error";
 import { errorMessageFrom } from "@/lib/licence";
 import { invalidRecipients, parseRecipients, scheduleText, weekdays, type ReportSchedule, type ReportSchedulesView } from "@/lib/notifications";
 import { useMyPermissions } from "@/lib/settings-console";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
@@ -80,7 +81,7 @@ function Schedules({ view, reload }: { view: ReportSchedulesView; reload: () => 
   const [editing, setEditing] = useState<string | null>(null);
 
   const act = async (schedule: ReportSchedule, what: "send" | "toggle" | "delete") => {
-    if (what === "delete" && !window.confirm(`Delete the schedule "${schedule.name}"?`)) return;
+    if (what === "delete" && !(await askConfirm(`Delete the schedule "${schedule.name}"?`))) return;
     setBusy(schedule.id + what);
     setNote("");
     setError("");

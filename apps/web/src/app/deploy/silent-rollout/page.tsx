@@ -24,6 +24,7 @@ import {
   type RolloutScript,
 } from "@/lib/extension-devices";
 import { resolvePresentationState } from "@/lib/presentation-state";
+import { askConfirm } from "@/components/confirm-dialog";
 
 function save(script: RolloutScript) {
   const blob = new Blob([script.text], { type: script.contentType || "text/plain" });
@@ -74,7 +75,7 @@ export default function SilentRolloutPage() {
   }, [load]);
 
   async function makeToken(rotate: boolean) {
-    if (rotate && !window.confirm("Rotate: make a new token and revoke every active one? Devices already enrolled keep working; new devices need the new scripts.")) return;
+    if (rotate && !(await askConfirm("Rotate: make a new token and revoke every active one? Devices already enrolled keep working; new devices need the new scripts."))) return;
     setBusy(true);
     try {
       const days = Number.parseInt(expiresInDays, 10);
@@ -90,7 +91,7 @@ export default function SilentRolloutPage() {
   }
 
   async function revoke(token: EnrollmentToken) {
-    if (!window.confirm(`Revoke ${token.prefix}…? New devices cannot enrol with it; enrolled devices keep working.`)) return;
+    if (!(await askConfirm(`Revoke ${token.prefix}…? New devices cannot enrol with it; enrolled devices keep working.`))) return;
     try {
       await api.revokeEnrollmentToken(token.id);
       toast.success("Token revoked");

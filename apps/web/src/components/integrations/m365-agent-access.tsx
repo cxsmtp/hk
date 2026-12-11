@@ -38,6 +38,7 @@ import type {
   RiskLevel,
   SetupGuide,
 } from "@/lib/m365-agent-access";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const EMPTY_FORM: ConnectForm = { displayName: "", directoryTenantId: "", clientId: "", credentialType: "client_secret", clientSecret: "", certificatePem: "", privateKeyPem: "" };
 const message = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong.");
@@ -364,7 +365,7 @@ export function M365AgentAccess() {
   }
 
   async function remove() {
-    if (!connection || !window.confirm("Disconnect this Microsoft 365 tenant? Hawk deletes the stored credential and the inventory; nothing changes in Microsoft 365.")) return;
+    if (!connection || !(await askConfirm("Disconnect this Microsoft 365 tenant? Hawk deletes the stored credential and the inventory; nothing changes in Microsoft 365."))) return;
     setBusy("delete");
     try {
       await api.deleteM365Connection(connection.id);

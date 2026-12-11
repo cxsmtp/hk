@@ -25,6 +25,7 @@ import {
 } from "@/lib/ai-system-approvals";
 import type { ApprovalGrantView, ApprovalPolicy, ApprovalPolicyView, ApprovalRequestView, ApprovalScope, ApprovalTier, TierRule } from "@/lib/ai-system-approvals";
 import { errorBody } from "@/lib/api-error";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => refusalMessage(errorBody(error));
 
@@ -402,8 +403,8 @@ export default function AiSystemApprovalsPage() {
                       <button
                         type="button"
                         className="ghost"
-                        onClick={() => {
-                          if (window.confirm("Go back to the defaults for every tier?")) save(view.defaults).catch(() => undefined);
+                        onClick={async () => {
+                          if (await askConfirm("Go back to the defaults for every tier?", { confirmLabel: "Use the defaults" })) save(view.defaults).catch(() => undefined);
                         }}
                       >
                         Use the defaults

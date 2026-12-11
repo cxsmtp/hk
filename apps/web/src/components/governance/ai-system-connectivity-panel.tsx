@@ -46,6 +46,7 @@ import {
   type McpConnectionList,
   type McpToolFingerprint,
 } from "@/lib/mcp-connect-installer";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const PROVIDER_KINDS = Object.keys(PROVIDER_KIND_LABELS) as ProviderKind[];
 const ALL_SCOPES = Object.keys(SCOPE_LABELS) as AppKeyScope[];
@@ -480,7 +481,7 @@ function ModelEndpointSection({ aiSystemId, aiSystemName }: { aiSystemId: string
   }
 
   async function remove() {
-    if (!window.confirm(`Remove ${aiSystemName}'s model endpoint? Its gateway calls go back to the global provider settings.`)) return;
+    if (!(await askConfirm(`Remove ${aiSystemName}'s model endpoint? Its gateway calls go back to the global provider settings.`))) return;
     setBusy(true);
     try {
       await api.deleteModelEndpoint(aiSystemId);
@@ -673,7 +674,7 @@ function AppKeysSection({ aiSystemId, aiSystemName }: { aiSystemId: string; aiSy
   }
 
   async function revoke(key: AppKey) {
-    if (!window.confirm(`Revoke "${key.name}" (${key.key_prefix}…)? Apps using it stop working at once.`)) return;
+    if (!(await askConfirm(`Revoke "${key.name}" (${key.key_prefix}…)? Apps using it stop working at once.`))) return;
     setBusy(true);
     try {
       await api.revokeAppKey(aiSystemId, key.id);

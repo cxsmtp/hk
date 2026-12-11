@@ -20,6 +20,7 @@ import type { DataRequestDetail, DataRequestFilter, DataRequestKind, DataRequest
 import { errorMessageFrom } from "@/lib/licence";
 import { signatureFile } from "@/lib/records";
 import { errorBody } from "@/lib/api-error";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const KINDS = Object.keys(DSR_KIND_LABELS) as DataRequestKind[];
@@ -169,8 +170,8 @@ function RequestDetail({ detail, onChanged, onClose }: { detail: DataRequestDeta
     setBusy(false);
   }
 
-  function erase() {
-    if (!window.confirm("Erase this person's personal data in this workspace? Their account is switched off and their name, email and other personal fields are replaced by a pseudonym in every record. The audit log is kept as it is. This cannot be undone.")) return;
+  async function erase() {
+    if (!(await askConfirm("Erase this person's personal data in this workspace? Their account is switched off and their name, email and other personal fields are replaced by a pseudonym in every record. The audit log is kept as it is. This cannot be undone."))) return;
     void act(() => api.eraseDataRequest(request.id), "Erased by pseudonymisation; the request is completed.");
   }
 

@@ -118,6 +118,47 @@ def test_custom_role_create_rename_duplicate_compare_assign_and_remove(env):
     assert c.delete("/iam/roles/viewer", headers=admin["h"]).status_code == 400  # built-in
 
 
+def test_a_role_cannot_take_another_roles_name(env):
+    c = env["client"]
+    admin = member(env, "admin@acme.test", "admin")
+    # A built-in role's name, in any letter case, and a custom role's: refused, so the role lists never show two alike.
+    for name in ("Viewer", "  viewer ", "OWNER"):
+        refused = c.put("/iam/roles/new", headers=admin["h"], json={"name": name, "permissions": []})
+        assert refused.status_code == 409, name
+        assert "already exists" in refused.json()["detail"]
+    made = c.put("/iam/roles/new", headers=admin["h"], json={"name": "Log reader", "permissions": ["audit.view"]}).json()["role"]
+    assert c.put("/iam/roles/new", headers=admin["h"], json={"name": "log reader", "permissions": []}).status_code == 409
+    other = c.put("/iam/roles/new", headers=admin["h"], json={"name": "Second", "permissions": []}).json()["role"]
+    assert c.put(f"/iam/roles/{other['id']}", headers=admin["h"], json={"name": "Log Reader"}).status_code == 409
+    assert c.put("/iam/roles/viewer", headers=admin["h"], json={"name": "Log reader"}).status_code == 409
+    # Saving a role under its own name is no clash.
+    assert c.put(f"/iam/roles/{made['id']}", headers=admin["h"], json={"name": "Log reader", "description": "x"}).status_code == 200
+    assert c.put("/iam/roles/viewer", headers=admin["h"], json={"name": "Viewer", "description": "Reads"}).status_code == 200
+    names = [r["name"].casefold() for r in c.get("/iam/people", headers=admin["h"]).json()["roles"]]
+    assert len(names) == len(set(names))
+    # A name over 60 characters is refused, not cut short.
+    long = c.put("/iam/roles/new", headers=admin["h"], json={"name": "R" * 61, "permissions": []})
+    assert long.status_code == 400 and "at most 60 characters" in long.json()["detail"]
+
+
+def test_a_persons_name_or_title_over_120_characters_is_refused_not_cut(env):
+    c = env["client"]
+    admin = member(env, "admin@acme.test", "admin")
+    for field in ("name", "title"):
+        refused = c.post("/iam/people", headers=admin["h"], json={"email": f"long.{field}@acme.test", "role": "viewer", field: "A" * 5000})
+        assert refused.status_code == 400, refused.text
+        assert "at most 120 characters (5000 given)" in refused.json()["detail"]
+    with env["db"]() as db:
+        assert db.scalar(select(User).where(User.email.like("long.%"))) is None
+    made = c.post("/iam/people", headers=admin["h"], json={"email": "fits@acme.test", "role": "viewer", "name": "N" * 120, "title": "T" * 120})
+    assert made.status_code == 200, made.text
+    uid = made.json()["user"]["id"]
+    for field in ("name", "title"):
+        assert c.put(f"/iam/people/{uid}", headers=admin["h"], json={field: "B" * 121}).status_code == 400
+    with env["db"]() as db:
+        assert db.get(User, uid).full_name == "N" * 120
+
+
 def test_custom_role_reaches_routes_by_permission(env):
     c = env["client"]
     admin = member(env, "admin@acme.test", "admin")

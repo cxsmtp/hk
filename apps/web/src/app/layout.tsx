@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Toaster } from "sonner";
 
 import { AccessGate } from "@/components/access-gate";
+import { ConfirmHost } from "@/components/confirm-dialog";
 import { DemoDataBanner } from "@/components/demo-data-banner";
 import { LicenceGate } from "@/components/licence-gate";
 import { VersionTag } from "@/components/version-tag";
@@ -38,6 +39,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <AccessGate>{children}</AccessGate>
         </LicenceGate>
         <VersionTag />
+        <ConfirmHost />
         <Toaster richColors position="top-right" />
       </body>
     </html>

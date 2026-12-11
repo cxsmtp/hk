@@ -34,6 +34,7 @@ import {
 } from "@/lib/updates-settings";
 import type { Integrity, UpdatesStatus } from "@/lib/updates-settings";
 import { errorBody } from "@/lib/api-error";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const date = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
@@ -144,7 +145,7 @@ export default function UpdatesSettingsPage() {
   }
 
   async function install(version: string, rollback: boolean) {
-    if (rollback && !window.confirm(`Roll back to ${label(version)}? A backup is taken first. Going back to an older version can leave newer data it does not know; if it cannot read this database, it is not started and this version is put back.`)) return;
+    if (rollback && !(await askConfirm(`Roll back to ${label(version)}? A backup is taken first. Going back to an older version can leave newer data it does not know; if it cannot read this database, it is not started and this version is put back.`))) return;
     setBusy(`v-${version}`);
     try {
       await api.installVersion(version);
@@ -181,7 +182,7 @@ export default function UpdatesSettingsPage() {
   }
 
   async function restart() {
-    if (!window.confirm("Restart Hawk AI? Each service finishes its work and starts again; people see “reconnecting…” for a few seconds.")) return;
+    if (!(await askConfirm("Restart Hawk AI? Each service finishes its work and starts again; people see “reconnecting…” for a few seconds."))) return;
     try {
       await api.restartHawk();
       toast.success("Restarting.");

@@ -10,6 +10,7 @@ import { request } from "@/lib/api";
 import { errorBody } from "@/lib/api-error";
 import { refusalFrom } from "@/lib/sign-in";
 import { when, type GroupMapping, type ScimTokenRow, type WorkspaceSso } from "@/lib/sso";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown, fallback = "Something went wrong.") => refusalFrom(errorBody(error), fallback).message;
 
@@ -82,7 +83,7 @@ function Tokens({ view, reload }: { view: WorkspaceSso; reload: () => Promise<vo
   };
 
   const revoke = async (row: ScimTokenRow) => {
-    if (!window.confirm(`Revoke "${row.name}"? The identity provider using it stops provisioning at once.`)) return;
+    if (!(await askConfirm(`Revoke "${row.name}"? The identity provider using it stops provisioning at once.`))) return;
     try {
       await request(`/sso/scim-tokens/${encodeURIComponent(row.id)}`, { method: "DELETE" });
       setError("");
@@ -206,7 +207,7 @@ function Mappings({ view, onChange }: { view: WorkspaceSso; onChange: (mappings:
   };
 
   const remove = async (mapping: GroupMapping) => {
-    if (!window.confirm(`Remove the mapping for "${mapping.group}"? The team and role it gave are taken back.`)) return;
+    if (!(await askConfirm(`Remove the mapping for "${mapping.group}"? The team and role it gave are taken back.`))) return;
     setError("");
     setDone("");
     try {

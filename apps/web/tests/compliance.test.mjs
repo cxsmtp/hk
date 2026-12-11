@@ -137,7 +137,7 @@ test("the Data requests tab: list, record, detail with its trail, export, erasur
   const page = source("app/settings/compliance/page.tsx");
   for (const needle of ["<DataRequests />", 'data-ui="compliance-tab-requests"', 'data-ui="compliance-dsr-due"', 'get("tab")']) assert.ok(page.includes(needle), needle);
   const component = source("components/compliance/data-requests.tsx");
-  for (const needle of ['data-ui="compliance-data-requests"', 'data-ui="dsr-table"', 'data-ui="dsr-filter"', 'data-ui="dsr-new"', 'data-ui="dsr-detail"', 'data-ui="dsr-timeline"', 'data-ui="dsr-export"', 'data-ui="dsr-erase"', 'data-ui="dsr-settings"', ".listDataRequests(", "api.createDataRequest(", "api.getDataRequest(", "api.updateDataRequest(", "api.exportDataRequest(", "api.eraseDataRequest(", "api.saveDataRequestSettings(", "window.confirm(", "signatureFile("]) {
+  for (const needle of ['data-ui="compliance-data-requests"', 'data-ui="dsr-table"', 'data-ui="dsr-filter"', 'data-ui="dsr-new"', 'data-ui="dsr-detail"', 'data-ui="dsr-timeline"', 'data-ui="dsr-export"', 'data-ui="dsr-erase"', 'data-ui="dsr-settings"', ".listDataRequests(", "api.createDataRequest(", "api.getDataRequest(", "api.updateDataRequest(", "api.exportDataRequest(", "api.eraseDataRequest(", "api.saveDataRequestSettings(", "askConfirm(", "signatureFile("]) {
     assert.ok(component.includes(needle), needle);
   }
   // Tables become cards on a phone through the shared responsive tables: no table of its own layout.

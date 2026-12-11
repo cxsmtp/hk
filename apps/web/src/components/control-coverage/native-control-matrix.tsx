@@ -39,6 +39,7 @@ import type {
   NativeProviderManifest,
   NativeVerificationStatus,
 } from "@/lib/types";
+import { askConfirm } from "@/components/confirm-dialog";
 
 
 const MATRIX_DIMENSIONS = [
@@ -371,8 +372,8 @@ export function NativeControlMatrix() {
 
   async function mutateControlPoint(action: "configure" | "validate" | "monitor" | "enforce" | "disable") {
     if (!selectedPoint) return;
-    if (action === "enforce" && !window.confirm(`Enable inline enforcement for ${selectedPoint.display_name}? Hawk will refuse if any readiness evidence is missing.`)) return;
-    if (action === "disable" && !window.confirm(`Disable ${selectedPoint.display_name}? It will immediately stop contributing active coverage.`)) return;
+    if (action === "enforce" && !(await askConfirm(`Enable inline enforcement for ${selectedPoint.display_name}? Hawk will refuse if any readiness evidence is missing.`))) return;
+    if (action === "disable" && !(await askConfirm(`Disable ${selectedPoint.display_name}? It will immediately stop contributing active coverage.`))) return;
     setMutation(action);
     setMutationError(null);
     setMutationMessage(null);

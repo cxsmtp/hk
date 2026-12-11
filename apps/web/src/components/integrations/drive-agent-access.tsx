@@ -39,6 +39,7 @@ import {
 } from "@/lib/drive-agent-access";
 import { driveAgentAccessApi } from "@/lib/drive-agent-access-api";
 import { cn } from "@/lib/utils";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const CONNECTION_TONE = {
   ok: riskTone("low"),
@@ -165,7 +166,7 @@ export function DriveAgentAccessPanel({ slug, onConnectionChange }: { slug: Driv
   }, [load]);
 
   const run = async (kind: "test" | "sync" | "disconnect") => {
-    if (kind === "disconnect" && !window.confirm(`Disconnect ${meta.title}? Hawk AI forgets its credentials and inventory for it.`)) return;
+    if (kind === "disconnect" && !(await askConfirm(`Disconnect ${meta.title}? Hawk AI forgets its credentials and inventory for it.`))) return;
     setBusy(kind);
     try {
       if (kind === "test") {

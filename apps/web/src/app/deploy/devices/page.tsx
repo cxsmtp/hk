@@ -31,6 +31,7 @@ import {
   type ExtensionDevice,
 } from "@/lib/extension-devices";
 import { resolvePresentationState } from "@/lib/presentation-state";
+import { askConfirm } from "@/components/confirm-dialog";
 
 const TONE_CLASS: Record<string, string> = {
   success: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
@@ -94,7 +95,7 @@ export default function BrowserDevicesPage() {
   }
 
   async function revoke(device: ExtensionDevice) {
-    if (!window.confirm(`Remove ${device.hostname || device.device_id} from Hawk AI? Its extension stops reporting until you restore it.`)) return;
+    if (!(await askConfirm(`Remove ${device.hostname || device.device_id} from Hawk AI? Its extension stops reporting until you restore it.`))) return;
     try {
       await api.revokeExtensionDevice(device.device_id);
       toast.success("Device removed");
