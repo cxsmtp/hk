@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.38 — pending · [#47](https://github.com/cxsmtp/hk/pull/47)
+## HK-00.03.38 — 2026-12-11 03:44 UTC · [#47](https://github.com/cxsmtp/hk/pull/47)
 
 - **No more server errors on bad input.** Text with hidden NUL characters, values too long for their field, a gateway system id that isn't text, or a malformed approval action now get a clear message saying what to fix instead of a server error. On PostgreSQL, 32 kinds of request used to fail this way.
 - **Business purpose works first time.** The first save of a business-purpose profile, new mappings and the CSV import work; a bad CSV line is refused with its line number, and each email gets one row.
