@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.41 — pending · [#50](https://github.com/cxsmtp/hk/pull/50)
+## HK-00.03.41 — 2026-12-11 07:40 UTC · [#50](https://github.com/cxsmtp/hk/pull/50)
 
 - **National ID, tax, health and bank numbers for many more countries.** Hawk AI now finds Aadhaar, PAN and GSTIN (India), Saudi ID and Iqama, Kuwait, Qatar, Bahrain and Oman civil IDs, Singapore NRIC/FIN, Canadian SIN, Brazilian CPF and CNPJ, Australian TFN and Medicare, UK NHS numbers and driving licences, EU national IDs (Spain, Italy, France, Germany, Netherlands, Poland, Sweden) and VAT numbers, and US ITIN, bank routing, NPI, DEA and Medicare numbers. Each number's check digit is verified, so mistyped or made-up numbers are not reported.
 - **The browser extension checks the same numbers** before a prompt leaves the computer, and masks them where the policy says so. An Emirates ID without a label must now pass its check digit too, and card numbers must pass their check and belong to a card network.
