@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.49 — pending · [#58](https://github.com/cxsmtp/hk/pull/58)
+## HK-00.03.49 — 2026-12-11 14:28 UTC · [#58](https://github.com/cxsmtp/hk/pull/58)
 
 - **A rollout script filled in by find-and-replace now enrols the computers.** The Windows, macOS and Linux scripts checked for a missing token by comparing it with the placeholder text itself. Replacing `__HAWK_ENROLLMENT_TOKEN__` everywhere also changed that check, so the token counted as missing: the extension was installed, but the computers never enrolled. The check now matches any value that still reads `__HAWK_…__`, which a find-and-replace leaves alone. Found by running the Linux script for real and installing the signed extension in Chromium from a Hawk AI server.
 - **The extension ignores a placeholder nobody filled in.** A Google Admin policy file uploaded as downloaded gave the extension `__HAWK_ENROLLMENT_TOKEN__` as its token and `__HAWK_TENANT_ID__` as its tenant. The extension now treats these as unset, and people sign in instead.
