@@ -1,4 +1,5 @@
 import type { ExtensionPolicy } from "../policy-sync";
+import { isCatalogueAiHost } from "../catalogue/site-catalogue";
 import {
   fileUploadsEnforced,
   MASK_MODE_FILE_BLOCK_MESSAGE,
@@ -1644,6 +1645,19 @@ function isExternalDomain(domain: string): boolean {
   return !internalHints.some((hint) => normalized === hint || normalized.endsWith(`.${hint}`));
 }
 
+/**
+ * An AI site of the site catalogue (built in, or added by the server: chat.deepseek.com, kimi.com, poe.com…), whatever
+ * its name says. Before 0.3.39 only names with openai/claude/gemini/… or ending in .ai counted, so a file pasted or
+ * dropped on DeepSeek, Kimi, Poe or Phind was not held.
+ */
+function isCatalogueAiDomain(domain: string): boolean {
+  try {
+    return isCatalogueAiHost(domain);
+  } catch {
+    return false;
+  }
+}
+
 function inferSourceSurface(domain: string): CopyContextPayload["source_surface_type"] {
   const normalized = normalizeDomain(domain);
   if (!normalized) return "unknown";
@@ -1656,6 +1670,7 @@ function inferSourceSurface(domain: string): CopyContextPayload["source_surface_
     || normalized.includes("anthropic")
     || normalized.includes("gemini")
     || normalized.includes("perplexity")
+    || isCatalogueAiDomain(normalized)
   ) {
     return "ai_tool";
   }
@@ -1685,6 +1700,7 @@ function inferDestinationSurface(domain: string): PasteContextPayload["destinati
     || normalized.includes("copilot")
     || normalized.includes("perplexity")
     || normalized.endsWith(".ai")
+    || isCatalogueAiDomain(normalized)
   ) {
     return "ai_tool";
   }

@@ -205,6 +205,7 @@ class ExtensionPolicySyncResponse(BaseModel):
     # The extension's catalogue as data (app/services/extension_catalogue.py): AI site profiles, detection patterns.
     site_profiles_version: str = ""
     site_profiles: list[dict[str, Any]] = Field(default_factory=list)
+    site_profiles_disabled: list[str] = Field(default_factory=list)
     detection_patterns_version: str = ""
     detection_patterns: dict[str, Any] = Field(default_factory=dict)
     # AI connector connections: allow / warn / block per data source and AI app, and the connector catalogue
@@ -845,6 +846,7 @@ def extension_policy_sync(
         topic_policies=dict(payload.topic_policies or {}),
         site_profiles_version=payload.site_profiles_version,
         site_profiles=list(payload.site_profiles or []),
+        site_profiles_disabled=list(payload.site_profiles_disabled or []),
         detection_patterns_version=payload.detection_patterns_version,
         detection_patterns=dict(payload.detection_patterns or {}),
         ai_connector_policy=dict(payload.ai_connector_policy or {}),

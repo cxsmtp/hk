@@ -368,7 +368,7 @@ def _moment(value: Any) -> dt.datetime | None:
         moment = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         raise DsrError("Give the date received as a date (2026-11-26) or a time (2026-11-26T08:00:00Z).") from None
-    return moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
+    return moment.astimezone(dt.timezone.utc) if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
 
 
 def create(db: Session, tenant_id: str, body: Any, *, actor: Any, now: dt.datetime | None = None) -> Any:

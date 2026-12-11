@@ -14,7 +14,7 @@ import { api } from "@/lib/api";
 import { clockSentence, incidentQuery, OWNER_LABELS, retentionDays, STATUS_CHIP, STATUS_LABELS } from "@/lib/compliance";
 import type { ComplianceView, ControlStatus } from "@/lib/compliance";
 import { errorMessageFrom } from "@/lib/licence";
-import { signatureFile } from "@/lib/records";
+import { localDayBound, signatureFile } from "@/lib/records";
 import { errorBody } from "@/lib/api-error";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
@@ -112,7 +112,7 @@ export default function CompliancePage() {
   async function report() {
     setBusy(true);
     try {
-      const { blob, signature } = await api.incidentReport(incidentQuery(windowFrom, windowTo));
+      const { blob, signature } = await api.incidentReport(incidentQuery(localDayBound(windowFrom.trim(), false), localDayBound(windowTo.trim(), true)));
       save(blob, "hawk-incident-report.json");
       const sig = signatureFile(signature);
       if (sig) save(new Blob([sig], { type: "application/json" }), "hawk-incident-report.json.sig.json");

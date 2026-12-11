@@ -20,9 +20,12 @@ Nothing secret is in any answer: the package, its public key and ID, and this se
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 
+from sqlalchemy.orm import Session
+
+from app.db.session import get_db
 from app.services import extension_downloads as ext
 from app.services import mcp_proxy_downloads as mcp
 from app.services.rate_limit_service import TenantRateLimiter
@@ -121,10 +124,11 @@ def extension_updates(request: Request):
 
 
 @router.get(ext.CATALOGUE_PATH)
-def extension_catalogue(request: Request):
+def extension_catalogue(request: Request, db: Session = Depends(get_db)):
     if (refused := _limited(request, "downloads.catalogue", FEED_LIMIT_PER_MINUTE)) is not None:
         return refused
-    return JSONResponse(content=ext.public_catalogue(), headers={"Cache-Control": "no-cache"})
+    # The built-in sites and the server-wide custom ones (never a workspace's own: nobody is signed in).
+    return JSONResponse(content=ext.public_catalogue(db), headers={"Cache-Control": "no-cache"})
 
 
 @router.get(ext.POLICY_PATH)

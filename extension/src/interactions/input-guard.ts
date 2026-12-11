@@ -176,6 +176,35 @@ function findPromptFieldFromNode(node: HTMLElement | null): HTMLElement | null {
   return node.closest(PROMPT_FIELD_SELECTOR);
 }
 
+/**
+ * The generic profile's catch for an icon-only send button (no text, no label, no test id), as DeepSeek, Kimi and many
+ * new AI sites draw it: a button that holds only an icon, sits in the same small container as the prompt field (at most
+ * five levels up), and is the last button of that container, after the prompt field. An attach or tools button comes
+ * before the send button on every chat composer we know of; a page whose last icon button is something else only gets
+ * that click checked against a sensitive draft, and let through when the checks pass.
+ */
+function isComposerSendIcon(button: HTMLElement): boolean {
+  const text = String(button.textContent || "").trim();
+  const labelled = ["aria-label", "title", "data-testid", "name"].some((name) => String(button.getAttribute(name) || "").trim());
+  if (text || labelled || !button.querySelector("svg, img, i, span")) return false;
+  let container: HTMLElement | null = button.parentElement;
+  for (let depth = 0; container && depth < 5; depth += 1, container = container.parentElement) {
+    let field: HTMLElement | null = null;
+    try {
+      field = container.querySelector<HTMLElement>(PROMPT_FIELD_SELECTOR);
+    } catch {
+      return false;
+    }
+    if (!field || field.contains(button)) continue;
+    // The button comes after the prompt field in the page.
+    if (!(field.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+    const buttons = Array.from(container.querySelectorAll<HTMLElement>("button, [role='button']"))
+      .filter((candidate) => !field!.contains(candidate));
+    return buttons[buttons.length - 1] === button;
+  }
+  return false;
+}
+
 function looksLikeSubmitButton(button: HTMLElement): boolean {
   const buttonCtor = typeof HTMLButtonElement !== "undefined" ? HTMLButtonElement : null;
   if (
@@ -188,6 +217,14 @@ function looksLikeSubmitButton(button: HTMLElement): boolean {
   if (button.getAttribute("aria-disabled") === "true") return false;
   const type = toLower(button.getAttribute("type") || "");
   if (type === "submit") return true;
+  // The site profile's own send-button selectors (e.g. DeepSeek's ".ds-button--primary", AI Studio's Run button),
+  // which name a button whose text and label say nothing about sending.
+  try {
+    if (button.matches(SUBMIT_BUTTON_SELECTOR)) return true;
+  } catch {
+    // A selector the browser cannot parse never got into the combined list; nothing to do.
+  }
+  if (isComposerSendIcon(button)) return true;
   const signals = toLower(
     [
       button.innerText || button.textContent || "",

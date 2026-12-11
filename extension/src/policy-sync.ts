@@ -170,6 +170,7 @@ export type ExtensionPolicy = {
   /** The AI site catalogue (data, validated in catalogue/site-catalogue.ts when used). */
   site_profiles_version?: string;
   site_profiles?: unknown[];
+  site_profiles_disabled?: unknown[];
   /** Detection patterns and word lists (data, validated in catalogue/detection-catalogue.ts when used). */
   detection_patterns_version?: string;
   detection_patterns?: Record<string, unknown>;
@@ -186,6 +187,8 @@ export type ExtensionPolicy = {
 export type CatalogueData = {
   site_profiles_version?: string;
   site_profiles?: unknown[];
+  /** app_ids the administrator turned off (their pages use the generic profile). */
+  site_profiles_disabled?: unknown[];
   detection_patterns_version?: string;
   detection_patterns?: Record<string, unknown>;
   connector_catalogue_version?: string;
@@ -701,6 +704,24 @@ export const SUPPORTED_AI_DOMAINS = [
   "x.ai",
   "you.com",
   "www.you.com",
+  // 0.3.39: the AI sites with their own site profile (catalogue/site-profiles.default.json) and a manifest entry.
+  // HuggingChat (huggingface.co/chat), Copilot on www.bing.com/chat, Cursor (cursor.com/agents), the Groq playground
+  // and OpenRouter's chat live under a path of a larger site: the manifest scopes them by path and they are not listed
+  // here, so the rest of those sites is not taken for an AI app.
+  "chat.deepseek.com",
+  "chat.mistral.ai",
+  "console.mistral.ai",
+  "meta.ai",
+  "www.meta.ai",
+  "character.ai",
+  "chat.qwen.ai",
+  "kimi.com",
+  "www.kimi.com",
+  "kimi.moonshot.cn",
+  "phind.com",
+  "www.phind.com",
+  "pi.ai",
+  "chat.groq.com",
 ];
 
 const PLATFORM_PROTECTED_DOMAINS = new Set([
@@ -1330,6 +1351,7 @@ export function catalogueFromPayload(payload: unknown, source: "policy" | "publi
   if (hasSites) {
     out.site_profiles_version = raw.site_profiles_version as string;
     out.site_profiles = raw.site_profiles as unknown[];
+    if (Array.isArray(raw.site_profiles_disabled)) out.site_profiles_disabled = raw.site_profiles_disabled.slice(0, 50);
   }
   if (hasDetection) {
     out.detection_patterns_version = raw.detection_patterns_version as string;

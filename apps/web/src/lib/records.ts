@@ -130,10 +130,29 @@ export function verifyVerdict(v: AuditVerify, dateTime: (iso: string) => string)
 
 export const FILTER_KEYS = ["q", "who", "what", "from", "to", "outcome"] as const;
 
-export function queryString(filters: Record<string, string | string[] | undefined>): string {
+/**
+ * A day picked in a date box ("2026-12-11") as the first or last moment of that day where the browser is, with its UTC
+ * offset ("2026-12-11T00:00:00+04:00"). Sent bare, the server reads the day in UTC, so east of UTC "From: today" began
+ * after everything logged so far and an export came back empty. offsetMinutes is east of UTC (Dubai is 240); left out,
+ * the browser's own offset on that day is used, so a change to or from summer time is right.
+ */
+export function localDayBound(day: string, end: boolean, offsetMinutes?: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return day;
+  const time = end ? "23:59:59.999" : "00:00:00";
+  const offset = offsetMinutes ?? -new Date(`${day}T${end ? "23:59:59" : "00:00:00"}`).getTimezoneOffset();
+  if (!Number.isFinite(offset)) return day;
+  const sign = offset < 0 ? "-" : "+";
+  const abs = Math.abs(offset);
+  const pad = (n: number) => String(Math.floor(n)).padStart(2, "0");
+  return `${day}T${time}${sign}${pad(abs / 60)}:${pad(abs % 60)}`;
+}
+
+/** The filters as a query string; a bare day in "from" or "to" becomes that day's start or end in local time. */
+export function queryString(filters: Record<string, string | string[] | undefined>, offsetMinutes?: number): string {
   const out = new URLSearchParams();
   for (const [k, v] of Object.entries(filters)) {
-    const value = Array.isArray(v) ? v.join(",") : v;
+    let value = Array.isArray(v) ? v.join(",") : v;
+    if (value && (k === "from" || k === "to")) value = localDayBound(value, k === "to", offsetMinutes);
     if (value) out.set(k, value);
   }
   return out.toString();

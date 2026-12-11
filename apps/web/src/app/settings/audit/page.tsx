@@ -197,8 +197,9 @@ export default function AuditLogPage() {
 
   async function exportAs(format: "csv" | "jsonl" | "cef") {
     try {
-      const { blob, signature } = await api.exportAuditLogSigned(format, qs);
+      const { blob, signature, rows } = await api.exportAuditLogSigned(format, qs);
       save(blob, `audit.${format}`);
+      if (rows === 0) toast.warning(qs ? "No entries match these filters, so the file has none. Clear the filters and export again." : "The audit log has no entries yet, so the file has none.");
       // Its detached signature beside it, for an auditor to check offline (tools/verify_evidence.py, --signature).
       const sig = signatureFile(signature);
       if (sig) save(new Blob([sig], { type: "application/json" }), `audit.${format}.sig.json`);

@@ -1,0 +1,667 @@
+{
+  "version": "2026.12.2",
+  "profiles": [
+    {
+      "app_id": "chatgpt",
+      "name": "ChatGPT",
+      "host_patterns": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://platform.openai.com/*"
+      ],
+      "known_input_selectors": [
+        "#prompt-textarea",
+        "[data-testid='prompt-textarea']",
+        "textarea[placeholder*='message' i]",
+        "[contenteditable='true'][role='textbox']"
+      ],
+      "submit_selectors": [
+        "button[data-testid='send-button']",
+        "button#composer-submit-button",
+        "button[aria-label*='send' i]",
+        "button[type='submit']"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button#composer-plus-btn",
+        "button[aria-label*='upload' i]",
+        "button[data-testid*='upload' i]"
+      ],
+      "assistant_message_selectors": [
+        "[data-message-author-role='assistant']"
+      ],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "high",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "claude",
+      "name": "Claude",
+      "host_patterns": [
+        "https://claude.ai/*",
+        "https://console.anthropic.com/*"
+      ],
+      "known_input_selectors": [
+        "[data-testid='chat-input']",
+        "div.ProseMirror[contenteditable='true']",
+        "textarea[placeholder*='reply' i]",
+        "[data-testid*='composer' i]",
+        "[contenteditable='true'][role='textbox']",
+        "div[contenteditable='true']"
+      ],
+      "submit_selectors": [
+        "button[aria-label*='send' i]",
+        "button[type='submit']",
+        "button[data-testid*='send' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "input[data-testid='file-upload']",
+        "button[aria-label*='upload' i]",
+        "button[data-testid*='attach' i]",
+        "button[data-testid='input-menu-plus']"
+      ],
+      "assistant_message_selectors": [
+        ".font-claude-response",
+        ".font-claude-message"
+      ],
+      "streaming_selectors": [
+        "[data-is-streaming='true']"
+      ],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "high",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "gemini",
+      "name": "Gemini",
+      "host_patterns": [
+        "https://gemini.google.com/*",
+        "https://notebooklm.google.com/*"
+      ],
+      "known_input_selectors": [
+        "rich-textarea div.ql-editor[contenteditable='true']",
+        "textarea",
+        "[role='textbox']",
+        "div[contenteditable='true']"
+      ],
+      "submit_selectors": [
+        "button.send-button",
+        "button[aria-label*='send' i]",
+        "button[type='submit']",
+        "[role='button'][aria-label*='send' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='upload' i]",
+        "button[aria-label*='attach' i]"
+      ],
+      "assistant_message_selectors": [
+        "model-response",
+        "message-content"
+      ],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "high",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "google_ai_studio",
+      "name": "Google AI Studio",
+      "host_patterns": [
+        "https://aistudio.google.com/*"
+      ],
+      "known_input_selectors": [
+        "ms-prompt-input-wrapper textarea",
+        "ms-chunk-input textarea",
+        "textarea[aria-label*='prompt' i]",
+        "textarea"
+      ],
+      "submit_selectors": [
+        "run-button button",
+        "button[aria-label='Run']",
+        "button[type='submit']",
+        "button[aria-label*='send' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='insert' i]",
+        "button[aria-label*='upload' i]",
+        "button[aria-label*='add' i]"
+      ],
+      "assistant_message_selectors": [
+        "ms-chat-turn .model-prompt-container",
+        "ms-chat-turn [data-turn-role='Model']"
+      ],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "high",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "perplexity",
+      "name": "Perplexity",
+      "host_patterns": [
+        "https://perplexity.ai/*",
+        "https://www.perplexity.ai/*"
+      ],
+      "known_input_selectors": [
+        "textarea",
+        "div[contenteditable='true']",
+        "[role='textbox']",
+        "input[type='text']"
+      ],
+      "submit_selectors": [
+        "button[type='submit']",
+        "button[aria-label*='ask' i]",
+        "button[aria-label*='send' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='upload' i]",
+        "button[aria-label*='attach' i]"
+      ],
+      "assistant_message_selectors": [
+        "[id^='markdown-content']"
+      ],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "medium",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "copilot",
+      "name": "Microsoft Copilot",
+      "host_patterns": [
+        "https://copilot.microsoft.com/*",
+        "https://www.bing.com/chat*"
+      ],
+      "known_input_selectors": [
+        "textarea#userInput",
+        "textarea[data-testid='composer-input']",
+        "textarea#searchbox",
+        "textarea",
+        "[contenteditable='true'][role='textbox']"
+      ],
+      "submit_selectors": [
+        "button[data-testid='submit-button']",
+        "button[aria-label*='submit' i]",
+        "button[aria-label*='send' i]",
+        "button[type='submit']"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[data-testid*='upload' i]",
+        "button[aria-label*='upload' i]",
+        "button[aria-label*='attach' i]"
+      ],
+      "assistant_message_selectors": [],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "high",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "deepseek",
+      "name": "DeepSeek",
+      "host_patterns": [
+        "https://chat.deepseek.com/*"
+      ],
+      "known_input_selectors": [
+        "textarea#chat-input",
+        "textarea[placeholder*='DeepSeek' i]",
+        "textarea"
+      ],
+      "submit_selectors": [
+        ".ds-button--primary",
+        "button[aria-label*='send' i]",
+        "button[type='submit']"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "[role='button'][aria-label*='upload' i]",
+        "[role='button'][aria-label*='attach' i]"
+      ],
+      "assistant_message_selectors": [
+        ".ds-markdown"
+      ],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "high",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "mistral",
+      "name": "Mistral Le Chat",
+      "host_patterns": [
+        "https://chat.mistral.ai/*",
+        "https://console.mistral.ai/*"
+      ],
+      "known_input_selectors": [
+        "div.ProseMirror[contenteditable='true']",
+        "[contenteditable='true'][role='textbox']",
+        "textarea"
+      ],
+      "submit_selectors": [
+        "button[type='submit'][aria-disabled='false']",
+        "button[type='submit']",
+        "button[aria-label*='send' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='upload' i]",
+        "button[aria-label*='attach' i]",
+        "button[aria-label*='add files' i]"
+      ],
+      "assistant_message_selectors": [],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "medium",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "meta_ai",
+      "name": "Meta AI",
+      "host_patterns": [
+        "https://meta.ai/*",
+        "https://www.meta.ai/*"
+      ],
+      "known_input_selectors": [
+        "textarea[placeholder*='Ask Meta AI' i]",
+        "div[contenteditable='true'][role='textbox']",
+        "textarea"
+      ],
+      "submit_selectors": [
+        "div[role='button'][aria-label='Send message']",
+        "[role='button'][aria-label*='send' i]",
+        "button[aria-label*='send' i]",
+        "button[type='submit']"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "[aria-label*='attach' i]",
+        "[aria-label*='upload' i]"
+      ],
+      "assistant_message_selectors": [],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "high",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "character_ai",
+      "name": "Character.AI",
+      "host_patterns": [
+        "https://character.ai/*",
+        "https://*.character.ai/*"
+      ],
+      "known_input_selectors": [
+        "textarea[placeholder*='Message' i]",
+        "textarea",
+        "div[contenteditable='true']"
+      ],
+      "submit_selectors": [
+        "button[aria-label*='send' i]",
+        "button[aria-label*='submit' i]",
+        "button[type='submit']"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='upload' i]",
+        "button[aria-label*='image' i]"
+      ],
+      "assistant_message_selectors": [],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "medium",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "huggingchat",
+      "name": "HuggingChat",
+      "host_patterns": [
+        "https://huggingface.co/chat*"
+      ],
+      "known_input_selectors": [
+        "form textarea[role='combobox']",
+        "textarea"
+      ],
+      "submit_selectors": [
+        "button[type='submit'][aria-label='Send message']",
+        "button[name='submit']",
+        "button[type='submit']",
+        "button[aria-label*='send' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file'][aria-label='Upload file']",
+        "input[type='file']",
+        "button[aria-label='Add attachment']",
+        "form[aria-label='file dropzone']"
+      ],
+      "assistant_message_selectors": [],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "medium",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "qwen",
+      "name": "Qwen Chat",
+      "host_patterns": [
+        "https://chat.qwen.ai/*"
+      ],
+      "known_input_selectors": [
+        "textarea#chat-input",
+        "#chat-input",
+        "textarea",
+        "div[contenteditable='true']"
+      ],
+      "submit_selectors": [
+        "button#send-message-button",
+        "button[type='submit']",
+        "button[aria-label*='send' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button#input-menu-button",
+        "button[aria-label*='upload' i]"
+      ],
+      "assistant_message_selectors": [],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "high",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "kimi",
+      "name": "Kimi",
+      "host_patterns": [
+        "https://kimi.com/*",
+        "https://www.kimi.com/*",
+        "https://kimi.moonshot.cn/*"
+      ],
+      "known_input_selectors": [
+        "div.chat-input-editor[contenteditable='true']",
+        "[contenteditable='true'][role='textbox']",
+        "div[contenteditable='true']",
+        "textarea"
+      ],
+      "submit_selectors": [
+        "div.send-button",
+        ".send-button-container",
+        "button[aria-label*='send' i]",
+        "button[type='submit']"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "[aria-label*='upload' i]",
+        "[aria-label*='attach' i]"
+      ],
+      "assistant_message_selectors": [],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "high",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "cursor_web",
+      "name": "Cursor (web)",
+      "host_patterns": [
+        "https://cursor.com/agents*",
+        "https://www.cursor.com/agents*"
+      ],
+      "known_input_selectors": [
+        "div[contenteditable='true']",
+        "textarea",
+        "[role='textbox']"
+      ],
+      "submit_selectors": [
+        "button[aria-label*='send' i]",
+        "button[type='submit']",
+        "button[aria-label*='submit' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='attach' i]",
+        "button[aria-label*='image' i]"
+      ],
+      "assistant_message_selectors": [],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "medium",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "phind",
+      "name": "Phind",
+      "host_patterns": [
+        "https://phind.com/*",
+        "https://www.phind.com/*"
+      ],
+      "known_input_selectors": [
+        "textarea[name='q']",
+        "textarea",
+        "div[contenteditable='true']"
+      ],
+      "submit_selectors": [
+        "button[type='submit']",
+        "button[aria-label*='send' i]",
+        "button[aria-label*='search' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='upload' i]",
+        "button[aria-label*='attach' i]"
+      ],
+      "assistant_message_selectors": [],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "medium",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "pi",
+      "name": "Pi",
+      "host_patterns": [
+        "https://pi.ai/*"
+      ],
+      "known_input_selectors": [
+        "textarea[placeholder*='Pi' i]",
+        "textarea"
+      ],
+      "submit_selectors": [
+        "button[aria-label='Submit text']",
+        "button[aria-label*='submit' i]",
+        "button[aria-label*='send' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']"
+      ],
+      "assistant_message_selectors": [],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "low",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "groq",
+      "name": "Groq",
+      "host_patterns": [
+        "https://chat.groq.com/*",
+        "https://console.groq.com/playground*"
+      ],
+      "known_input_selectors": [
+        "textarea",
+        "div[contenteditable='true']"
+      ],
+      "submit_selectors": [
+        "button[type='submit']",
+        "button[aria-label*='send' i]",
+        "button[aria-label*='submit' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='attach' i]",
+        "button[aria-label*='upload' i]"
+      ],
+      "assistant_message_selectors": [],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "medium",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "openrouter",
+      "name": "OpenRouter Chat",
+      "host_patterns": [
+        "https://openrouter.ai/chat*"
+      ],
+      "known_input_selectors": [
+        "textarea[placeholder*='message' i]",
+        "textarea",
+        "div[contenteditable='true']"
+      ],
+      "submit_selectors": [
+        "button[aria-label*='send' i]",
+        "button[type='submit']",
+        "button[aria-label*='submit' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='attach' i]",
+        "button[aria-label*='upload' i]"
+      ],
+      "assistant_message_selectors": [],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "medium",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "poe",
+      "name": "Poe",
+      "host_patterns": [
+        "https://poe.com/*"
+      ],
+      "known_input_selectors": [
+        "textarea[class*='GrowingTextArea']",
+        "textarea"
+      ],
+      "submit_selectors": [
+        "button[data-button-send='true']",
+        "button[class*='SendButton']",
+        "button[aria-label*='send' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[class*='FileInput']",
+        "button[aria-label*='attach' i]"
+      ],
+      "assistant_message_selectors": [],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "medium",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "grok",
+      "name": "Grok",
+      "host_patterns": [
+        "https://grok.com/*"
+      ],
+      "known_input_selectors": [
+        "div.ProseMirror[contenteditable='true']",
+        "textarea[aria-label*='Grok' i]",
+        "textarea"
+      ],
+      "submit_selectors": [
+        "button[type='submit'][aria-label='Submit']",
+        "button[type='submit']",
+        "button[aria-label*='send' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='attach' i]",
+        "button[aria-label*='upload' i]"
+      ],
+      "assistant_message_selectors": [],
+      "streaming_selectors": [],
+      "page_hint_selectors": [],
+      "contenteditable_support": true,
+      "risk_level": "high",
+      "fallback_strategy": "selectors_first"
+    },
+    {
+      "app_id": "generic_ai_app",
+      "name": "Generic AI App",
+      "host_patterns": [],
+      "known_input_selectors": [
+        "textarea",
+        "[contenteditable='true']",
+        "[contenteditable='plaintext-only']",
+        "[role='textbox']",
+        "input[type='text']"
+      ],
+      "submit_selectors": [
+        "button[type='submit']",
+        "button[aria-label*='send' i]",
+        "button[aria-label*='submit' i]",
+        "button[data-testid*='send' i]",
+        "[role='button'][aria-label*='send' i]",
+        "[role='button'][aria-label*='submit' i]"
+      ],
+      "upload_selectors": [
+        "input[type='file']",
+        "button[aria-label*='upload' i]",
+        "button[aria-label*='attach' i]",
+        "button[aria-label*='add files' i]"
+      ],
+      "assistant_message_selectors": [
+        "[data-message-author-role='assistant']",
+        "[data-role='assistant']",
+        "[data-author='assistant']",
+        "[data-testid*='bot-message']",
+        "[data-content='ai-message']",
+        ".font-claude-response",
+        ".font-claude-message",
+        "model-response"
+      ],
+      "streaming_selectors": [
+        "[data-is-streaming='true']"
+      ],
+      "page_hint_selectors": [
+        "textarea",
+        "[contenteditable='true']",
+        "[contenteditable='plaintext-only']",
+        "[role='textbox']",
+        "button[type='submit']",
+        "button[aria-label*='send' i]",
+        "button[data-testid*='send' i]",
+        "input[type='file']"
+      ],
+      "contenteditable_support": true,
+      "risk_level": "medium",
+      "fallback_strategy": "keyword_and_dom"
+    }
+  ]
+}

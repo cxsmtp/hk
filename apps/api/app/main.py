@@ -24,6 +24,7 @@ from app.api.routers import integrations_m365
 from app.api.routers import output_guardrails
 from app.api.routers import ai_connectors
 from app.api.routers import extension_devices
+from app.api.routers import extension_ai_sites
 from app.api.routers import value_reports
 from app.core.access_gate import AccessRequired, access_required_response
 from app.core.config import configured_secret_sources, settings
@@ -334,7 +335,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
     # The detached evidence signature of an export (app/services/evidence_signing.py), for a console on another origin.
-    expose_headers=["X-Hawk-Evidence-Signature", "X-Hawk-Evidence-Signature-Status"],
+    expose_headers=["X-Hawk-Evidence-Signature", "X-Hawk-Evidence-Signature-Status", "X-Hawk-Export-Rows"],
 )
 app.add_middleware(
     TrustedHostMiddleware,
@@ -880,6 +881,8 @@ app.include_router(discovery_surface_sources.router)
 app.include_router(discovery_source_connections.router)
 app.include_router(discovery_collectors.router)
 app.include_router(discovery_targets.router)
+# Deployments → AI sites (app/services/extension_ai_sites_service.py): before extension.router, which has /extension/... routes.
+app.include_router(extension_ai_sites.router)
 app.include_router(extension.router)
 app.include_router(extension_devices.router)
 app.include_router(endpoint_agent.router)

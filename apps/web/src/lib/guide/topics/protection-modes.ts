@@ -4,7 +4,8 @@ import type { GuideTopic } from "../types";
  * app/services/platform_mode_service.py (the three modes, the old discovery / enforce mapping), app/services/
  * app_protection_service.py (per-app mode and accounts, policies from traffic), app/api/routers/protection_modes.py,
  * app/services/browser_extension_service.py and llm_gateway_service.py / gateway_service.py (what each mode does),
- * migration 0125_protection_modes, Settings → General, Shadow AI → AI app policies, AI tools → Create policy.
+ * migration 0125_protection_modes, Settings → General, Shadow AI → AI app policies, AI tools → Create policy; the sites the
+ * extension inspects: extension/src/catalogue/site-profiles.default.json (browser-extension-rollout#ai-sites).
  */
 export const protectionModes: GuideTopic = {
   slug: "protection-modes",
@@ -58,6 +59,11 @@ export const protectionModes: GuideTopic = {
         {
           kind: "p",
           text: "On **Shadow AI → AI app policies** each AI app has a row: ChatGPT, Claude, Gemini, Copilot, Microsoft 365 Copilot, Perplexity, Mistral, DeepSeek, Grok, Meta AI, and any app you gave a policy. For each one you choose:",
+        },
+        {
+          kind: "note",
+          tone: "info",
+          text: "In the browser, an app's mode acts where the extension inspects the app's site: every app in this table is, with a profile of its own (DeepSeek, Mistral Le Chat and Meta AI since 0.3.39). The full list, and how to add an AI site of your own, is in [AI sites the extension inspects](/settings/guide/browser-extension-rollout#ai-sites). On a site the extension does not inspect, only the gateway and the blocked-sites list apply the mode.",
         },
         {
           kind: "list",

@@ -23,9 +23,9 @@ const byId = <T extends { app_id: string }>(catalogue: { profiles: T[] }, id: st
   catalogue.profiles.find((profile) => profile.app_id === id);
 
 const NEW_SITE = {
-  app_id: "deepseek",
-  name: "DeepSeek",
-  host_patterns: ["https://chat.deepseek.com/*"],
+  app_id: "newchat",
+  name: "NewChat",
+  host_patterns: ["https://chat.newai.example/*"],
   known_input_selectors: ["textarea#chat-input"],
   submit_selectors: ["div[role='button'][aria-disabled='false']"],
   upload_selectors: ["input[type='file']"],
@@ -43,12 +43,16 @@ describe("the built-in site catalogue", () => {
     const catalogue = resolveSiteCatalogue(undefined);
     expect(catalogue.source).toBe("builtin");
     expect(catalogue.version).toBe(BUILTIN_SITE_PROFILES_VERSION);
-    expect(catalogue.profiles.map((profile) => profile.app_id)).toEqual(["chatgpt", "claude", "gemini", "perplexity", "generic_ai_app"]);
+    expect(catalogue.profiles.map((profile) => profile.app_id)).toEqual([
+      "chatgpt", "claude", "gemini", "google_ai_studio", "perplexity", "copilot", "deepseek", "mistral", "meta_ai",
+      "character_ai", "huggingchat", "qwen", "kimi", "cursor_web", "phind", "pi", "groq", "openrouter", "poe", "grok",
+      "generic_ai_app",
+    ]);
     const chatgpt = byId(catalogue, "chatgpt")!;
     expect(chatgpt).toMatchObject({
       name: "ChatGPT",
       domains: ["chatgpt.com", "chat.openai.com", "platform.openai.com"],
-      submit_selectors: ["button[data-testid='send-button']", "button[aria-label*='send' i]", "button[type='submit']"],
+      submit_selectors: ["button[data-testid='send-button']", "button#composer-submit-button", "button[aria-label*='send' i]", "button[type='submit']"],
       assistant_message_selectors: ["[data-message-author-role='assistant']"],
     });
     expect(byId(catalogue, "claude")).toMatchObject({ streaming_selectors: ["[data-is-streaming='true']"] });
@@ -60,6 +64,33 @@ describe("the built-in site catalogue", () => {
     expect(detectAppProfile({ domain: "chatgpt.com" }).profile.app_id).toBe("chatgpt");
     expect(detectAppProfile({ domain: "claude.ai" }).profile.app_id).toBe("claude");
     expect(detectAppProfile({ domain: "example.org", title: "Docs" }).profile.app_id).toBe("generic_ai_app");
+  });
+
+  it("has a profile of its own for each AI site of 0.3.39", () => {
+    for (const [domain, appId] of [
+      ["chat.deepseek.com", "deepseek"],
+      ["chat.mistral.ai", "mistral"],
+      ["www.meta.ai", "meta_ai"],
+      ["character.ai", "character_ai"],
+      ["huggingface.co", "huggingchat"],
+      ["copilot.microsoft.com", "copilot"],
+      ["www.bing.com", "copilot"],
+      ["chat.qwen.ai", "qwen"],
+      ["www.kimi.com", "kimi"],
+      ["kimi.moonshot.cn", "kimi"],
+      ["cursor.com", "cursor_web"],
+      ["www.phind.com", "phind"],
+      ["pi.ai", "pi"],
+      ["console.groq.com", "groq"],
+      ["openrouter.ai", "openrouter"],
+      ["aistudio.google.com", "google_ai_studio"],
+      ["chat.openai.com", "chatgpt"],
+    ]) {
+      expect(detectAppProfile({ domain }).profile.app_id, domain).toBe(appId);
+      expect(isCatalogueAiHost(domain), domain).toBe(true);
+    }
+    // A site under one path of a larger site keeps its path: the content script runs there only.
+    expect(byId(resolveSiteCatalogue(null), "huggingchat")?.host_patterns).toEqual(["https://huggingface.co/chat*"]);
   });
 });
 
@@ -76,19 +107,25 @@ describe("validation", () => {
   });
 
   it("accepts https host patterns only", () => {
-    expect(isValidHostPattern("https://chat.deepseek.com/*")).toBe(true);
+    expect(isValidHostPattern("https://chat.newai.example/*")).toBe(true);
     expect(isValidHostPattern("https://*.example.ai/*")).toBe(true);
-    expect(isValidHostPattern("http://chat.deepseek.com/*")).toBe(false);
+    expect(isValidHostPattern("http://chat.newai.example/*")).toBe(false);
     expect(isValidHostPattern("https://*/*")).toBe(false);
     expect(isValidHostPattern("https://*.com/*")).toBe(false);
     expect(isValidHostPattern("<all_urls>")).toBe(false);
-    expect(isValidHostPattern("https://chat.deepseek.com/c/*")).toBe(false);
+    // A path prefix, for an AI app under one path of a larger site; segments separated by single slashes only.
+    expect(isValidHostPattern("https://chat.newai.example/c/*")).toBe(true);
+    expect(isValidHostPattern("https://huggingface.co/chat*")).toBe(true);
+    expect(isValidHostPattern("https://huggingface.co/chat//x*")).toBe(false);
+    expect(isValidHostPattern("https://huggingface.co/chat")).toBe(false);
+    expect(isValidHostPattern("https://huggingface.co/ch at*")).toBe(false);
     expect(domainOfHostPattern("https://*.example.ai/*")).toBe("example.ai");
+    expect(domainOfHostPattern("https://huggingface.co/chat*")).toBe("huggingface.co");
   });
 
   it("refuses a profile with any wrong field", () => {
     expect(validateSiteProfile(NEW_SITE)).not.toBeNull();
-    expect(validateSiteProfile({ ...NEW_SITE, app_id: "Deep Seek" })).toBeNull();
+    expect(validateSiteProfile({ ...NEW_SITE, app_id: "New Chat" })).toBeNull();
     expect(validateSiteProfile({ ...NEW_SITE, name: "" })).toBeNull();
     expect(validateSiteProfile({ ...NEW_SITE, host_patterns: [] })).toBeNull();
     expect(validateSiteProfile({ ...NEW_SITE, known_input_selectors: [] })).toBeNull();
@@ -107,9 +144,9 @@ describe("a synced catalogue", () => {
     expect(catalogue.source).toBe("server");
     expect(catalogue.version).toBe("2027.01.1");
     expect(catalogue.fallbacks).toEqual([]);
-    expect(isCatalogueAiHost("chat.deepseek.com")).toBe(true);
+    expect(isCatalogueAiHost("chat.newai.example")).toBe(true);
     expect(isCatalogueAiHost("example.org")).toBe(false);
-    expect(detectAppProfile({ domain: "chat.deepseek.com" }).profile.app_id).toBe("deepseek");
+    expect(detectAppProfile({ domain: "chat.newai.example" }).profile.app_id).toBe("newchat");
     expect(getAllAppProfiles().at(-1)?.app_id).toBe("generic_ai_app");
   });
 
@@ -130,12 +167,15 @@ describe("a synced catalogue", () => {
     // Claude keeps its built-in profile; the broken unknown site is dropped; the valid new site is in.
     expect(byId(catalogue, "claude")?.known_input_selectors).toEqual(byId(resolveSiteCatalogue(null), "claude")?.known_input_selectors);
     expect(byId(catalogue, "brokensite")).toBeUndefined();
-    expect(byId(catalogue, "deepseek")).toBeDefined();
+    expect(byId(catalogue, "newchat")).toBeDefined();
   });
 
   it("keeps built-in sites the server does not mention", () => {
     const catalogue = resolveSiteCatalogue({ site_profiles_version: "2027.01.4", site_profiles: [NEW_SITE] });
-    expect(catalogue.profiles.map((profile) => profile.app_id)).toEqual(["deepseek", "chatgpt", "claude", "gemini", "perplexity", "generic_ai_app"]);
+    const ids = catalogue.profiles.map((profile) => profile.app_id);
+    expect(ids.slice(0, 4)).toEqual(["newchat", "chatgpt", "claude", "gemini"]);
+    expect(ids).toHaveLength(builtinJson.profiles.length + 1);
+    expect(ids.at(-1)).toBe("generic_ai_app");
   });
 
   it("uses the built-in catalogue when the whole answer is malformed", () => {
@@ -150,7 +190,7 @@ describe("a synced catalogue", () => {
     ]) {
       const catalogue = resolveSiteCatalogue(raw);
       expect(catalogue.source).toBe("builtin");
-      expect(byId(catalogue, "deepseek")).toBeUndefined();
+      expect(byId(catalogue, "newchat")).toBeUndefined();
     }
   });
 
@@ -159,6 +199,20 @@ describe("a synced catalogue", () => {
     const catalogue = resolveSiteCatalogue({ site_profiles_version: "big", site_profiles: many });
     expect(catalogue.profiles.filter((profile) => profile.app_id.startsWith("site_"))).toHaveLength(MAX_PROFILES);
     expect(catalogue.fallbacks).toContain("__truncated__");
+  });
+
+  it("leaves out the sites the administrator turned off, never the generic profile", () => {
+    const catalogue = resolveSiteCatalogue({
+      site_profiles_version: "2027.01.6",
+      site_profiles: [NEW_SITE],
+      site_profiles_disabled: ["deepseek", "newchat", "generic_ai_app", "Bad Id", 7],
+    });
+    expect(catalogue.disabled).toEqual(["deepseek", "newchat"]);
+    expect(byId(catalogue, "deepseek")).toBeUndefined();
+    expect(byId(catalogue, "newchat")).toBeUndefined();
+    expect(byId(catalogue, "generic_ai_app")).toBeDefined();
+    applySiteCatalogue({ site_profiles_version: "2027.01.6", site_profiles: [NEW_SITE], site_profiles_disabled: ["deepseek"] });
+    expect(detectAppProfile({ domain: "chat.deepseek.com", title: "DeepSeek - Into the Unknown" }).profile.app_id).toBe("generic_ai_app");
   });
 
   it("is the catalogue in use until reset", () => {
