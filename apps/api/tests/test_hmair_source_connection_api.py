@@ -140,7 +140,7 @@ def test_source_connection_authority_guidance_is_visible_before_hmair_rollout(
     assert authority_response.status_code == 200, authority_response.text
     body = authority_response.json()
     assert body["authoritative_denominator_complete"] is False
-    assert "Connect identity/SCIM" in body["how_to_get_full_authority"][0]
+    assert "Connect the identity provider" in body["how_to_get_full_authority"][0]
 
 
 @pytest.fixture()

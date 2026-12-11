@@ -205,7 +205,7 @@ def seed_connectors(db, tenant: Tenant) -> None:
         ("Microsoft Entra ID Connector", "entra_id", "identity"),
         ("Okta Connector", "okta", "identity"),
         ("AWS Connector", "aws", "cloud"),
-        ("Azure Connector", "azure", "cloud"),
+        ("Azure OpenAI Connector", "azure_openai", "ai_platform"),
         ("OpenAI Connector", "openai", "ai_platform"),
         ("Gemini Connector", "gemini", "ai_platform"),
         ("Anthropic Connector", "anthropic", "ai_platform"),
