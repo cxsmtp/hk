@@ -812,7 +812,8 @@ function normalizeManagedBoolean(value: unknown): boolean {
 function firstManagedValue(managed: Record<string, unknown>, keys: string[]): unknown {
   for (const key of keys) {
     const value = managed[key];
-    if (value !== undefined && value !== null && String(value).trim() !== "") {
+    // A placeholder an administrator never filled in (__HAWK_TENANT_ID__) is no value.
+    if (value !== undefined && value !== null && String(value).trim() !== "" && !/^__HAWK_[A-Z_]+__$/.test(String(value).trim())) {
       return value;
     }
   }

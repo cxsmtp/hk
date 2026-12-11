@@ -2,6 +2,12 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.49 — 2026-12-11 14:28 UTC · [#58](https://github.com/cxsmtp/hk/pull/58)
+
+- **A rollout script filled in by find-and-replace now enrols the computers.** The Windows, macOS and Linux scripts checked for a missing token by comparing it with the placeholder text itself. Replacing `__HAWK_ENROLLMENT_TOKEN__` everywhere also changed that check, so the token counted as missing: the extension was installed, but the computers never enrolled. The check now matches any value that still reads `__HAWK_…__`, which a find-and-replace leaves alone. Found by running the Linux script for real and installing the signed extension in Chromium from a Hawk AI server.
+- **The extension ignores a placeholder nobody filled in.** A Google Admin policy file uploaded as downloaded gave the extension `__HAWK_ENROLLMENT_TOKEN__` as its token and `__HAWK_TENANT_ID__` as its tenant. The extension now treats these as unset, and people sign in instead.
+- **The Silent rollout page's notes are corrected.** A server on plain http:// does not stop the install: the browsers check the package against the SHA-256 in the update feed. The page now says the real risk, that the enrolment token and everything the extension reports travel unencrypted. The managed-computer requirement is now stated for Windows and macOS only, since Linux computers install without enrolment.
+
 ## HK-00.03.48 — 2026-12-11 14:15 UTC · [#57](https://github.com/cxsmtp/hk/pull/57)
 
 - **Release signing waits out longer outages.** On 0.3.47 the signing log (Sigstore Rekor) was down for more than 8 minutes, so all four tries failed and the web image was left unsigned. Each signing step now gets a fifth try after a further 15 minutes, and the image build time limit is raised to match. Only the last failure fails the build.
