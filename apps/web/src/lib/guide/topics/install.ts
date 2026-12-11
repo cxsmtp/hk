@@ -66,14 +66,14 @@ export const install: GuideTopic = {
               "label": "Podman",
               "lines": [
                 "podman pull ghcr.io/cxsmtp/hk-appliance:latest",
-                "podman stop -t 60 hawk-ai && podman rm hawk-ai && podman run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
+                "podman stop -t 60 hawk-ai && podman rm hawk-ai && podman run -d --name hawk-ai --restart unless-stopped --label ai.hawk.appliance=app --security-opt label=disable -v \"$XDG_RUNTIME_DIR/podman/podman.sock:/run/hawk/engine.sock\" -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
               ]
             },
             {
               "label": "Docker",
               "lines": [
                 "docker pull ghcr.io/cxsmtp/hk-appliance:latest",
-                "docker stop -t 60 hawk-ai && docker rm hawk-ai && docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
+                "docker stop -t 60 hawk-ai && docker rm hawk-ai && docker run -d --name hawk-ai --restart unless-stopped --label ai.hawk.appliance=app --security-opt label=disable -v /var/run/docker.sock:/run/hawk/engine.sock -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
               ]
             }
           ],

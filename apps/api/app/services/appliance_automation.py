@@ -29,7 +29,7 @@ def _hour(hour: int | None) -> int:
 def _run_args(tag: str, env: Mapping[str, str]) -> str:
     """The part of `run` after the engine's name: the same container as the install command makes."""
 
-    return appliance.run_command(tag, env, engine="docker").split(" ", 1)[1]
+    return appliance.run_command(tag, env, engine="docker", self_update=False).split(" ", 1)[1]
 
 
 def update_script(engine: str, tag: str, env: Mapping[str, str]) -> str:

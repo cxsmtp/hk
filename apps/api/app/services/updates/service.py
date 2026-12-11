@@ -17,6 +17,7 @@ companion.py, apps/updater):
 from __future__ import annotations
 
 import datetime as dt
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -43,8 +44,10 @@ IMAGES = ("api", "web", "proxy")
 APPLIANCE_IMAGES = ("appliance",)
 CHANNELS = ("latest", "stable")
 VERSION_LABEL = "org.opencontainers.image.version"
-#: Registry reads a check may make for tags it has not seen before; the rest follow on the next check.
-NEW_READS_PER_CHECK = 150
+#: Registry reads a check may make for tags it has not seen before (newest first); the rest follow on the next check.
+NEW_READS_PER_CHECK = 60
+#: Registry reads made at once: a first check read one tag after another and took 40 s or more.
+PARALLEL_READS = 8
 SETTINGS_FILE = "update-settings.json"
 CACHE_FILE = "update-published.json"
 #: Outside its hour, auto-update still looks at most this often, so the page can say what is waiting.
@@ -53,6 +56,23 @@ LOOK_OUTSIDE_HOUR_SECONDS = 55 * 60
 Record = Callable[..., None]
 
 logger = logging.getLogger(__name__)
+
+
+def _read_all(read: Callable[[str], Any], refs: list[str]) -> dict[str, Any]:
+    """``read`` of each ref, PARALLEL_READS at a time: {ref: result, or the UpdateError it raised}."""
+
+    refs = list(dict.fromkeys(refs))
+    if not refs:
+        return {}
+
+    def one(ref: str) -> Any:
+        try:
+            return read(ref)
+        except UpdateError as error:
+            return error
+
+    with ThreadPoolExecutor(max_workers=min(PARALLEL_READS, len(refs))) as pool:
+        return dict(zip(refs, pool.map(one, refs)))
 
 
 def compare_versions(a: str, b: str) -> int:
@@ -194,11 +214,10 @@ class UpdateService:
         env = self._appliance_env()
         selfup = self.self_update()
         settings = self.settings()
-        on = selfup["socketMounted"]
         return {
             **appliance.status(self.running_version, env),
-            "commandTemplate": appliance.update_commands("{tag}", env, self_update=on, socket=selfup["socket"] or None),
-            "commandTemplates": appliance.update_command_sets("{tag}", env, self_update=on, socket=selfup["socket"] or None),
+            "commandTemplate": appliance.update_commands("{tag}", env, socket=selfup["socket"] or None),
+            "commandTemplates": appliance.update_command_sets("{tag}", env, socket=selfup["socket"] or None),
             "selfUpdate": {
                 **selfup,
                 "enable": appliance.self_update_commands(settings["channel"], env),
@@ -213,7 +232,8 @@ class UpdateService:
         s = s if isinstance(s, dict) else {}
         hour = s.get("windowHour")
         return {
-            "auto": s.get("auto") is True,
+            # On unless someone turned it off: Hawk AI keeps itself up to date (0.3.54).
+            "auto": s.get("auto") is not False,
             "windowHour": hour if isinstance(hour, int) and not isinstance(hour, bool) and 0 <= hour <= 23 else None,
             "channel": s.get("channel") if s.get("channel") in CHANNELS else "latest",
             "lastAutoAt": s.get("lastAutoAt"),
@@ -291,27 +311,30 @@ class UpdateService:
             problems: list[str] = []
             files_error = ""
             reads = 0
+            to_read = [t for t in wanted if not ((remembered.get(t) if t not in CHANNELS else None) or {}).get("digest")][:NEW_READS_PER_CHECK]
+            manifests = _read_all(registry.manifest, to_read)
             for tag in wanted:
                 kept = remembered.get(tag) if tag not in CHANNELS else None
                 if kept and kept.get("digest"):
                     by_tag[tag] = kept
                     continue
-                if reads >= NEW_READS_PER_CHECK:
+                if tag not in manifests:
                     continue
                 reads += 1
-                try:
-                    digest = registry.manifest(tag)["digest"]
-                except UpdateError as error:
-                    problems.append(str(error))
+                result = manifests[tag]
+                if isinstance(result, UpdateError):
+                    problems.append(str(result))
                     continue
+                digest = result["digest"]
                 cached = known.get(digest) or {}
                 by_tag[tag] = {"digest": digest, "version": tag if VERSION.match(tag) else cached.get("version", ""), "created": cached.get("created", ""), "revision": cached.get("revision", "")}
             version_of = {by_tag[t]["digest"]: t for t in version_tags if t in by_tag}
             # The build date and commit are in the image's configuration. One failed read is enough: the rest would fail
             # the same way (ghcr.io serves it from pkg-containers.githubusercontent.com).
+            need_image: list[str] = []
             for tag in wanted:
                 entry = by_tag.get(tag)
-                if not entry or files_error:
+                if not entry:
                     continue
                 entry["version"] = entry.get("version") or version_of.get(entry["digest"], "")
                 if entry["version"] and entry.get("created"):
@@ -319,10 +342,22 @@ class UpdateService:
                 if reads >= NEW_READS_PER_CHECK and tag not in remembered:
                     continue
                 reads += 1
-                try:
-                    image = registry.image(entry["digest"])
-                except UpdateError as error:
-                    files_error = str(error)
+                need_image.append(tag)
+            # The first read says whether the files can be read at all; the rest are read together.
+            images: dict[str, Any] = {}
+            if need_image:
+                images.update(_read_all(registry.image, [by_tag[need_image[0]]["digest"]]))
+                if not isinstance(next(iter(images.values())), UpdateError):
+                    images.update(_read_all(registry.image, [by_tag[t]["digest"] for t in need_image[1:]]))
+            for tag in need_image:
+                entry = by_tag[tag]
+                if files_error:
+                    break
+                image = images.get(entry["digest"])
+                if image is None:
+                    continue
+                if isinstance(image, UpdateError):
+                    files_error = str(image)
                     continue
                 if not VERSION.match(entry.get("version") or ""):
                     entry["version"] = str(image["labels"].get(VERSION_LABEL) or "")
@@ -477,6 +512,11 @@ class UpdateService:
         now = now or dt.datetime.now(dt.timezone.utc)
         settings = self.settings()
         if not settings["auto"]:
+            # Off: nothing is installed, but the page still knows what is published (it said "up to date" from a
+            # check made days before).
+            checked = _parse((self.last_check or {}).get("at"))
+            if not checked or (now - checked).total_seconds() >= LOOK_OUTSIDE_HOUR_SECONDS:
+                self.check()
             return None
 
         def say(result: str) -> None:

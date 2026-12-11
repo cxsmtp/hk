@@ -1,7 +1,7 @@
 /**
  * Settings → Updates: what the page shows, laid out and worded as FTR Command Center's Updates page
  * (public/js/settings.js `updates()`), with what happens behind it from CxMissionZero (/settings/guide/updates,
- * /settings/guide/updates): the versions published as image tags, newest 3 then "Load 10 more", auto-update off by default
+ * /settings/guide/updates): the versions published as image tags, newest 3 then "Load 10 more", auto-update on by default
  * with an install hour, the latest and stable channels, and software integrity's five states.
  * The API is app/api/routers/updates.py.
  */
@@ -42,7 +42,7 @@ export type UpdateSettings = { auto: boolean; windowHour: number | null; channel
 export type CommandVariant = { id?: string; label: string; lines: string[]; note?: string; engine?: string; system?: string };
 
 /**
- * Self-update of the one-container install (app/services/updates/selfupdate.py): opt-in, with the container engine's
+ * Self-update of the one-container install (app/services/updates/selfupdate.py): on with the container engine's
  * socket mounted at /run/hawk/engine.sock. `reason` says why it is not available; `enable` is the start command with
  * the socket, per engine; `hostAutomation` what the machine can run instead (Quadlet, cron, LaunchAgent, Scheduled Task).
  */

@@ -432,3 +432,14 @@ def test_every_debian_package_the_appliance_installs_is_pinned_to_a_version() ->
     for line in installs:
         for package in line.split():
             assert "=" in package, f"{package} has no version (pin it, as Dockerfile.api does)"
+
+
+def test_nothing_in_the_container_writes_python_caches_beside_the_code() -> None:
+    """The integrity check lists every file the release built: a __pycache__/*.pyc written at run time showed up as
+    "6 added" (0.3.52, from the self-update service, which runs as root). Neither the image's Python nor the
+    self-update script (isolated with -I, which ignores PYTHON* variables) writes them."""
+
+    dockerfile = (ROOT / "infra/Dockerfile.appliance").read_text(encoding="utf-8")
+    assert re.search(r"^\s*PYTHONDONTWRITEBYTECODE=1 \\$", dockerfile, re.M)
+    shebang = (ROOT / "infra/appliance/rootfs/usr/local/bin/hawk-appliance").read_text(encoding="utf-8").splitlines()[0]
+    assert shebang == "#!/usr/local/bin/python3 -IB"
