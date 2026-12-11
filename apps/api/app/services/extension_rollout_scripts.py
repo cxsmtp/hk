@@ -194,12 +194,20 @@ OS_VERSION="macOS $(sw_vers -productVersion 2>/dev/null || echo unknown)"
 CONSOLE_USER=$(stat -f %Su /dev/console 2>/dev/null || true)
 case "$CONSOLE_USER" in root|_mbsetupuser|loginwindow) CONSOLE_USER="" ;; esac
 HOST_VALUE="${{LOCAL_HOST_NAME:-$COMPUTER_NAME}}"
+PLISTBUDDY="${{PLISTBUDDY:-/usr/libexec/PlistBuddy}}"
 
 for DOMAIN in {domains}; do
   PREFS="/Library/Managed Preferences/$DOMAIN"
-  # ExtensionInstallForcelist: this extension's entry added once, other entries kept.
-  if ! defaults read "$PREFS" ExtensionInstallForcelist 2>/dev/null | grep -q "$EXTENSION_ID"; then
-    defaults write "$PREFS" ExtensionInstallForcelist -array-add "$EXTENSION_ID;$UPDATE_URL"
+  # ExtensionInstallForcelist: this extension's entry with this server's update URL, other extensions' entries kept.
+  # An older entry for this extension (an earlier server address) is replaced, or the browser keeps the old server.
+  WANT="$EXTENSION_ID;$UPDATE_URL"
+  LIST=$("$PLISTBUDDY" -c "Print :ExtensionInstallForcelist" "$PREFS.plist" 2>/dev/null | sed -n 's/^    //p' || true)
+  if ! printf '%s\n' "$LIST" | grep -qxF "$WANT"; then
+    defaults delete "$PREFS" ExtensionInstallForcelist 2>/dev/null || true
+    defaults write "$PREFS" ExtensionInstallForcelist -array "$WANT"
+    printf '%s\n' "$LIST" | while IFS= read -r ITEM; do
+      case "$ITEM" in "" | "$EXTENSION_ID;"*) ;; *) defaults write "$PREFS" ExtensionInstallForcelist -array-add "$ITEM" ;; esac
+    done
   fi
   defaults write "$PREFS" ExtensionSettings -dict-add "$EXTENSION_ID" "$SETTINGS_DICT"
 

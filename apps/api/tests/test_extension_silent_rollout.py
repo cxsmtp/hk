@@ -405,6 +405,99 @@ def test_scripts_without_a_tenant_leave_the_tenant_to_sign_in(tmp_path) -> None:
         assert settings["browser"] == ("edge" if "edge" in folder else "brave" if "brave" in folder else "chrome")
 
 
+_FAKE_DEFAULTS = r"""
+import json, os, sys
+store = os.environ["FAKE_PREFS"]
+
+def path(domain):
+    return os.path.join(store, domain.strip("/").replace("/", "_") + ".json")
+
+def load(domain):
+    try:
+        return json.load(open(path(domain)))
+    except FileNotFoundError:
+        return {}
+
+def save(domain, data):
+    json.dump(data, open(path(domain), "w"))
+
+if os.path.basename(sys.argv[0]) == "PlistBuddy":
+    # PlistBuddy -c "Print :Key" FILE.plist, printed the way the real one prints an array.
+    key, file = sys.argv[2].split(":", 1)[1], sys.argv[3]
+    value = load(file[: -len(".plist")]).get(key)
+    if value is None:
+        sys.exit(1)
+    print("Array {"); [print("    " + item) for item in value]; print("}")
+    sys.exit(0)
+verb, domain, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+data = load(domain)
+if verb == "delete":
+    if args[0] not in data:
+        sys.exit(1)
+    del data[args[0]]
+elif verb == "write":
+    key, kind, rest = args[0], args[1], args[2:]
+    if kind == "-array":
+        data[key] = list(rest)
+    elif kind == "-array-add":
+        data[key] = data.get(key, []) + list(rest)
+    elif kind == "-dict-add":
+        data.setdefault(key, {})[rest[0]] = rest[1]
+    else:
+        data[key] = rest[0]
+save(domain, data)
+"""
+
+
+def _run_macos_script(text: str, root: Path) -> dict[str, dict]:
+    """The macOS script, run for real with sh against stand-ins for defaults and PlistBuddy that keep each managed
+    preferences domain as JSON under root (this is not a Mac); returns domain -> values."""
+    import json as _json
+    import stat
+    import subprocess
+    import sys
+
+    bin_dir, store = root / "bin", root / "prefs"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    store.mkdir(parents=True, exist_ok=True)
+    for name in ("defaults", "PlistBuddy"):
+        tool = bin_dir / name
+        tool.write_text(f"#!{sys.executable}\n{_FAKE_DEFAULTS}")
+        tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    script = text.replace('if [ "$(id -u)" -ne 0 ]; then', "if false; then")
+    (root / "rollout.sh").write_text(script)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "PLISTBUDDY": str(bin_dir / "PlistBuddy"), "FAKE_PREFS": str(store)}
+    subprocess.run(["sh", str(root / "rollout.sh")], check=True, capture_output=True, timeout=30, env=env)
+    return {f.stem: _json.loads(f.read_text()) for f in store.glob("*.json")}
+
+
+def test_the_macos_script_replaces_an_entry_for_an_earlier_server_and_keeps_other_extensions(tmp_path) -> None:
+    # The macOS script added this extension's forcelist entry only if none named it, so after moving the server to a
+    # new address the browser kept fetching updates from the old one. It now replaces it and leaves other entries alone.
+    ext = "a" * 32
+    old = rollout.scripts(extension_id=ext, update_url="https://old.example.com/api/downloads/extension-updates.xml", api_base_url="https://old.example.com/api", tenant_id="t1", token=None)
+    root = tmp_path / "mac"
+    first = _run_macos_script(old["macos"]["text"], root)
+    chrome = next(k for k in first if k.endswith("com.google.Chrome"))
+    assert first[chrome]["ExtensionInstallForcelist"] == [f"{ext};https://old.example.com/api/downloads/extension-updates.xml"]
+
+    # Another extension an admin force-installs, then the server moves.
+    store = root / "prefs" / f"{chrome}.json"
+    data = __import__("json").loads(store.read_text())
+    data["ExtensionInstallForcelist"].append("b" * 32 + ";https://clients2.google.com/service/update2/crx")
+    store.write_text(__import__("json").dumps(data))
+    new = rollout.scripts(extension_id=ext, update_url="https://new.example.com/api/downloads/extension-updates.xml", api_base_url="https://new.example.com/api", tenant_id="t1", token=None)
+    second = _run_macos_script(new["macos"]["text"], root)
+    assert second[chrome]["ExtensionInstallForcelist"] == [
+        f"{ext};https://new.example.com/api/downloads/extension-updates.xml",
+        "b" * 32 + ";https://clients2.google.com/service/update2/crx",
+    ]
+    settings = second[f"{chrome}.extensions.{ext}"]
+    assert settings["api_base_url"] == "https://new.example.com/api" and settings["tenant_id"] == "t1"
+    # Running it again changes nothing.
+    assert _run_macos_script(new["macos"]["text"], root)[chrome]["ExtensionInstallForcelist"] == second[chrome]["ExtensionInstallForcelist"]
+
+
 def test_script_values_that_could_break_out_are_refused() -> None:
     with pytest.raises(ValueError):
         rollout.scripts(extension_id="a" * 32, update_url="https://x/u.xml", api_base_url="https://x/api'; rm -rf /", tenant_id="t", token=None)

@@ -23,6 +23,8 @@ DOCKERFILES = {name: ROOT / f"infra/Dockerfile.{name}" for name in ("api", "web"
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
 
 
+RETRY = re.compile(r"\(retry( \d)?\)$")
+
 def text(path: str) -> str:
     return (ROOT / path).read_text(encoding="utf-8")
 
@@ -281,7 +283,7 @@ def test_the_release_makes_signs_and_attaches_cyclonedx_sboms() -> None:
     publish = [step for step in release["jobs"]["publish"]["steps"]]
     names = [step.get("name", "") for step in publish]
     assert "SBOM of the image, for amd64 and arm64" in names
-    first = lambda steps: [s for s in steps if str(s.get("uses", "")).startswith("actions/attest-sbom@") and not s.get("name", "").endswith("(retry)")]  # noqa: E731
+    first = lambda steps: [s for s in steps if str(s.get("uses", "")).startswith("actions/attest-sbom@") and not RETRY.search(s.get("name", ""))]  # noqa: E731
     assert len(first(publish)) == 2
     deps = release["jobs"]["dependency-sbom"]["steps"]
     assert len(first(deps)) == 2
@@ -294,21 +296,31 @@ def test_the_release_makes_signs_and_attaches_cyclonedx_sboms() -> None:
     assert "SYFT_FILE_METADATA_SELECTION: none" in source
 
 
-def test_every_signing_step_is_retried_once_when_the_transparency_log_fails() -> None:
-    """Sigstore's transparency log (Rekor) sometimes answers 500, which cancelled whole release builds (0.3.41 and 0.3.42).
-    Each signing step may fail once; the same step then runs again after a pause, and a second failure fails the build."""
+def test_every_signing_step_is_tried_four_times_when_the_transparency_log_fails() -> None:
+    """Sigstore's transparency log (Rekor) sometimes answers 500, which cancelled whole release builds (0.3.41 and 0.3.42),
+    and on 0.3.44 a single retry after 30 s was not enough. Each signing step is tried again after 30 s, 120 s and 300 s;
+    only the last try may fail the build, and every try signs the same thing."""
 
     release = workflow("release.yml")
     for job_name, job in release["jobs"].items():
         steps = job.get("steps", [])
         for index, step in enumerate(steps):
             uses = str(step.get("uses", ""))
-            if not uses.startswith(("actions/attest-sbom@", "actions/attest-build-provenance@")) or step["name"].endswith("(retry)"):
+            if not uses.startswith(("actions/attest-sbom@", "actions/attest-build-provenance@")) or RETRY.search(step["name"]):
                 continue
             assert step.get("continue-on-error") is True and step.get("id"), (job_name, step["name"])
-            retry = next(s for s in steps[index + 1 :] if s.get("name") == f"{step['name']} (retry)")
-            assert retry["if"] == f"steps.{step['id']}.outcome == 'failure'" and retry["uses"] == uses and retry.get("with") == step.get("with")
-            assert "continue-on-error" not in retry, "a second failure must fail the build"
+            previous = step
+            for suffix, pause in (("(retry)", 30), ("(retry 2)", 120), ("(retry 3)", 300)):
+                at = next(i for i, s in enumerate(steps) if s.get("name") == f"{step['name']} {suffix}")
+                wait, retry = steps[at - 1], steps[at]
+                condition = f"steps.{previous['id']}.outcome == 'failure'"
+                assert wait["run"] == f"sleep {pause}" and wait["if"] == condition, (job_name, wait["name"])
+                assert retry["if"] == condition and retry["uses"] == uses and retry.get("with") == step.get("with")
+                if suffix == "(retry 3)":
+                    assert "continue-on-error" not in retry, "the last failure must fail the build"
+                else:
+                    assert retry.get("continue-on-error") is True and retry.get("id"), (job_name, retry["name"])
+                previous = retry
 
 
 def test_images_are_scanned_and_a_fixable_high_or_critical_fails() -> None:
