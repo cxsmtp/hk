@@ -7,12 +7,17 @@
  * Text is plain, with three marks only: `code` (a command, a setting or a file), **bold** and [a link](/settings/…).
  */
 
-/** One piece of a topic: a paragraph, a list, numbered steps, commands to type, a table or a note. */
+/** One way to type commands on the machine that runs Hawk AI: an engine or a system, and its lines. */
+export type GuideCommandVariant = { label: string; lines: string[]; note?: string };
+
+/** One piece of a topic: a paragraph, a list, numbered steps, commands to type (one set, or one per engine: Podman
+ * first, Docker second, shown as tabs with a Copy button per line), a table or a note. */
 export type GuideBlock =
   | { kind: "p"; text: string }
   | { kind: "list"; items: string[] }
   | { kind: "steps"; items: string[] }
   | { kind: "code"; lines: string[]; caption?: string }
+  | { kind: "commands"; variants: GuideCommandVariant[]; caption?: string }
   | { kind: "table"; head: string[]; rows: string[][] }
   | { kind: "note"; tone: "info" | "warn"; text: string };
 

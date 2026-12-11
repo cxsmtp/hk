@@ -38,9 +38,28 @@ export type UpdaterState = {
 
 export type UpdateSettings = { auto: boolean; windowHour: number | null; channel: "latest" | "stable"; lastAutoAt: string | null; lastAutoResult: string };
 
+/** Commands for the machine that runs Hawk AI, one set per engine or system (Podman first, Docker second). */
+export type CommandVariant = { id?: string; label: string; lines: string[]; note?: string; engine?: string; system?: string };
+
 /**
- * Hawk AI in one container (infra/Dockerfile.appliance, app/services/appliance.py): no updater, so the page shows the
- * two commands that update it, typed on the machine that runs it. `commandTemplate` holds `{tag}` for the version.
+ * Self-update of the one-container install (app/services/updates/selfupdate.py): opt-in, with the container engine's
+ * socket mounted at /run/hawk/engine.sock. `reason` says why it is not available; `enable` is the start command with
+ * the socket, per engine; `hostAutomation` what the machine can run instead (Quadlet, cron, LaunchAgent, Scheduled Task).
+ */
+export type SelfUpdate = {
+  available: boolean;
+  reason: string;
+  engine: string;
+  socketMounted?: boolean;
+  socket?: string;
+  enable: CommandVariant[];
+  hostAutomation: CommandVariant[];
+};
+
+/**
+ * Hawk AI in one container (infra/Dockerfile.appliance, app/services/appliance.py): it updates itself when started
+ * for self-update; otherwise the page shows the two commands that update it, typed on the machine that runs it, for
+ * Podman and Docker. `commandTemplate` (Docker's, kept for older pages) and `commandTemplates` hold `{tag}`.
  */
 export type ApplianceState = {
   container: string;
@@ -48,15 +67,18 @@ export type ApplianceState = {
   image: string;
   commands: string[];
   commandTemplate: string[];
+  commandTemplates?: { podman: string[]; docker: string[] };
   restart: string;
+  restartCommands?: { podman: string; docker: string };
   running: string;
+  selfUpdate?: SelfUpdate;
 };
 
 export type UpdatesStatus = {
   /** "appliance" in the one-container install; "compose" (or absent, from an older API) otherwise. */
   mode?: "appliance" | "compose";
   /** Installed by the installer image (Podman on macOS or Windows): updated by running it again; null otherwise. */
-  installer?: { commandTemplate: string } | null;
+  installer?: { commandTemplate: string; commandTemplates?: { podman: string; docker: string } } | null;
   appliance?: ApplianceState | null;
   image: string;
   images: Record<string, string>;
@@ -133,10 +155,38 @@ export type VersionRow = {
 /** True in the one-container install (HAWK_APPLIANCE): updates are two commands on the machine, not a click. */
 export const isAppliance = (u: Pick<UpdatesStatus, "mode" | "appliance"> | null | undefined): boolean => Boolean(u && u.mode === "appliance" && u.appliance);
 
-/** The two commands that put the one-container install on `tag` (a version, latest or stable). */
+const safeTag = (tag: string): string => (/^[0-9A-Za-z._-]{1,64}$/.test(tag) ? tag : "latest");
+
+/** The two commands that put the one-container install on `tag` (a version, latest or stable): Docker's. */
 export function applianceCommands(a: Pick<ApplianceState, "commandTemplate">, tag: string): string[] {
-  const safe = /^[0-9A-Za-z._-]{1,64}$/.test(tag) ? tag : "latest";
-  return a.commandTemplate.map((line) => line.split("{tag}").join(safe));
+  return a.commandTemplate.map((line) => line.split("{tag}").join(safeTag(tag)));
+}
+
+/** The same two commands for Podman, then Docker (an older API sends Docker's only: Podman's are the same words). */
+export function applianceCommandVariants(a: Pick<ApplianceState, "commandTemplate" | "commandTemplates">, tag: string): CommandVariant[] {
+  const fill = (lines: string[]) => lines.map((line) => line.split("{tag}").join(safeTag(tag)));
+  const docker = a.commandTemplates?.docker ?? a.commandTemplate;
+  const podman = a.commandTemplates?.podman ?? docker.map((line) => line.replace(/\bdocker /g, "podman "));
+  return [
+    { id: "podman", label: "Podman", lines: fill(podman) },
+    { id: "docker", label: "Docker", lines: fill(docker) },
+  ];
+}
+
+/** True when the one-container install updates itself (the engine's socket answers and it found its container). */
+export const selfUpdates = (u: Partial<Pick<UpdatesStatus, "mode" | "appliance">> | null | undefined): boolean => Boolean(u && isAppliance(u as UpdatesStatus) && u.appliance?.selfUpdate?.available);
+
+/** Why the one-container install does not update itself, as the card says it. */
+export function selfUpdateReason(a: Pick<ApplianceState, "selfUpdate"> | null | undefined): string {
+  return a?.selfUpdate?.reason || "Hawk AI can't reach the container engine on this machine: the container was started without the engine's socket.";
+}
+
+/** The installer image's command, for Podman then Docker. */
+export function installerVariants(i: { commandTemplate: string; commandTemplates?: { podman: string; docker: string } }, tag: string): CommandVariant[] {
+  const fill = (line: string) => line.split("{tag}").join(safeTag(tag));
+  const podman = i.commandTemplates?.podman ?? i.commandTemplate;
+  const docker = i.commandTemplates?.docker ?? "";
+  return [{ id: "podman", label: "Podman", lines: [fill(podman)] }, ...(docker ? [{ id: "docker", label: "Docker", lines: [fill(docker)] }] : [])];
 }
 
 /** A version's chips and its one action: Update now (newer), Roll back to this (older), nothing for the running one;
@@ -150,7 +200,7 @@ export function versionRow(v: PublishedVersion, u: Pick<UpdatesStatus, "running"
   if (v.tags.includes("stable")) chips.push(["ok", "Stable"]);
   if (failed) chips.push(["bad", "Failed to start"]);
   if (running) return { chips, action: null, why: "" };
-  if (isAppliance(u)) return { chips, action: "commands", why: "" };
+  if (isAppliance(u) && !selfUpdates(u)) return { chips, action: "commands", why: "" };
   if (!u.updater.connected || !u.updater.manages) return { chips, action: null, why: "not available" };
   return { chips, action: cmpVer(v.version, u.running.version) > 0 ? "update" : "rollback", why: "" };
 }
@@ -170,7 +220,7 @@ export function updaterCallout(updater: UpdaterState, installer?: { commandTempl
   return "";
 }
 
-/** The overlay while the updater works (FTR's waitForRestart). */
+/** The overlay while the updater (or the one container's self-update) works (FTR's waitForRestart). */
 export const SWITCHING_TEXT =
   "A backup is taken first. Hawk AI stops for the few seconds the new version takes to start, and this page reloads on it by itself. If it does not come up within 150 s, the version before is put back by itself, with its data.";
 

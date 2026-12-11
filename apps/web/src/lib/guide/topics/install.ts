@@ -5,7 +5,7 @@ import type { GuideTopic } from "../types";
 export const install: GuideTopic = {
   slug: "install",
   title: "Install on one Linux machine",
-  summary: "One command that pulls Hawk AI as one image and runs it, how to update it, the same on macOS and Windows with Podman (and how to trust its certificate), and for larger installations the installer, the settings in deploy/.env and the first administrator's sign-in.",
+  summary: "One command that pulls Hawk AI as one image and runs it (Podman or Docker), how to update it, how to let it update itself or have the machine update it, the same on macOS and Windows with Podman (and how to trust its certificate), and for larger installations the installer, the settings in deploy/.env and the first administrator's sign-in.",
   sections: [
     {
       id: "one-command",
@@ -14,17 +14,23 @@ export const install: GuideTopic = {
       blocks: [
         {
           kind: "p",
-          text: "On any Linux machine with Docker (or Podman), one command pulls Hawk AI as one image and runs it: the database, Redis, the API, the background work, the console and the HTTPS proxy, in one container, with everything they keep in one volume. Put the name people will type in their browser after `HAWK_HOST`:",
+          text: "On any Linux machine with Podman or Docker, one command pulls Hawk AI as one image and runs it: the database, Redis, the API, the background work, the console and the HTTPS proxy, in one container, with everything they keep in one volume. Put the name people will type in their browser after `HAWK_HOST`:",
         },
         {
-          kind: "code",
+          kind: "commands",
           caption: "Install and start:",
-          lines: ["docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data -e HAWK_HOST=hawk.example.com ghcr.io/cxsmtp/hk-appliance:latest"],
+          variants: [
+            { label: "Podman", lines: ["podman run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data -e HAWK_HOST=hawk.example.com ghcr.io/cxsmtp/hk-appliance:latest"], note: "As an ordinary user (rootless), Podman publishes ports above 1024 only: use -p 8443:8443 -p 8080:8080 -e PORT=8443 -e HTTP_REDIRECT_PORT=8080, or run it with sudo." },
+            { label: "Docker", lines: ["docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data -e HAWK_HOST=hawk.example.com ghcr.io/cxsmtp/hk-appliance:latest"] },
+          ],
         },
         {
-          kind: "code",
+          kind: "commands",
           caption: "Then read the first administrator's sign-in (shown once, after a minute or two):",
-          lines: ["docker logs hawk-ai"],
+          variants: [
+            { label: "Podman", lines: ["podman logs hawk-ai"] },
+            { label: "Docker", lines: ["docker logs hawk-ai"] },
+          ],
         },
         {
           kind: "list",
@@ -50,19 +56,190 @@ export const install: GuideTopic = {
       blocks: [
         {
           kind: "p",
-          text: "Pull the newer image, then make the container again on the same volume. [Settings → Updates](/settings/updates) lists the versions and shows these two commands for the one you choose (in place of a version, `latest` or `stable`); going back to an older version works the same way.",
+          text: "Started for self-update (next section), Hawk AI updates itself: [Settings → Updates](/settings/updates) has **Update now** and auto-update, as with the updater. Otherwise, pull the newer image, then make the container again on the same volume. Settings → Updates lists the versions and shows these two commands for the one you choose (in place of a version, `latest` or `stable`), with your container's names; going back to an older version works the same way.",
         },
         {
-          kind: "code",
+          kind: "commands",
           caption: "On the machine that runs Hawk AI:",
-          lines: [
-            "docker pull ghcr.io/cxsmtp/hk-appliance:latest",
-            "docker stop -t 60 hawk-ai && docker rm hawk-ai && docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest",
+          variants: [
+            {
+              "label": "Podman",
+              "lines": [
+                "podman pull ghcr.io/cxsmtp/hk-appliance:latest",
+                "podman stop -t 60 hawk-ai && podman rm hawk-ai && podman run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
+              ]
+            },
+            {
+              "label": "Docker",
+              "lines": [
+                "docker pull ghcr.io/cxsmtp/hk-appliance:latest",
+                "docker stop -t 60 hawk-ai && docker rm hawk-ai && docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
+              ]
+            }
           ],
         },
         {
           kind: "p",
           text: "The new container finds the database, the secrets and the settings in the volume, brings the database up to its version and starts; `docker logs hawk-ai` shows it. Make a backup first from [Settings → Backups & health](/settings/backups): backups and restores work as described in [Backups](/settings/guide/backups), and the page shows the one-container commands where they differ.",
+        },
+      ],
+    },
+    {
+      id: "self-update",
+      title: "Let it update itself (optional)",
+      who: "Whoever runs the server",
+      blocks: [
+        {
+          kind: "p",
+          text: "A container cannot replace itself on its own: it needs the container engine. Started with the engine's socket (and the label it finds itself by), Hawk AI updates itself from [Settings → Updates](/settings/updates), by **Update now** or auto-update, on the channel and in the hour chosen there. It checks the version as for any update (the registry's digest and the release workflow's signature), downloads it, takes a backup, then a short-lived helper container of the new version stops this one, keeps it aside with its database, starts the new one with the same settings (name, volume, ports, environment, restart policy, network) and waits up to 150 s for it to be healthy. If it does not come up, the helper removes it and starts the version before, with its data. The page shows the switch and reloads on the new version.",
+        },
+        {
+          kind: "note",
+          tone: "warn",
+          text: "The socket is powerful: with Docker or rootful Podman it is as good as root on the machine. Hawk AI uses it only for the few calls an update needs (pull its own image by digest; inspect, create, start, stop, rename and remove its own container, its `-previous` copy and the helper, all labelled `ai.hawk.appliance`), refuses anything else, and logs every step in the container's log. Only the root-run self-update service in the container holds it; the API, the console and the background work never do. Prefer **rootless Podman**: its socket gives no more than the user who runs it already has.",
+        },
+        {
+          kind: "commands",
+          caption: "Make the container again with the socket (the same volume: nothing is lost; for a new installation, add `-e HAWK_HOST=hawk.example.com` before the image). Settings → Updates shows these with your container's names and ports:",
+          variants: [
+            {
+              "label": "Podman (rootless, recommended)",
+              "lines": [
+                "systemctl --user enable --now podman.socket",
+                "loginctl enable-linger \"$USER\"",
+                "podman stop -t 60 hawk-ai && podman rm hawk-ai",
+                "podman run -d --name hawk-ai --restart unless-stopped --label ai.hawk.appliance=app --security-opt label=disable -v \"$XDG_RUNTIME_DIR/podman/podman.sock:/run/hawk/engine.sock\" -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
+              ],
+              "note": "The socket of your own user's Podman: the container can do no more than you can. enable-linger keeps it running when you sign out."
+            },
+            {
+              "label": "Podman (rootful)",
+              "lines": [
+                "sudo systemctl enable --now podman.socket",
+                "sudo podman stop -t 60 hawk-ai && sudo podman rm hawk-ai",
+                "sudo podman run -d --name hawk-ai --restart unless-stopped --label ai.hawk.appliance=app --security-opt label=disable -v /run/podman/podman.sock:/run/hawk/engine.sock -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
+              ],
+              "note": "The system's Podman socket is as powerful as root on this machine: prefer rootless Podman."
+            },
+            {
+              "label": "Podman on macOS",
+              "lines": [
+                "podman machine start",
+                "podman stop -t 60 hawk-ai && podman rm hawk-ai",
+                "podman run -d --name hawk-ai --restart unless-stopped --label ai.hawk.appliance=app --security-opt label=disable -v \"$(podman info --format '{{.Host.RemoteSocket.Path}}' | sed 's|^unix://||'):/run/hawk/engine.sock\" -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
+              ],
+              "note": "Podman's own Linux machine runs the container; podman info says where its socket is."
+            },
+            {
+              "label": "Podman on Windows (PowerShell)",
+              "lines": [
+                "podman machine start",
+                "podman stop -t 60 hawk-ai",
+                "podman rm hawk-ai",
+                "podman run -d --name hawk-ai --restart unless-stopped --label ai.hawk.appliance=app --security-opt label=disable -v \"$((podman info --format '{{.Host.RemoteSocket.Path}}') -replace '^unix://',''):/run/hawk/engine.sock\" -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
+              ],
+              "note": "Podman's own Linux machine runs the container; podman info says where its socket is."
+            },
+            {
+              "label": "Docker",
+              "lines": [
+                "docker stop -t 60 hawk-ai && docker rm hawk-ai",
+                "docker run -d --name hawk-ai --restart unless-stopped --label ai.hawk.appliance=app --security-opt label=disable -v /var/run/docker.sock:/run/hawk/engine.sock -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"
+              ],
+              "note": "Docker's socket is as powerful as root on this machine: only on a machine that runs nothing but Hawk AI."
+            }
+          ],
+        },
+        {
+          kind: "list",
+          items: [
+            "Without the socket, or when it does not answer, Settings → Updates says why (for example **Hawk AI can't reach the container engine on this machine**) and shows the two commands to type, and these.",
+            "With SELinux (Fedora, RHEL), the engine refuses a container its socket unless `--security-opt label=disable` is given, as above. A socket Hawk AI may not use is reported as **permission denied**, with what to change.",
+            "Running the container with compose? `deploy/appliance/compose.yaml` has the socket and the label as two commented lines to turn on.",
+            "To see the commands for your own container, with its names and ports: `podman exec hawk-ai hawk-appliance commands --self-update` (or `docker exec`).",
+          ],
+        },
+      ],
+    },
+    {
+      id: "host-auto-update",
+      title: "Or let the machine update it",
+      who: "Whoever runs the server",
+      blocks: [
+        {
+          kind: "p",
+          text: "Without giving Hawk AI the socket, the machine itself can install the newest image of the channel every night (03:15 here; Settings → Updates uses the hour chosen there): on Linux with Podman, Podman's own auto-update (a Quadlet unit, run by systemd, with `AutoUpdate=registry`); otherwise a small script that pulls the tag and makes the container again only when the image changed, run by cron (Linux), a LaunchAgent (macOS) or a Scheduled Task (Windows).",
+        },
+        {
+          kind: "note",
+          tone: "info",
+          text: "These install what the registry serves under the tag (`latest` or `stable`): unlike Update now and auto-update from the page, they do not check that the release workflow built and signed it, and only Podman's auto-update goes back by itself when the new version does not start. For production, follow `stable`.",
+        },
+        {
+          kind: "commands",
+          caption: "On the machine that runs Hawk AI:",
+          variants: [
+            {
+              "label": "Linux · Podman (Quadlet)",
+              "lines": [
+                "podman stop -t 60 hawk-ai && podman rm hawk-ai",
+                "mkdir -p ~/.config/containers/systemd ~/.config/systemd/user/podman-auto-update.timer.d",
+                "cat > ~/.config/containers/systemd/hawk-ai.container <<'EOF'\n[Unit]\nDescription=Hawk AI (one container)\nWants=network-online.target\nAfter=network-online.target\n\n[Container]\nContainerName=hawk-ai\nImage=ghcr.io/cxsmtp/hk-appliance:latest\nAutoUpdate=registry\nPublishPort=443:8443\nPublishPort=80:8080\nVolume=hawk-ai:/data\nPodmanArgs=--stop-timeout=60\n\n[Service]\nRestart=always\nTimeoutStartSec=900\n\n[Install]\nWantedBy=default.target\nEOF",
+                "printf '[Timer]\\nOnCalendar=\\nOnCalendar=*-*-* 03:15:00\\n' > ~/.config/systemd/user/podman-auto-update.timer.d/hour.conf",
+                "systemctl --user daemon-reload && systemctl --user start hawk-ai",
+                "systemctl --user enable --now podman-auto-update.timer",
+                "loginctl enable-linger \"$USER\""
+              ],
+              "note": "systemd runs the container; every night at 03:15 podman auto-update pulls latest and restarts it on a newer image, going back by itself when it does not start. Rootful Podman: put the file in /etc/containers/systemd and use sudo systemctl without --user."
+            },
+            {
+              "label": "Linux · Docker (cron)",
+              "lines": [
+                "sudo tee /usr/local/bin/hawk-ai-update >/dev/null <<'EOF'\n#!/bin/sh\n# Hawk AI: update the one container when a newer image is published (Settings → Updates).\nset -eu\ndocker pull -q ghcr.io/cxsmtp/hk-appliance:latest >/dev/null\n[ \"$(docker inspect -f '{{.Image}}' hawk-ai 2>/dev/null)\" = \"$(docker image inspect -f '{{.Id}}' ghcr.io/cxsmtp/hk-appliance:latest)\" ] && exit 0\necho \"$(date '+%Y-%m-%d %H:%M') updating hawk-ai to the newest ghcr.io/cxsmtp/hk-appliance:latest\"\ndocker stop -t 60 hawk-ai && docker rm hawk-ai\ndocker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest\nEOF",
+                "sudo chmod 0755 /usr/local/bin/hawk-ai-update",
+                "echo '15 3 * * * root /usr/local/bin/hawk-ai-update >> /var/log/hawk-ai-update.log 2>&1' | sudo tee /etc/cron.d/hawk-ai-update"
+              ],
+              "note": "Every night at 03:15 the script pulls latest and makes the container again only when the image changed. Log: /var/log/hawk-ai-update.log."
+            },
+            {
+              "label": "macOS · Podman (LaunchAgent)",
+              "lines": [
+                "mkdir -p \"$HOME/Library/Application Support/Hawk AI\" \"$HOME/Library/LaunchAgents\" \"$HOME/Library/Logs\"",
+                "cat > \"$HOME/Library/Application Support/Hawk AI/hawk-ai-update.sh\" <<'EOF'\n#!/bin/sh\n# Hawk AI: update the one container when a newer image is published (Settings → Updates).\nset -eu\npodman machine start >/dev/null 2>&1 || true\npodman pull -q ghcr.io/cxsmtp/hk-appliance:latest >/dev/null\n[ \"$(podman inspect -f '{{.Image}}' hawk-ai 2>/dev/null)\" = \"$(podman image inspect -f '{{.Id}}' ghcr.io/cxsmtp/hk-appliance:latest)\" ] && exit 0\necho \"$(date '+%Y-%m-%d %H:%M') updating hawk-ai to the newest ghcr.io/cxsmtp/hk-appliance:latest\"\npodman stop -t 60 hawk-ai && podman rm hawk-ai\npodman run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest\nEOF",
+                "cat > \"$HOME/Library/LaunchAgents/ai.hawk.update.plist\" <<EOF\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n  <key>Label</key><string>ai.hawk.update</string>\n  <key>ProgramArguments</key><array><string>/bin/sh</string><string>$HOME/Library/Application Support/Hawk AI/hawk-ai-update.sh</string></array>\n  <key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/podman/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>\n  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>15</integer></dict>\n  <key>RunAtLoad</key><true/>\n  <key>StandardOutPath</key><string>$HOME/Library/Logs/hawk-ai-update.log</string>\n  <key>StandardErrorPath</key><string>$HOME/Library/Logs/hawk-ai-update.log</string>\n</dict></plist>\nEOF",
+                "launchctl unload \"$HOME/Library/LaunchAgents/ai.hawk.update.plist\" 2>/dev/null; launchctl load \"$HOME/Library/LaunchAgents/ai.hawk.update.plist\""
+              ],
+              "note": "Every night at 03:15 and at log-in. Log: ~/Library/Logs/hawk-ai-update.log. Turn off: launchctl unload \"$HOME/Library/LaunchAgents/ai.hawk.update.plist\"."
+            },
+            {
+              "label": "macOS · Docker (LaunchAgent)",
+              "lines": [
+                "mkdir -p \"$HOME/Library/Application Support/Hawk AI\" \"$HOME/Library/LaunchAgents\" \"$HOME/Library/Logs\"",
+                "cat > \"$HOME/Library/Application Support/Hawk AI/hawk-ai-update.sh\" <<'EOF'\n#!/bin/sh\n# Hawk AI: update the one container when a newer image is published (Settings → Updates).\nset -eu\ndocker pull -q ghcr.io/cxsmtp/hk-appliance:latest >/dev/null\n[ \"$(docker inspect -f '{{.Image}}' hawk-ai 2>/dev/null)\" = \"$(docker image inspect -f '{{.Id}}' ghcr.io/cxsmtp/hk-appliance:latest)\" ] && exit 0\necho \"$(date '+%Y-%m-%d %H:%M') updating hawk-ai to the newest ghcr.io/cxsmtp/hk-appliance:latest\"\ndocker stop -t 60 hawk-ai && docker rm hawk-ai\ndocker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest\nEOF",
+                "cat > \"$HOME/Library/LaunchAgents/ai.hawk.update.plist\" <<EOF\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n  <key>Label</key><string>ai.hawk.update</string>\n  <key>ProgramArguments</key><array><string>/bin/sh</string><string>$HOME/Library/Application Support/Hawk AI/hawk-ai-update.sh</string></array>\n  <key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/podman/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>\n  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>15</integer></dict>\n  <key>RunAtLoad</key><true/>\n  <key>StandardOutPath</key><string>$HOME/Library/Logs/hawk-ai-update.log</string>\n  <key>StandardErrorPath</key><string>$HOME/Library/Logs/hawk-ai-update.log</string>\n</dict></plist>\nEOF",
+                "launchctl unload \"$HOME/Library/LaunchAgents/ai.hawk.update.plist\" 2>/dev/null; launchctl load \"$HOME/Library/LaunchAgents/ai.hawk.update.plist\""
+              ],
+              "note": "Every night at 03:15 and at log-in. Log: ~/Library/Logs/hawk-ai-update.log. Turn off: launchctl unload \"$HOME/Library/LaunchAgents/ai.hawk.update.plist\"."
+            },
+            {
+              "label": "Windows · Podman (Scheduled Task)",
+              "lines": [
+                "New-Item -ItemType Directory -Force \"$env:LOCALAPPDATA\\HawkAI\" | Out-Null",
+                "@'\n# Hawk AI: update the one container when a newer image is published (Settings → Updates).\n$ErrorActionPreference = 'Stop'\npodman machine start 2>$null | Out-Null\npodman pull -q ghcr.io/cxsmtp/hk-appliance:latest | Out-Null\n$running = podman inspect -f '{{.Image}}' hawk-ai\n$newest = podman image inspect -f '{{.Id}}' ghcr.io/cxsmtp/hk-appliance:latest\nif ($running -eq $newest) { exit 0 }\npodman stop -t 60 hawk-ai\npodman rm hawk-ai\npodman run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest\n'@ | Set-Content -Encoding UTF8 \"$env:LOCALAPPDATA\\HawkAI\\hawk-ai-update.ps1\"",
+                "Register-ScheduledTask -TaskName 'Hawk AI update' -Force -Trigger (New-ScheduledTaskTrigger -Daily -At '03:15') -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument \"-NoProfile -ExecutionPolicy Bypass -File `\"$env:LOCALAPPDATA\\HawkAI\\hawk-ai-update.ps1`\"\")"
+              ],
+              "note": "In PowerShell, as the user who runs Podman. Every day at 03:15 while you are signed in. Turn off: Unregister-ScheduledTask -TaskName 'Hawk AI update'."
+            },
+            {
+              "label": "Windows · Docker (Scheduled Task)",
+              "lines": [
+                "New-Item -ItemType Directory -Force \"$env:LOCALAPPDATA\\HawkAI\" | Out-Null",
+                "@'\n# Hawk AI: update the one container when a newer image is published (Settings → Updates).\n$ErrorActionPreference = 'Stop'\ndocker pull -q ghcr.io/cxsmtp/hk-appliance:latest | Out-Null\n$running = docker inspect -f '{{.Image}}' hawk-ai\n$newest = docker image inspect -f '{{.Id}}' ghcr.io/cxsmtp/hk-appliance:latest\nif ($running -eq $newest) { exit 0 }\ndocker stop -t 60 hawk-ai\ndocker rm hawk-ai\ndocker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest\n'@ | Set-Content -Encoding UTF8 \"$env:LOCALAPPDATA\\HawkAI\\hawk-ai-update.ps1\"",
+                "Register-ScheduledTask -TaskName 'Hawk AI update' -Force -Trigger (New-ScheduledTaskTrigger -Daily -At '03:15') -Action (New-ScheduledTaskAction -Execute 'powershell.exe' -Argument \"-NoProfile -ExecutionPolicy Bypass -File `\"$env:LOCALAPPDATA\\HawkAI\\hawk-ai-update.ps1`\"\")"
+              ],
+              "note": "In PowerShell, as the user who runs Docker. Every day at 03:15 while you are signed in. Turn off: Unregister-ScheduledTask -TaskName 'Hawk AI update'."
+            }
+          ],
         },
       ],
     },
@@ -90,16 +267,31 @@ export const install: GuideTopic = {
           lines: ["podman machine init", "podman machine start"],
         },
         {
-          kind: "code",
-          caption: "Install and start Hawk AI:",
-          lines: ["podman run -d --name hawk-ai -p 8443:8443 -p 8080:8080 -e PORT=8443 -e HTTP_REDIRECT_PORT=8080 -e HAWK_HOST=localhost -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"],
+          kind: "commands",
+          caption: "Install and start Hawk AI (Docker Desktop takes the same command with `docker`):",
+          variants: [
+            { label: "Podman", lines: ["podman run -d --name hawk-ai -p 8443:8443 -p 8080:8080 -e PORT=8443 -e HTTP_REDIRECT_PORT=8080 -e HAWK_HOST=localhost -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"] },
+            { label: "Docker", lines: ["docker run -d --name hawk-ai -p 8443:8443 -p 8080:8080 -e PORT=8443 -e HTTP_REDIRECT_PORT=8080 -e HAWK_HOST=localhost -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest"] },
+          ],
         },
         {
-          kind: "code",
-          caption: "Update: make the container again from the newest image, on the same volume (the data, secrets and settings are kept):",
-          lines: [
-            "podman stop -t 60 hawk-ai && podman rm hawk-ai",
-            "podman run -d --pull=always --name hawk-ai -p 8443:8443 -p 8080:8080 -e PORT=8443 -e HTTP_REDIRECT_PORT=8080 -e HAWK_HOST=localhost -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest",
+          kind: "commands",
+          caption: "Update: make the container again from the newest image, on the same volume (the data, secrets and settings are kept). To have it update itself, or the Mac or PC update it every night, see the two sections above.",
+          variants: [
+            {
+              label: "Podman",
+              lines: [
+                "podman stop -t 60 hawk-ai && podman rm hawk-ai",
+                "podman run -d --pull=always --name hawk-ai -p 8443:8443 -p 8080:8080 -e PORT=8443 -e HTTP_REDIRECT_PORT=8080 -e HAWK_HOST=localhost -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest",
+              ],
+            },
+            {
+              label: "Docker",
+              lines: [
+                "docker stop -t 60 hawk-ai && docker rm hawk-ai",
+                "docker run -d --pull=always --name hawk-ai -p 8443:8443 -p 8080:8080 -e PORT=8443 -e HTTP_REDIRECT_PORT=8080 -e HAWK_HOST=localhost -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest",
+              ],
+            },
           ],
         },
         {
@@ -119,9 +311,12 @@ export const install: GuideTopic = {
           text: "Until you upload your own certificate on [Settings → HTTPS](/settings/https), Hawk AI uses a self-signed one. You can click past the browser's warning for the console, but the browser extension cannot: it does not reach the server until the computer trusts the certificate. Copy it out of the container, then trust it as below, and restart the browser.",
         },
         {
-          kind: "code",
-          caption: "Copy the certificate to the current folder (use `docker` in place of `podman` if that is what runs Hawk AI):",
-          lines: ["podman cp hawk-ai:/data/hawk/tls/self-signed.crt hawk-ai.crt"],
+          kind: "commands",
+          caption: "Copy the certificate to the current folder:",
+          variants: [
+            { label: "Podman", lines: ["podman cp hawk-ai:/data/hawk/tls/self-signed.crt hawk-ai.crt"] },
+            { label: "Docker", lines: ["docker cp hawk-ai:/data/hawk/tls/self-signed.crt hawk-ai.crt"] },
+          ],
         },
         {
           kind: "steps",

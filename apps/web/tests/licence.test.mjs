@@ -105,8 +105,11 @@ test("the console shows the deactivation page with the installation ID, sign-in 
   assert.match(tools, /accept=\{LICENCE_FILE_EXTENSION\}/);
   assert.match(tools, /Upload \.hawkai licence/);
   assert.match(tools, /Download licence request/);
-  assert.match(tools, /navigator\.clipboard/);
-  assert.match(tools, /document\.execCommand\("copy"\)/);
+  // The copy is the shared one (components/copy-button.tsx): the clipboard, else the selection on plain http.
+  assert.match(tools, /import \{ copyText \} from "@\/components\/copy-button"/);
+  const copy = source("components/copy-button.tsx");
+  assert.match(copy, /navigator\.clipboard/);
+  assert.match(copy, /document\.execCommand\("copy"\)/);
   const api = source("lib/api.ts");
   assert.match(api, /reportDeactivated\(res\.status, text\)\) throw new Error\(text\)/);
   assert.match(api, /`\$\{API_URL\}\/licence\/import`/);

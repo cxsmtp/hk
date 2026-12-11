@@ -90,7 +90,7 @@ def companion_state(directory: Path | None = None, now: dt.datetime | None = Non
     return {
         "connected": connected,
         "manages": bool(connected and heartbeat and heartbeat.get("manages")),
-        "heartbeat": {k: heartbeat.get(k) for k in ("at", "project", "image", "engine", "engineError", "services")} if heartbeat else None,
+        "heartbeat": {k: heartbeat.get(k) for k in ("at", "project", "image", "engine", "engineError", "services", "mode", "engineName", "socket")} if heartbeat else None,
         "status": status,
         "pending": {k: pending.get(k) for k in ("id", "action", "version", "tag", "by", "at", "automatic")} if pending else None,
         # An update the updater never finished (it was stopped part-way) does not block updates for ever.

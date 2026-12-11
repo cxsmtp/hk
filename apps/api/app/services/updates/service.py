@@ -28,7 +28,7 @@ import logging
 
 import httpx
 
-from app.services import appliance
+from app.services import appliance, appliance_automation
 from app.services.integrity.service import IntegrityService, audit_system, offline_allowed
 from app.services.updates import companion
 from app.services.updates.registry import DEFAULT_IMAGE, ImageRegistry, UpdateError, parse_image
@@ -38,7 +38,8 @@ VERSION = re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,4}$")
 #: What may be installed: a version, latest, stable or a commit tag (CxMissionZero's TAG, with the stable channel).
 INSTALLABLE = re.compile(r"^(?:\d{1,4}\.\d{1,4}\.\d{1,4}|latest|stable|sha-[0-9a-f]{7,40})$")
 IMAGES = ("api", "web", "proxy")
-#: Hawk AI in one container (app/services/appliance.py): one image, updated by recreating the container.
+#: Hawk AI in one container (app/services/appliance.py): one image, updated by recreating the container (by itself when
+#: it was started with the engine's socket: app/services/updates/selfupdate.py).
 APPLIANCE_IMAGES = ("appliance",)
 CHANNELS = ("latest", "stable")
 VERSION_LABEL = "org.opencontainers.image.version"
@@ -163,13 +164,47 @@ class UpdateService:
     def _appliance_env(self) -> dict[str, str]:
         return {**os.environ, "UPDATE_IMAGE": self.image}
 
+    def self_update(self) -> dict[str, Any]:
+        """Whether the one-container install updates itself (its self-update service's heartbeat: the engine's socket is
+        mounted and answers, and this container is found), and why not."""
+
+        state = companion.companion_state(self.updater)
+        beat = state["heartbeat"] or {}
+        available = bool(state["connected"] and state["manages"] and beat.get("mode") == "appliance")
+        if available:
+            reason = ""
+        elif state["connected"] and beat.get("engineError"):
+            reason = str(beat["engineError"])
+        else:
+            reason = "Hawk AI can't reach the container engine on this machine: the container was started without the engine's socket."
+        return {
+            "available": available,
+            "reason": reason,
+            "engine": str(beat.get("engineName") or ""),
+            "socketMounted": bool(state["connected"] and beat.get("engine") not in ("", "none")),
+            "socket": str(beat.get("socket") or ""),
+        }
+
     def appliance_status(self) -> dict[str, Any] | None:
-        """In the one-container install: the commands that update it, as the page shows them ({tag}: a version)."""
+        """In the one-container install: whether it updates itself, else the commands that update it, for Podman and
+        Docker ({tag}: a version), how to turn self-update on, and what to set up on the host instead."""
 
         if not self.appliance:
             return None
         env = self._appliance_env()
-        return {**appliance.status(self.running_version, env), "commandTemplate": appliance.update_commands("{tag}", env)}
+        selfup = self.self_update()
+        settings = self.settings()
+        on = selfup["socketMounted"]
+        return {
+            **appliance.status(self.running_version, env),
+            "commandTemplate": appliance.update_commands("{tag}", env, self_update=on, socket=selfup["socket"] or None),
+            "commandTemplates": appliance.update_command_sets("{tag}", env, self_update=on, socket=selfup["socket"] or None),
+            "selfUpdate": {
+                **selfup,
+                "enable": appliance.self_update_commands(settings["channel"], env),
+                "hostAutomation": appliance_automation.host_automation(settings["channel"], env, hour=settings["windowHour"]),
+            },
+        }
 
     # ---- Settings ----------------------------------------------------------------------------------------------------
 
@@ -224,12 +259,13 @@ class UpdateService:
             "offline": self.offline,
             # The hour auto-update waits for is the server's: say which zone that is, and its time now.
             "serverTime": {"zone": zone_name(self.zone), "hour": now.hour, "minute": now.minute},
-            # The one-container install (HAWK_APPLIANCE): no updater; the page shows the commands instead.
+            # The one-container install (HAWK_APPLIANCE): it updates itself when started with the engine's socket
+            # (self-update); otherwise the page shows the commands, for Podman and Docker, and how to turn it on.
             "mode": "appliance" if self.appliance else "compose",
             "appliance": self.appliance_status(),
             # Installed by the installer image (Podman on macOS or Windows): no updater; run the installer again.
             "installer": (
-                {"commandTemplate": appliance.installer_command("{tag}")}
+                {"commandTemplate": appliance.installer_command("{tag}"), "commandTemplates": {engine: appliance.installer_command("{tag}", engine=engine) for engine in appliance.ENGINES}}
                 if not self.appliance and appliance.installed_with_installer()
                 else None
             ),
@@ -381,15 +417,18 @@ class UpdateService:
         ref = str(ref or "").strip()
         if not INSTALLABLE.match(ref):
             raise UpdateError("Choose a version: a version (like 0.2.0), latest, stable or a commit tag.", 400)
-        if self.appliance:
-            # One container cannot replace itself: whoever runs the machine types the two commands (the page shows them).
+        if self.appliance and not self.self_update()["available"]:
+            # Without the engine's socket the container cannot replace itself: whoever runs the machine types the two
+            # commands (the page shows them, for Podman and Docker), or turns self-update on.
+            why = self.self_update()["reason"]
             first, second = appliance.update_commands(ref, self._appliance_env())
-            raise UpdateError(f"This is the one-container install: update it on the machine that runs it with two commands: {first}   then   {second}", 409)
+            raise UpdateError(f"{why} Update it on the machine that runs it with two commands: {first}   then   {second}   (or podman in place of docker)", 409)
         state = companion.companion_state(self.updater)
         if state["busy"]:
             raise UpdateError("An update is already under way.", 409)
         if not state["connected"]:
             raise UpdateError("The updater is not running: updates from this page need it (/settings/guide/updates). Update with deploy/install.sh meanwhile.", 409)
+        who = "the container's self-update" if self.appliance else "the updater"
         if not state["manages"]:
             raise UpdateError(f"The updater cannot update this installation: {(state['heartbeat'] or {}).get('engineError') or 'it does not look after Hawk AI yet'}", 409)
         try:
@@ -405,13 +444,14 @@ class UpdateService:
             raise UpdateError(str(error), 409) from error
         going = "back" if compare_versions(target["version"], self.running_version) < 0 else "to"
         logger.info(
-            "Update to %s asked of the updater",
+            "Update to %s asked of %s",
             target["version"],
+            who,
             extra={"running_version": self.running_version, "tag": ref, "automatic": automatic, "update_request_id": sent.get("id")},
         )
         self.record(
             outcome="changed",
-            reason=oneline(f"Update {'back ' if going == 'back' else ''}to {display_version(target['version'])} asked of the updater ({ref}; {genuine}){' automatically' if automatic else ''}."),
+            reason=oneline(f"Update {'back ' if going == 'back' else ''}to {display_version(target['version'])} asked of {who} ({ref}; {genuine}){' automatically' if automatic else ''}."),
             by=by,
             details={"version": target["version"], "tag": ref, "images": target["images"], "id": sent["id"]},
         )
@@ -443,8 +483,8 @@ class UpdateService:
             logger.info("Auto-update: %s", result)
             self.save_settings({"lastAutoAt": _iso(now), "lastAutoResult": result})
 
-        if self.appliance:
-            say("Cannot install by itself in the one-container install: update it with the two commands on this page")
+        if self.appliance and not self.self_update()["available"]:
+            say(f"Cannot install by itself in the one-container install ({self.self_update()['reason'].rstrip('.')}): update it with the two commands on this page, or turn self-update on")
             return None
 
         # The updater's heartbeat is fresh or not now, whatever moment this look is for.

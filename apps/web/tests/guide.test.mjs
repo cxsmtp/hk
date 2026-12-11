@@ -34,6 +34,13 @@ function texts() {
           lines.push(...block.lines);
           if (block.caption) out.push(block.caption);
         }
+        if (block.kind === "commands") {
+          for (const v of block.variants) {
+            lines.push(...v.lines);
+            if (v.note) out.push(v.note);
+          }
+          if (block.caption) out.push(block.caption);
+        }
       }
     }
   }
@@ -91,6 +98,7 @@ test("every topic renders on its page: title, each section with its anchor, who 
     for (const section of topic.sections)
       for (const block of section.blocks) {
         if (block.kind === "code") assert.ok(html.includes("<pre class=\"code\">"));
+        if (block.kind === "commands") for (const v of block.variants) assert.ok(html.includes(`data-variant="${v.label}"`), v.label);
         if (block.kind === "table") assert.ok(html.includes(`<table class="guide-table cols-${block.head.length}">`) && html.includes(`data-label="`));
       }
     // No mark is left unrendered.
@@ -270,8 +278,8 @@ test("the install guide covers macOS and Windows with Podman, with the appliance
   const podman = install.sections.find((s) => s.id === "podman-mac-windows");
   const trust = install.sections.find((s) => s.id === "trust-certificate");
   assert.ok(podman && trust);
-  const lines = (section) => section.blocks.flatMap((b) => (b.kind === "code" ? b.lines : []));
-  const text = (section) => section.blocks.flatMap((b) => (b.kind === "steps" || b.kind === "list" ? b.items : b.kind === "code" ? [] : [b.text])).join("\n");
+  const lines = (section) => section.blocks.flatMap((b) => (b.kind === "code" ? b.lines : b.kind === "commands" ? b.variants.flatMap((v) => v.lines) : []));
+  const text = (section) => section.blocks.flatMap((b) => (b.kind === "steps" || b.kind === "list" ? b.items : b.kind === "code" || b.kind === "commands" ? [] : [b.text])).join("\n");
   const run = "podman run -d --name hawk-ai -p 8443:8443 -p 8080:8080 -e PORT=8443 -e HTTP_REDIRECT_PORT=8080 -e HAWK_HOST=localhost -v hawk-ai:/data ghcr.io/cxsmtp/hk-appliance:latest";
   assert.ok(lines(podman).includes("podman machine init") && lines(podman).includes("podman machine start"));
   assert.ok(lines(podman).includes(run));
@@ -292,4 +300,42 @@ test("the install guide covers macOS and Windows with Podman, with the appliance
   assert.match(text(trust), /Keychain Access[\s\S]*Always Trust/);
   assert.match(text(trust), /certmgr\.msc[\s\S]*Trusted Root Certification Authorities/);
   assert.match(text(trust), /browser extension/);
+});
+
+test("every host command for the one container comes for Podman first and Docker second, each line with a Copy button", () => {
+  const install = guideTopic("install");
+  for (const section of install.sections.filter((s) => ["one-command", "one-command-update", "podman-mac-windows", "trust-certificate", "self-update", "host-auto-update"].includes(s.id))) {
+    const blocks = section.blocks.filter((b) => b.kind === "commands");
+    assert.ok(blocks.length, section.id);
+    // Only Podman's own machine (macOS, Windows) has no Docker counterpart.
+    assert.ok(!section.blocks.some((b) => b.kind === "code" && !b.lines.every((l) => l.startsWith("podman machine "))), `${section.id}: a command block for one engine only`);
+    for (const block of blocks) {
+      const labels = block.variants.map((v) => v.label);
+      const firstDocker = labels.findIndex((l) => /Docker/.test(l));
+      assert.ok(labels.some((l) => /Podman/.test(l)) && firstDocker >= 0, `${section.id}: ${labels}`);
+      assert.ok(labels.findIndex((l) => /Podman/.test(l)) < firstDocker, `${section.id}: Podman first`);
+    }
+  }
+  const self = install.sections.find((s) => s.id === "self-update");
+  const enable = self.blocks.find((b) => b.kind === "commands").variants;
+  const by = (re) => enable.find((v) => re.test(v.label)).lines.join("\n");
+  assert.match(by(/rootless/), /-v "\$XDG_RUNTIME_DIR\/podman\/podman\.sock:\/run\/hawk\/engine\.sock"/);
+  assert.match(by(/rootful/), /-v \/run\/podman\/podman\.sock:\/run\/hawk\/engine\.sock/);
+  assert.match(by(/^Docker/), /-v \/var\/run\/docker\.sock:\/run\/hawk\/engine\.sock/);
+  for (const v of enable) assert.match(v.lines.join("\n"), /--label ai\.hawk\.appliance=app --security-opt label=disable/);
+  assert.match(self.blocks.find((b) => b.kind === "note").text, /rootless Podman/);
+  const host = install.sections.find((s) => s.id === "host-auto-update").blocks.find((b) => b.kind === "commands").variants;
+  const all = host.map((v) => v.lines.join("\n")).join("\n");
+  for (const needle of ["AutoUpdate=registry", "systemctl --user enable --now podman-auto-update.timer", "launchctl load", "Register-ScheduledTask", "/etc/cron.d/hawk-ai-update"]) assert.ok(all.includes(needle), needle);
+  // The page renders a Copy button for each line of each engine (every tab is in the page, the others hidden).
+  const html = renderToStaticMarkup(createElement(view.GuideArticle, { topic: install }));
+  const lineCount = install.sections.flatMap((s) => s.blocks).filter((b) => b.kind === "commands").flatMap((b) => b.variants).reduce((n, v) => n + v.lines.length, 0);
+  assert.equal((html.match(/<code data-command="true">/g) ?? []).length, lineCount);
+  assert.equal((html.match(/>Copy<\/button>/g) ?? []).length, lineCount);
+  // The printed guide shows every engine's commands, labelled.
+  const printed = guideHtml();
+  assert.ok(printed.includes("<strong>Podman (rootless, recommended)</strong>") && printed.includes("<strong>Docker</strong>"));
+  // The appliance's own printer names the same socket path and label.
+  const tool = repo("apps/api/app/services/appliance.py");
+  assert.ok(tool.includes('SELF_LABEL = "ai.hawk.appliance=app"') && tool.includes('ENGINE_SOCKET = "/run/hawk/engine.sock"'));
 });

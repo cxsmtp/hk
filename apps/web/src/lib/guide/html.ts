@@ -45,6 +45,11 @@ function blockHtml(block: GuideBlock): string {
       return `<ol>${block.items.map((item) => `<li>${inlineHtml(item)}</li>`).join("")}</ol>`;
     case "code":
       return `<figure class="cmd">${block.caption ? `<figcaption>${inlineHtml(block.caption)}</figcaption>` : ""}<pre><code>${block.lines.map(escape).join("\n")}</code></pre></figure>`;
+    case "commands":
+      // The printed guide shows every engine's commands, one labelled block each (Podman first, Docker second).
+      return `<figure class="cmd">${block.caption ? `<figcaption>${inlineHtml(block.caption)}</figcaption>` : ""}${block.variants
+        .map((v) => `<p class="variant"><strong>${escape(v.label)}</strong></p><pre><code>${v.lines.map(escape).join("\n")}</code></pre>${v.note ? `<p class="note info">${inlineHtml(v.note)}</p>` : ""}`)
+        .join("")}</figure>`;
     case "table":
       return `<table><thead><tr>${block.head.map((h) => `<th>${inlineHtml(h)}</th>`).join("")}</tr></thead><tbody>${block.rows
         .map((row) => `<tr>${row.map((cell) => `<td>${inlineHtml(cell)}</td>`).join("")}</tr>`)

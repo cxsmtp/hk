@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 
+import { copyText } from "@/components/copy-button";
 import { api } from "@/lib/api";
 import { errorMessageFrom, LICENCE_FILE_EXTENSION, licenceFileProblem } from "@/lib/licence";
 import type { LicenceImported } from "@/lib/licence";
@@ -10,33 +11,6 @@ import type { LicenceImported } from "@/lib/licence";
  * What Settings → Licence and the deactivation page share (/settings/guide/licence): the installation ID with a copy
  * button, the licence request to download and send to the owner of Hawk AI, and the upload of the .hawkai licence.
  */
-
-/** Copy text: the clipboard where the page may use it (HTTPS), else the selection (plain http, older Safari). */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Refused: fall back to the selection.
-  }
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.setAttribute("readonly", "");
-  area.style.position = "fixed";
-  area.style.opacity = "0";
-  document.body.appendChild(area);
-  area.select();
-  let copied = false;
-  try {
-    copied = document.execCommand("copy");
-  } catch {
-    copied = false;
-  }
-  document.body.removeChild(area);
-  return copied;
-}
 
 /** Save a file the API sent (attached to the page first, as Firefox wants). */
 export function saveBlob(blob: Blob, name: string) {
