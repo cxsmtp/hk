@@ -151,45 +151,48 @@ def test_branding_is_kept_on_the_server_checked_and_open_to_every_page(env):
     c = env["client"]
     admin = member(env, "admin@acme.test", "admin")
     first = c.get("/branding").json()
-    assert first["appName"] == "Hawk AI" and first["logo"] is None and first["limits"] == {"logo": 200 * 1024, "icon": 100 * 1024}
-    saved = c.put("/settings/branding", headers=admin["h"], json={"appName": "Acme Guard", "tagline": "AI controls", "organisationName": "Acme Bank", "mode": "light", "logo": {"upload": f"data:image/png;base64,{b64(PNG)}"}})
+    assert first["appName"] == "Hawk AI" and first["logo"] is None and first["icon"] is None
+    saved = c.put("/settings/branding", headers=admin["h"], json={"appName": "Acme Guard", "tagline": "AI controls", "organisationName": "Acme Bank", "mode": "light"})
     assert saved.status_code == 200, saved.text
     view = c.get("/branding").json()
     assert (view["appName"], view["tagline"], view["organisationName"], view["mode"]) == ("Acme Guard", "AI controls", "Acme Bank", "light")
-    assert view["logo"].startswith("/branding/logo?v=") and view["logoBytes"] == len(PNG)
-    logo = c.get("/branding/logo")
-    assert logo.status_code == 200 and logo.content == PNG and logo.headers["content-type"] == "image/png"
-    assert "sandbox" in logo.headers["content-security-policy"] and logo.headers["x-content-type-options"] == "nosniff"
-    assert c.get("/branding/icon").status_code == 404
     # Kept in the data folder, for the whole installation.
     kept = json.loads((env["dir"] / branding.FILE_NAME).read_text())
-    assert kept["appName"] == "Acme Guard" and kept["logo"]["type"] == "image/png"
-    # An SVG icon is taken, and served so it runs nothing.
-    assert c.put("/settings/branding", headers=admin["h"], json={"icon": {"upload": b64(SVG)}}).status_code == 200
-    assert c.get("/branding/icon").headers["content-type"] == "image/svg+xml"
+    assert kept["appName"] == "Acme Guard"
     # Emails carry the product's name.
     message = mailer.system_email(subject="S", lines=["one"])
     assert "Acme Guard" in message.get_body(("html",)).get_content()
+
+
+def test_the_logo_and_browser_icon_are_fixed_and_only_the_names_change(env):
+    # Hawk AI's logo is the console's own (apps/web/public/hawk-ai/logo.png, also the browser tab's icon): an upload
+    # is refused, and one kept from before is neither named nor served.
+    c = env["client"]
+    admin = member(env, "admin@acme.test", "admin")
+    for key in ("logo", "icon"):
+        refused = c.put("/settings/branding", headers=admin["h"], json={"appName": "Changed", key: {"upload": f"data:image/png;base64,{b64(PNG)}"}})
+        assert refused.status_code == 400 and "cannot be changed" in refused.json()["error"]
+    assert c.get("/branding").json()["appName"] == "Hawk AI"  # nothing from a refused change is kept
+    kept = branding.load()
+    kept["logo"] = {"data": b64(PNG), "type": "image/png", "bytes": len(PNG), "at": "1"}
+    branding.save(kept)
+    view = c.get("/branding").json()
+    assert view["logo"] is None and view["icon"] is None
+    assert c.get("/branding/logo").status_code == 404 and c.get("/branding/icon").status_code == 404
+    # Clearing an old upload is still accepted.
+    assert c.put("/settings/branding", headers=admin["h"], json={"logo": None}).status_code == 200
+    assert branding.load().get("logo") is None
 
 
 def test_branding_limits_refuse_and_keep_the_last_good(env):
     c = env["client"]
     admin = member(env, "admin@acme.test", "admin")
     c.put("/settings/branding", headers=admin["h"], json={"appName": "Acme Guard"})
-    too_big = c.put("/settings/branding", headers=admin["h"], json={"appName": "Changed", "logo": {"upload": b64(PNG + b"\0" * (200 * 1024))}})
-    assert too_big.status_code == 413 and "at most 200 KB" in too_big.json()["error"]
-    icon = c.put("/settings/branding", headers=admin["h"], json={"icon": {"upload": b64(PNG + b"\0" * (100 * 1024))}})
-    assert icon.status_code == 413 and "at most 100 KB" in icon.json()["error"]
-    assert c.put("/settings/branding", headers=admin["h"], json={"icon": {"upload": b64(PNG + b"\0" * (90 * 1024))}}).status_code == 200
-    assert c.put("/settings/branding", headers=admin["h"], json={"logo": {"upload": b64(b"GIF89a not ours")}}).status_code == 415
-    assert c.put("/settings/branding", headers=admin["h"], json={"logo": {"url": "https://example.test/logo.png"}}).status_code == 400
     assert c.put("/settings/branding", headers=admin["h"], json={"mode": "neon"}).status_code == 400
     assert c.put("/settings/branding", headers=admin["h"], json={"accent": "red"}).status_code == 400
     assert c.put("/settings/branding", headers=admin["h"], json={"organisationName": "  "}).status_code == 400
     # Nothing refused was kept: the name from before the refused change stays.
     assert c.get("/branding").json()["appName"] == "Acme Guard"
-    # Removing the icon.
-    assert c.put("/settings/branding", headers=admin["h"], json={"icon": None}).json()["icon"] is None
 
 
 # ---- Email (SMTP) ---------------------------------------------------------------------------------------------------

@@ -28,7 +28,8 @@ import {
   SETTINGS_ENTRY,
   SPECIALIST_WORKSPACES,
 } from "@/lib/navigation";
-import { brandingImage, useBranding } from "@/lib/settings-console";
+import { BrandLogo } from "@/components/brand-logo";
+import { useBranding } from "@/lib/settings-console";
 import { moduleForConsolePath, moduleLicensed } from "@/lib/licence";
 import { useLicensedModules } from "@/components/licence-modules";
 
@@ -52,7 +53,6 @@ export function Sidebar() {
   const version = displayVersion(process.env.NEXT_PUBLIC_HAWK_VERSION || "");
   // Settings → Branding: the name, the line under it and the logo (FTR brandHtml()).
   const brand = useBranding();
-  const logo = brandingImage(brand.logo);
   const inSettings = pathname.startsWith("/settings/");
   // Menu items of a module the licence leaves out are greyed, with "Not licensed" (/settings/guide/licence).
   const modules = useLicensedModules();
@@ -101,14 +101,7 @@ export function Sidebar() {
     >
       <div className={cn("flex items-center", collapsed ? "justify-center" : "justify-between px-2")}>
         <Link href="/dashboard/command-center" className="flex min-w-0 items-center gap-3" aria-label={`${brand.appName} home`}>
-          <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-xl border border-orange-400/30 bg-orange-400/10 shadow-[0_0_28px_rgba(251,146,60,0.12)]">
-            {logo ? (
-              // eslint-disable-next-line @next/next/no-img-element -- the organisation's own logo, kept on the API
-              <img src={logo} alt="" className="h-full w-full object-contain" />
-            ) : (
-              <ShieldCheck className="h-[18px] w-[18px] text-orange-300" />
-            )}
-          </span>
+          <BrandLogo className="h-10 w-10 rounded-xl" />
           {!collapsed ? (
             <span className="min-w-0">
               <span className="block truncate text-[15px] font-semibold tracking-[-0.02em] text-white">{brand.appName}</span>

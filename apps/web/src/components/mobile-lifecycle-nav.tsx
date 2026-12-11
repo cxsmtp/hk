@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronDown, Menu, MoreHorizontal, Settings, ShieldCheck, X } from "lucide-react";
+import { ChevronDown, Menu, MoreHorizontal, Settings, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -14,7 +14,8 @@ import {
   SETTINGS_ENTRY,
   SPECIALIST_WORKSPACES,
 } from "@/lib/navigation";
-import { brandingImage, useBranding } from "@/lib/settings-console";
+import { BrandLogo } from "@/components/brand-logo";
+import { useBranding } from "@/lib/settings-console";
 import { cn } from "@/lib/utils";
 
 /**
@@ -30,7 +31,6 @@ export function MobileLifecycleNav() {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   const brand = useBranding();
-  const logo = brandingImage(brand.logo);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const activeItem = LIFECYCLE_NAV_ITEMS.find((item) => isLifecycleItemActive(pathname, item));
@@ -72,14 +72,7 @@ export function MobileLifecycleNav() {
         <Menu className="h-5 w-5" />
       </button>
       <Link href="/dashboard/command-center" className="flex min-w-0 items-center gap-2" aria-label={`${brand.appName} home`}>
-        <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-orange-400/30 bg-orange-400/10">
-          {logo ? (
-            // eslint-disable-next-line @next/next/no-img-element -- the organisation's own logo, kept on the API
-            <img src={logo} alt="" className="h-full w-full object-contain" />
-          ) : (
-            <ShieldCheck className="h-4 w-4 text-orange-300" />
-          )}
-        </span>
+        <BrandLogo className="h-9 w-9 rounded-lg" />
         <span className="min-w-0">
           <span className="block truncate text-sm font-semibold leading-tight text-white">{brand.appName}</span>
           {here ? <span className="block truncate text-[11px] leading-tight text-slate-400">{here}</span> : null}

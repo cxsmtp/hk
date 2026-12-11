@@ -2,6 +2,13 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.53 — pending · [#62](https://github.com/cxsmtp/hk/pull/62)
+
+- **Hawk AI has its logo: a hawk in flight over a gold globe.** It sits top-left in the console menu (desktop and phone), on the sign-in page, on the landing page and on the browser tab (favicon and home-screen icon). The browser extension uses it as its toolbar icon and on its blocked and settings pages; browsers get it with this release's extension update.
+- **The logo is fixed; the names are not.** Settings > Branding still changes the app name, the line under it and the company name, but no longer takes a logo or browser-icon upload, and the API refuses one. Branding images saved before this release are no longer shown.
+- **Hover the logo to see it enlarged** with a line on what it stands for: a hawk sees four to eight times sharper than we do, and Hawk AI gives that sight over AI use, so nothing slips past and you can take control. Keyboard focus shows it too.
+- **The logo cannot be saved from the page.** It is drawn as a background, not an image, so there is no Save image or Copy image, and right-click, drag and select are blocked on it. A screenshot cannot be prevented by any web page.
+
 ## HK-00.03.52 — 2026-12-11 15:57 UTC · [#61](https://github.com/cxsmtp/hk/pull/61)
 
 - **The rollout scripts remove Hawk AI too.** Run the same Windows script with `-Uninstall`, or the macOS or Linux script with `uninstall`, to end a trial or retire a computer. Only Hawk AI's policy entries are removed; other extensions' entries stay. The browsers then remove the extension: in a real Chromium it was gone about 10 seconds after the Linux script ran. On macOS, `uninstall` is found among Jamf's own arguments (Parameter 4). For Intune, which passes no arguments, upload a copy whose `param` line defaults `$Uninstall` to `$true`. Each rollout guide in the console now ends with this step, and the admin guide (Settings > Guide > Silent rollout) has a new section, Remove Hawk AI from machines. The guide's note on updates now describes the 0.3.51 behaviour: updates reach browsers within one policy sync.

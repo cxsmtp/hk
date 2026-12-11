@@ -69,9 +69,9 @@ test("the shell shows the Settings menu under /settings and Settings in the main
 
 test("General, Branding, Email (SMTP) and About keep FTR's panels, controls and wording", () => {
   const general = source("app/settings/general/page.tsx");
-  for (const text of ["Hosts &amp; features <small>The name, logo and look are under Branding</small>", "(set by PUBLIC_URL)", "(set by TRUSTED_HOSTS)", "off by default", "Back to what was saved."]) assert.ok(general.includes(text), text);
+  for (const text of ["Hosts &amp; features <small>The names and look are under Branding</small>", "(set by PUBLIC_URL)", "(set by TRUSTED_HOSTS)", "off by default", "Back to what was saved."]) assert.ok(general.includes(text), text);
   const branding = source("app/settings/branding/page.tsx");
-  for (const text of ["App name", "Under the name", "Company name <small>on every report</small>", "up to 200 KB", "up to 100 KB", "Look of the app", "The last saved setting is kept.", "✓ Changes save as you type."]) assert.ok(branding.includes(text), text);
+  for (const text of ["App name", "Under the name", "Company name <small>on every report</small>", "It is fixed; the names above can change.", "Look of the app", "The last saved setting is kept.", "✓ Changes save as you type."]) assert.ok(branding.includes(text), text);
   const email = source("app/settings/email/page.tsx");
   for (const text of ["Email server (SMTP)", "Not tested: nothing is sent until it is", "Implicit TLS", "Check the mail server&apos;s certificate", "The server needs a sign-in", "Kept: type to replace", "Who may reset a forgotten password by email", "Links in emails point at", "Test connection", "Send test email", "Send a test to (you by default)"]) assert.ok(email.includes(text), text);
   const about = source("app/settings/about/page.tsx");

@@ -71,7 +71,7 @@ export default function GeneralSettingsPage() {
           {view ? (
             <div className="panel">
               <h2>
-                Hosts &amp; features <small>The name, logo and look are under Branding</small>
+                Hosts &amp; features <small>The names and look are under Branding</small>
               </h2>
               <form className="form" id="sf" onSubmit={(event) => event.preventDefault()}>
                 <fieldset className="modes" data-ui="protection-mode">

@@ -156,16 +156,14 @@ def merge(current: dict[str, Any], body: dict[str, Any]) -> tuple[dict[str, Any]
             raise BrandingError("Choose light, dark or system.")
         out["mode"] = body["mode"]
         changed.append("mode")
-    for key, what, limit in (("logo", "The logo", MAX_LOGO), ("icon", "The browser icon", MAX_ICON)):
+    for key, what in (("logo", "The logo"), ("icon", "The browser icon")):
         if key not in body:
             continue
-        value = body.get(key)
-        if value is None:
-            out[key] = None
-        elif isinstance(value, dict) and isinstance(value.get("upload"), str):
-            out[key] = image_from_upload(value["upload"], what, limit)
-        else:
-            raise BrandingError(f"{what}: upload one.")
+        # Hawk AI's logo is fixed (the console's own asset, also the browser tab's icon): the names can change, the
+        # logo cannot. Clearing one uploaded before is still allowed; a new one is refused.
+        if body.get(key) is not None:
+            raise BrandingError(f"{what} is Hawk AI's own and cannot be changed. The names can.")
+        out[key] = None
         changed.append(key)
     return out, changed
 
@@ -173,17 +171,17 @@ def merge(current: dict[str, Any], body: dict[str, Any]) -> tuple[dict[str, Any]
 def public_view(value: dict[str, Any], organisation: str = "") -> dict[str, Any]:
     """What every page may know (no image bytes: those are at /branding/logo and /branding/icon)."""
 
-    logo, icon = value.get("logo"), value.get("icon")
+    # The logo and browser icon are Hawk AI's own (fixed, in the console): one uploaded before 0.3.53 is not shown.
     return {
         "appName": value.get("appName") or DEFAULT_BRANDING["appName"],
         "tagline": value.get("tagline") or "",
         "organisationName": value.get("organisationName") or organisation,
         "accent": value.get("accent") or "",
         "mode": value.get("mode") or DEFAULT_BRANDING["mode"],
-        "logo": f"/branding/logo?v={logo['at']}" if isinstance(logo, dict) else None,
-        "icon": f"/branding/icon?v={icon['at']}" if isinstance(icon, dict) else None,
-        "logoBytes": int(logo.get("bytes") or 0) if isinstance(logo, dict) else 0,
-        "iconBytes": int(icon.get("bytes") or 0) if isinstance(icon, dict) else 0,
+        "logo": None,
+        "icon": None,
+        "logoBytes": 0,
+        "iconBytes": 0,
         "limits": {"logo": MAX_LOGO, "icon": MAX_ICON},
     }
 
