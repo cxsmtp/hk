@@ -415,3 +415,26 @@ test("the install guide's ports are the ones the running container uses, and Set
     assert.ok(notes.some((t) => /default ports, 443 and 80/.test(t) && /Settings → Updates\]\(\/settings\/updates\)/.test(t)), id);
   }
 });
+
+test("short names for a topic (/settings/guide/people) redirect to the topic instead of page not found", async () => {
+  const { GUIDE_SLUG_ALIASES, guideAliasRedirects } = await import("../src/lib/guide/aliases.mjs");
+  const slugs = new Set(GUIDE_TOPICS.map((topic) => topic.slug));
+  for (const [alias, slug] of Object.entries(GUIDE_SLUG_ALIASES)) {
+    assert.ok(slugs.has(slug), `${alias} opens ${slug}, a topic`);
+    assert.ok(!slugs.has(alias), `${alias} is not a topic's own slug`);
+    assert.match(alias, /^[a-z0-9-]+$/);
+  }
+  // The names in the test report.
+  assert.equal(GUIDE_SLUG_ALIASES.people, "people-and-access");
+  assert.equal(GUIDE_SLUG_ALIASES.audit, "audit-and-evidence");
+  assert.equal(GUIDE_SLUG_ALIASES.approvals, "ai-system-approvals");
+  assert.equal(GUIDE_SLUG_ALIASES["self-check"], "self-check-and-help");
+  const { hawkNextConfig } = await import("../next.config.mjs");
+  const redirects = await hawkNextConfig("phase-development-server", undefined, {}).redirects();
+  assert.deepEqual(redirects, guideAliasRedirects());
+  assert.deepEqual(redirects.find((entry) => entry.source === "/settings/guide/people"), {
+    source: "/settings/guide/people",
+    destination: "/settings/guide/people-and-access",
+    permanent: false,
+  });
+});

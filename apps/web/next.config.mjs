@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { PHASE_PRODUCTION_BUILD } from "next/constants.js";
 
+import { guideAliasRedirects } from "./src/lib/guide/aliases.mjs";
 import { DEMO_FALLBACK_OFF_PATH, DEMO_FALLBACK_REQUEST, assertDemoFlagsAllowed, isDemoBuild } from "./demo-build.mjs";
 
 /** Hawk AI's version, from the one VERSION file at the root of the repository (apps/api/app/version.py reads it too). */
@@ -28,6 +29,10 @@ export function hawkNextConfig(phase, _context, env = process.env) {
       NEXT_PUBLIC_HAWK_VERSION: hawkVersion(),
       // Inlined at compile time: outside the demo build every demo branch is dead code.
       NEXT_PUBLIC_HAWK_DEMO_BUILD: demoBuild ? "1" : "0",
+    },
+    // Short names for guide topics (/settings/guide/people) open the topic instead of "page not found".
+    async redirects() {
+      return guideAliasRedirects();
     },
     webpack(config, { webpack }) {
       if (!demoBuild) {

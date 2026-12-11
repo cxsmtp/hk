@@ -26,10 +26,12 @@ export const LIFECYCLE_NAV_ITEMS = [
     label: "Inventory",
     description: "Systems, identities, and access",
     children: [
+      { href: "/discovery/overview", label: "Discovery", description: "Scans, applications, shadow AI and trends" },
       { href: "/discovery/estate", label: "Estate overview", description: "Known, inferred and unknown estate" },
       { href: "/discovery/assets", label: "Asset records", description: "Canonical assets and evidence" },
       { href: "/discovery/ecosystems", label: "Provider relationships", description: "Providers, environments and relationships" },
       { href: "/ai-ecosystem", label: "Relationship map", description: "Visual AI footprint, policy and control context" },
+      { href: "/ai-footprint", label: "AI footprint", description: "Identities, agents and the systems they reach" },
       { href: "/discovery/unknown", label: "Unresolved AI", description: "Unresolved signals and hypotheses" },
       { href: "/discovery/scans", label: "Scans", description: "Scope, estimate, progress and results" },
       { href: "/ai-iam", label: "Identities & access", description: "Users, agents and service identities" },
@@ -61,6 +63,7 @@ export const LIFECYCLE_NAV_ITEMS = [
       { href: "/simulations", label: "Simulations", description: "Run safe control tests" },
       { href: "/validation/red-team", label: "Red team & validation", description: "Agreed control outcomes, reruns and regressions" },
       { href: "/protect/output-guardrails", label: "Output guardrails", description: "Answer checks, a live check and drift against a baseline" },
+      { href: "/agui/governance-approvals", label: "Review queues", description: "Decisions people make on agents' requests" },
     ],
   },
   {
@@ -74,6 +77,7 @@ export const LIFECYCLE_NAV_ITEMS = [
       { href: "/deploy/devices", label: "Browser devices", description: "Machines, people and AI accounts per device" },
       { href: "/deploy/ai-sites", label: "AI sites", description: "The AI sites the browser extension inspects, and your own" },
       { href: "/control-coverage/source-control/github-repository-boundary", label: "GitHub", description: "Connect repositories and govern AI access" },
+      { href: "/downloads", label: "Downloads", description: "The browser extension and installers" },
     ],
   },
   {
@@ -86,6 +90,7 @@ export const LIFECYCLE_NAV_ITEMS = [
       { href: "/auditor/conflicts", label: "Conflicts", description: "Resolve contradictory assertions" },
       { href: "/runtime-intelligence/activity-map", label: "Action Traces", description: "Follow identity-to-action paths" },
       { href: "/reports/value", label: "POV / value report", description: "What Hawk AI found, did and is worth, with exports" },
+      { href: "/analytics", label: "Analytics", description: "Findings and activity over time" },
     ],
   },
   {
@@ -121,6 +126,7 @@ export const SPECIALIST_WORKSPACES = [
 
 export { SETTINGS_ENTRY } from "@/lib/settings-menu";
 
+
 export function isLifecyclePathActive(pathname: string, href: string): boolean {
   if (href === "/dashboard/command-center") {
     return pathname === href || pathname === "/dashboard";
@@ -129,8 +135,15 @@ export function isLifecyclePathActive(pathname: string, href: string): boolean {
 }
 
 export function isLifecycleItemActive(pathname: string, item: LifecycleNavigationItem): boolean {
-  return isLifecyclePathActive(pathname, item.href)
-    || Boolean(item.children?.some((child) => isLifecyclePathActive(pathname, child.href)));
+  if (isLifecyclePathActive(pathname, item.href)) return true;
+  if (item.children?.some((child) => isLifecyclePathActive(pathname, child.href))) return true;
+  // A page reached by its section's tabs opens the menu area that links that section. The area's own page comes
+  // first: a page that is a child of one area is never claimed by another through a group.
+  if (LIFECYCLE_NAV_ITEMS.some((other) => other !== item && other.children?.some((child) => isLifecyclePathActive(pathname, child.href)))) {
+    return false;
+  }
+  const group = sectionTabsFor(pathname);
+  return Boolean(group && item.children?.some((child) => group.tabs.some((tab) => tab.href === child.href)));
 }
 
 function normalizeRole(value?: string): string {
@@ -146,4 +159,67 @@ export function defaultRouteForRole(value?: string): string {
   if (role === "operator") return "/observe";
   if (role === "viewer") return "/assets";
   return "/dashboard/command-center";
+}
+
+export type SectionTab = { href: string; label: string };
+export type SectionTabGroup = { label: string; tabs: readonly SectionTab[] };
+
+/**
+ * Pages that belong together, shown as a row of tabs above each of them (components/section-tabs.tsx). The menu
+ * links one page of each group, so it stays short; the tabs reach the rest, and the menu area that links any page of
+ * the group stays open on all of them. A page is in one group at most.
+ */
+export const SECTION_TABS = [
+  {
+    label: "Discovery",
+    tabs: [
+      { href: "/discovery/overview", label: "Overview" },
+      { href: "/discovery/executive-summary", label: "Executive summary" },
+      { href: "/discovery/estate", label: "Estate" },
+      { href: "/discovery/applications", label: "Applications" },
+      { href: "/discovery/assets", label: "Assets" },
+      { href: "/discovery/ecosystems", label: "Providers" },
+      { href: "/discovery/unknown", label: "Unresolved AI" },
+      { href: "/shadow-ai", label: "Shadow AI" },
+      { href: "/discovery/scans", label: "Scans" },
+      { href: "/discovery/findings", label: "Gaps" },
+      { href: "/discovery/trends", label: "Trends" },
+    ],
+  },
+
+  {
+    label: "Validation",
+    tabs: [
+      { href: "/validate", label: "Overview" },
+      { href: "/validation/coverage", label: "Coverage" },
+      { href: "/validation/red-team", label: "Red team" },
+      { href: "/simulations", label: "Simulations" },
+    ],
+  },
+  {
+    label: "Review queues",
+    tabs: [
+      { href: "/agui/governance-approvals", label: "Governance" },
+      { href: "/agui/ai-iam-approvals", label: "AI IAM" },
+      { href: "/agui/policy-overrides", label: "Policy overrides" },
+      { href: "/agui/simulation-approvals", label: "Simulations" },
+      { href: "/agui/findings-review", label: "Findings" },
+      { href: "/agui/auditor-challenges", label: "Auditor challenges" },
+    ],
+  },
+  {
+    label: "Browser extension",
+    tabs: [
+      { href: "/deploy/silent-rollout", label: "Silent rollout" },
+      { href: "/deploy/devices", label: "Devices" },
+      { href: "/deploy/ai-sites", label: "AI sites" },
+      { href: "/downloads", label: "Downloads" },
+    ],
+  },
+
+] as const satisfies readonly SectionTabGroup[];
+
+/** The group of tabs the page belongs to, if any (a detail page under a tab counts). */
+export function sectionTabsFor(pathname: string): SectionTabGroup | undefined {
+  return SECTION_TABS.find((group) => group.tabs.some((tab) => isLifecyclePathActive(pathname, tab.href)));
 }
