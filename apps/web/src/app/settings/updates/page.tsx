@@ -34,6 +34,7 @@ import {
 } from "@/lib/updates-settings";
 import type { Integrity, UpdatesStatus } from "@/lib/updates-settings";
 import { errorBody } from "@/lib/api-error";
+import { localFileDate } from "@/lib/file-date";
 import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
@@ -193,7 +194,7 @@ export default function UpdatesSettingsPage() {
 
   async function report() {
     try {
-      save(await api.downloadUpdateReport(), `hawk-ai-report-${new Date().toISOString().slice(0, 10)}.json`);
+      save(await api.downloadUpdateReport(), `hawk-ai-report-${localFileDate()}.json`);
     } catch (error) {
       toast.error(message(error));
     }

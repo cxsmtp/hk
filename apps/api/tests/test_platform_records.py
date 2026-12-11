@@ -330,7 +330,7 @@ def test_an_export_honours_a_local_day_and_says_how_many_entries_it_holds(env):
     utc_day = client.get("/audit/log/export.csv", headers=headers, params={"from": "2026-12-11", "what": "settings"})
     assert utc_day.headers["X-Hawk-Export-Rows"] == "0"
     jsonl = client.get("/audit/log/export.jsonl", headers=headers, params=local)
-    assert jsonl.headers["X-Hawk-Export-Rows"] == "1" and len(jsonl.text.splitlines()) == 2
+    assert jsonl.headers["X-Hawk-Export-Rows"] == "1" and len(jsonl.text.splitlines()) == 1
 
 
 def test_the_audit_log_page_lists_filters_exports_and_checks(env):
@@ -358,16 +358,20 @@ def test_the_audit_log_page_lists_filters_exports_and_checks(env):
     assert csv_answer.status_code == 200 and csv_answer.headers["content-type"].startswith("text/csv")
     assert "attachment;" in csv_answer.headers["content-disposition"]
     lines = csv_answer.text.splitlines()
-    assert lines[0].startswith("Notice:") and lines[1] == "When,Who,Email,Action,On,Details,Address,Seq,MAC"
+    # Row 1 is the header (tools that find the header by themselves read it right); what the file is goes beside it.
+    assert lines[0] == "When,Who,Email,Action,On,Details,Address,Seq,MAC"
+    assert csv_answer.headers["X-Hawk-Export-Notice"].startswith("Exported from Hawk AI's audit log.")
     import csv as csv_module
 
-    cells = [cell for row in csv_module.reader(lines[2:]) for cell in row]
+    cells = [cell for row in csv_module.reader(lines[1:]) for cell in row]
     assert not [cell for cell in cells if cell[:1] in ("=", "+", "-", "@")]
     assert "'=HYPERLINK(\"http://evil\")" in cells
 
     jsonl = client.get("/audit/log/export.jsonl", headers=headers)
     rows = [json.loads(line) for line in jsonl.text.splitlines()]
-    assert "notice" in rows[0] and all(r["mac"] and r["chain"] == tenant for r in rows[1:])
+    # Every record is an entry of the chain: no notice record first.
+    assert rows and all("notice" not in r and r["mac"] and r["chain"] == tenant for r in rows)
+    assert jsonl.headers["X-Hawk-Export-Notice"] == csv_answer.headers["X-Hawk-Export-Notice"]
 
     verify = client.get("/audit/log/verify", headers=headers).json()
     assert verify["ok"] and verify["events"] == verify["entries"] and verify["brokenAt"] is None

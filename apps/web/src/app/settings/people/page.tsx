@@ -12,6 +12,7 @@ import { Avatar, Dialog, Icon, said } from "@/components/iam/ftr-bits";
 import { api } from "@/lib/api";
 import { ago, can, csvCell, filterPeople, generatePassword, notManageableReason, PAGE, STATUS } from "@/lib/iam";
 import type { IamPerson, IamView, PeopleFilters } from "@/lib/iam";
+import { localFileDate } from "@/lib/file-date";
 import { askConfirm } from "@/components/confirm-dialog";
 
 /**
@@ -236,7 +237,7 @@ function PeopleTable({ d, reload }: { d: IamView; reload: () => Promise<void> })
       const done = await runBulk("Passwords reset", (u) => api.iamPersonAction(u.id, "reset"));
       if (done.length) {
         const csv = ["Name,Email,Temporary password", ...done.map(({ u, r }) => [u.name, u.email, (r as { temporary?: string }).temporary ?? ""].map(csvCell).join(","))].join("\r\n");
-        const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: `temporary-passwords-${new Date().toISOString().slice(0, 10)}.csv` });
+        const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: `temporary-passwords-${localFileDate()}.csv` });
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 2000);
       }

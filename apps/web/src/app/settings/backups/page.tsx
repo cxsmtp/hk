@@ -19,6 +19,7 @@ import { errorMessageFrom } from "@/lib/licence";
 import { bundleFileName, historyLine, recoveryChip, STATUS_TONE } from "@/lib/self-recovery";
 import type { DiagnosticsView } from "@/lib/self-recovery";
 import { errorBody } from "@/lib/api-error";
+import { localFileDate } from "@/lib/file-date";
 import { askConfirm } from "@/components/confirm-dialog";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
@@ -27,7 +28,7 @@ const message = (error: unknown) => errorMessageFrom(errorBody(error), "Somethin
 async function downloadReport() {
   try {
     const blob = await api.downloadUpdateReport();
-    const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `hawk-ai-report-${new Date().toISOString().slice(0, 10)}.json` });
+    const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `hawk-ai-report-${localFileDate()}.json` });
     document.body.append(link);
     link.click();
     link.remove();

@@ -351,7 +351,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
     # The detached evidence signature of an export (app/services/evidence_signing.py), for a console on another origin.
-    expose_headers=["X-Hawk-Evidence-Signature", "X-Hawk-Evidence-Signature-Status", "X-Hawk-Export-Rows"],
+    expose_headers=["X-Hawk-Evidence-Signature", "X-Hawk-Evidence-Signature-Status", "X-Hawk-Export-Rows", "X-Hawk-Export-Notice"],
 )
 app.add_middleware(
     TrustedHostMiddleware,
