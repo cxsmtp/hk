@@ -88,6 +88,16 @@ try {
   const manifest = JSON.parse(readFileSync(path.join(targetRoot, "manifest.json"), "utf8"));
   if (!manifest.version) fail("manifest version is missing");
   if (!manifest.name) fail("manifest name is missing");
+  // Chrome refuses the whole package ("Invalid value for 'web_accessible_resources[0]'. Invalid match pattern.") when
+  // a web_accessible_resources match has a path other than "/*": a site under one path ("https://example.com/chat*")
+  // is matched by its content script, and listed here by its origin only.
+  (manifest.web_accessible_resources || []).forEach((entry, index) => {
+    for (const pattern of entry?.matches || []) {
+      if (!/^(\*|https?|wss?|file|ftp):\/\/[^/]*\/\*$/.test(String(pattern)) && pattern !== "<all_urls>") {
+        fail(`web_accessible_resources[${index}] match "${pattern}" must end in the origin's "/*" (Chrome refuses the package)`);
+      }
+    }
+  });
 } catch (error) {
   fail(`manifest is invalid JSON: ${String(error)}`);
 }
