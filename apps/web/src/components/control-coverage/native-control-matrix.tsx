@@ -29,6 +29,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import { featureOffMessage } from "@/lib/system-features";
 import type {
   NativeCapabilityClaim,
   NativeCapabilityLevel,
@@ -284,6 +285,11 @@ export function NativeControlMatrix() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
+      // Off unless the server turns it on (GET /system/features): say so instead of calling it for a 404.
+      if (!(await api.systemFeatures()).native_controls) {
+        setError(featureOffMessage("native_controls"));
+        return;
+      }
       const [matrixPayload, pointsPayload] = await Promise.all([
         api.nativeControlProviders(),
         api.nativeControlPoints(),

@@ -39,11 +39,21 @@ from app.services.maturity_curve.service import create_maturity_scope, materiali
 from app.services.maturity_curve.simulation import simulate_policy_recommendation
 
 
-def _require_maturity_curve_enabled(ctx: TenantContext = Depends(require_permission("policies.view"))) -> None:
+def maturity_curve_enabled_for(tenant_id: str) -> bool:
+    """MATURITY_CURVE_POLICY_INTELLIGENCE on, and this tenant in its rollout (GET /system/features reads it too)."""
+
     rollout = parse_maturity_curve_rollout(settings.maturity_curve_policy_intelligence_rollout)
-    if not settings.maturity_curve_policy_intelligence or rollout.get(str(ctx.tenant.id)) is not True:
+    return bool(settings.maturity_curve_policy_intelligence) and rollout.get(str(tenant_id)) is True
+
+
+def _require_maturity_curve_enabled(ctx: TenantContext = Depends(require_permission("policies.view"))) -> None:
+    if not maturity_curve_enabled_for(ctx.tenant.id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 
+
+# The overview answers whether or not the Maturity Curve is on (app/main.py includes this router before ``router``):
+# off, it is 200 with enabled false, so the console says "not turned on" instead of reading a 404 as a failure.
+overview_router = APIRouter(prefix="/maturity-curve", tags=["maturity-curve"])
 
 router = APIRouter(
     prefix="/maturity-curve",
@@ -248,11 +258,13 @@ def get_entitlement(
     }
 
 
-@router.get("/overview")
+@overview_router.get("/overview")
 def overview(
     ctx: TenantContext = Depends(require_permission("policies.view")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    if not maturity_curve_enabled_for(ctx.tenant.id):
+        return {"enabled": False, "entitlement": None, "scopes": [], "assessments": [], "executive": None}
     scopes = list(
         db.scalars(
             select(MaturityScope)
@@ -278,6 +290,7 @@ def overview(
         .order_by(MaturityExecutiveSnapshot.computed_at.desc(), MaturityExecutiveSnapshot.id.desc())
     )
     return {
+        "enabled": True,
         "entitlement": (
             {
                 "package_tier": entitlement.package_tier,

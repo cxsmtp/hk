@@ -113,6 +113,18 @@ export function PolicyPackPlatformWorkspace() {
   }, []);
 
   async function loadCatalog() {
+    // Off for this tenant unless the server turns it on (GET /system/features): the page's "not enabled" state, with
+    // no calls that could only answer 404.
+    if (!(await api.systemFeatures()).policy_pack_platform) {
+      setCatalogState("error");
+      setInstanceState("error");
+      setFrameworkState("error");
+      setUnavailable(true);
+      setCatalog([]);
+      setInstances([]);
+      setFrameworkAtlas(null);
+      return;
+    }
     const [catalogResult, instanceResult, frameworkResult] = await Promise.allSettled([
       api.listPolicyPackPlatformCatalog({ vertical: vertical || undefined, department_persona: department || undefined, surface: catalogSurface || undefined }),
       api.listPolicyPackPlatformInstances(),

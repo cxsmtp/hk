@@ -86,6 +86,8 @@ function latestRollout(detail: MaturityCurveScopeDetail | null, recommendationId
   return detail?.rollouts.find((item) => item.recommendation_id === recommendationId) || null;
 }
 
+const MATURITY_OFF = "Maturity Curve has not been turned on for this tenant. No maturity state is being inferred.";
+
 export function MaturityCurveWorkspace() {
   const [overview, setOverview] = useState<MaturityCurveOverview | null>(null);
   const [selectedScopeId, setSelectedScopeId] = useState<string>("");
@@ -114,6 +116,11 @@ export function MaturityCurveWorkspace() {
     setLoading(true);
     try {
       const nextOverview = await api.maturityCurveOverview();
+      // Off for this tenant: the API answers 200 with enabled false (not 404), and there is nothing else to load.
+      if (nextOverview.enabled === false) {
+        setError(MATURITY_OFF);
+        return;
+      }
       setOverview(nextOverview);
       const nextScopeId = preferredScopeId || selectedScopeId || nextOverview.scopes[0]?.id || "";
       setSelectedScopeId(nextScopeId);
@@ -121,9 +128,7 @@ export function MaturityCurveWorkspace() {
       setError(null);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "Maturity Curve is unavailable.";
-      setError((cause as { status?: number } | null)?.status === 404 || message.includes("404") || message.includes("Not found")
-        ? "Maturity Curve has not been enabled for this tenant. No maturity state is being inferred."
-        : message);
+      setError((cause as { status?: number } | null)?.status === 404 ? MATURITY_OFF : message);
     } finally {
       setLoading(false);
     }

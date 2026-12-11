@@ -1,6 +1,7 @@
 import { clearSession, getSession, sessionHeaders } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/api-url";
 import { ApiError } from "@/lib/api-error";
+import { ALL_FEATURES_ON, readSystemFeatures, type SystemFeatures } from "@/lib/system-features";
 export { ApiError, apiErrorMessage, errorBody, errorText } from "@/lib/api-error";
 import type { AccountObservationList, AccountPolicyResponse } from "@/lib/account-identity";
 import type { AppAccess, AppPolicy, AppPolicySuggestion, AppProtectionList, AppProtectionMode, ProtectionModeResponse } from "@/lib/protection-modes";
@@ -2303,8 +2304,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ endpoint_id: endpointId, action }),
     }),
-  // Which optional parts of the API this server has on (Control Coverage is off unless CONTROL_COVERAGE_API_ENABLED).
-  systemFeatures: () => request<{ control_coverage: boolean }>("/system/features"),
+  // Which optional parts of the API this server has on (src/lib/system-features.ts): a module that is off answers 404,
+  // so pages ask here first. A failed call counts every module as on, so each then speaks for itself.
+  systemFeatures: () => request<Partial<SystemFeatures>>("/system/features").then(readSystemFeatures, () => ALL_FEATURES_ON),
   controlCoverage: (windowDays = 30) =>
     request<ControlCoverageSummary>(`/control-coverage?window_days=${encodeURIComponent(String(windowDays))}`),
   controlCoveragePaths: (query: string) =>

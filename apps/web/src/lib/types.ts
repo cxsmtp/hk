@@ -4617,6 +4617,8 @@ export type MaturityCurveEffectiveness = {
 };
 
 export type MaturityCurveOverview = {
+  // false: the Maturity Curve is not turned on for this tenant (the API answers 200 with nothing else, not 404).
+  enabled?: boolean;
   entitlement: {
     package_tier: string;
     enabled: boolean;

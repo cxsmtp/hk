@@ -20,6 +20,7 @@ import {
 import { PathExplorer } from "@/components/control-coverage/path-explorer";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { featureOffMessage } from "@/lib/system-features";
 import type {
   ExecutiveControlCoverageSummary,
   ExecutiveCoverageAssessmentExplanation,
@@ -229,6 +230,11 @@ export function ControlCoveragePanel() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
+      // Off unless the server turns it on (GET /system/features): say so instead of calling it for a 404.
+      if (!(await api.systemFeatures()).control_coverage) {
+        setError(featureOffMessage("control_coverage"));
+        return;
+      }
       const payload = await api.executiveControlCoverage();
       setSummary(payload);
       setError(null);

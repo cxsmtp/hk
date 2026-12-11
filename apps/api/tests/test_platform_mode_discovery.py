@@ -321,6 +321,50 @@ def test_the_console_is_told_whether_control_coverage_is_on(test_env, monkeypatc
     owner = _register_owner(client, email="features-owner@example.com")
     headers = _headers(owner["access_token"], owner["tenant_id"])
     monkeypatch.setattr(settings, "control_coverage_api_enabled", False)
-    assert client.get("/system/features", headers=headers).json() == {"control_coverage": False}
+    assert client.get("/system/features", headers=headers).json()["control_coverage"] is False
     monkeypatch.setattr(settings, "control_coverage_api_enabled", True)
-    assert client.get("/system/features", headers=headers).json() == {"control_coverage": True}
+    assert client.get("/system/features", headers=headers).json()["control_coverage"] is True
+
+
+def test_the_console_is_told_which_default_off_modules_are_on(test_env, monkeypatch) -> None:
+    # Discovery scans, endpoint inventory, ecosystems, Maturity Curve, policy packs and native controls answer 404
+    # while off; the console asks here first instead of calling them and losing a section quietly (D-003, D-014).
+    import json
+
+    from app.core.config import settings
+
+    client: TestClient = test_env["client"]
+    owner = _register_owner(client, email="features-modules-owner@example.com")
+    headers = _headers(owner["access_token"], owner["tenant_id"])
+    for name in ("hmair_core", "hmair_endpoint", "cie_core", "maturity_curve_policy_intelligence", "policy_pack_platform_enabled", "native_control_framework"):
+        monkeypatch.setattr(settings, name, False)
+    off = client.get("/system/features", headers=headers).json()
+    for key in ("discovery_scans", "endpoint_metadata_inventory", "evidence_resolution", "maturity_curve", "policy_pack_platform", "native_controls"):
+        assert off[key] is False, key
+    # And the routes behind them really are closed while off.
+    assert client.get("/discovery/scans", headers=headers).status_code == 404
+    assert client.get("/endpoint-agent/discovery/metadata-inventory-runs", headers=headers).status_code == 404
+
+    rollout = json.dumps({owner["tenant_id"]: True})
+    for name in ("hmair_core", "hmair_endpoint", "cie_core", "maturity_curve_policy_intelligence", "policy_pack_platform_enabled", "native_control_framework"):
+        monkeypatch.setattr(settings, name, True)
+    monkeypatch.setattr(settings, "maturity_curve_policy_intelligence_rollout", rollout)
+    monkeypatch.setattr(settings, "policy_pack_platform_rollout", rollout)
+    on = client.get("/system/features", headers=headers).json()
+    for key in ("discovery_scans", "endpoint_metadata_inventory", "evidence_resolution", "maturity_curve", "policy_pack_platform", "native_controls"):
+        assert on[key] is True, key
+    assert client.get("/discovery/scans", headers=headers).status_code == 200
+
+
+def test_maturity_curve_overview_says_off_with_200_not_404(test_env, monkeypatch) -> None:
+    from app.core.config import settings
+
+    client: TestClient = test_env["client"]
+    owner = _register_owner(client, email="maturity-off-owner@example.com")
+    headers = _headers(owner["access_token"], owner["tenant_id"])
+    monkeypatch.setattr(settings, "maturity_curve_policy_intelligence", False)
+    response = client.get("/maturity-curve/overview", headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"enabled": False, "entitlement": None, "scopes": [], "assessments": [], "executive": None}
+    # The rest of the module stays closed while off.
+    assert client.get("/maturity-curve/scopes", headers=headers).status_code == 404

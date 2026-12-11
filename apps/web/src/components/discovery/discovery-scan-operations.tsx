@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { featureOffMessage } from "@/lib/system-features";
 import type { DeepScanCoverage, DeepScanPreflight, DeepScanPreflightRequest, DiscoveryScanDiagnostics, DiscoveryScanEstimate, DiscoveryScanProgress, DiscoveryScanResults, EndpointMetadataInventoryRun, HmairCollectorSummary, HmairDiscoveryScan, HmairTargetSummary } from "@/lib/types";
 import { DiscoveryDemoReadiness } from "./discovery-demo-readiness";
 import { ShadowAIAssessment } from "./shadow-ai-assessment";
@@ -114,6 +115,9 @@ export function DiscoveryScanOperations() {
   const deepScanRequestedMode: "partial" = "partial";
   const [metadataInventoryRuns, setMetadataInventoryRuns] = useState<EndpointMetadataInventoryRun[]>([]);
   const [metadataInventoryError, setMetadataInventoryError] = useState<string | null>(null);
+  // Discovery scans (HMAIR_CORE) are off unless the server turns them on: their calls are then left out (GET
+  // /system/features) and the page says so, instead of four 404s and an empty page.
+  const [scansOff, setScansOff] = useState(false);
   const [safetyProfile, setSafetyProfile] = useState<"read_only" | "metadata_only">("read_only");
   const [dryRun, setDryRun] = useState(false);
   const [exclusionsInput, setExclusionsInput] = useState("raw_content\ncredentials\nsource_files\ndatabase_records");
@@ -124,17 +128,26 @@ export function DiscoveryScanOperations() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const inventoryRequest = api.listEndpointMetadataInventoryRuns().then((payload) => {
-        setMetadataInventoryError(null);
-        return payload;
-      }).catch((error) => {
-        setMetadataInventoryError(error instanceof Error ? error.message : "Endpoint inventory is not enabled for this tenant.");
-        return { items: [] as EndpointMetadataInventoryRun[] };
-      });
+      const features = await api.systemFeatures();
+      setScansOff(!features.discovery_scans);
+      const noItems = <T,>() => Promise.resolve({ items: [] as T[] });
+      let inventoryRequest: Promise<{ items: EndpointMetadataInventoryRun[] }>;
+      if (!features.endpoint_metadata_inventory) {
+        setMetadataInventoryError(featureOffMessage("endpoint_metadata_inventory"));
+        inventoryRequest = noItems<EndpointMetadataInventoryRun>();
+      } else {
+        inventoryRequest = api.listEndpointMetadataInventoryRuns().then((payload) => {
+          setMetadataInventoryError(null);
+          return payload;
+        }).catch((error) => {
+          setMetadataInventoryError(error instanceof Error ? error.message : "Endpoint inventory could not be loaded.");
+          return { items: [] as EndpointMetadataInventoryRun[] };
+        });
+      }
       const [scanPayload, targetPayload, collectorPayload, inventoryPayload] = await Promise.all([
-        api.listHmairScans({ limit: 100 }),
-        api.listHmairTargets(),
-        api.listHmairCollectors(),
+        features.discovery_scans ? api.listHmairScans({ limit: 100 }) : noItems<HmairDiscoveryScan>(),
+        features.discovery_scans ? api.listHmairTargets() : noItems<HmairTargetSummary>(),
+        features.discovery_scans ? api.listHmairCollectors() : noItems<HmairCollectorSummary>(),
         inventoryRequest,
       ]);
       setScans(scanPayload.items || []);
@@ -340,6 +353,7 @@ export function DiscoveryScanOperations() {
               <Link href="/integrations" className="inline-flex h-8 items-center rounded-md border border-white/10 bg-white/[0.03] px-3 text-xs font-medium text-slate-200 hover:bg-white/[0.07]">Connect source</Link>
             </div>
             <p className="mt-2 text-[11px] leading-5 text-slate-500">{scanPrimaryHelp}</p>
+            {scansOff ? <p role="status" className="mt-3 rounded-lg border border-amber-300/20 bg-amber-300/[0.05] p-3 text-xs leading-5 text-amber-100">{featureOffMessage("discovery_scans")}</p> : null}
           </div>
           <div className="grid min-w-[260px] gap-2 rounded-2xl border border-white/[0.07] bg-black/20 p-3">
             <div className="flex items-center justify-between gap-3"><span className="font-mono text-[9px] uppercase tracking-[0.16em] text-slate-500">Mode</span><TruthBadge value="monitor-only" /></div>
@@ -412,7 +426,7 @@ export function DiscoveryScanOperations() {
             <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-amber-100/80">Declared blind spots</p>
             <p className="mt-1 text-[11px] leading-5 text-slate-400">This workflow does not discover browser activity, MCP/runtime behavior, in-app AI actions, SaaS, cloud, identity, repositories, network, or databases. It does not collect prompts, credentials, cookies, browser history, account identifiers, or raw local content.</p>
             {latestMetadataInventory ? <p className="mt-2 font-mono text-[9px] text-slate-600">Expires {formatDiscoveryTime(latestMetadataInventory.expires_at)} · pending {latestMetadataInventory.pending_count} · delivered {latestMetadataInventory.delivered_count} · failed {latestMetadataInventory.failed_count}</p> : null}
-            {metadataInventoryError ? <p className="mt-2 text-[10px] leading-4 text-amber-100/80">Endpoint inventory is unavailable here: {metadataInventoryError}</p> : null}
+            {metadataInventoryError ? <p className="mt-2 text-[10px] leading-4 text-amber-100/80">{metadataInventoryError}</p> : null}
           </div>
         </div>
       </section>

@@ -45,9 +45,15 @@ from app.services.policy_pack_platform.service import (
 )
 
 
-def _require_policy_pack_platform_enabled(ctx: TenantContext = Depends(require_permission("policies.view"))) -> None:
+def policy_pack_platform_enabled_for(tenant_id: str) -> bool:
+    """POLICY_PACK_PLATFORM_ENABLED on, and this tenant in its rollout (GET /system/features reads it too)."""
+
     rollout = parse_policy_pack_platform_rollout(settings.policy_pack_platform_rollout)
-    if not settings.policy_pack_platform_enabled or rollout.get(str(ctx.tenant.id)) is not True:
+    return bool(settings.policy_pack_platform_enabled) and rollout.get(str(tenant_id)) is True
+
+
+def _require_policy_pack_platform_enabled(ctx: TenantContext = Depends(require_permission("policies.view"))) -> None:
+    if not policy_pack_platform_enabled_for(ctx.tenant.id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 
 

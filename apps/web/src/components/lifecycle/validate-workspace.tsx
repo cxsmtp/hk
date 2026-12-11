@@ -25,14 +25,18 @@ export function ValidateWorkspace() {
   const [lastRun, setLastRun] = useState<SimulationRun | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Control Coverage is off unless the server turns it on (GET /system/features): then it is not asked for.
+  const [coverageOff, setCoverageOff] = useState(false);
 
   async function load() {
     setLoading(true);
     try {
+      const coverageOn = (await api.systemFeatures()).control_coverage;
+      setCoverageOff(!coverageOn);
       const [summaryResult, runsResult, coverageResult, definitionsResult, systemsResult] = await Promise.allSettled([
         api.simulationCoverageSummary(),
         api.listSimulationRuns(),
-        api.controlCoverage(30),
+        coverageOn ? api.controlCoverage(30) : Promise.resolve(null),
         api.listSimulationDefinitions(),
         api.listAISystems(),
       ]);
@@ -262,7 +266,7 @@ export function ValidateWorkspace() {
           <div className="mt-6 grid place-items-center rounded-[20px] border border-white/[0.06] bg-black/15 py-9">
             <p className="text-[10px] uppercase tracking-[0.16em] text-slate-600">Current tested coverage</p>
             <p className="mt-2 text-center text-4xl font-semibold tracking-[-0.05em] text-white">{coverageLabel}</p>
-            <p className="mt-3 text-xs text-slate-600">{coverage?.freshness_status ? `Evidence ${coverage.freshness_status}` : "Freshness unknown"}</p>
+            <p className="mt-3 text-xs text-slate-600">{coverageOff ? "Control Coverage is not turned on on this server." : coverage?.freshness_status ? `Evidence ${coverage.freshness_status}` : "Freshness unknown"}</p>
           </div>
           <Button asChild variant="outline" className="mt-4 w-full"><Link href="/validation/coverage">Open validation coverage</Link></Button>
         </div>
