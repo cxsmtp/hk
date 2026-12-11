@@ -2,6 +2,10 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.51 — pending · [#60](https://github.com/cxsmtp/hk/pull/60)
+
+- **A new extension reaches the browsers within one policy sync.** Chrome checks a force-installed extension's update feed only every few hours. Policy sync, every 5 minutes, now says which version this server offers, and an older extension asks Chrome to fetch it at once, at most once an hour. With 0.3.50's instant apply and the open-tab handover, a fix released on the server is protecting browsers within minutes.
+
 ## HK-00.03.50 — 2026-12-11 15:09 UTC · [#59](https://github.com/cxsmtp/hk/pull/59)
 
 - **Extension updates now reach browsers within minutes, not at the next restart.** In a real Chromium, Chrome downloaded a new version from the Hawk AI server but kept running the old one until the browser restarted, which can take weeks. The extension now takes a downloaded update at once.

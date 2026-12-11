@@ -21,6 +21,7 @@ from app.core.tenant import TenantContext, require_tenant
 from app.db.models.user import User
 from app.db.models.monitoring import MonitoringSignal
 from app.db.session import get_db
+from app.services import extension_downloads
 from app.services.extension_health import (
     EXTENSION_HEARTBEAT_INTERVAL_SECONDS,
     EXTENSION_STALE_AFTER_SECONDS,
@@ -194,6 +195,9 @@ class ExtensionPolicySyncResponse(BaseModel):
     interaction_rules: ExtensionInteractionRulesResponse
     browser_automation_control: dict[str, Any]
     intent_aware_action_control: dict[str, Any]
+    # The signed extension this server's update feed offers, so an older extension asks Chrome to update now rather
+    # than at Chrome's own check, hours later (extension/src/update-nudge.ts). None without a signed release.
+    extension_version: str | None = None
     # Discovery list from the canonical provider catalogue (the extension no longer hard-codes AI domains).
     ai_domains: list[str] = Field(default_factory=list)
     ai_domain_hints: list[str] = Field(default_factory=list)
@@ -853,7 +857,16 @@ def extension_policy_sync(
         connector_catalogue_version=payload.connector_catalogue_version,
         connector_catalogue=dict(payload.connector_catalogue or {}),
         licence=extension_licence(db, current_user),
+        extension_version=_served_extension_version(),
     )
+
+
+def _served_extension_version() -> str | None:
+    try:
+        release = extension_downloads.load_release()
+    except Exception:  # noqa: BLE001 - a broken release folder must never break policy sync
+        return None
+    return release.version if release is not None and release.signed else None
 
 
 def _extension_health_summary_for_tenant(db: Session, *, tenant_id: str) -> ExtensionHealthSummaryResponse:

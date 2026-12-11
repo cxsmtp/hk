@@ -5,6 +5,7 @@ import { installConnectorRules, normalizeAiConnectorPolicy, type AiConnectorPoli
 import { resolveConnectorCatalogue } from "./catalogue/connector-catalogue";
 import { safeKeywordList, safePatternList } from "./catalogue/pattern-safety";
 import { applyExtensionLicence, type ExtensionLicence } from "./licence-state";
+import { maybeRequestExtensionUpdate } from "./update-nudge";
 export type PlatformMode = "discovery" | "enforce";
 /**
  * What Hawk does when it finds something: Monitor records only (never blocks, masks or warns), Mask replaces
@@ -1319,7 +1320,10 @@ export async function syncPolicyNow(): Promise<ExtensionPolicy | null> {
     throw new Error(`Policy sync failed: ${response.status}${suffix}`);
   }
 
-  const payload = normalizePolicyPayload(await response.json() as ExtensionPolicy);
+  const raw = await response.json() as ExtensionPolicy & { extension_version?: string | null };
+  const payload = normalizePolicyPayload(raw);
+  // A newer extension on this server: ask Chrome to fetch it now, not at its own check hours later.
+  void maybeRequestExtensionUpdate(raw?.extension_version).catch(() => undefined);
   const catalogue = catalogueFromPayload(payload, "policy");
   await chrome.storage.local.set({
     [STORAGE_KEYS.cachedPolicy]: payload,

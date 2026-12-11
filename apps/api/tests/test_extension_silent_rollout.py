@@ -574,3 +574,28 @@ def test_the_rollout_page_says_what_the_computers_need_for_a_silent_install() ->
     assert notes == [rollout.MANAGED_DEVICE_NOTE] and "Intune" in notes[0] and "chrome://policy" in notes[0]
     assert rollout.rollout_notes(api_base_url="https://10.0.0.5:8443", self_signed=True)[1] == rollout.HTTPS_NOTE
     assert rollout.rollout_notes(api_base_url="http://10.0.0.5:8000", self_signed=True)[1] == rollout.PLAIN_HTTP_NOTE
+
+
+def test_policy_sync_names_the_extension_this_server_offers(test_env, monkeypatch) -> None:
+    # The extension asks Chrome to update at once when this is newer than itself (extension/src/update-nudge.ts):
+    # Chrome's own check of the update feed runs only every few hours.
+    from types import SimpleNamespace
+
+    from app.services import extension_downloads
+
+    client = test_env["client"]
+    owner = _owner(client, "nudge-owner@example.com")
+    device = _device(_enroll(client, _make_token(client, owner)["token"], tenant_id=owner["tenant_id"]).json()["device_token"])
+    monkeypatch.setattr(extension_downloads, "load_release", lambda: None)
+    assert client.get("/extension/policy-sync", headers=device).json()["extension_version"] is None
+    monkeypatch.setattr(extension_downloads, "load_release", lambda: SimpleNamespace(version="0.3.51", signed=False))
+    assert client.get("/extension/policy-sync", headers=device).json()["extension_version"] is None  # no update feed
+    monkeypatch.setattr(extension_downloads, "load_release", lambda: SimpleNamespace(version="0.3.51", signed=True))
+    assert client.get("/extension/policy-sync", headers=device).json()["extension_version"] == "0.3.51"
+
+    def broken():
+        raise OSError("release folder unreadable")
+
+    monkeypatch.setattr(extension_downloads, "load_release", broken)
+    sync = client.get("/extension/policy-sync", headers=device)
+    assert sync.status_code == 200 and sync.json()["extension_version"] is None
