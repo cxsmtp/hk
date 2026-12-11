@@ -142,6 +142,14 @@ export function emiratesIdValid(value: string): boolean {
   return emiratesIdDigitsValid(String(value || "").replace(/\D/g, ""));
 }
 
+/** True when the text holds a 784-… Emirates ID whose Luhn check digit is right (a mistyped or made-up one is not). */
+export function containsValidEmiratesId(text: string): boolean {
+  for (const match of String(text || "").matchAll(/(?<!\d)784-?\d{4}-?\d{7}-?\d(?!\d)/g)) {
+    if (emiratesIdValid(match[0])) return true;
+  }
+  return false;
+}
+
 /** A US social security number's allocation rules (as the server's ssn_valid), separators ignored. */
 export function ssnValid(value: string): boolean {
   return ssnFormatValid(String(value || "").replace(/\D/g, ""));

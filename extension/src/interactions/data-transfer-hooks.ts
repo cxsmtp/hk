@@ -9,6 +9,7 @@ import {
 } from "../policy-sync";
 import { redactSensitivePreview, sanitizeTelemetryPayload, sha256Hex } from "../content-redaction";
 import {
+  containsValidEmiratesId,
   describeRedaction,
   findSensitiveSpans,
   redactionAppliesTo,
@@ -236,7 +237,6 @@ const SENSITIVE_FILE_NAME_PATTERN =
 
 const COPY_CONTEXT_TTL_MS = 120_000;
 const COPY_CONTEXT_STORAGE_KEY = "runtime_control_last_copy_context";
-const UAE_EMIRATES_ID_STRICT_PATTERN = /(?<!\d)784-?\d{4}-?\d{7}-?\d(?!\d)/;
 const UAE_EMIRATES_ID_CONTEXT_PATTERN =
   /\b(?:emirates\s*id|uae\s*(?:id|national\s*id)|eid)\b[^\n\r]{0,40}\b\d{10,18}\b/i;
 const BLOCKED_ARTIFACT_CLEANUP_DELAYS_MS = [0, 120, 500, 1500];
@@ -342,8 +342,8 @@ function containsHighRiskPiiText(text: string): boolean {
   if (!normalized.trim()) return false;
   const cardCandidates = normalized.match(/\b(?:\d[ -]?){13,19}\b/g) || [];
   if (cardCandidates.some((candidate) => luhnCheck(candidate))) return true;
+  if (containsValidEmiratesId(normalized)) return true;
   return [
-    UAE_EMIRATES_ID_STRICT_PATTERN,
     UAE_EMIRATES_ID_CONTEXT_PATTERN,
     /\b(?:ssn|social\s+security)\b[^\n\r]{0,30}\d{3}[- ]?\d{2}[- ]?\d{4}\b/i,
     /\b(?:passport|passport\s+number)\b[^\n\r]{0,30}[A-Z0-9]{6,12}\b/i,
@@ -1078,7 +1078,7 @@ function fileIsSensitive(name: string): boolean {
 }
 
 function sensitivePatternHit(text: string, policy: ExtensionPolicy): boolean {
-  if (UAE_EMIRATES_ID_STRICT_PATTERN.test(text) || UAE_EMIRATES_ID_CONTEXT_PATTERN.test(text)) {
+  if (containsValidEmiratesId(text) || UAE_EMIRATES_ID_CONTEXT_PATTERN.test(text)) {
     return true;
   }
   return policy.interaction_rules.sensitive_patterns.some((pattern) => {
