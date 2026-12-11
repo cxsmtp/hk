@@ -2036,6 +2036,25 @@
     "mobile": "not-observed"
   },
   {
+    "route": "/settings/data-match",
+    "file": "apps/web/src/app/settings/data-match/page.tsx",
+    "owner": "W3",
+    "local_views": [],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-observed",
+      "unavailable": "not-observed",
+      "stale": "not-applicable"
+    },
+    "notes": "Settings → Exact data match (Data protection): import a CSV of records (only the chosen columns leave the browser; the server keeps keyed digests), choose the match rule, list and delete datasets (app/api/routers/detection.py, /detection/edm/datasets). Covered by apps/web/tests/data-match.test.mjs and apps/api/tests/test_detection_edm_rows.py; not yet observed in a browser.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
+  },
+  {
     "route": "/settings/help",
     "file": "apps/web/src/app/settings/help/page.tsx",
     "owner": "W3",

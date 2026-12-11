@@ -46,6 +46,7 @@ from app.db.models.tenant import Tenant
 from app.db.models.user import User
 from app.db.models.value_report import ValueReportSettings, ValueReportSnapshot
 from app.services import activation_service
+from app.services.detection.data_types import POV_CATEGORY_BY_TYPE
 from app.services.executive_report_service import _app_label, _is_system_telemetry_event, _is_system_telemetry_label
 
 
@@ -499,6 +500,12 @@ def sensitive_categories(signals: Iterable[str]) -> set[str]:
     out: set[str] = set()
     for text in signals:
         if text in {"none", "low", "public"}:
+            continue
+        # A validated identifier by its exact type ("in_aadhaar", "sensitive_entity:sa_iqama"): "in_pan" holds "pan"
+        # and would otherwise count as a payment card.
+        exact = POV_CATEGORY_BY_TYPE.get(text.rsplit(":", 1)[-1])
+        if exact:
+            out.add(exact)
             continue
         for label, words in SENSITIVE_CATEGORIES:
             if any(word in text for word in words):

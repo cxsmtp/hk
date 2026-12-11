@@ -530,7 +530,8 @@
       "controls": [
         "crypto.transit",
         "dlp.health_data",
-        "ai.gateway_in_use"
+        "ai.gateway_in_use",
+        "dlp.identifiers:hipaa"
       ],
       "evidence": [
         "settings:encryption",
@@ -616,7 +617,8 @@
       "title": "De-identification before use (Safe Harbor or expert determination)",
       "applicability": "customer",
       "controls": [
-        "dlp.health_data"
+        "dlp.health_data",
+        "dlp.identifiers:hipaa"
       ],
       "evidence": [
         "settings:detection",

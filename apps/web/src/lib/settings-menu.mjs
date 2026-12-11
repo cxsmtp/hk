@@ -46,6 +46,13 @@ export const SETTINGS_GROUPS = [
     ],
   },
   {
+    // Hawk's own: the customer's records caught by exact data match (app/api/routers/detection.py, /detection/edm).
+    label: "Data protection",
+    items: [
+      { href: "/settings/data-match", label: "Exact data match" },
+    ],
+  },
+  {
     label: "System",
     items: [
       { href: "/settings/general", label: "General" },
@@ -79,6 +86,8 @@ export const SETTINGS_PERMISSIONS = {
   // The approval policy is changed by owners and admins (settings.manage); everyone who sees the inventory reads it
   // and decides the approvals their role may give.
   "/settings/approvals": ["settings.manage", "discovery.view"],
+  // Everyone who sees the policies sees the datasets; owners and admins (policies.manage) import and delete them.
+  "/settings/data-match": ["policies.view", "policies.manage"],
   // DESC ISR / UAE IA / CERT-In controls and the incident report (apps/api/app/api/routers/compliance.py).
   // Those who answer data requests (compliance.dsr.manage) open it for the Data requests tab.
   "/settings/compliance": ["audit.view", "compliance.dsr.manage"],

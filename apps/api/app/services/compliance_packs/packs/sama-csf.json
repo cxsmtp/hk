@@ -1,6 +1,6 @@
 {
   "id": "sama-csf",
-  "version": "2026.11.1",
+  "version": "2026.12.1",
   "order": 91,
   "optional": false,
   "regions": [
@@ -415,7 +415,8 @@
       "applicability": "customer",
       "controls": [
         "ai.discovery",
-        "data.residency"
+        "data.residency",
+        "dlp.identifiers:sama_csf"
       ],
       "evidence": [
         "records:ai_inventory",

@@ -163,7 +163,8 @@
       "applicability": "customer",
       "controls": [
         "dlp.us_sensitive",
-        "ai.connector_policy"
+        "ai.connector_policy",
+        "dlp.identifiers:us_state"
       ],
       "evidence": [
         "settings:detection",

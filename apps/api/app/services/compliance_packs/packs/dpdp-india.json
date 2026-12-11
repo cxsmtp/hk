@@ -1,6 +1,6 @@
 {
   "id": "dpdp-india",
-  "version": "2026.11.2",
+  "version": "2026.12.1",
   "order": 10,
   "optional": false,
   "regions": [
@@ -140,7 +140,8 @@
         "auth.two_step",
         "access.roles",
         "log.audit_chain",
-        "dlp.personal_data"
+        "dlp.personal_data",
+        "dlp.identifiers:dpdp"
       ],
       "evidence": [
         "settings:encryption",
@@ -163,7 +164,8 @@
         "crypto.transit",
         "crypto.backups",
         "crypto.disk",
-        "dlp.personal_data"
+        "dlp.personal_data",
+        "dlp.identifiers:dpdp"
       ],
       "evidence": [
         "settings:encryption",

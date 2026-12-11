@@ -10,6 +10,9 @@ from typing import Any
 
 from app.core.config import settings
 from app.services.detection import dlp_engine
+from app.services.detection.data_types import REDACTABLE_IDENTIFIER_TYPES
+from app.services.detection.identifiers import IDENTIFIER_TYPES
+from app.services.detection.structured import card_brand, digits_of, luhn_valid
 from app.services.pci_controls import scrub_pan
 from app.services.detection.profile import REPORT_MIN_CONFIDENCE, DetectionProfile, current_profile
 
@@ -37,12 +40,48 @@ PHONE_PATTERN = re.compile(r"(?<!\d)(?:\+?\d[\d\-\s().]{7,}\d)(?!\d)")
 IDENTIFIER_PATTERN = re.compile(
     r"(?<![0-9A-Fa-f])(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32,})(?![0-9A-Fa-f])"
 )
-_NUMERIC_KINDS = frozenset({"phone", "credit_card", "emirates_id", "us_ssn", "uk_nino", "ip_address", "bank_account", "iban", "date_of_birth"})
+_NUMERIC_KINDS = frozenset({"phone", "credit_card", "emirates_id", "us_ssn", "uk_nino", "ip_address", "bank_account", "iban", "date_of_birth", *IDENTIFIER_TYPES})
 ISO_DATETIME_PATTERN = re.compile(
     r"\b\d{4}-\d{2}-\d{2}"
     r"(?:[T ][0-2]\d:[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-][0-2]\d:?[0-5]\d)?)?\b"
 )
-CC_PATTERN = re.compile(r"\b(?:\d[ -]*?){13,19}\b")
+
+
+def _is_payment_card(value: str) -> bool:
+    digits = digits_of(value)
+    return 13 <= len(digits) <= 19 and len(set(digits)) > 1 and luhn_valid(digits) and card_brand(digits) is not None
+
+
+class _CheckedPattern:
+    """A compiled pattern whose matches must also pass a check, for every use (findall, finditer, search, sub)."""
+
+    def __init__(self, pattern: str, check: Any) -> None:
+        self._compiled = re.compile(pattern)
+        self._check = check
+        self.pattern = pattern
+
+    def finditer(self, text: str) -> Any:
+        return (match for match in self._compiled.finditer(text) if self._check(match.group(0)))
+
+    def findall(self, text: str) -> list[str]:
+        return [match.group(0) for match in self.finditer(text)]
+
+    def search(self, text: str) -> Any:
+        return next(self.finditer(text), None)
+
+    def sub(self, repl: Any, text: str, count: int = 0) -> str:
+        def replace(match: re.Match[str]) -> str:
+            if not self._check(match.group(0)):
+                return match.group(0)
+            return repl(match) if callable(repl) else match.expand(repl)
+
+        return self._compiled.sub(replace, text, count=count)
+
+
+# Payment cards: 13-19 digits that pass Luhn and start like a card network's number (structured.card_brand), never one
+# repeated digit. Without the checks, a timestamp, an order number or any long reference was masked as a card wherever
+# this pattern is used (the gateway's data minimiser and the orchestration guards call .sub on it directly).
+CC_PATTERN = _CheckedPattern(r"(?<![\d\-.])(?:\d[ \-]?){12,18}\d(?!\d)", _is_payment_card)
 # A keyword followed by a value: after ":" or "=" any 6+ characters, after plain whitespace only a token with a digit
 # in it. "where is my private key stored?" or "keep the token secure" name a data type; they carry no value.
 API_KEY_PATTERN = re.compile(
@@ -107,6 +146,7 @@ _VALIDATED_SENSITIVE_TYPES = {
     "credential",
     "date_of_birth",
     "exact_data_match",
+    *IDENTIFIER_TYPES,
 }
 _NER_MODELS = ("en_core_web_lg", "en_core_web_md", "en_core_web_sm")
 
@@ -917,7 +957,7 @@ def file_content_unverified_reason(detection_result: dict[str, Any]) -> str:
 #: date of birth) neither trigger redaction nor block it: a name or company in a prompt is not redacted.
 REDACTABLE_ENTITY_TYPES = frozenset({
     "email", "phone", "credit_card", "api_key", "credential", "private_key", "iban", "bank_account", "emirates_id",
-    "us_ssn", "uk_nino", "passport", "exact_data_match",
+    "us_ssn", "uk_nino", "passport", "exact_data_match", *REDACTABLE_IDENTIFIER_TYPES,
 })
 
 

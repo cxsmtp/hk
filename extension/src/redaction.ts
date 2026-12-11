@@ -6,7 +6,13 @@
 // what the server can find but these cannot (names, addresses, custom dictionaries, exact data match) is caught by the
 // server re-check of the redacted text, which then blocks instead of letting it through.
 
-import { findSpelledNumberValues, type SpelledEntityType } from "./spelled-numbers";
+import { IDENTIFIER_CATEGORY, findIdentifierSpans, type IdentifierType } from "./identifiers";
+import {
+  emiratesIdValid as emiratesIdDigitsValid,
+  findSpelledNumberValues,
+  ssnFormatValid,
+  type SpelledEntityType,
+} from "./spelled-numbers";
 
 export type RedactionCategory =
   | "CARD"
@@ -17,6 +23,10 @@ export type RedactionCategory =
   | "IBAN"
   | "EMIRATES_ID"
   | "SSN"
+  | "NATIONAL_ID"
+  | "HEALTH_ID"
+  | "BANK_ROUTING"
+  | "TAX_ID"
   | "CUSTOM";
 
 export type SensitiveSpan = {
@@ -38,6 +48,12 @@ export type RedactionResult = {
   placeholders: string[];
 };
 
+function identifierTypesIn(category: RedactionCategory): string[] {
+  return (Object.entries(IDENTIFIER_CATEGORY) as [IdentifierType, string][])
+    .filter(([, local]) => local === category)
+    .map(([type]) => type);
+}
+
 /** The server entity types each local category answers for (to tell what the server found that we could not). */
 export const SERVER_ENTITY_TYPES_BY_CATEGORY: Record<RedactionCategory, string[]> = {
   CARD: ["credit_card"],
@@ -48,6 +64,10 @@ export const SERVER_ENTITY_TYPES_BY_CATEGORY: Record<RedactionCategory, string[]
   IBAN: ["iban", "bank_account"],
   EMIRATES_ID: ["emirates_id"],
   SSN: ["us_ssn"],
+  NATIONAL_ID: identifierTypesIn("NATIONAL_ID"),
+  HEALTH_ID: identifierTypesIn("HEALTH_ID"),
+  BANK_ROUTING: identifierTypesIn("BANK_ROUTING"),
+  TAX_ID: identifierTypesIn("TAX_ID"),
   CUSTOM: [],
 };
 
@@ -60,6 +80,10 @@ export const CATEGORY_LABELS: Record<RedactionCategory, string> = {
   IBAN: "bank account / IBAN",
   EMIRATES_ID: "Emirates ID",
   SSN: "social security number",
+  NATIONAL_ID: "national or tax ID number",
+  HEALTH_ID: "health identifier",
+  BANK_ROUTING: "bank routing number",
+  TAX_ID: "VAT or company tax number",
   CUSTOM: "policy-defined sensitive value",
 };
 
@@ -110,7 +134,28 @@ export function isPaymentCardNumber(value: string): boolean {
   return luhnValid(digits) && new Set(digits).size > 1 && cardBrand(digits) !== null;
 }
 
-function ibanValid(value: string): boolean {
+/**
+ * An Emirates ID: 15 digits, the 784 country code, a birth year from 1900 to 2099 and the Luhn check digit (as the
+ * server's emirates_id_valid in apps/api/app/services/detection/structured.py).
+ */
+export function emiratesIdValid(value: string): boolean {
+  return emiratesIdDigitsValid(String(value || "").replace(/\D/g, ""));
+}
+
+/** True when the text holds a 784-… Emirates ID whose Luhn check digit is right (a mistyped or made-up one is not). */
+export function containsValidEmiratesId(text: string): boolean {
+  for (const match of String(text || "").matchAll(/(?<!\d)784-?\d{4}-?\d{7}-?\d(?!\d)/g)) {
+    if (emiratesIdValid(match[0])) return true;
+  }
+  return false;
+}
+
+/** A US social security number's allocation rules (as the server's ssn_valid), separators ignored. */
+export function ssnValid(value: string): boolean {
+  return ssnFormatValid(String(value || "").replace(/\D/g, ""));
+}
+
+export function ibanValid(value: string): boolean {
   const compact = value.replace(/\s+/g, "").toUpperCase();
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(compact)) return false;
   const rearranged = `${compact.slice(4)}${compact.slice(0, 4)}`;
@@ -140,10 +185,14 @@ const DETECTORS: Detector[] = [
     pattern: /\b(?:[A-Z0-9_]*(?:api[_-]?key|access[_-]?token|auth[_-]?token|bearer[_-]?token|secret|private[_-]?key)|token|password|passwd|pwd|aws_secret_access_key)\b\s*[:=]\s*['"]?([A-Za-z0-9_\-./+=]{8,})/gi,
     group: 1,
   },
-  { category: "EMIRATES_ID", pattern: /(?<!\d)784-?\d{4}-?\d{7}-?\d(?!\d)/g },
+  { category: "EMIRATES_ID", pattern: /(?<!\d)784-?\d{4}-?\d{7}-?\d(?!\d)/g, validate: (value) => emiratesIdValid(value) },
   { category: "IBAN", pattern: /\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b/g, validate: ibanValid },
   { category: "CARD", pattern: /(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g, validate: isPaymentCardNumber },
-  { category: "SSN", pattern: /(?<!\d)(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?!\d)/g },
+  { category: "SSN", pattern: /(?<!\d)(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?!\d)/g, validate: (value) => ssnValid(value) },
+];
+
+// After the national identifiers (identifiers.ts): an Iqama's or an NHS number's digits are not a phone number.
+const CONTACT_DETECTORS: Detector[] = [
   { category: "EMAIL", pattern: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g },
   {
     category: "PHONE",
@@ -187,8 +236,9 @@ const SPELLED_CATEGORY: Record<SpelledEntityType, RedactionCategory> = {
 };
 
 /**
- * Sensitive spans in the text, non-overlapping, in order: the built-in detectors, then values spelled out in words or
- * split up by filler (flagged obfuscated), then policy patterns (tenant regexes) as CUSTOM spans.
+ * Sensitive spans in the text, non-overlapping, in order: the built-in detectors, the national, tax, health and bank
+ * identifiers (identifiers.ts), email addresses and phone numbers, then values spelled out in words or split up by
+ * filler (flagged obfuscated), then policy patterns (tenant regexes) as CUSTOM spans.
  */
 export function findSensitiveSpans(text: string, policyPatterns: string[] = []): SensitiveSpan[] {
   const value = String(text || "");
@@ -196,6 +246,13 @@ export function findSensitiveSpans(text: string, policyPatterns: string[] = []):
   const accepted: SensitiveSpan[] = [];
   const overlaps = (start: number, end: number) => accepted.some((span) => start < span.end && end > span.start);
   collectSpans(value, DETECTORS, accepted, overlaps);
+  const identifiers = findIdentifierSpans(value).sort(
+    (a, b) => (a.type === "us_passport" ? 0 : 1) - (b.type === "us_passport" ? 0 : 1) || b.confidence - a.confidence || a.start - b.start,
+  );
+  for (const found of identifiers) {
+    if (!overlaps(found.start, found.end)) accepted.push({ start: found.start, end: found.end, category: found.category });
+  }
+  collectSpans(value, CONTACT_DETECTORS, accepted, overlaps);
   for (const found of findSpelledNumberValues(value)) {
     if (!overlaps(found.start, found.end)) {
       accepted.push({ start: found.start, end: found.end, category: SPELLED_CATEGORY[found.entityType], obfuscated: true });

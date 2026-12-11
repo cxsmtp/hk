@@ -1,6 +1,6 @@
 import type { ExtensionPolicy } from "../policy-sync";
 import { redactSensitivePreview } from "../content-redaction";
-import { isPaymentCardNumber, luhnValid } from "../redaction";
+import { containsValidEmiratesId, isPaymentCardNumber, luhnValid } from "../redaction";
 import { findSpelledNumberValues, type SpelledEntityType } from "../spelled-numbers";
 import { activeDetectionCatalogue } from "../catalogue/detection-catalogue";
 
@@ -87,7 +87,6 @@ export function combinedSelector(base: string[], extra: string[] | undefined): s
   return out.join(", ");
 }
 
-const UAE_EMIRATES_ID_STRICT_PATTERN = /(?<!\d)784-?\d{4}-?\d{7}-?\d(?!\d)/;
 const UAE_EMIRATES_ID_CONTEXT_PATTERN =
   /\b(?:emirates\s*id|uae\s*(?:id|national\s*id)|eid)\b[^\n\r]{0,40}\b\d{10,18}\b/i;
 // The prompt-injection and prompt-decomposition patterns are data: the server's detection catalogue, with
@@ -457,7 +456,7 @@ export function runLightweightInputChecks(input: {
     };
   }
 
-  if (UAE_EMIRATES_ID_STRICT_PATTERN.test(prompt) || UAE_EMIRATES_ID_CONTEXT_PATTERN.test(prompt)) {
+  if (containsValidEmiratesId(prompt) || UAE_EMIRATES_ID_CONTEXT_PATTERN.test(prompt)) {
     reasonCodes.push("uae_sensitive_identifier");
     inputSignalTypes.push("sensitive_data_pattern", "sensitive_entity:emirates_id");
     return {

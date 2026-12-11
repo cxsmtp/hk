@@ -1,6 +1,6 @@
 {
   "id": "uae-pdpl",
-  "version": "2026.11.2",
+  "version": "2026.12.1",
   "order": 20,
   "optional": false,
   "regions": [
@@ -72,7 +72,8 @@
       "controls": [
         "dlp.personal_data",
         "log.retention",
-        "crypto.transit"
+        "crypto.transit",
+        "dlp.identifiers:uae_pdpl"
       ],
       "evidence": [
         "settings:detection",

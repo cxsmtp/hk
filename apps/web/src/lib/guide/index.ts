@@ -7,6 +7,7 @@ import { audit } from "./topics/audit";
 import { backups } from "./topics/backups";
 import { browserExtensionRollout } from "./topics/browser-extension-rollout";
 import { compliance } from "./topics/compliance";
+import { dataDetection } from "./topics/data-detection";
 import { email } from "./topics/email";
 import { firstSignIn } from "./topics/first-sign-in";
 import { https } from "./topics/https";
@@ -47,6 +48,7 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
   approvals,
   protectionModes,
   compliance,
+  dataDetection,
   network,
   integrations,
   browserExtensionRollout,

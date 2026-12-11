@@ -1,6 +1,6 @@
 {
   "id": "nca-ecc",
-  "version": "2026.11.1",
+  "version": "2026.12.1",
   "order": 90,
   "optional": false,
   "regions": [
@@ -165,7 +165,8 @@
         "dlp.personal_data",
         "dlp.payment_cards",
         "dlp.secrets",
-        "ai.local_detection"
+        "ai.local_detection",
+        "dlp.identifiers:nca_ecc"
       ],
       "evidence": [
         "settings:detection",
