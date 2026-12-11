@@ -10,6 +10,7 @@ Every release, newest first: the version shown bottom-left in the console (HK-xx
 - **Akamai now fetches** (EdgeGrid request signing). **CyberArk Privilege Cloud** signs in with an Identity service user, and repairing a connector keeps its self-hosted or cloud setting. **SailPoint**, **Gmail**, **Netskope**, **CrowdStrike** and **Purview** now read all their data, and **Gmail** no longer creates an item when nothing matched.
 - **Usage is counted once.** OpenAI and Anthropic usage and cost figures are updated in place instead of being added again on every pull. Reads that were stored under the wrong name are renamed for what they really read; Anthropic lists each workspace's members, and Google Workspace reads NotebookLM activity.
 - **Fortinet** accepts its own certificate and a choice of log device (memory, disk or FortiAnalyzer).
+- Release builds: a pull request merged a moment before its last checks started could cancel main's image build (0.3.36's images were not built for that reason). Checks for pull requests are now kept apart from main's.
 
 ## HK-00.03.36 — 2026-12-11 01:54 UTC · [#45](https://github.com/cxsmtp/hk/pull/45)
 

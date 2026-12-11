@@ -33,8 +33,10 @@ on:
 permissions:
   contents: read
 
+# Pull request runs are grouped by PR number, never by ref: a run for a PR that was merged a moment earlier reports
+# github.ref as the base branch (refs/heads/main), and would otherwise cancel main's own run.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
