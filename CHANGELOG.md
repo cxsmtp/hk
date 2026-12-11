@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.54 — pending · [#63](https://github.com/cxsmtp/hk/pull/63)
+## HK-00.03.54 — 2026-12-11 17:57 UTC · [#63](https://github.com/cxsmtp/hk/pull/63)
 
 - **Hawk AI keeps itself up to date.** Auto-update is now on by default (it can still be turned off under Settings > Updates). The update commands Settings > Updates and the install guide give now start the one container with the container engine's socket, so once it has been updated that way it updates itself from then on: a backup first, the new version checked, and the old one put back if the new one does not start.
 - **One-go update scripts for Podman.** `deploy/appliance/hawk-ai-update.sh` (macOS and Linux) and `hawk-ai-update.ps1` (Windows) download the version, keep the volume and the ports, make the container again with self-update on, and wait until it answers. Give a version (`0.3.54`) to go to it or back to it.
