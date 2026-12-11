@@ -16,6 +16,7 @@ test("the Settings menu has FTR's groups and items, in FTR's order, with Licensi
     ["Records", ["Audit log", "Connector API activity", "Compliance"]],
     ["Workflow", ["AI system approvals"]],
     ["Data protection", ["Exact data match"]],
+    ["Alerts & reports", ["Alert destinations", "SIEM streaming", "Scheduled reports"]],
     ["System", ["General", "Branding", "Email (SMTP)", "Single sign-on", "HTTPS", "Updates", "Backups & health", "Hands-off", "Network & proxy", "Get help", "Guide", "About"]],
   ]);
   // Every item is a page.
