@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.53 — pending · [#62](https://github.com/cxsmtp/hk/pull/62)
+## HK-00.03.53 — 2026-12-11 16:44 UTC · [#62](https://github.com/cxsmtp/hk/pull/62)
 
 - **Hawk AI has its logo: a hawk in flight over a gold globe.** It sits top-left in the console menu (desktop and phone), on the sign-in page, on the landing page and on the browser tab (favicon and home-screen icon). The browser extension uses it as its toolbar icon and on its blocked and settings pages; browsers get it with this release's extension update.
 - **The logo is fixed; the names are not.** Settings > Branding still changes the app name, the line under it and the company name, but no longer takes a logo or browser-icon upload, and the API refuses one. Branding images saved before this release are no longer shown.
