@@ -83,7 +83,10 @@ def windows_powershell(
   Manager (a script or package), or a Group Policy computer startup script. Safe to run again at every start-up.
   It force-installs the extension from {api_base_url} and gives it this computer's name, serial number and OS, so the
   extension enrols by itself and reports to the Hawk AI console: nobody signs in.
+  To remove Hawk AI (the end of a trial, a computer leaving): run it with -Uninstall, or, where the tool cannot pass
+  arguments (Intune platform scripts), change the default below to $true. The browsers then remove the extension.
 #>
+param([switch]$Uninstall = $false)
 $ErrorActionPreference = 'Stop'
 $ExtensionId = '{_safe(extension_id, "extension id")}'
 $UpdateUrl = '{_safe(update_url, "update url")}'
@@ -112,6 +115,34 @@ if ($AssetTag -in @('0', 'Default string', 'To be filled by O.E.M.', 'No Asset T
 
 $Browsers = [ordered]@{{
 {keys}
+}}
+if ($Uninstall) {{
+  foreach ($Browser in $Browsers.Keys) {{
+    $Base = $Browsers[$Browser]
+    # Only this extension's entries: other extensions' policy is left as it is.
+    $Forcelist = "$Base\\ExtensionInstallForcelist"
+    if (Test-Path $Forcelist) {{
+      foreach ($Name in @((Get-Item -Path $Forcelist).Property)) {{
+        if (([string](Get-ItemPropertyValue -Path $Forcelist -Name $Name)) -like "$ExtensionId;*") {{ Remove-ItemProperty -Path $Forcelist -Name $Name }}
+      }}
+    }}
+    try {{
+      $Current = (Get-ItemProperty -Path $Base -Name ExtensionSettings -ErrorAction SilentlyContinue).ExtensionSettings
+      if ($Current) {{
+        $Settings = $Current | ConvertFrom-Json
+        $Settings.PSObject.Properties.Remove($ExtensionId)
+        if (@($Settings.PSObject.Properties).Count -eq 0) {{ Remove-ItemProperty -Path $Base -Name ExtensionSettings }}
+        else {{ Set-ItemProperty -Path $Base -Name ExtensionSettings -Value ($Settings | ConvertTo-Json -Depth 8 -Compress) -Type String }}
+      }}
+    }} catch {{
+      Write-Output "Hawk AI: ExtensionSettings for $Browser left as it is (it could not be read as JSON)."
+    }}
+    $Own = "$Base\\3rdparty\\extensions\\$ExtensionId"
+    if (Test-Path $Own) {{ Remove-Item -Path $Own -Recurse -Force }}
+    Write-Output "Hawk AI: policy removed for $Browser."
+  }}
+  Write-Output "Hawk AI: removed on $env:COMPUTERNAME. The browsers remove the extension at their next policy refresh."
+  return
 }}
 foreach ($Browser in $Browsers.Keys) {{
   $Base = $Browsers[$Browser]
@@ -178,7 +209,10 @@ def macos_shell(
 # Script library item, run on every check-in). Safe to run again: it rewrites the same values and keeps other entries.
 # It force-installs the extension from {api_base_url} and gives it this Mac's name, serial number and macOS version,
 # so the extension enrols by itself and reports to the Hawk AI console: nobody signs in.
+# To remove Hawk AI (the end of a trial, a Mac leaving): run it with the argument uninstall (in Jamf, Parameter 4).
 set -eu
+MODE=install
+for ARG in "$@"; do [ "$ARG" = uninstall ] && MODE=uninstall; done
 
 EXTENSION_ID='{_safe(extension_id, "extension id")}'
 UPDATE_URL='{_safe(update_url, "update url")}'
@@ -204,6 +238,26 @@ CONSOLE_USER=$(stat -f %Su /dev/console 2>/dev/null || true)
 case "$CONSOLE_USER" in root|_mbsetupuser|loginwindow) CONSOLE_USER="" ;; esac
 HOST_VALUE="${{LOCAL_HOST_NAME:-$COMPUTER_NAME}}"
 PLISTBUDDY="${{PLISTBUDDY:-/usr/libexec/PlistBuddy}}"
+
+if [ "$MODE" = uninstall ]; then
+  for DOMAIN in {domains}; do
+    PREFS="/Library/Managed Preferences/$DOMAIN"
+    # Only this extension's entries: other extensions' policy is left as it is.
+    LIST=$("$PLISTBUDDY" -c "Print :ExtensionInstallForcelist" "$PREFS.plist" 2>/dev/null | sed -n 's/^    //p' || true)
+    if printf '%s\n' "$LIST" | grep -q "^$EXTENSION_ID;"; then
+      defaults delete "$PREFS" ExtensionInstallForcelist 2>/dev/null || true
+      printf '%s\n' "$LIST" | while IFS= read -r ITEM; do
+        case "$ITEM" in "" | "$EXTENSION_ID;"*) ;; *) defaults write "$PREFS" ExtensionInstallForcelist -array-add "$ITEM" ;; esac
+      done
+    fi
+    "$PLISTBUDDY" -c "Delete :ExtensionSettings:$EXTENSION_ID" "$PREFS.plist" >/dev/null 2>&1 || true
+    rm -f "/Library/Managed Preferences/$DOMAIN.extensions.$EXTENSION_ID.plist"
+    echo "Hawk AI: policy removed for $DOMAIN."
+  done
+  killall cfprefsd 2>/dev/null || true
+  echo "Hawk AI: removed on $HOST_VALUE. The browsers remove the extension at their next policy refresh."
+  exit 0
+fi
 
 for DOMAIN in {domains}; do
   PREFS="/Library/Managed Preferences/$DOMAIN"
@@ -261,7 +315,10 @@ def linux_shell(
 # extension enrols by itself and reports to the Hawk AI console: nobody signs in.
 # Note: if another policy file in these folders also sets ExtensionInstallForcelist, the browser uses only one of them:
 # add this extension's entry there instead.
+# To remove Hawk AI (the end of a trial, a machine leaving): run it with the argument uninstall.
 set -eu
+MODE=install
+for ARG in "$@"; do [ "$ARG" = uninstall ] && MODE=uninstall; done
 
 EXTENSION_ID='{_safe(extension_id, "extension id")}'
 UPDATE_URL='{_safe(update_url, "update url")}'
@@ -279,6 +336,14 @@ BLOCK_AI_SITES_WHEN_UNPROTECTED={"true" if block_ai_sites_when_unprotected else 
 case "$BLOCK_AI_SITES_WHEN_UNPROTECTED" in true|false) ;; *) BLOCK_AI_SITES_WHEN_UNPROTECTED=false ;; esac
 
 if [ "$(id -u)" -ne 0 ]; then echo "Hawk AI: run this script as root." >&2; exit 1; fi
+
+if [ "$MODE" = uninstall ]; then
+  for DIR in {dirs}; do
+    if [ -e "$DIR/hawk-ai.json" ]; then rm -f "$DIR/hawk-ai.json"; echo "Hawk AI: removed $DIR/hawk-ai.json."; fi
+  done
+  echo "Hawk AI: removed. The browsers remove the extension at their next policy refresh."
+  exit 0
+fi
 
 json_escape() {{ printf '%s' "$1" | tr -d '\\000-\\037' | sed -e 's/\\\\/\\\\\\\\/g' -e 's/"/\\\\"/g'; }}
 read_dmi() {{ [ -r "/sys/class/dmi/id/$1" ] && tr -d '\\n' < "/sys/class/dmi/id/$1" 2>/dev/null || true; }}
@@ -395,7 +460,7 @@ def rollout_notes(*, api_base_url: str, self_signed: bool) -> list[str]:
 def guides(*, api_base_url: str) -> list[dict[str, Any]]:
     """The step-by-step silent rollout for each tool (shown in the console's Silent rollout section)."""
 
-    return [
+    items = [
         {
             "id": "intune", "os": "windows", "tool": "Microsoft Intune", "script": "windows",
             "steps": [
@@ -456,9 +521,23 @@ def guides(*, api_base_url: str) -> list[dict[str, Any]]:
                 "In admin.google.com go to Devices > Chrome > Apps & extensions > Users & browsers, and choose the organisational unit.",
                 f"Add the extension by ID from a custom URL ({api_base_url}/downloads/extension-updates.xml), Installation policy Force install.",
                 "In Policy for extensions paste the JSON shown (server, tenant and enrolment token). Machine names and serial numbers come from the endpoint agent or the browser where available.",
+                "To remove Hawk AI, take the extension off the organisational unit: the browsers remove it.",
             ],
         },
     ]
+    for item in items:
+        if item["script"] in UNINSTALL_STEPS:
+            item["steps"].append(UNINSTALL_STEPS[item["script"]])
+    return items
+
+
+# Ending a trial or retiring computers: the same script takes Hawk AI's policy away, and the browsers remove the
+# extension at their next policy refresh. Other extensions' entries are left as they are.
+UNINSTALL_STEPS = {
+    "windows": "To remove Hawk AI, run the same script with -Uninstall (in Intune, where scripts take no arguments, upload a copy whose param line reads [switch]$Uninstall = $true). The browsers then remove the extension.",
+    "macos": "To remove Hawk AI, run the same script with the argument uninstall (in Jamf, put uninstall in Parameter 4). The browsers then remove the extension.",
+    "linux": "To remove Hawk AI, run the same script with the argument uninstall: it deletes hawk-ai.json, and the browsers remove the extension.",
+}
 
 
 def scripts(

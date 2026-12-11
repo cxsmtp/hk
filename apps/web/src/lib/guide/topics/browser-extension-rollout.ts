@@ -242,8 +242,32 @@ export const browserExtensionRollout: GuideTopic = {
           items: [
             "A machine that never appears: check the policy reached the browser (open `chrome://policy` and look for the extension's settings), and that the machine can reach this server.",
             "A machine without a person: the browser has no profile email and the script found no one signed in to the machine when it ran.",
-            "Updates: each Hawk AI release carries a newer extension version, and managed browsers fetch it from this server by themselves, checking every few hours. To check now on one machine, open `chrome://extensions` (`edge://extensions`), turn on Developer mode and click **Update**; Browser devices then shows the new extension version.",
+            "Updates: each Hawk AI release carries a newer extension version. The extension learns of it at its next policy sync (every 5 minutes) and asks the browser to fetch it from this server at once; the new version takes over without a browser restart, and open AI tabs stay protected. Browser devices then shows the new extension version.",
           ],
+        },
+      ],
+    },
+    {
+      id: "remove",
+      title: "Remove Hawk AI from machines",
+      blocks: [
+        {
+          kind: "p",
+          text: "At the end of a trial, or when a computer leaves, run the same rollout script in its uninstall mode. It removes only Hawk AI's policy entries (other extensions' entries stay), and the browsers then remove the extension at their next policy refresh.",
+        },
+        {
+          kind: "table",
+          head: ["Script", "How to run it to remove"],
+          rows: [
+            ["Windows", "`powershell -ExecutionPolicy Bypass -File hawk-ai-extension-rollout.ps1 -Uninstall`. Intune platform scripts take no arguments: upload a copy whose `param` line reads `[switch]$Uninstall = $true`."],
+            ["macOS", "`sudo sh hawk-ai-extension-rollout.sh uninstall`. In Jamf, put `uninstall` in Parameter 4 of the policy's script."],
+            ["Linux", "`sudo sh hawk-ai-extension-rollout-linux.sh uninstall`: it deletes `hawk-ai.json` from each browser's managed policy folder."],
+            ["Google Admin", "Take the extension off the organisational unit."],
+          ],
+        },
+        {
+          kind: "p",
+          text: "The machines stay in **Browser devices** and turn Stale, then Not seen. Remove them there, and revoke the enrolment token in **Silent rollout** if no other machine needs it.",
         },
       ],
     },
