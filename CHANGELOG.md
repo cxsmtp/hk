@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.42 — pending · [#51](https://github.com/cxsmtp/hk/pull/51)
+## HK-00.03.42 — 2026-12-11 08:39 UTC · [#51](https://github.com/cxsmtp/hk/pull/51)
 
 - **Alerts to Slack, Microsoft Teams or your own signed HTTPS webhook** (Settings → Alert destinations): choose the events and a minimum severity for each, send a test, and see failed deliveries with Retry. Alerts carry redacted previews only, never prompts or the sensitive values found.
 - Alerts are retried in the background with growing waits; repeats within 10 minutes are grouped into one message with a count, and each destination gets at most 20 messages a minute.
