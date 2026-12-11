@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.36 — pending · [#45](https://github.com/cxsmtp/hk/pull/45)
+## HK-00.03.36 — 2026-12-11 01:54 UTC · [#45](https://github.com/cxsmtp/hk/pull/45)
 
 - **Mask mode still stops attacks.** Mask now replaces only sensitive data with placeholders. Prompt injection, jailbreaks, blocked topics, answer checks and agent or MCP tools that are not allowed are blocked in Mask as in Block; before, they were only a warning. Card numbers sent through the gateway in Mask are now masked rather than only warned about.
 - **Text files are checked in full.** .env files, keys, YAML, JSON, SQL, code, notebooks, Terraform, configuration files, logs, CSV, Markdown and plain text are now read even when the browser doesn't call them text, and the whole file is checked up to 20 MB, not only the first 16,000 characters of files under 64 KB.
