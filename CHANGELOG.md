@@ -2,6 +2,14 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.42 — 2026-12-11 08:39 UTC · [#51](https://github.com/cxsmtp/hk/pull/51)
+
+- **Alerts to Slack, Microsoft Teams or your own signed HTTPS webhook** (Settings → Alert destinations): choose the events and a minimum severity for each, send a test, and see failed deliveries with Retry. Alerts carry redacted previews only, never prompts or the sensitive values found.
+- Alerts are retried in the background with growing waits; repeats within 10 minutes are grouped into one message with a count, and each destination gets at most 20 messages a minute.
+- **SIEM streaming** (Settings → SIEM streaming): send the audit log, in order and at least once, to syslog over TLS (CEF or JSON, CA pinning, optional client certificate), Splunk HEC or Microsoft Sentinel (Logs Ingestion API). The page shows the backlog and can send a test event.
+- **Scheduled report emails** (Settings → Scheduled reports): email the value report, the compliance summary or the licence usage summary as PDF or HTML, daily, weekly or monthly, to up to 20 recipients, through your email server.
+- The guide explains each step for Slack, Teams, webhook signatures, Splunk HEC, Sentinel, syslog over TLS and email. Every change and test send is in the audit log.
+
 ## HK-00.03.41 — 2026-12-11 07:40 UTC · [#50](https://github.com/cxsmtp/hk/pull/50)
 
 - **National ID, tax, health and bank numbers for many more countries.** Hawk AI now finds Aadhaar, PAN and GSTIN (India), Saudi ID and Iqama, Kuwait, Qatar, Bahrain and Oman civil IDs, Singapore NRIC/FIN, Canadian SIN, Brazilian CPF and CNPJ, Australian TFN and Medicare, UK NHS numbers and driving licences, EU national IDs (Spain, Italy, France, Germany, Netherlands, Poland, Sweden) and VAT numbers, and US ITIN, bank routing, NPI, DEA and Medicare numbers. Each number's check digit is verified, so mistyped or made-up numbers are not reported.

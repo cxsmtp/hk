@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -129,7 +130,15 @@ def _safe_transport_failure_metadata(error: Exception) -> dict[str, str]:
     }
 
 
+#: The key SIEM streaming (app/services/notifications/siem_stream.py) pseudonymises with, for the duration of one
+#: :func:`project_events` call.
+_STREAM_KEY: ContextVar[str] = ContextVar("siem_stream_pseudonymization_key", default="")
+
+
 def _validated_pseudonymization_key() -> str:
+    override = _STREAM_KEY.get()
+    if override:
+        return override
     key = str(settings.siem_pseudonymization_key or "").strip()
     if len(key) < 32:
         raise SIEMExportError("SIEM_PSEUDONYMIZATION_KEY is not safely configured")
@@ -818,6 +827,37 @@ def _encode_ndjson(rows: Sequence[Mapping[str, Any]]) -> str:
             )
         parts.append("\n")
     return "".join(parts)
+
+
+def project_events(
+    *,
+    tenant_id: str,
+    events: list[dict[str, Any]],
+    adapter: str = "generic",
+    pseudonymization_key: str,
+) -> list[dict[str, Any]]:
+    """The rows :func:`build_siem_export` would write (same projection, redaction, pseudonyms and PAN scrubbing), in
+    the order given, for SIEM streaming. It does not depend on SIEM_EXPORT_ENABLED: each stream is set up by an
+    administrator under Settings → SIEM streaming. ``pseudonymization_key`` must be at least 32 characters."""
+
+    if len(str(pseudonymization_key or "")) < 32:
+        raise SIEMExportError("SIEM streaming needs a pseudonymization key of at least 32 characters")
+    tenant_key = _normalize_tenant_id(tenant_id)
+    adapter_key = str(adapter or "").strip().lower()
+    if adapter_key not in {"generic", "sentinel"}:
+        raise SIEMUnsupportedAdapterError("unsupported SIEM adapter")
+    validated_events = _validate_and_measure_input(events)
+    for event in validated_events:
+        if _normalize_tenant_id(event.get("tenant_id")) != tenant_key:
+            raise SIEMTenantScopeError("SIEM export contains a missing or foreign-tenant event")
+    token = _STREAM_KEY.set(str(pseudonymization_key))
+    try:
+        rows = [_generic_event(event, tenant_id=tenant_key) for event in validated_events]
+    finally:
+        _STREAM_KEY.reset(token)
+    if adapter_key == "sentinel":
+        rows = [_sentinel_event(row) for row in rows]
+    return [scrub_pan_value(row, boundary="export:siem") for row in rows]
 
 
 def build_siem_export(

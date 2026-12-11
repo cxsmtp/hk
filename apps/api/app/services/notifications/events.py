@@ -1,0 +1,282 @@
+"""Which audit log entries are alerts, how serious each is, and what an alert may say.
+
+Every event Hawk AI records goes through the audit log (app/services/audit_service.py), so alerts are read from it:
+each tenant's chain and the server's own (``system``) are read in order of their sequence numbers, from a cursor
+(app/services/notifications/alerts.py). :func:`classify` turns one entry into an :class:`Alert`, or None.
+
+An alert never carries a prompt, a file, an answer or a detected value. It is built from an allowlist of fields:
+the kind of event, the decision, the AI site's host, the kinds of sensitive data found (their names and counts,
+never the values), reason codes and, for the server's own events, the sentence Hawk AI wrote. Every text is run
+through the privacy redaction (emails, phone numbers, cards, secrets) and the PAN scrubber before it is kept, and
+again before it is sent.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Mapping
+
+from app.services.pci_controls import scrub_pan
+from app.services.privacy_sanitizer import redact_sensitive_text
+
+SEVERITIES = ("low", "medium", "high", "critical")
+SEVERITY_RANK = {name: rank for rank, name in enumerate(SEVERITIES)}
+
+#: The events an administrator can route, with their label and default severity. Ordered as the console lists them.
+EVENT_TYPES: dict[str, dict[str, str]] = {
+    "prompt.blocked": {"label": "Prompt or upload blocked", "severity": "high", "help": "The gateway, browser extension or desktop agent blocked a prompt, upload or AI action."},
+    "detection.high_risk": {"label": "High-risk detection", "severity": "high", "help": "Sensitive data or a high-risk signal was found (masked, warned or recorded), or an AI system's risk was raised."},
+    "shadow_ai.blocked": {"label": "Unsanctioned AI app blocked", "severity": "medium", "help": "An AI application was blocked by hand or automatically."},
+    "connector.failed": {"label": "Connector failure", "severity": "medium", "help": "A connector pull or test failed, enforcement could not be routed, or the self-check put a connector's last working settings back."},
+    "licence.expiring": {"label": "Licence expiring or expired", "severity": "high", "help": "Checked once a day: the licence ends within 30 days, or Hawk AI has stopped."},
+    "update.failed": {"label": "Update failed or rolled back", "severity": "high", "help": "An update did not install, or the self-check rolled a new version back."},
+    "backup.failed": {"label": "Backup failed", "severity": "high", "help": "A scheduled or manual backup failed."},
+    "system.problem": {"label": "Self-check problem", "severity": "medium", "help": "The self-check raised a support case, a certificate renewal failed, or the software integrity check found a change."},
+    "governance.fail_secure": {"label": "Fail-secure mode", "severity": "critical", "help": "Governance went to fail-secure: AI requests are refused until it recovers."},
+}
+
+_BLOCKED = {"block", "blocked", "deny", "denied", "refuse", "refused", "reject", "rejected", "safe_fallback"}
+_MASKED = {"redact", "redacted", "mask", "masked", "modify", "modified", "sanitize", "sanitized"}
+_WARNED = {"warn", "warned", "flag", "flagged", "step_up", "coach", "notify"}
+_DECISION_ACTIONS = {
+    "gateway.llm.intercept": "AI gateway",
+    "gateway.mcp.authorize": "MCP gateway",
+    "telemetry.browser.interaction_eval": "Browser extension",
+    "telemetry.desktop.interaction_eval": "Desktop agent",
+}
+_EXPLICIT_BLOCKS = {
+    "block": "Policy enforcement",
+    "fail_secure_block": "Fail-secure",
+    "governance.context.blocked": "Governance",
+    "governance.fail_secure.blocked": "Fail-secure",
+    "simulation.deployment.blocked": "Simulation gate",
+    "ai_system.lifecycle.transition_blocked": "AI system lifecycle",
+}
+_CODE = re.compile(r"^[A-Za-z0-9_.:\-/ ]{1,64}$")
+_HOST = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$", re.IGNORECASE)
+MAX_FACTS = 8
+
+
+@dataclass
+class Alert:
+    type: str
+    severity: str
+    title: str
+    summary: str = ""
+    facts: list[tuple[str, str]] = field(default_factory=list)
+    #: What makes two alerts "the same" for grouping (with the type and the destination): a host, a connector, ...
+    group: str = ""
+    occurred_at: datetime | None = None
+    source_ref: str = ""
+    tenant_id: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "type": self.type,
+            "typeLabel": EVENT_TYPES.get(self.type, {}).get("label", self.type),
+            "severity": self.severity,
+            "title": safe_text(self.title, 160),
+            "summary": safe_text(self.summary, 400),
+            "facts": [[safe_text(k, 40), safe_text(v, 160)] for k, v in self.facts[:MAX_FACTS]],
+            "occurredAt": iso(self.occurred_at),
+            "eventId": safe_code(self.source_ref) or "",
+        }
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def aware(value: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def iso(value: datetime | None) -> str:
+    moment = aware(value)
+    return moment.astimezone(timezone.utc).isoformat().replace("+00:00", "Z") if moment else ""
+
+
+def safe_text(value: Any, limit: int = 200) -> str:
+    """Redacted (emails, phones, cards, secrets) and PAN-scrubbed, one line, bounded."""
+
+    text = " ".join(str(value or "").split())
+    text = redact_sensitive_text(text, max_len=limit)
+    return scrub_pan(text, boundary="alert")
+
+
+def safe_code(value: Any) -> str:
+    text = str(value or "").strip()
+    return text if _CODE.match(text) else ""
+
+
+def safe_host(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if "://" in text:
+        text = text.split("://", 1)[1]
+    text = text.split("/", 1)[0].split(":", 1)[0]
+    return text if _HOST.match(text) else ""
+
+
+def severity_at_least(severity: str, minimum: str) -> bool:
+    return SEVERITY_RANK.get(severity, 0) >= SEVERITY_RANK.get(minimum, 0)
+
+
+def normal_severity(value: Any, default: str = "medium") -> str:
+    text = str(value or "").strip().lower()
+    text = {"med": "medium", "info": "low", "informational": "low", "warning": "medium", "error": "high", "crit": "critical"}.get(text, text)
+    return text if text in SEVERITY_RANK else default
+
+
+def entity_summary(entities: Any) -> str:
+    """The kinds of sensitive data found and how many of each: names and counts only, never a value."""
+
+    counts: dict[str, int] = {}
+    for item in list(entities or [])[:200]:
+        if isinstance(item, Mapping):
+            name = item.get("type") or item.get("entity_type") or item.get("category") or item.get("label") or ""
+        else:
+            name = item
+        code = safe_code(str(name).strip().lower().replace(" ", "_"))
+        if not code:
+            continue
+        counts[code] = counts.get(code, 0) + 1
+    parts = [f"{name.replace('_', ' ')} ×{n}" for name, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:6]]
+    return ", ".join(parts)
+
+
+def _decision(payload: Mapping[str, Any]) -> str:
+    for key in ("final_decision", "decision"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip().lower()
+    return ""
+
+
+def _reasons(payload: Mapping[str, Any]) -> str:
+    codes = [safe_code(c) for c in list(payload.get("reason_codes") or [])[:5] if isinstance(c, str)]
+    return ", ".join(c for c in codes if c)
+
+
+def _system_reason(payload: Mapping[str, Any]) -> str:
+    return safe_text(payload.get("reason") or "", 300)
+
+
+def classify(row: Any) -> Alert | None:
+    """One audit log entry as an alert, or None when it is not one. ``row`` is an AuditLog (or anything with its
+    attributes: action, payload, resource_type, resource_id, tenant_id, created_at, id)."""
+
+    action = str(getattr(row, "action", "") or "")
+    payload = getattr(row, "payload", None) or {}
+    if not isinstance(payload, Mapping):
+        payload = {}
+    resource_type = str(getattr(row, "resource_type", "") or "")
+    resource_id = str(getattr(row, "resource_id", "") or "")
+    at = aware(getattr(row, "created_at", None))
+    ref = str(getattr(row, "id", "") or "")
+    tenant_id = getattr(row, "tenant_id", None)
+
+    def make(kind: str, title: str, *, severity: str | None = None, summary: str = "", facts: list[tuple[str, str]] | None = None, group: str = "") -> Alert:
+        return Alert(
+            type=kind,
+            severity=severity or EVENT_TYPES[kind]["severity"],
+            title=title,
+            summary=summary,
+            facts=[(k, v) for k, v in (facts or []) if v],
+            group=group,
+            occurred_at=at,
+            source_ref=ref,
+            tenant_id=tenant_id,
+        )
+
+    decision = _decision(payload)
+    surface = _DECISION_ACTIONS.get(action)
+    if surface is None and decision and "final_decision" in payload and resource_type == "ai_system":
+        surface = "AI gateway"  # the LLM gateway's signal types (app/services/llm_gateway_service.py)
+    if surface:
+        host = safe_host(payload.get("domain") or "")
+        detected = entity_summary(payload.get("sensitive_entities"))
+        facts = [("Decision", decision), ("Where", surface), ("AI site", host), ("Detected", detected), ("Reasons", _reasons(payload))]
+        if decision in _BLOCKED:
+            return make("prompt.blocked", f"{surface} blocked a request" + (f" to {host}" if host else ""), facts=facts, group=f"{surface}:{host}")
+        contains = bool(payload.get("contains_sensitive")) or bool(detected)
+        tier = str(payload.get("tier") or "").lower()
+        if contains and (decision in _MASKED or decision in _WARNED or tier in {"high", "critical"}):
+            severity = "high" if tier in {"high", "critical"} else "medium"
+            return make("detection.high_risk", "Sensitive data detected" + (f" on {host}" if host else ""), severity=severity, facts=facts, group=f"{surface}:{host}")
+        return None
+    if action in _EXPLICIT_BLOCKS:
+        return make("prompt.blocked", f"{_EXPLICIT_BLOCKS[action]} blocked a request", facts=[("Decision", decision or "blocked"), ("Where", _EXPLICIT_BLOCKS[action])], group=action)
+    if action == "telemetry.browser.ingest":
+        severity = normal_severity(payload.get("severity"), "low")
+        if severity_at_least(severity, "high"):
+            host = safe_host(payload.get("domain") or "")
+            event = safe_code(payload.get("event_type"))
+            return make("detection.high_risk", "High-risk browser event" + (f" on {host}" if host else ""), severity=severity, facts=[("Event", event), ("AI site", host)], group=f"browser:{event}:{host}")
+        return None
+    if action in {"ai_system.risk.escalated", "auditor.notify.risk_escalation"}:
+        return make("detection.high_risk", "An AI system's risk was raised", facts=[("AI system", safe_code(resource_id))], group=resource_id)
+    if action in {"discovery.application.block", "discovery.application.auto_blocked"}:
+        how = "automatically" if action.endswith("auto_blocked") else "by an administrator"
+        return make("shadow_ai.blocked", f"An AI application was blocked {how}", facts=[("Application", safe_code(resource_id))], group=resource_id)
+    if action == "monitoring.connector.pull":
+        status = str(payload.get("status") or "").lower()
+        if status in {"error", "failed", "failure"}:
+            provider = safe_code(payload.get("provider_key"))
+            return make("connector.failed", f"A {provider or 'connector'} pull failed", summary=safe_text(payload.get("error") or "", 300), facts=[("Connector", provider), ("Status", status)], group=resource_id)
+        return None
+    if action == "monitoring.connector.test" and payload.get("ok") is False:
+        provider = safe_code(payload.get("provider_key"))
+        return make("connector.failed", f"A {provider or 'connector'} connection test failed", facts=[("Connector", provider)], group=resource_id)
+    if action == "enforcement.routing.failure":
+        return make("connector.failed", "Enforcement could not be routed", severity="high", facts=[("Reason", _reasons(payload))], group=action)
+    if action == "selfcheck.connection_restored":
+        return make("connector.failed", "A connector stopped working and its last working settings were put back", summary=_system_reason(payload), group=action)
+    if action == "updates.failed":
+        return make("update.failed", "An update failed", summary=_system_reason(payload), group=action)
+    if action == "selfcheck.rollback":
+        return make("update.failed", "A new version was rolled back", severity="critical", summary=_system_reason(payload), group=action)
+    if action == "backup.failed":
+        return make("backup.failed", "A backup failed", summary=_system_reason(payload), group=action)
+    if action in {"selfcheck.case_raised", "https.letsencrypt.failed"}:
+        title = "The self-check raised a support case" if action == "selfcheck.case_raised" else "The HTTPS certificate could not be renewed"
+        return make("system.problem", title, summary=_system_reason(payload), group=action)
+    if action == "integrity.checked" and str(payload.get("outcome") or "") in {"failure", "failed"}:
+        return make("system.problem", "The software integrity check found a change", severity="high", summary=_system_reason(payload), group=action)
+    if action == "governance.fail_secure.activated":
+        return make("governance.fail_secure", "Governance went to fail-secure", facts=[("Reasons", _reasons(payload))], group=action)
+    return None
+
+
+def licence_alert(product: Mapping[str, Any], *, at: datetime | None = None) -> Alert | None:
+    """The licence's state as an alert (checked once a day): ending within 30 days, or Hawk AI has stopped."""
+
+    moment = at or now()
+    if not product.get("active"):
+        return Alert(type="licence.expiring", severity="critical", title="The licence has ended: Hawk AI has stopped", summary="Import a new licence under Settings → Licence.", group="licence", occurred_at=moment, source_ref=f"licence-{moment:%Y%m%d}")
+    if product.get("warn") and not product.get("trial"):
+        days = int(product.get("daysLeft") or 0)
+        severity = "high" if days <= 7 else "medium"
+        until = str(product.get("until") or "")[:10]
+        return Alert(type="licence.expiring", severity=severity, title=f"The licence ends in {days} day{'s' if days != 1 else ''}", summary="Import the renewed licence under Settings → Licence before it ends.", facts=[("Ends", until)], group="licence", occurred_at=moment, source_ref=f"licence-{moment:%Y%m%d}")
+    return None
+
+
+def group_key(destination_id: str, alert: Alert) -> str:
+    return hashlib.sha256(f"{destination_id}\x00{alert.type}\x00{alert.group}".encode("utf-8")).hexdigest()[:32]
+
+
+def test_alert(destination_name: str) -> Alert:
+    return Alert(
+        type="test",
+        severity="low",
+        title="Test alert from Hawk AI",
+        summary=f"This destination ({destination_name}) is set up: alerts will arrive here.",
+        facts=[("Sent by", "Send test")],
+        occurred_at=now(),
+        source_ref="test",
+    )

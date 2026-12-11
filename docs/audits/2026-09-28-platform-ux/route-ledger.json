@@ -2055,6 +2055,63 @@
     "mobile": "not-observed"
   },
   {
+    "route": "/settings/alerts",
+    "file": "apps/web/src/app/settings/alerts/page.tsx",
+    "owner": "W3",
+    "local_views": [],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-observed",
+      "unavailable": "not-observed",
+      "stale": "not-applicable"
+    },
+    "notes": "Settings → Alert destinations (Alerts & reports): Slack, Microsoft Teams and signed HTTPS webhooks with chosen events and a minimum severity, Send test, a webhook signing secret shown once, failed deliveries with Retry (app/api/routers/notifications.py, /settings/alerts). Covered by apps/web/tests/notifications.test.mjs and apps/api/tests/test_alert_destinations.py; not yet observed in a browser.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
+  },
+  {
+    "route": "/settings/siem",
+    "file": "apps/web/src/app/settings/siem/page.tsx",
+    "owner": "W3",
+    "local_views": [],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-observed",
+      "unavailable": "not-observed",
+      "stale": "not-applicable"
+    },
+    "notes": "Settings → SIEM streaming (Alerts & reports): syslog over TLS (CEF or JSON), Splunk HEC and Microsoft Sentinel streams with cursor, backlog and Send test event (app/api/routers/notifications.py, /settings/siem). Covered by apps/web/tests/notifications.test.mjs and apps/api/tests/test_siem_streaming.py; not yet observed in a browser.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
+  },
+  {
+    "route": "/settings/report-emails",
+    "file": "apps/web/src/app/settings/report-emails/page.tsx",
+    "owner": "W3",
+    "local_views": [],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-observed",
+      "unavailable": "not-observed",
+      "stale": "not-applicable"
+    },
+    "notes": "Settings → Scheduled reports (Alerts & reports): the value, compliance and usage reports emailed as PDF or HTML daily, weekly or monthly to validated, capped recipients, with Send now and the SMTP state (app/api/routers/notifications.py, /settings/report-schedules). Covered by apps/web/tests/notifications.test.mjs and apps/api/tests/test_report_emails.py; not yet observed in a browser.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
+  },
+  {
     "route": "/settings/help",
     "file": "apps/web/src/app/settings/help/page.tsx",
     "owner": "W3",

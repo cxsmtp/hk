@@ -53,6 +53,16 @@ export const SETTINGS_GROUPS = [
     ],
   },
   {
+    // Hawk's own: alerts to Slack / Teams / webhooks, the audit log streamed to a SIEM, and reports by email
+    // (app/api/routers/notifications.py). The email server itself stays under System → Email (SMTP).
+    label: "Alerts & reports",
+    items: [
+      { href: "/settings/alerts", label: "Alert destinations" },
+      { href: "/settings/siem", label: "SIEM streaming" },
+      { href: "/settings/report-emails", label: "Scheduled reports" },
+    ],
+  },
+  {
     label: "System",
     items: [
       { href: "/settings/general", label: "General" },
@@ -91,6 +101,10 @@ export const SETTINGS_PERMISSIONS = {
   // DESC ISR / UAE IA / CERT-In controls and the incident report (apps/api/app/api/routers/compliance.py).
   // Those who answer data requests (compliance.dsr.manage) open it for the Data requests tab.
   "/settings/compliance": ["audit.view", "compliance.dsr.manage"],
+  // Owners and admins (settings.manage); scheduling a report also needs the permission to read it (checked by the API).
+  "/settings/alerts": ["settings.manage"],
+  "/settings/siem": ["settings.manage"],
+  "/settings/report-emails": ["settings.manage"],
   "/settings/general": ["settings.manage"],
   "/settings/branding": ["settings.manage"],
   "/settings/email": ["settings.manage"],

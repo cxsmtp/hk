@@ -26,6 +26,7 @@ from app.api.routers import ai_connectors
 from app.api.routers import extension_devices
 from app.api.routers import extension_ai_sites
 from app.api.routers import value_reports
+from app.api.routers import notifications
 from app.core.access_gate import AccessRequired, access_required_response
 from app.core.config import configured_secret_sources, settings
 from app.core.input_guard import INVALID_INPUT_MESSAGE, NUL_DETAIL, is_input_data_error, nul_refusal
@@ -852,6 +853,7 @@ app.include_router(detection.router)
 app.include_router(network.router)
 app.include_router(hands_off.router)
 app.include_router(settings_console.router)
+app.include_router(notifications.router)
 app.include_router(compliance.router)
 app.include_router(quickscan.router)
 app.include_router(access.router)
