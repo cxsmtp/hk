@@ -2,6 +2,14 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.43 — pending · [#52](https://github.com/cxsmtp/hk/pull/52)
+
+- **Sign in with your organisation's SAML 2.0 identity provider** (Okta, Microsoft Entra ID, Google Workspace, JumpCloud and others). Import its metadata, check it with Test sign-in, and people use "Sign in with SSO", found by their email domain.
+- **SCIM 2.0 provisioning keeps people and groups in step.** Tokens are made under Settings → Provisioning (SCIM), shown once, revocable, with when they were last used. Deactivating someone in the identity provider ends their console sessions and extension sign-ins.
+- **Enforce single sign-on:** password sign-in is turned off for everyone except one break-glass Owner, kept for when the identity provider is down.
+- **Identity provider groups map to Hawk AI teams and roles**, so policies scoped to a team apply automatically to the people your identity provider puts in it.
+- The guide explains SAML and SCIM setup step by step for Okta, Entra ID, Google Workspace and JumpCloud. Every sign-in setting, token and SCIM change is in the audit log.
+
 ## HK-00.03.42 — 2026-12-11 08:39 UTC · [#51](https://github.com/cxsmtp/hk/pull/51)
 
 - **Alerts to Slack, Microsoft Teams or your own signed HTTPS webhook** (Settings → Alert destinations): choose the events and a minimum severity for each, send a test, and see failed deliveries with Retry. Alerts carry redacted previews only, never prompts or the sensitive values found.
