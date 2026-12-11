@@ -727,6 +727,7 @@ def test_extension_policy_sync_shape(test_env) -> None:
         "critical_domains",
         "detection_patterns",
         "detection_patterns_version",
+        "extension_version",
         "intent_aware_action_control",
         "interaction_rules",
         "licence",
