@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.46 — pending · [#55](https://github.com/cxsmtp/hk/pull/55)
+## HK-00.03.46 — 2026-12-11 11:53 UTC · [#55](https://github.com/cxsmtp/hk/pull/55)
 
 - **Moving the Hawk AI server no longer strands Macs on the old address.** Running the macOS rollout script again after the server's address changed kept the browser fetching the extension from the old server. It now replaces Hawk AI's own entry and leaves other force-installed extensions as they are.
 - Every change is now checked against the rules Chrome uses to read the extension's manifest before it is merged, so a package Chrome would refuse can no longer reach a release.
