@@ -47,7 +47,7 @@ def test_create_ticket_without_integration_is_a_local_note(test_env, monkeypatch
         assert body["ticket_id"] == ""
         assert body["created_externally"] is False
         assert body["message"].startswith("Saved as a local note")
-        assert "Integrations" in body["message"]
+        assert "deploy/.env" in body["message"]
         for fake in ("TKT-", "JIRA-", "SNOW-"):
             assert fake not in body["finding"]["recommended_action"]
     assert called == []
