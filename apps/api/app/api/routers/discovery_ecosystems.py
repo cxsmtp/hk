@@ -12,6 +12,7 @@ from app.api.routers.discovery_assets import DiscoveryFindingResponse
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.models.ai_asset import DiscoveryAIAsset
+from app.db.models.finding import Finding
 from app.db.models.discovery_canonical import DiscoveryCollector
 from app.db.models.discovery_intelligence import (
     DiscoveryAssetFinding,
@@ -39,6 +40,9 @@ from app.services.hmair.compatibility_projection import (
 
 
 router = APIRouter(prefix="/discovery/intelligence", tags=["discovery-intelligence"])
+
+#: The statuses the Findings page counts as open (apps/web/src/app/discovery/findings/page.tsx).
+OPEN_FINDING_STATUSES = ("open", "reviewing")
 
 
 class EstateSummaryResponse(BaseModel):
@@ -281,11 +285,13 @@ def get_estate_summary(
     shadow = _latest_shadow_by_asset(db, tenant_id=ctx.tenant.id)
     buckets = [_resolution_bucket(float(row.resolution_confidence)) for row in assets]
     active_states = {"occasional", "active", "high_usage"}
+    # The tenant's open findings, counted as the Findings page and Overview count them (GET /findings: open or under
+    # review). Counting only the discovery assets' own findings made this 0 while Findings showed 17 (D-013).
     open_findings = int(
         db.scalar(
-            select(func.count(DiscoveryAssetFinding.finding_id)).where(
-                DiscoveryAssetFinding.tenant_id == ctx.tenant.id,
-                DiscoveryAssetFinding.status.in_(["open", "reviewing"]),
+            select(func.count(Finding.finding_id)).where(
+                Finding.tenant_id == ctx.tenant.id,
+                Finding.status.in_(OPEN_FINDING_STATUSES),
             )
         )
         or 0

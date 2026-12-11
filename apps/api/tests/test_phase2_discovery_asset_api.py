@@ -257,3 +257,40 @@ def test_unknown_ai_queue_projects_unresolved_legacy_shadow_inventory_without_cr
     finally:
         db.close()
         db.bind.dispose()
+
+
+def test_estate_open_findings_count_the_findings_page_s_open_findings() -> None:
+    # D-013: the estate counted only the discovery assets' own findings (0) while the Findings page showed 17 open.
+    from app.db.models.finding import Finding
+    from app.db.models.tenant import Tenant
+
+    db = _db()
+    try:
+        seed, _asset_id = _seed_intelligence(db, suffix="estate-open-findings")
+        tenant_id = seed["tenant_id"]
+        other = Tenant(name="Other", slug="other-estate-open-findings", is_active=True)
+        db.add(other)
+        db.flush()
+
+        def finding(tenant: str, status: str, key: str) -> Finding:
+            return Finding(
+                tenant_id=tenant, source_surface="browser", ai_tool="ChatGPT", severity="high",
+                finding_type="sensitive_data", risk_category="data_leakage", status=status, dedupe_key=key,
+            )
+
+        db.add_all([
+            finding(tenant_id, "open", "a"),
+            finding(tenant_id, "open", "b"),
+            finding(tenant_id, "reviewing", "c"),
+            finding(tenant_id, "resolved", "d"),
+            finding(tenant_id, "accepted_risk", "e"),
+            finding(other.id, "open", "f"),
+        ])
+        db.commit()
+
+        summary = get_estate_summary(ctx=_ctx(tenant_id), db=db)
+        # The discovery asset finding seeded above is not one of the Findings page's findings.
+        assert summary.open_findings == 3
+    finally:
+        db.close()
+        db.bind.dispose()

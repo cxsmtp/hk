@@ -384,7 +384,7 @@ export function AIEstateIntelligence() {
         <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <MetricTile label="AI inventory" value={loadState === "loading" ? "Loading" : loadState === "unavailable" ? "Unknown" : observedEvidenceTotal} note="Canonical assets plus unresolved observed signals" icon={Boxes} tone="bg-cyan-400/20" />
           <MetricTile label="Investigation queue" value={loadState === "loading" ? "Loading" : loadState === "unavailable" ? "Unknown" : unknowns.length} note="Unresolved AI evidence requiring review" icon={CircleAlert} tone="bg-amber-400/20" />
-          <MetricTile label="Open findings" value={loadState === "loading" ? "Loading" : loadState === "unavailable" ? "Unknown" : fallbackSummary.open_findings} note="Findings tied to the available inventory" icon={Activity} tone="bg-rose-400/20" />
+          <MetricTile label="Open findings" value={loadState === "loading" ? "Loading" : loadState === "unavailable" ? "Unknown" : fallbackSummary.open_findings} note="Open or under review, as on the Findings page" icon={Activity} tone="bg-rose-400/20" />
         </div>
 
         <div className="mt-5 grid gap-5 xl:grid-cols-[1.15fr_1.85fr]">
