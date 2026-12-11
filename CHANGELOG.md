@@ -5,6 +5,7 @@ Every release, newest first: the version shown bottom-left in the console (HK-xx
 ## HK-00.03.47 — pending · [#56](https://github.com/cxsmtp/hk/pull/56)
 
 - **Device inventory no longer shows firmware filler as an asset tag.** Many PCs ship "To be filled by O.E.M." or "Default string" in the asset tag. The Windows rollout script only cleaned the serial number, so the filler reached the Devices page. The Windows script and the server now drop these values for both fields, and the server also ignores a few more common filler serials, so unrelated machines are never merged into one device.
+- **The Silent rollout page says what the computers need.** Chrome and Edge only force-install an extension from outside their store on managed computers (domain-joined, Intune or MDM-enrolled, or Chrome Browser Cloud Management), and only from a server whose HTTPS certificate they trust. When either was missing, the script ran and nothing happened. The page now says so above the scripts. It adds a warning when the server uses its self-signed certificate (deploy it to the computers first), or plain http:// (turn on HTTPS first).
 
 ## HK-00.03.46 — 2026-12-11 11:53 UTC · [#55](https://github.com/cxsmtp/hk/pull/55)
 

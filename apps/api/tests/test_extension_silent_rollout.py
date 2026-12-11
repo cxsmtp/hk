@@ -327,6 +327,7 @@ def test_scripts_carry_the_forcelist_and_the_token_only_when_made(test_env, capl
     body = template.json()
     assert body["tenantId"] == owner["tenant_id"] and body["tokens"]["state"] == "none"
     assert {g["id"] for g in body["guides"]} == {"intune", "gpo", "sccm", "jamf", "kandji", "linux", "google-admin"}
+    assert rollout.MANAGED_DEVICE_NOTE in body["notes"]
     for key in ("windows", "macos", "linux"):
         assert rollout.TOKEN_PLACEHOLDER in body["scripts"][key]["text"]
         assert owner["tenant_id"] in body["scripts"][key]["text"]
@@ -541,3 +542,13 @@ def test_firmware_placeholders_are_not_kept_as_a_serial_or_an_asset_tag() -> Non
         api_base_url="https://hawk.example.com", tenant_id="t-1", token="tok_1",
     )
     assert "if ($AssetTag -in @('0', 'Default string', 'To be filled by O.E.M.', 'No Asset Tag', 'Asset-1234567890')) { $AssetTag = '' }" in windows
+
+
+def test_the_rollout_page_says_what_the_computers_need_for_a_silent_install() -> None:
+    """Chrome and Edge ignore a force-install from outside their store on unmanaged computers, and refuse an update
+    server they cannot trust over HTTPS: both looked like 'the script ran but nothing happened'."""
+
+    notes = rollout.rollout_notes(api_base_url="https://hawk.example.com", self_signed=False)
+    assert notes == [rollout.MANAGED_DEVICE_NOTE] and "Intune" in notes[0] and "chrome://policy" in notes[0]
+    assert rollout.rollout_notes(api_base_url="https://10.0.0.5:8443", self_signed=True)[1] == rollout.HTTPS_NOTE
+    assert rollout.rollout_notes(api_base_url="http://10.0.0.5:8000", self_signed=True)[1] == rollout.PLAIN_HTTP_NOTE

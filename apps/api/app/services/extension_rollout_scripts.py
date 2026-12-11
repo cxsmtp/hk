@@ -350,6 +350,34 @@ def google_admin_policy(
     return policy
 
 
+MANAGED_DEVICE_NOTE = (
+    "Browsers force-install an extension from outside their web store only on managed computers: on Windows, joined "
+    "to an Active Directory or Microsoft Entra domain or enrolled in Intune (MDM); on a Mac, enrolled in MDM (Jamf, "
+    "Kandji, Intune). Chrome Browser Cloud Management enrolment also counts. Elsewhere the policy is written but the "
+    "browser does not install the extension (chrome://policy shows the reason)."
+)
+HTTPS_NOTE = (
+    "The browsers fetch the extension from this server over HTTPS and must trust its certificate. With the "
+    "self-signed certificate, deploy it to the computers' trusted root store first (Intune trusted certificate "
+    "profile, a Group Policy, or a Jamf configuration profile), or use a certificate from your company's CA."
+)
+PLAIN_HTTP_NOTE = (
+    "This server's address starts with http://: the browsers refuse to install or update an extension from it. Turn "
+    "on HTTPS in Settings > HTTPS before you roll the extension out."
+)
+
+
+def rollout_notes(*, api_base_url: str, self_signed: bool) -> list[str]:
+    """What has to be true on the computers for a silent rollout to work, shown above the scripts."""
+
+    notes = [MANAGED_DEVICE_NOTE]
+    if str(api_base_url).lower().startswith("http://"):
+        notes.append(PLAIN_HTTP_NOTE)
+    elif self_signed:
+        notes.append(HTTPS_NOTE)
+    return notes
+
+
 def guides(*, api_base_url: str) -> list[dict[str, Any]]:
     """The step-by-step silent rollout for each tool (shown in the console's Silent rollout section)."""
 
