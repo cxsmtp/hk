@@ -39,7 +39,7 @@ export default function RolesPage() {
         <div className="head">
           <div>
             <h1 className="serif">Roles &amp; permissions</h1>
-            <p>What each role may do, in this tenant. Changes apply at once to everyone with the role.</p>
+            <p>What each role may do, in this tenant. Tick and untick, then <b>Save role changes</b>: once saved, they apply at once to everyone with the role.</p>
           </div>
         </div>
         {loadError ? <div className="callout warn">{loadError}</div> : null}
@@ -80,7 +80,7 @@ function Matrix({ d, reload }: { d: IamView; reload: () => Promise<void> }) {
         <h2 className="grow-h">
           Roles &amp; permissions{" "}
           <small>
-            changes apply at once to everyone with the role · <span className="chip">Admin only</span> stays with Owners and Admins
+            saved changes apply at once to everyone with the role · <span className="chip">Admin only</span> stays with Owners and Admins
           </small>
         </h2>
         {edit ? (
@@ -177,6 +177,12 @@ function RoleForm({ d, role: r, draft, onClose, reload }: { d: IamView; role: Ia
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const from = d.roles.find((x) => x.id === f.get("from"));
+    // Two roles with one name cannot be told apart in the role lists (the API refuses it too).
+    const name = String(f.get("name") ?? "").replace(/\s+/g, " ").trim();
+    if (d.roles.some((x) => x.id !== r?.id && x.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+      setErr(`A role named ${name} already exists: choose another name.`);
+      return;
+    }
     try {
       await api.iamSaveRole(r?.id ?? "new", {
         name: f.get("name"),

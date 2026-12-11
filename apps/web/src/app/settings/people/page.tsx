@@ -575,6 +575,7 @@ function AddForm({ d, onDone, onCancel }: { d: IamView; onDone: () => Promise<vo
       const r = await api.iamAddPerson({ email: f.get("email"), name: f.get("name"), title: f.get("title"), role: f.get("role"), teamId: f.get("team") || null, password, sendWelcome: f.get("welcome") === "on" });
       setErr("");
       setSecret({ email: r.user.email, temporary: r.temporary, welcomed: r.welcomed, existing: r.existingAccount });
+      toast.success(`${r.user.email} added.`);
       form.reset();
       setPassword("");
       await onDone();

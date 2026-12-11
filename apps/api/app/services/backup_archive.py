@@ -28,6 +28,7 @@ import datetime as dt
 import gzip
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -40,6 +41,8 @@ from typing import Any
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.services.backup_key import SEALED_MAGIC, canonical_backup_key
+
+log = logging.getLogger("hawk.backup")
 
 BACKUP_FORMAT = "hawk-ai-backup"
 SEALED_FORMAT = "hawk-ai-backup-sealed"
@@ -478,8 +481,9 @@ def prune(directory: Path | str, keep: int) -> list[str]:
         try:
             (Path(directory) / old["name"]).unlink()
             removed.append(old["name"])
-        except OSError:
-            pass
+        except OSError as error:
+            # Said in the log, and Settings → Backups shows that more backups are kept than it says (count > keep).
+            log.warning("[backup] Could not remove the old backup %s (BACKUP_KEEP=%s): %s", old["name"], keep, error)
     return removed
 
 

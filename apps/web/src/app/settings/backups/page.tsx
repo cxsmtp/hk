@@ -12,7 +12,7 @@ import { api } from "@/lib/api";
 import { useInstallationAdmin } from "@/lib/settings-console";
 import { BACKUP_NOTICE_CHANGED_EVENT } from "@/components/backup-notice";
 import { SelfCheckBox } from "@/components/self-check-box";
-import { backupKeyFile, backupsHeading, beforeUpdateLine, kb, READINESS, restoreQuestion, sealedLine } from "@/lib/backups-settings";
+import { backupKeyFile, backupsHeading, beforeUpdateLine, kb, overKeepLine, READINESS, restoreQuestion, sealedLine } from "@/lib/backups-settings";
 import type { BackupEncryption, BackupKeyShown, BackupsStatus, Readiness } from "@/lib/backups-settings";
 import type { SelfCheckHealth } from "@/lib/hands-off-settings";
 import { errorMessageFrom } from "@/lib/licence";
@@ -384,6 +384,11 @@ export default function BackupsSettingsPage() {
                     </div>
                   )}
 
+                  {overKeepLine(b) ? (
+                    <p className="muted small mt" data-ui="backups-over-keep">
+                      {overKeepLine(b)}
+                    </p>
+                  ) : null}
                   <div className="tw mt">
                     <table>
                       <tbody>

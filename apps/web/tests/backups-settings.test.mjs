@@ -28,6 +28,16 @@ test("the heading and the sealed line are FTR's, with Hawk AI's settings", async
   assert.equal(kb(2048), "2 KB");
 });
 
+test("more backups in the folder than the newest N kept is said, not left unexplained", async () => {
+  const { overKeepLine } = await loadBackups();
+  const files = (n) => Array.from({ length: n }, (_, i) => ({ name: `hawk-ai-${i}.hkbackup`, at: "", bytes: 1, size: 1 }));
+  assert.equal(overKeepLine({ keep: 14, backups: files(14), count: 14 }), "");
+  assert.match(overKeepLine({ keep: 14, backups: files(21), count: 21 }), /^21 backups are in the folder, more than the 14 kept: the oldest are removed/);
+  // The list stops at 30; the count is the folder's.
+  assert.match(overKeepLine({ keep: 14, backups: files(30), count: 41 }), /^41 backups/);
+  assert.match(source("app/settings/backups/page.tsx"), /data-ui="backups-over-keep"/);
+});
+
 test("the notice, the key file and the restore question", async () => {
   const { backupNoticeText, backupNoticeAction, backupKeyFile, restoreQuestion } = await loadBackups();
   assert.match(backupNoticeText("save-key"), /nobody has confirmed saving the key/);
