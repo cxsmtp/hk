@@ -6,6 +6,7 @@ Every release, newest first: the version shown bottom-left in the console (HK-xx
 
 - **Moving the Hawk AI server no longer strands Macs on the old address.** Running the macOS rollout script again after the server's address changed kept the browser fetching the extension from the old server. It now replaces Hawk AI's own entry and leaves other force-installed extensions as they are.
 - Every change is now checked against the rules Chrome uses to read the extension's manifest before it is merged, so a package Chrome would refuse can no longer reach a release.
+- **Release signing tries four times.** On 0.3.44 the signing log (Sigstore Rekor) failed twice in a row on two steps, so one retry after 30 seconds was not enough. Each signing step is now tried again after 30 seconds, 2 minutes and 5 minutes, and only the last failure fails the build.
 
 ## HK-00.03.45 — 2026-12-11 10:46 UTC · [#54](https://github.com/cxsmtp/hk/pull/54)
 

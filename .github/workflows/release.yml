@@ -104,11 +104,33 @@ jobs:
         with:
           subject-path: apps/api/requirements.lock
           sbom-path: sbom/hawk-api-python.cdx.json
-      - name: Wait, then sign again — the Python SBOM (bound to apps/api/requirements.lock)
+      - name: Wait 30s, then sign again — the Python SBOM (bound to apps/api/requirements.lock)
         if: steps.sign1.outcome == 'failure'
         run: sleep 30
       - name: Sign the Python SBOM (bound to apps/api/requirements.lock) (retry)
+        id: sign1r1
+        continue-on-error: true
         if: steps.sign1.outcome == 'failure'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: apps/api/requirements.lock
+          sbom-path: sbom/hawk-api-python.cdx.json
+      - name: Wait 120s, then sign again — the Python SBOM (bound to apps/api/requirements.lock)
+        if: steps.sign1r1.outcome == 'failure'
+        run: sleep 120
+      - name: Sign the Python SBOM (bound to apps/api/requirements.lock) (retry 2)
+        id: sign1r2
+        continue-on-error: true
+        if: steps.sign1r1.outcome == 'failure'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: apps/api/requirements.lock
+          sbom-path: sbom/hawk-api-python.cdx.json
+      - name: Wait 300s, then sign again — the Python SBOM (bound to apps/api/requirements.lock)
+        if: steps.sign1r2.outcome == 'failure'
+        run: sleep 300
+      - name: Sign the Python SBOM (bound to apps/api/requirements.lock) (retry 3)
+        if: steps.sign1r2.outcome == 'failure'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
           subject-path: apps/api/requirements.lock
@@ -121,11 +143,33 @@ jobs:
         with:
           subject-path: apps/web/package-lock.json
           sbom-path: sbom/hawk-web-npm.cdx.json
-      - name: Wait, then sign again — the npm SBOM (bound to apps/web/package-lock.json)
+      - name: Wait 30s, then sign again — the npm SBOM (bound to apps/web/package-lock.json)
         if: steps.sign2.outcome == 'failure'
         run: sleep 30
       - name: Sign the npm SBOM (bound to apps/web/package-lock.json) (retry)
+        id: sign2r1
+        continue-on-error: true
         if: steps.sign2.outcome == 'failure'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: apps/web/package-lock.json
+          sbom-path: sbom/hawk-web-npm.cdx.json
+      - name: Wait 120s, then sign again — the npm SBOM (bound to apps/web/package-lock.json)
+        if: steps.sign2r1.outcome == 'failure'
+        run: sleep 120
+      - name: Sign the npm SBOM (bound to apps/web/package-lock.json) (retry 2)
+        id: sign2r2
+        continue-on-error: true
+        if: steps.sign2r1.outcome == 'failure'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: apps/web/package-lock.json
+          sbom-path: sbom/hawk-web-npm.cdx.json
+      - name: Wait 300s, then sign again — the npm SBOM (bound to apps/web/package-lock.json)
+        if: steps.sign2r2.outcome == 'failure'
+        run: sleep 300
+      - name: Sign the npm SBOM (bound to apps/web/package-lock.json) (retry 3)
+        if: steps.sign2r2.outcome == 'failure'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
           subject-path: apps/web/package-lock.json
@@ -474,11 +518,31 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ matrix.same && 'integrity.json' || 'integrity-*.json' }}
-      - name: Wait, then sign again — the file list
+      - name: Wait 30s, then sign again — the file list
         if: steps.sign3.outcome == 'failure'
         run: sleep 30
       - name: Sign the file list (retry)
+        id: sign3r1
+        continue-on-error: true
         if: steps.sign3.outcome == 'failure'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ matrix.same && 'integrity.json' || 'integrity-*.json' }}
+      - name: Wait 120s, then sign again — the file list
+        if: steps.sign3r1.outcome == 'failure'
+        run: sleep 120
+      - name: Sign the file list (retry 2)
+        id: sign3r2
+        continue-on-error: true
+        if: steps.sign3r1.outcome == 'failure'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ matrix.same && 'integrity.json' || 'integrity-*.json' }}
+      - name: Wait 300s, then sign again — the file list
+        if: steps.sign3r2.outcome == 'failure'
+        run: sleep 300
+      - name: Sign the file list (retry 3)
+        if: steps.sign3r2.outcome == 'failure'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ matrix.same && 'integrity.json' || 'integrity-*.json' }}
@@ -490,11 +554,35 @@ jobs:
           subject-name: ${{ steps.name.outputs.image }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
-      - name: Wait, then sign again — the image
+      - name: Wait 30s, then sign again — the image
         if: steps.sign4.outcome == 'failure'
         run: sleep 30
       - name: Sign the image (retry)
+        id: sign4r1
+        continue-on-error: true
         if: steps.sign4.outcome == 'failure'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - name: Wait 120s, then sign again — the image
+        if: steps.sign4r1.outcome == 'failure'
+        run: sleep 120
+      - name: Sign the image (retry 2)
+        id: sign4r2
+        continue-on-error: true
+        if: steps.sign4r1.outcome == 'failure'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - name: Wait 300s, then sign again — the image
+        if: steps.sign4r2.outcome == 'failure'
+        run: sleep 300
+      - name: Sign the image (retry 3)
+        if: steps.sign4r2.outcome == 'failure'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.name.outputs.image }}
@@ -545,11 +633,37 @@ jobs:
           subject-digest: ${{ steps.build.outputs.digest }}
           sbom-path: sbom/hawk-${{ matrix.image }}-amd64.cdx.json
           push-to-registry: true
-      - name: Wait, then sign again — the SBOM (amd64)
+      - name: Wait 30s, then sign again — the SBOM (amd64)
         if: steps.sign5.outcome == 'failure'
         run: sleep 30
       - name: Sign the SBOM (amd64) (retry)
+        id: sign5r1
+        continue-on-error: true
         if: steps.sign5.outcome == 'failure'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: sbom/hawk-${{ matrix.image }}-amd64.cdx.json
+          push-to-registry: true
+      - name: Wait 120s, then sign again — the SBOM (amd64)
+        if: steps.sign5r1.outcome == 'failure'
+        run: sleep 120
+      - name: Sign the SBOM (amd64) (retry 2)
+        id: sign5r2
+        continue-on-error: true
+        if: steps.sign5r1.outcome == 'failure'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: sbom/hawk-${{ matrix.image }}-amd64.cdx.json
+          push-to-registry: true
+      - name: Wait 300s, then sign again — the SBOM (amd64)
+        if: steps.sign5r2.outcome == 'failure'
+        run: sleep 300
+      - name: Sign the SBOM (amd64) (retry 3)
+        if: steps.sign5r2.outcome == 'failure'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
           subject-name: ${{ steps.name.outputs.image }}
@@ -565,11 +679,37 @@ jobs:
           subject-digest: ${{ steps.build.outputs.digest }}
           sbom-path: sbom/hawk-${{ matrix.image }}-arm64.cdx.json
           push-to-registry: true
-      - name: Wait, then sign again — the SBOM (arm64)
+      - name: Wait 30s, then sign again — the SBOM (arm64)
         if: steps.sign6.outcome == 'failure'
         run: sleep 30
       - name: Sign the SBOM (arm64) (retry)
+        id: sign6r1
+        continue-on-error: true
         if: steps.sign6.outcome == 'failure'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: sbom/hawk-${{ matrix.image }}-arm64.cdx.json
+          push-to-registry: true
+      - name: Wait 120s, then sign again — the SBOM (arm64)
+        if: steps.sign6r1.outcome == 'failure'
+        run: sleep 120
+      - name: Sign the SBOM (arm64) (retry 2)
+        id: sign6r2
+        continue-on-error: true
+        if: steps.sign6r1.outcome == 'failure'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: sbom/hawk-${{ matrix.image }}-arm64.cdx.json
+          push-to-registry: true
+      - name: Wait 300s, then sign again — the SBOM (arm64)
+        if: steps.sign6r2.outcome == 'failure'
+        run: sleep 300
+      - name: Sign the SBOM (arm64) (retry 3)
+        if: steps.sign6r2.outcome == 'failure'
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
           subject-name: ${{ steps.name.outputs.image }}
