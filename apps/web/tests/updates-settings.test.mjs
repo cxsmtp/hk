@@ -198,3 +198,18 @@ test("the page shows every host command in tabs, Podman first, each line with a 
   assert.match(tabs, /role="tablist"/);
   assert.match(source("components/copy-button.tsx"), /export function CopyButton/);
 });
+
+test("while Hawk AI starts, the page says so and asks again by itself, with Try again; never a bare API 502", async () => {
+  const { isStartingUp, STARTING_RETRY_MS } = await loadUpdates();
+  for (const status of [0, 502, 503, 504]) assert.equal(isStartingUp({ status }), true, status);
+  assert.equal(isStartingUp(new TypeError("Failed to fetch")), true);
+  for (const status of [400, 401, 403, 404, 500]) assert.equal(isStartingUp({ status }), false, status);
+  assert.equal(isStartingUp(null), false);
+  assert.equal(STARTING_RETRY_MS, 5000);
+  const page = source("app/settings/updates/page.tsx");
+  assert.match(page, /setStarting\(isStartingUp\(error\)\)/);
+  assert.match(page, /setTimeout\(\(\) => void load\(\), STARTING_RETRY_MS\)/);
+  assert.match(page, /"Hawk AI is starting: retrying…"/);
+  assert.match(page, /data-ui="updates-retry" onClick=\{\(\) => void load\(\)\}/);
+  assert.doesNotMatch(page, /API \$\{/);
+});

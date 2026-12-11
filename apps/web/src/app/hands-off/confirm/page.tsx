@@ -67,7 +67,7 @@ export default function HandsOffConfirmPage() {
     <main className="ftr-settings" data-ui="hands-off-confirm" style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 16, background: "var(--bg)" }}>
       <div className="panel" style={{ maxWidth: 480, width: "100%" }}>
         <p className="muted small">Hawk AI</p>
-        <h2>{title}</h2>
+        <h1>{title}</h1>
         {text ? <p>{text}</p> : null}
         {token && confirm ? (
           <div className="flex mt">

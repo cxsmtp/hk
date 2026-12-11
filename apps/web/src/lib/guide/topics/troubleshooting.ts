@@ -1,3 +1,4 @@
+import { onEveryEngine } from "../container";
 import type { GuideTopic } from "../types";
 
 /** app/main.py (health), app/services/https_proxy.py (/api), app/api/routers/updates.py (the report),
@@ -36,15 +37,17 @@ export const troubleshooting: GuideTopic = {
       title: "The logs",
       who: "Whoever runs the server",
       blocks: [
-        {
-          kind: "code",
-          lines: [
+        onEveryEngine({
+          one: ["ENGINE logs hawk-ai", "ENGINE logs --tail 100 hawk-ai", "ENGINE logs -f hawk-ai"],
+          compose: [
             "docker compose -f deploy/compose.yaml logs api",
             "docker compose -f deploy/compose.yaml logs --tail 100 worker",
             "docker compose -f deploy/compose.yaml logs -f proxy",
           ],
-          caption: "One service's log; its last 100 lines; follow it as it grows (Ctrl C stops). The services are proxy, web, api, worker, beat, migrate, postgres, redis and, with published images, updater.",
-        },
+          caption: "The log; its last 100 lines; follow it as it grows (Ctrl C stops).",
+          oneNote: "The one container has one log for all its services.",
+          composeNote: "One service's log at a time. The services are proxy, web, api, worker, beat, migrate, postgres, redis and, with published images, updater.",
+        }),
         {
           kind: "p",
           text: "Lines starting with `!` are problems Hawk AI noticed and says what to do about.",
@@ -146,7 +149,7 @@ export const troubleshooting: GuideTopic = {
       title: "Locked out after an HTTPS change",
       who: "Whoever runs the server",
       blocks: [
-        { kind: "code", lines: ["docker compose -f deploy/compose.yaml exec api python -m app.cli.https both"] },
+        onEveryEngine({ one: ["ENGINE exec -it hawk-ai hawk python -m app.cli.https both"], compose: ["docker compose -f deploy/compose.yaml exec api python -m app.cli.https both"] }),
         {
           kind: "p",
           text: "Plain http works again within 5 seconds, next to HTTPS; fix the certificate on Settings → HTTPS ([more](/settings/guide/https#locked-out)).",
@@ -158,7 +161,7 @@ export const troubleshooting: GuideTopic = {
       title: "Nobody can sign in as an administrator",
       who: "Whoever runs the server",
       blocks: [
-        { kind: "code", lines: ["docker compose -f deploy/compose.yaml exec api python -m app.cli.reset_admin"] },
+        onEveryEngine({ one: ["ENGINE exec -it hawk-ai hawk python -m app.cli.reset_admin"], compose: ["docker compose -f deploy/compose.yaml exec api python -m app.cli.reset_admin"] }),
         {
           kind: "p",
           text: "It prints a new temporary password and takes two-step sign-in off ([more](/settings/guide/first-sign-in#lost-admin-password)). A single person locked after five wrong passwords: wait 15 minutes, or **Unlock** them under [Settings → People](/settings/people).",

@@ -483,6 +483,7 @@ def test_the_page_checks_installs_saves_settings_and_reports(api):
     assert report.status_code == 200 and "attachment" in report.headers["content-disposition"]
     body = report.json()
     assert body["packageVersion"] == "0.2.0" and body["settings"]["channel"] == "stable" and "token" not in json.dumps(body).lower()
+    assert body["mode"] == "compose" and body["image"] == status["image"]
     (api["tmp"] / "updater" / "request.json").unlink()
     assert c.post("/updates/restart", headers=headers).json() == {"restarting": True}
     assert json.loads((api["tmp"] / "updater" / "request.json").read_text())["action"] == "restart"
@@ -518,6 +519,11 @@ def test_the_one_container_install_lists_its_own_image_and_shows_the_two_command
     with pytest.raises(UpdateError, match="docker restart -t 60 hawk-ai"):
         service.restart()
     assert not (tmp_path / "updater").exists() or not any((tmp_path / "updater").rglob("request*"))
+
+    # The troubleshooting report names the same image the page shows.
+    from app.api.routers.updates import report_image
+
+    assert report_image(status) == status["appliance"]["image"] == "ghcr.io/cxsmtp/hk-appliance"
 
     service.save_settings({"auto": True})
     assert service.auto_update() is None

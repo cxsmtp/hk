@@ -244,3 +244,17 @@ export function integrityNoticeText(notice: { state: IntegrityState; summary: st
 
 /** The installer image's command for a version (Settings → Updates, installer installs). */
 export const installerCommand = (i: { commandTemplate: string }, tag: string): string => i.commandTemplate.split("{tag}").join(tag);
+
+/** How often the page asks again while Hawk AI is (re)starting. */
+export const STARTING_RETRY_MS = 5000;
+
+/**
+ * The page could not be read because Hawk AI is (re)starting: its proxy answers 502, 503 or 504 while the API comes up,
+ * or nothing answers yet (a network error). Then the page says so and tries again by itself, rather than showing the
+ * bare error.
+ */
+export function isStartingUp(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  const status = error && typeof error === "object" ? (error as { status?: unknown }).status : undefined;
+  return status === 0 || status === 502 || status === 503 || status === 504;
+}

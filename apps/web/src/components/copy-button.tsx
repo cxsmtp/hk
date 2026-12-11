@@ -29,26 +29,33 @@ export async function copyText(text: string): Promise<boolean> {
   return copied;
 }
 
+/** How long the button says "Copied" (or how to copy by hand) before it reads "Copy" again. */
+export const COPIED_MS = 2000;
+
 /**
- * A Copy button for one command or value, with what happened beside it ("Copied", or how to copy by hand). The
- * installation ID (licence-tools.tsx), the commands of Settings → Updates and the guide's command blocks use it.
+ * A Copy button for one command or value: once copied it reads "Copied" for two seconds (said to a screen reader too),
+ * or says beside it how to copy by hand. The installation ID (licence-tools.tsx), the commands of Settings → Updates
+ * and the guide's command blocks use it.
  */
 export function CopyButton({ text, label = "Copy", className = "sm", what = "" }: { text: string; label?: string; className?: string; what?: string }) {
   const [said, setSaid] = useState("");
+  const copied = said === "Copied";
   return (
     <span className="copy-button">
       <button
         type="button"
         className={className}
-        aria-label={what ? `${label} ${what}` : label}
+        aria-label={copied ? "Copied" : what ? `${label} ${what}` : label}
+        data-copied={copied ? "true" : undefined}
         onClick={async () => {
           setSaid((await copyText(text)) ? "Copied" : "Select it and copy");
-          setTimeout(() => setSaid(""), 2500);
+          setTimeout(() => setSaid(""), COPIED_MS);
         }}
       >
-        {label}
+        {copied ? "Copied" : label}
       </button>
-      <span role="status" aria-live="polite" className="copy-said">
+      {/* "Copied" is on the button itself; the status line says it to a screen reader, and shows only a failure. */}
+      <span role="status" aria-live="polite" className={copied ? "copy-said sr-only" : "copy-said"}>
         {said}
       </span>
     </span>

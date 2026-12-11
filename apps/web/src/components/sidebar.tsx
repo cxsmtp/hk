@@ -225,13 +225,13 @@ export function Sidebar() {
             </span>
           ) : null}
         </Link>
-        {/* As in CxMissionZero: this build's version under Settings, opening the version page (Settings → About:
-            the version, the licence and every version's changes). */}
+        {/* This build's version under Settings, opening Settings → Updates: the version running, the newest one
+            published, Update now and auto-update. */}
         <Link
-          href="/settings/about"
+          href="/settings/updates"
           data-ui="sidebar-version"
-          title={collapsed ? `${version}: what is new` : "What is new in each version"}
-          aria-label={`Hawk AI version ${version}: what is new`}
+          title={collapsed ? `${version}: updates` : "Updates: the version running and the newest one"}
+          aria-label={`Hawk AI version ${version}: updates`}
           className={cn(
             "block rounded-lg font-mono text-[11px] text-slate-500 transition hover:bg-white/[0.04] hover:text-orange-200",
             collapsed ? "mx-auto w-11 py-1 text-center text-[9px]" : "ml-[2.6rem] px-2 py-1",

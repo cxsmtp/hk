@@ -1,3 +1,4 @@
+import { onEveryEngine } from "../container";
 import type { GuideTopic } from "../types";
 
 /** app/services/https_manager.py, app/services/acme_service.py, app/cli/https.py, deploy/.env.example, Settings → HTTPS. */
@@ -115,10 +116,7 @@ export const https: GuideTopic = {
           kind: "p",
           text: "A certificate no browser accepts, or HSTS, and Settings → HTTPS cannot be reached? On the server, put plain http back next to HTTPS:",
         },
-        {
-          kind: "code",
-          lines: ["docker compose -f deploy/compose.yaml exec api python -m app.cli.https both"],
-        },
+        onEveryEngine({ one: ["ENGINE exec -it hawk-ai hawk python -m app.cli.https both"], compose: ["docker compose -f deploy/compose.yaml exec api python -m app.cli.https both"] }),
         {
           kind: "list",
           items: [

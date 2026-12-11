@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";
+import { PageHeader } from "@/components/page-header";
 import { PageSection } from "@/components/page-section";
 import { OperationalState } from "@/components/operational-state";
 import { SimpleTable } from "@/components/simple-table";
@@ -62,6 +63,7 @@ export default function OpsJobsPage() {
 
   return (
     <AppShell>
+      <PageHeader eyebrow="Operations" title="Operations jobs" description="Scheduled background work and how each run went." />
       <OperationalState
         state={presentationState}
         onRetry={() => void load()}

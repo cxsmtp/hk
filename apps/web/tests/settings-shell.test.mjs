@@ -101,3 +101,12 @@ test("About says whether text in images (OCR) can be read on this server, and wh
   assert.match(lib, /tesseract_not_installed: "the OCR engine \(tesseract\) is not installed on this server"/);
   assert.match(lib, /content that could not be checked/);
 });
+
+test("the version under Settings in the sidebar opens Settings → Updates", () => {
+  const sidebar = source("components/sidebar.tsx");
+  const link = sidebar.slice(sidebar.lastIndexOf("<Link", sidebar.indexOf('data-ui="sidebar-version"')), sidebar.indexOf("</Link>", sidebar.indexOf('data-ui="sidebar-version"')));
+  assert.match(link, /href="\/settings\/updates"/);
+  assert.doesNotMatch(link, /\/settings\/about/);
+  assert.match(link, /aria-label=\{`Hawk AI version \$\{version\}: updates`\}/);
+  assert.match(link, /title=\{collapsed \? `\$\{version\}: updates` : "Updates: the version running and the newest one"\}/);
+});

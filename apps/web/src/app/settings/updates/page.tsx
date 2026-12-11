@@ -23,10 +23,12 @@ import {
   INTEG,
   installerVariants,
   isAppliance,
+  isStartingUp,
   label,
   selfUpdateReason,
   selfUpdates,
   serverNow,
+  STARTING_RETRY_MS,
   SWITCHING_TEXT,
   updaterCallout,
   versionRow,
@@ -72,6 +74,9 @@ export default function UpdatesSettingsPage() {
   const readOnly = useInstallationAdmin() === false;
   const [u, setU] = useState<UpdatesStatus | null>(null);
   const [loadError, setLoadError] = useState("");
+  // Hawk AI is (re)starting (its proxy answers 502/503/504, or nothing answers): said, and asked again every 5 s.
+  const [starting, setStarting] = useState(false);
+  const [failures, setFailures] = useState(0);
   const [shown, setShown] = useState(3);
   const [busy, setBusy] = useState("");
   const [switching, setSwitching] = useState<{ to: string; step: string } | null>(null);
@@ -84,12 +89,22 @@ export default function UpdatesSettingsPage() {
       const status = await api.getUpdates();
       setU(status);
       setLoadError("");
+      setStarting(false);
       return status;
     } catch (error) {
+      setStarting(isStartingUp(error));
+      setFailures((n) => n + 1);
       setLoadError(message(error));
       return null;
     }
   }, []);
+
+  // While Hawk AI starts, try again by itself until the page can be read.
+  useEffect(() => {
+    if (!starting) return;
+    const timer = setTimeout(() => void load(), STARTING_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [starting, failures, load]);
 
   useEffect(() => {
     load()
@@ -233,9 +248,13 @@ export default function UpdatesSettingsPage() {
         </div>
         <div id="tab">
           {loadError ? (
-            <div className="panel">
+            <div className="panel" data-ui="updates-load-error" role={starting ? "status" : "alert"}>
               <div className="empty">
-                <b>{loadError}</b>
+                <b>{starting ? "Hawk AI is starting: retrying…" : loadError}</b>
+                {starting ? <span className="muted small">The page asks again every few seconds and opens as soon as Hawk AI answers.</span> : null}
+                <button type="button" className="sm mt" data-ui="updates-retry" onClick={() => void load()}>
+                  Try again
+                </button>
               </div>
             </div>
           ) : null}

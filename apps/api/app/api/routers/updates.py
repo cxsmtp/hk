@@ -137,6 +137,13 @@ def updates_restart(ctx: TenantContext = Depends(installation_admin)):
         return _error(error)
 
 
+def report_image(status: dict) -> str:
+    """The image the report names: the one container's own (<UPDATE_IMAGE>-appliance, as Settings → Updates shows it),
+    else the published images' common name."""
+
+    return str((status.get("appliance") or {}).get("image") or status["image"])
+
+
 @router.get("/updates/report")
 def updates_report(ctx: TenantContext = Depends(admin_only)):
     """Everything worth knowing when something is wrong, without secrets: for the admin, or to send to whoever helps."""
@@ -170,7 +177,8 @@ def updates_report(ctx: TenantContext = Depends(admin_only)):
         "generatedAt": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
         "version": APP_VERSION,
         "packageVersion": status["running"]["version"],
-        "image": status["image"],
+        "image": report_image(status),
+        "mode": status.get("mode"),
         "updater": {k: (status["updater"].get(k)) for k in ("connected", "manages", "heartbeat", "status", "busy")},
         "events": status["events"],
         "failed": status["failed"],

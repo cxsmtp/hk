@@ -1,3 +1,4 @@
+import { onEveryEngine } from "../container";
 import type { GuideTopic } from "../types";
 
 /** app/core/access_gate.py, app/services/terms_service.py, app/services/terms_copy_service.py, app/services/passwords.py, app/cli/reset_admin.py. */
@@ -78,11 +79,11 @@ export const firstSignIn: GuideTopic = {
           kind: "p",
           text: "On the server, in the Hawk AI folder, set a new temporary password. Hawk AI may be running; it takes the change at once.",
         },
-        {
-          kind: "code",
-          lines: ["docker compose -f deploy/compose.yaml exec api python -m app.cli.reset_admin", "docker compose -f deploy/compose.yaml exec api python -m app.cli.reset_admin someone@company.com"],
+        onEveryEngine({
+          one: ["ENGINE exec -it hawk-ai hawk python -m app.cli.reset_admin", "ENGINE exec -it hawk-ai hawk python -m app.cli.reset_admin someone@company.com"],
+          compose: ["docker compose -f deploy/compose.yaml exec api python -m app.cli.reset_admin", "docker compose -f deploy/compose.yaml exec api python -m app.cli.reset_admin someone@company.com"],
           caption: "The first form picks the first active owner or admin (and creates one if there is none); the second names the person.",
-        },
+        }),
         {
           kind: "list",
           items: [

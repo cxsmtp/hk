@@ -2,7 +2,8 @@ import Link from "next/link";
 import { Fragment } from "react";
 
 import { CommandTabs } from "@/components/command-tabs";
-import { GUIDE_HREF, GUIDE_INTRO, GUIDE_TOPICS, guideNeighbours, guideTopicHref, inlineParts, plainText } from "@/lib/guide";
+import { CopyButton } from "@/components/copy-button";
+import { GUIDE_HREF, GUIDE_INTRO, GUIDE_TOPICS, guideNeighbours, guideTopic, guideTopicHref, inlineParts, plainText } from "@/lib/guide";
 import type { GuideBlock, GuideTopic } from "@/lib/guide";
 
 /**
@@ -54,9 +55,12 @@ export function GuideBlockView({ block }: { block: GuideBlock }) {
               <GuideText text={block.caption} />
             </figcaption>
           ) : null}
-          <pre className="code">
-            <code>{block.lines.join("\n")}</code>
-          </pre>
+          <div className="cmd-line">
+            <pre className="code">
+              <code data-block>{block.lines.join("\n")}</code>
+            </pre>
+            <CopyButton text={block.lines.join("\n")} what={block.caption ? plainText(block.caption) : "these lines"} />
+          </div>
         </figure>
       );
     case "commands":
@@ -134,13 +138,12 @@ export function GuideToc({ current }: { current?: string }) {
   );
 }
 
-/** One topic: its title and summary, then a panel per section. */
+/** One topic: its summary (its title is the page's h1, GuidePage), then a panel per section. */
 export function GuideArticle({ topic }: { topic: GuideTopic }) {
   const { previous, next } = guideNeighbours(topic.slug);
   return (
-    <article className="guide-article" data-topic={topic.slug}>
+    <article className="guide-article" data-topic={topic.slug} aria-labelledby="guide-title">
       <div className="panel guide-intro">
-        <h2>{topic.title}</h2>
         <p className="muted">
           <GuideText text={topic.summary} />
         </p>
@@ -204,14 +207,16 @@ export function GuideIndex() {
   );
 }
 
-/** A Settings page of the guide: the head, the contents beside the page, the page. */
+/** A Settings page of the guide: the head (the topic's name as the page's one h1, "Guide" on the first page), the
+ * contents beside the page, the page. */
 export function GuidePage({ current, children }: { current?: string; children: React.ReactNode }) {
+  const topic = current ? guideTopic(current) : undefined;
   return (
     <div className="ftr-settings" data-ui="settings-guide">
       <div className="head compact">
         <div className="ht">
-          <h1 className="serif">Guide</h1>
-          <span className="crumbs">for administrators · everyone signed in can read it</span>
+          <h1 className="serif" id="guide-title">{topic ? topic.title : "Guide"}</h1>
+          <span className="crumbs">{topic ? "Guide · " : ""}for administrators · everyone signed in can read it</span>
         </div>
       </div>
       <div className="guide-wrap">

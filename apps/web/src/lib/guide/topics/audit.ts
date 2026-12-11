@@ -1,3 +1,4 @@
+import { onEveryEngine } from "../container";
 import type { GuideTopic } from "../types";
 
 /**
@@ -29,11 +30,11 @@ export const audit: GuideTopic = {
           kind: "p",
           text: "Each entry is chained to the one before, so an entry that was changed, removed or put out of order is found. **Check the log is intact** on the page names every broken entry. On the server, the same check for every tenant's log and the system's:",
         },
-        {
-          kind: "code",
-          lines: ["docker compose -f deploy/compose.yaml exec api python -m app.cli.audit_verify"],
+        onEveryEngine({
+          one: ["ENGINE exec -it hawk-ai hawk python -m app.cli.audit_verify"],
+          compose: ["docker compose -f deploy/compose.yaml exec api python -m app.cli.audit_verify"],
           caption: "Exits 0 when every chain is intact, 1 when an entry was edited, removed or reordered, 2 when the check could not run.",
-        },
+        }),
       ],
     },
     {
