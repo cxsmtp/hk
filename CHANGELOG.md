@@ -2,6 +2,14 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.41 — pending · [#50](https://github.com/cxsmtp/hk/pull/50)
+
+- **National ID, tax, health and bank numbers for many more countries.** Hawk AI now finds Aadhaar, PAN and GSTIN (India), Saudi ID and Iqama, Kuwait, Qatar, Bahrain and Oman civil IDs, Singapore NRIC/FIN, Canadian SIN, Brazilian CPF and CNPJ, Australian TFN and Medicare, UK NHS numbers and driving licences, EU national IDs (Spain, Italy, France, Germany, Netherlands, Poland, Sweden) and VAT numbers, and US ITIN, bank routing, NPI, DEA and Medicare numbers. Each number's check digit is verified, so mistyped or made-up numbers are not reported.
+- **The browser extension checks the same numbers** before a prompt leaves the computer, and masks them where the policy says so. An Emirates ID without a label must now pass its check digit too, and card numbers must pass their check and belong to a card network.
+- **Compliance packs and the POV report count the new numbers** (DPDP, NCA, SAMA, UAE PDPL, HIPAA and US state privacy).
+- **New: exact data match.** Settings → Exact data match lets you import a CSV of your own customer records; Hawk AI then catches them when two or more fields of one record are pasted or uploaded together. Only keyed fingerprints are kept, never the records. If the server's SECRET_KEY changes, import the files again.
+- The guide lists every data type by region and explains how to set up exact data match.
+
 ## HK-00.03.40 — 2026-12-11 06:19 UTC · [#49](https://github.com/cxsmtp/hk/pull/49)
 
 - **Text in screenshots, photos and scanned PDFs is now checked.** The server reads the text in images and in scanned PDF pages (English, Arabic, Hindi, Urdu, Persian, Marathi, Bengali, Gujarati, Tamil, Telugu and Malayalam automatically; French, German, Spanish, Italian, Portuguese and Dutch when switched on) and checks it for card numbers, keys and customer data like any other file. Before, the shipped server could not read text in images at all.
