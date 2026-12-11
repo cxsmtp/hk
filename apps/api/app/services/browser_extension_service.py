@@ -82,6 +82,7 @@ from app.services.app_protection_service import (
 )
 from app.services.platform_mode_service import (
     PLATFORM_MODE_DISCOVERY,
+    PLATFORM_MODE_ENFORCE,
     PROTECTION_MODE_MASK,
     PROTECTION_MODE_MONITOR,
     get_tenant_platform_mode,
@@ -3241,6 +3242,17 @@ def _evaluate_interaction(
     return tier, final_decision, reason_codes, sorted(set(input_signal_types))
 
 
+#: Signals of an attack on the model rather than sensitive data: they block in Mask as in Block.
+_ATTACK_SIGNALS = frozenset({"prompt_injection", "prompt_decomposition", "jailbreak", "tool_output_injection"})
+
+
+def _is_attack_signal(value: Any) -> bool:
+    text = str(value or "").strip().lower()
+    if not text or text.endswith("_suspected"):
+        return False
+    return any(marker in text for marker in _ATTACK_SIGNALS) or text == "prompt_risk_forced_block"
+
+
 # Browser and desktop decisions for the injection engine's actions (hold asks for approval; redact and log warn,
 # as a prompt in the user's own browser cannot be rewritten server-side).
 _BROWSER_DECISION_FOR_INJECTION_ACTION = {"block": "block", "hold": "require_approval", "redact": "warn", "log": "warn"}
@@ -3871,6 +3883,9 @@ def _evaluate_browser_interaction_and_record_impl(
     # The site's protection mode is decided here (company-wide or the app's own), not taken from the client.
     protection_mode = protection_mode_for_domain(policy_sync, domain)
     platform_mode = legacy_platform_mode(protection_mode)
+    # Mask only cures findings about the data itself: prompt injection, jailbreaks, the detector library and topic
+    # policies block in Mask as they do in Block (only Monitor records them).
+    attacks_block = platform_mode != PLATFORM_MODE_DISCOVERY or protection_mode == PROTECTION_MODE_MASK
     detection_text_inputs = [text for text in [raw_prompt, prompt_preview_redacted] if str(text).strip()]
     detection_result = detect_sensitive_data(
         text_inputs=detection_text_inputs or [prompt_preview_redacted],
@@ -4089,7 +4104,7 @@ def _evaluate_browser_interaction_and_record_impl(
                 "business_purpose_shadow_would_block",
             }
         )
-    if platform_mode != PLATFORM_MODE_DISCOVERY and decision != "block":
+    if attacks_block and decision != "block":
         high_risk_signals = {
             "prompt_injection",
             "prompt_decomposition",
@@ -4102,6 +4117,9 @@ def _evaluate_browser_interaction_and_record_impl(
             "uae_sensitive_identifier",
             "uae_sensitive_bank_account",
         }
+        if platform_mode == PLATFORM_MODE_DISCOVERY:
+            # Mask: the data signals are masked further down, not blocked.
+            high_risk_signals = _ATTACK_SIGNALS
         explicit_signal_set = {str(item).strip().lower() for item in explicit_signal_types if str(item).strip()}
         if explicit_signal_set.intersection(high_risk_signals):
             decision = "block"
@@ -4129,7 +4147,7 @@ def _evaluate_browser_interaction_and_record_impl(
         )
         threat_blocks = any(str(row.get("decision") or "").strip().lower() == "block" for row in browser_threats)
         if threat_blocks and decision != "block":
-            if platform_mode != PLATFORM_MODE_DISCOVERY:
+            if attacks_block:
                 decision = "block"
                 tier = "clear_positive"
                 reason_codes = [*reason_codes, "prompt_risk_forced_block"]
@@ -4149,7 +4167,7 @@ def _evaluate_browser_interaction_and_record_impl(
         tenant_id=tenant_id,
         text=prompt_text_for_policy,
         ai_system_id=str(ai_system_id or "").strip() or None,
-        platform_mode=platform_mode,
+        platform_mode=PLATFORM_MODE_ENFORCE if attacks_block else platform_mode,
     )
     topic_decision = str(topic_result.get("decision") or "allow")
     topic_categories = list(topic_result.get("categories") or [])
@@ -4329,8 +4347,25 @@ def _evaluate_browser_interaction_and_record_impl(
         input_signal_types = sorted({*input_signal_types, "redaction_requested"})
     else:
         redact_entity_types = []
-    if protection_mode == PROTECTION_MODE_MASK and decision == "block" and not any("domain_blocked" in str(code) for code in reason_codes):
-        # Mask never blocks a prompt: what could not be masked is a warning the person can continue past.
+    attack_threat_types = {
+        str(threat).strip().lower()
+        for row in (browser_threats or [])
+        if str(row.get("decision") or "").strip().lower() == "block"
+        for threat in (row.get("threat_types") or [])
+        if str(threat).strip()
+    }
+    mask_keeps_block = hard_block_active or any(
+        "domain_blocked" in str(code)
+        or str(code).startswith(topic_policy_service.REASON_PREFIX)
+        or "blocked_keyword" in str(code).lower()
+        for code in reason_codes
+    ) or any(
+        _is_attack_signal(item) or str(item).strip().lower() in attack_threat_types
+        for item in [*reason_codes, *input_signal_types]
+    )
+    if protection_mode == PROTECTION_MODE_MASK and decision == "block" and not mask_keeps_block:
+        # Mask does not block a prompt for its data: what could not be masked is a warning the person can continue
+        # past. Prompt injection, jailbreaks, detector findings, topics, blocked keywords and blocked sites stay blocked.
         decision = "warn"
         reason_codes = [*reason_codes, "mask_mode_warn_instead_of_block"]
         input_signal_types = sorted({*input_signal_types, "mask_mode_warn_instead_of_block"})

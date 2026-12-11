@@ -25,9 +25,19 @@ export const protectionModes: GuideTopic = {
           head: ["Mode", "Browser extension", "Gateway", "Rules that say block"],
           rows: [
             ["Monitor", "Nothing is stopped, masked or warned, and file uploads are not blocked. Each prompt, upload and account is recorded with what the rules would have done.", "Every request goes through; the decision it would have had is recorded.", "Recorded only"],
-            ["Mask", "Confidential data is replaced with placeholders and the prompt goes. Personal accounts and other blocks in prompts are shown as a warning the person can continue past. A file can't be masked, so a file upload a rule blocks is still blocked, and one that needs a justification still asks for it.", "Sensitive data is redacted; other blocks become warnings.", "Masked when the data can be masked, otherwise a warning; file uploads blocked"],
+            ["Mask", "Confidential data is replaced with placeholders and the prompt goes; data that can't be masked, and personal accounts, are shown as a warning the person can continue past. Prompt injection, jailbreaks, blocked topics and blocked keywords are still blocked. A file can't be masked, so a file upload a rule blocks is still blocked, and one that needs a justification still asks for it.", "Sensitive data is redacted. Prompt injection, jailbreaks, topic and policy blocks, answer checks and denied MCP tools are still blocked.", "Masked when the block is for sensitive data (a warning when it can't be masked); any other block stands; file uploads blocked"],
             ["Block", "Prompts, uploads and sites are stopped where a rule says block; redact rules mask; warn rules warn.", "Full enforcement.", "Blocked"],
           ],
+        },
+        {
+          kind: "note",
+          tone: "info",
+          text: "Mask only changes what happens to **sensitive data**. A rule that blocks for any other reason (prompt injection, a jailbreak, a blocked topic, an answer check, an agent or MCP tool that is not allowed) blocks in Mask exactly as in Block. Only Monitor lets those through, and records them.",
+        },
+        {
+          kind: "note",
+          tone: "info",
+          text: "**Files are checked in full.** Text files are read by type or by name (.env, keys and certificates, YAML, JSON, SQL, code, notebooks, Terraform, configuration files, logs, CSV, Markdown and plain text), up to 20 MB each. ZIP archives, Word, Excel and PowerPoint (including the old .doc, .xls and .ppt), OpenDocument, RTF and PDF files are read too. A file that can't be read in full (too large, encrypted, cut off, or an archive with pictures or programs in it) counts as content that could not be checked: in Mask and Block mode the person gives a business reason before it is uploaded, unless the server setting EXTENSION_UNKNOWN_CONTENT_ACTION is allow or block.",
         },
         {
           kind: "note",

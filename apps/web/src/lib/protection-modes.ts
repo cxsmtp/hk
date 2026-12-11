@@ -1,8 +1,9 @@
 // Protection modes (API: /protection/*, /system/platform-mode; extension: policy-sync.ts protection_mode).
 //
 // Monitor: record only, never interferes (the default when the plugin is installed).
-// Mask:    confidential data is replaced with placeholders and the prompt goes; what a rule would block is a warning.
-//          A file cannot be masked: an upload a rule blocks stays blocked (and a justification rule still asks).
+// Mask:    confidential data is replaced with placeholders and the prompt goes; data that cannot be masked is a warning.
+//          Prompt injection, jailbreaks, blocked topics and keywords, answer checks and denied agent / MCP tools still
+//          block. A file cannot be masked: an upload a rule blocks stays blocked (and a justification rule still asks).
 // Block:   full enforcement.
 // Explicit admin blocks (blocked sites, an app set to "Block entirely", the kill switch) apply in every mode.
 
@@ -21,7 +22,7 @@ export const PROTECTION_MODES: Array<{ id: ProtectionMode; label: string; summar
   {
     id: "mask",
     label: "Mask",
-    summary: "Confidential data is replaced with placeholders and the prompt goes. Anything else a rule would block in a prompt becomes a warning the person can continue past. A file can't be masked, so a file upload a rule blocks is still blocked.",
+    summary: "Confidential data is replaced with placeholders and the prompt goes; data that can't be masked is a warning the person can continue past. Prompt injection, jailbreaks, blocked topics and denied agent tools are still blocked. A file can't be masked, so a file upload a rule blocks is still blocked.",
   },
   {
     id: "block",

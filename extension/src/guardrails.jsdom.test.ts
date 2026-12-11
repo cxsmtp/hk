@@ -497,6 +497,11 @@ describe("drag-drop and images go to the server and the original drop proceeds",
     expect(resolveUnverifiedContentDecision(base, makePolicy({ unknown_content_action: "block" })).decision).toBe("block");
     expect(resolveUnverifiedContentDecision(base, makePolicy({ unknown_content_action: "allow" })).decision).toBe("allow");
     expect(resolveUnverifiedContentDecision({ ...base, content_unverified: false }, makePolicy()).reason_code).toBe("ok");
+    // A warning does not let unchecked (cut off, too large) content through either; a block stays a block.
+    const warned = { ...base, decision: "warn" };
+    expect(resolveUnverifiedContentDecision(warned, makePolicy()).decision).toBe("require_justification");
+    expect(resolveUnverifiedContentDecision(warned, makePolicy({ unknown_content_action: "allow" }))).toEqual(warned);
+    expect(resolveUnverifiedContentDecision({ ...base, decision: "block" }, makePolicy()).decision).toBe("block");
   });
 });
 

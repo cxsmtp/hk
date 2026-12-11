@@ -8,6 +8,7 @@ import { classifyDiscoveryEligibility, discoveryOptionsFromPolicy } from "./disc
 import {
   classifyDomainStatus,
   decisionUnderMode,
+  maskKeepsBlock,
   fileDecisionUnderMode,
   fileUploadsEnforced,
   fileConfirmationBudgetMs,
@@ -2984,8 +2985,13 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
     await redactAndSend(policy, domain, action, "local_policy");
     return;
   }
-  if (protectionMode === "mask" && action.decision === "block") {
-    // Mask never blocks a prompt: what could not be masked is a warning the person can continue past.
+  if (
+    protectionMode === "mask"
+    && action.decision === "block"
+    && !maskKeepsBlock([...action.inputSignalTypes, ...(action.reasonCodes || [])])
+  ) {
+    // Mask does not block a prompt for its data: what could not be masked is a warning the person can continue past.
+    // Prompt injection, jailbreaks, topics and blocked keywords stay blocked (maskKeepsBlock).
     action = {
       ...action,
       decision: "warn",
@@ -3313,9 +3319,9 @@ async function handleDecision(policy: ExtensionPolicy, domain: string, action: I
       timeoutPromise,
     ]);
     clearHoldBanner();
-    const decision = decisionUnderMode(policy, result.decision);
     const reasons = result.reasonCodes || action.reasonCodes;
     const mergedSignals = Array.from(new Set([...(result.inputSignalTypes || []), ...action.inputSignalTypes]));
+    const decision = decisionUnderMode(policy, result.decision, [...(reasons || []), ...mergedSignals]);
     // Mask mode turns a server block into a warning, but a block that only says the check itself failed is not a
     // verdict on the prompt: mask it locally or hold it instead of offering to send it unchecked.
     if (

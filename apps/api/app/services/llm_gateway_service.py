@@ -59,6 +59,7 @@ from app.services.platform_mode_service import (
     PROTECTION_MODE_MASK,
     PROTECTION_MODE_MONITOR,
     get_tenant_protection_mode,
+    mask_mode_block_target,
 )
 from app.services.policy_service import evaluate_business_purpose_boundary
 from app.services.output_guardrails import Outcome as OutputGuardrailsOutcome, run_output_guardrails
@@ -730,15 +731,13 @@ def _active_signal_types(results: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-_DATA_GUARDIANS = {"data_guardian", "output_guardian"}
-
-
 def _apply_protection_mode_to_results(mode: str, results: list[dict[str, Any]]) -> None:
     """The tenant's protection mode on each guardian's decision (app/services/platform_mode_service.py), in place.
 
     Monitor: nothing is blocked, redacted, warned or held; the decision each guardian reached is kept in
-    original_decision. Mask: a block becomes redact for the data / output guardians and a warning for the rest (a
-    warning masks the prompt here as well). Block: unchanged.
+    original_decision. Mask: a block for sensitive data only (the data / output guardians' sensitive_data_leakage)
+    becomes redact; every other block stands (prompt injection, jailbreak, topic policies, output checks). Block:
+    unchanged.
     """
 
     if mode == PROTECTION_MODE_BLOCK:
@@ -750,7 +749,7 @@ def _apply_protection_mode_to_results(mode: str, results: list[dict[str, Any]]) 
         if mode == PROTECTION_MODE_MONITOR:
             target = "allow"
         elif decision == "block":
-            target = "redact" if str(row.get("guardian_id") or "") in _DATA_GUARDIANS else "warn"
+            target = mask_mode_block_target(row.get("threat_types"))
         else:
             target = decision
         if target != decision:
@@ -761,18 +760,33 @@ def _apply_protection_mode_to_results(mode: str, results: list[dict[str, Any]]) 
             row["actions_taken"] = actions_taken
 
 
-def _protection_mode_final(mode: str, decision: str) -> str:
+def _protection_mode_final(
+    mode: str,
+    decision: str,
+    results: list[dict[str, Any]] | None = None,
+    *,
+    threat_types: list[str] | None = None,
+) -> str:
+    """The final decision under the mode. Mask: a block becomes redact only when what blocks is sensitive data, judged
+    by ``threat_types`` (one finding) or by the guardian rows (after :func:`_apply_protection_mode_to_results`): any
+    row still blocking keeps the block; with none, a redacting row makes it redact. A block nothing explains stays."""
+
     if mode == PROTECTION_MODE_MONITOR:
         return "allow"
     if mode == PROTECTION_MODE_MASK and decision == "block":
-        return "warn"
+        if threat_types is not None:
+            return mask_mode_block_target(threat_types)
+        rows = [row for row in (results or []) if isinstance(row, dict)]
+        if any(str(row.get("decision") or "").strip().lower() == "block" for row in rows):
+            return "block"
+        if any(str(row.get("decision") or "").strip().lower() == "redact" for row in rows):
+            return "redact"
+        return "block"
     return decision
 
 
 def _mask_mode_rollout_decision(mode: str, decision: str, results: list[dict[str, Any]]) -> str:
-    if mode == PROTECTION_MODE_MASK and decision == "block":
-        return "redact" if any(str(row.get("guardian_id") or "") in _DATA_GUARDIANS and row.get("original_decision") == "block" for row in results) else "warn"
-    return _protection_mode_final(mode, decision)
+    return _protection_mode_final(mode, decision, results)
 
 
 def _redact_prompt_for_request(prompt: str) -> str:
@@ -1267,7 +1281,9 @@ def gateway_request_only(
             {
                 "guardian_contract_id": "control_engine.llm_gateway.request",
                 "guardian_id": "control_engine",
-                "decision": _protection_mode_final(request_protection_mode, final_decision),
+                "decision": _protection_mode_final(
+                    request_protection_mode, final_decision, threat_types=list(control_decision.risk_tags or [])
+                ),
                 "confidence": 1.0,
                 "matched_conditions": ["central_control_engine"],
                 "reason": "control_engine_escalation",
@@ -1279,7 +1295,7 @@ def gateway_request_only(
                 "threat_types": list(control_decision.risk_tags or []),
             }
         )
-    final_decision = _protection_mode_final(request_protection_mode, final_decision)
+    final_decision = _protection_mode_final(request_protection_mode, final_decision, pre_results)
     pre_controls = _augment_control_impacts(
         pre_controls,
         triggered_controls=list(control_decision.triggered_controls),
@@ -2398,7 +2414,9 @@ def _gateway_chat_complete_impl(
             {
                 "guardian_contract_id": "control_engine.llm_gateway.chat_complete",
                 "guardian_id": "control_engine",
-                "decision": _protection_mode_final(chat_protection_mode, final_decision),
+                "decision": _protection_mode_final(
+                    chat_protection_mode, final_decision, threat_types=list(control_decision.risk_tags or [])
+                ),
                 "confidence": 1.0,
                 "matched_conditions": ["central_control_engine"],
                 "reason": "control_engine_escalation",
@@ -2411,7 +2429,7 @@ def _gateway_chat_complete_impl(
             }
         )
     _apply_protection_mode_to_results(chat_protection_mode, all_results)
-    final_decision = _protection_mode_final(chat_protection_mode, final_decision)
+    final_decision = _protection_mode_final(chat_protection_mode, final_decision, all_results)
     combined_controls = _augment_control_impacts(
         combined_controls,
         triggered_controls=list(control_decision.triggered_controls),

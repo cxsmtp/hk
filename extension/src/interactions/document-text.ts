@@ -7,8 +7,25 @@
 
 /** Documents up to this size are read in the browser. */
 export const DOCUMENT_TEXT_MAX_FILE_BYTES = 25 * 1024 * 1024;
-/** At most this much text is sent to the server check per file. */
+/** At most this much text is sent as it is to the server check per file (the rest is scanned in the browser). */
 export const DOCUMENT_TEXT_MAX_CHARS = 100_000;
+/** At most this much text is read from one document. */
+export const DOCUMENT_TEXT_SCAN_MAX_CHARS = 20 * 1024 * 1024;
+
+/**
+ * Formats the browser does not read but the server does (archives, legacy Office, OpenDocument, RTF): their bytes go
+ * to the server check when they fit in the request; otherwise they are content that could not be checked.
+ */
+export function serverExtractedKind(name: string, type: string): "zip" | "legacy_office" | "opendocument" | "rtf" | "" {
+  const lowerName = String(name || "").toLowerCase();
+  const lowerType = String(type || "").toLowerCase();
+  if (/\.zip$/.test(lowerName) || lowerType.includes("zip")) return "zip";
+  if (/\.(?:doc|dot|xls|xlt|ppt|pps|pot)$/.test(lowerName) || lowerType === "application/msword"
+    || lowerType === "application/vnd.ms-excel" || lowerType === "application/vnd.ms-powerpoint") return "legacy_office";
+  if (/\.(?:odt|ods|odp)$/.test(lowerName) || lowerType.includes("opendocument")) return "opendocument";
+  if (/\.rtf$/.test(lowerName) || lowerType.includes("rtf")) return "rtf";
+  return "";
+}
 
 function readUint16(bytes: Uint8Array, offset: number): number {
   return bytes[offset] | (bytes[offset + 1] << 8);
@@ -271,9 +288,10 @@ export async function extractPdfText(bytes: Uint8Array): Promise<string> {
     }
     const text = pdfContentStreamText(latin1(raw));
     if (text.trim()) {
+      // The whole text: what is past the head sent to the server is scanned in the browser (text-file-scan.ts).
       parts.push(text);
       total += text.length;
-      if (total >= DOCUMENT_TEXT_MAX_CHARS) break;
+      if (total >= DOCUMENT_TEXT_SCAN_MAX_CHARS) break;
     }
   }
   return parts.join("\n").trim();

@@ -267,7 +267,7 @@ def test_block_mode_blocks_and_mask_mode_redacts_sensitive_data(test_env) -> Non
     assert update.json() == {"tenant_id": owner["tenant_id"], "platform_mode": "discovery", "protection_mode": "mask"}
     result = _intercept(client, headers=headers, ai_system_id=ai_system_id, token=token)
     assert result["final_decision"] == "redact"
-    assert result["final_actions"]["platform_mode_override"]["reason"] == "mask_mode_never_blocks"
+    assert result["final_actions"]["platform_mode_override"]["reason"] == "mask_mode_redacts_sensitive_data"
 
 
 def test_findings_generation_remains_identical_across_modes(test_env) -> None:

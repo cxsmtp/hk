@@ -631,14 +631,54 @@ describe("runtime control file metadata", () => {
     expect(String(meta.text_preview)).toContain("pat@prospectco.com");
   });
 
-  it("does not inline large text uploads into policy telemetry", async () => {
-    const oversized = new File(["a".repeat(70_000)], "large.csv", { type: "text/csv" });
+  it("checks the whole of a large text upload: the head goes to the server, the rest is scanned here", async () => {
+    const card = "4111 1111 1111 1111";
+    const body = `${"a,b,c\n".repeat(50_000)}customer,${card}\n${"x,y,z\n".repeat(10_000)}`;
+    const large = new File([body], "large.csv", { type: "text/csv" });
 
-    const [meta] = await buildRuntimeControlFileMeta([oversized]);
+    const [meta] = await buildRuntimeControlFileMeta([large]);
 
     expect(meta.name).toBe("large.csv");
-    expect(meta.text_preview).toBeUndefined();
-    expect(meta.inline_text_preview).toBeUndefined();
+    expect(meta.text_preview_truncated).toBe(true);
+    expect(String(meta.text_preview)).toContain(card);
+    expect(meta.local_scan).toMatchObject({ complete: true, categories: { CARD: 1 } });
+    expect((meta.local_scan as { scanned_chars: number }).scanned_chars).toBeGreaterThan(body.length - 100_000);
+  });
+
+  it("reads text files by name when the browser gives no text MIME type", async () => {
+    const env = new File(["DB_PASSWORD=hunter2\nSTRIPE_KEY=sk_live_abcdefghijklmnop1234\n"], ".env", { type: "" });
+    const pem = new File(["-----BEGIN RSA PRIVATE KEY-----\nMIIEow==\n-----END RSA PRIVATE KEY-----\n"], "deploy.pem", {
+      type: "application/x-x509-ca-cert",
+    });
+    const yaml = new File(["password: s3cret\n"], "values.yaml", { type: "application/octet-stream" });
+
+    const metas = await buildRuntimeControlFileMeta([env, pem, yaml]);
+
+    expect(String(metas[0].text_preview)).toContain("sk_live_abcdefghijklmnop1234");
+    expect(String(metas[1].text_preview)).toContain("PRIVATE KEY");
+    expect(String(metas[2].text_preview)).toContain("password: s3cret");
+    for (const meta of metas) expect(meta.text_preview_truncated).toBe(false);
+  });
+
+  it("marks binary content in a text-named file and unsupported files as not checked", async () => {
+    const binary = new File([new Uint8Array([0x30, 0x82, 0x00, 0x01, 0x00, 0x00, 0xff])], "server.key", { type: "" });
+    const exe = new File([new Uint8Array([0x4d, 0x5a, 0x00])], "tool.exe", { type: "application/octet-stream" });
+
+    const [key, program] = await buildRuntimeControlFileMeta([binary, exe]);
+
+    expect(key.content_not_sent_reason).toBe("not_text");
+    expect(key.text_preview).toBeUndefined();
+    expect(program.content_not_sent_reason).toBe("unsupported_file_type");
+  });
+
+  it("sends archives and formats only the server reads as bytes", async () => {
+    const zip = new File([new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Array(18).fill(0)])], "export.zip", { type: "application/zip" });
+    const doc = new File([new Uint8Array([0xd0, 0xcf, 0x11, 0xe0])], "old.doc", { type: "application/msword" });
+
+    const [zipMeta, docMeta] = await buildRuntimeControlFileMeta([zip, doc]);
+
+    expect(zipMeta.content_b64).toBeTruthy();
+    expect(docMeta.content_b64).toBeTruthy();
   });
 
   it("routes unverified screenshot uploads to the server OCR check instead of blocking them", async () => {
