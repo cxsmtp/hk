@@ -70,7 +70,7 @@ function renderUnprotectedPage(root: HTMLElement, input: BlockedPageInput): void
   card.setAttribute("data-reason", "unprotected");
 
   const brand = el(doc, "div", "brand");
-  brand.appendChild(el(doc, "span", "brand-mark", "H"));
+  brand.appendChild(el(doc, "span", "brand-mark", ""));
   brand.appendChild(el(doc, "span", "brand-name", "Hawk AI"));
   const title = el(doc, "h1", "title", UNPROTECTED_BLOCK_TITLE);
   const lead = el(doc, "p", "lead", UNPROTECTED_BLOCK_MESSAGE);
@@ -119,7 +119,7 @@ export function renderBlockedPage(root: HTMLElement, input: BlockedPageInput): v
   card.setAttribute("data-testid", "hawk-blocked-page");
 
   const brand = el(doc, "div", "brand");
-  brand.appendChild(el(doc, "span", "brand-mark", "H"));
+  brand.appendChild(el(doc, "span", "brand-mark", ""));
   brand.appendChild(el(doc, "span", "brand-name", "Hawk AI"));
 
   const licenceMessage = String(input.licenceMessage || "").trim();

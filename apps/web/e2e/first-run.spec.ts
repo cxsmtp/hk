@@ -7,6 +7,28 @@ import { ADMIN, acceptTerms, changeTemporaryPassword, expect, expectNoTokensInBr
  */
 test.describe.configure({ mode: "serial" });
 
+test("the Hawk AI logo is on the tab, grows with its line on hover and cannot be saved", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.locator('link[rel="icon"][href^="/icon.png"]')).toHaveCount(1);
+  const logo = page.locator("[data-ui=brand-logo]").first();
+  await expect(logo).toBeVisible();
+  // A CSS background, not an <img>: no "Save image" or "Copy image", and it cannot be dragged out.
+  await expect(logo.locator("img")).toHaveCount(0);
+  const blocked = await logo.evaluate((node) => {
+    const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    node.dispatchEvent(menu);
+    return menu.defaultPrevented;
+  });
+  expect(blocked).toBe(true);
+  await logo.hover();
+  const card = page.locator("[data-ui=brand-logo-card]");
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("Eyes of the hawk");
+  await expect(card).toContainText("Nothing slips past its eyes");
+  await page.mouse.move(600, 600);
+  await expect(card).toHaveCount(0);
+});
+
 test("the sign-in page renders", async ({ page }) => {
   await page.goto("/login");
   await expect(page.getByText("Enterprise Sign In")).toBeVisible();

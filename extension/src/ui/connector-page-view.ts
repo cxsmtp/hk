@@ -78,7 +78,7 @@ export function renderConnectorPage(root: HTMLElement, input: ConnectorPageInput
   card.setAttribute("data-testid", "hawk-connector-page");
   card.setAttribute("data-mode", input.mode);
   const brand = el(doc, "div", "brand");
-  brand.appendChild(el(doc, "span", "brand-mark", "H"));
+  brand.appendChild(el(doc, "span", "brand-mark", ""));
   brand.appendChild(el(doc, "span", "brand-name", "Hawk AI"));
   const leadNode = el(doc, "p", "lead", lead);
   leadNode.setAttribute("data-testid", "hawk-connector-message");

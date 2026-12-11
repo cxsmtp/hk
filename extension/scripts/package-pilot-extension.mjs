@@ -44,6 +44,7 @@ function computeBuildHash() {
     path.join(extensionRoot, "package.json"),
     ...walkFiles(path.join(extensionRoot, "src"), (filePath) => /\.(ts|tsx|js|mjs|json|css|html)$/.test(filePath)),
     ...walkFiles(path.join(extensionRoot, "rules"), (filePath) => /\.json$/.test(filePath)),
+    ...walkFiles(path.join(extensionRoot, "icons"), (filePath) => /\.png$/.test(filePath)),
   ];
   for (const filePath of files.sort()) {
     hash.update(path.relative(extensionRoot, filePath));
@@ -63,6 +64,7 @@ function copyRuntimeFiles(buildHash, packageDir) {
   if (existsSync(path.join(extensionRoot, "managed_schema.json"))) {
     cpSync(path.join(extensionRoot, "managed_schema.json"), path.join(packageDir, "managed_schema.json"));
   }
+  cpSync(path.join(extensionRoot, "icons"), path.join(packageDir, "icons"), { recursive: true });
   if (existsSync(path.join(extensionRoot, "rules"))) {
     cpSync(path.join(extensionRoot, "rules"), path.join(packageDir, "rules"), {
       recursive: true,

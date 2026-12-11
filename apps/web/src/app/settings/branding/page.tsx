@@ -2,27 +2,25 @@
 
 import "../ftr-settings.css";
 
-import { ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
+import { BrandLogo } from "@/components/brand-logo";
 import { ServerSettingNote } from "@/components/server-setting-note";
 import { api } from "@/lib/api";
 import { errorMessageFrom } from "@/lib/licence";
-import { brandingImage, fileToBase64, setBranding, useInstallationAdmin } from "@/lib/settings-console";
+import { setBranding, useInstallationAdmin } from "@/lib/settings-console";
 import type { BrandingPatch, BrandingView } from "@/lib/settings-console";
 import { errorBody } from "@/lib/api-error";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 const MODES = ["light", "dark", "system"] as const;
-const ACCEPT = "image/png,image/jpeg,image/svg+xml,image/webp";
 type Text = "appName" | "tagline" | "organisationName";
 
 /**
  * Settings → Branding, laid out and worded as FTR Command Center's (public/js/settings.js `branding()`): saved as it
- * changes (names after a pause, a choice at once), a refused change putting back the last saved one. The logo (up to
- * 200 KB) and the browser icon (up to 100 KB) are uploaded and kept on the server; the name and logo head the menu
- * and every email, the icon is the browser tab's, and the look is everyone's.
+ * changes (names after a pause, a choice at once), a refused change putting back the last saved one. The names and the
+ * look can change; the logo (the menu's and the browser tab's) is Hawk AI's own and fixed (components/brand-logo.tsx).
  */
 export default function BrandingSettingsPage() {
   const [good, setGood] = useState<BrandingView | null>(null);
@@ -64,19 +62,6 @@ export default function BrandingSettingsPage() {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void save({ [name]: value }), 600);
   }
-
-  async function upload(key: "logo" | "icon", file: File | undefined) {
-    if (!file || !good) return;
-    const limit = good.limits[key];
-    if (file.size > limit) {
-      setSaved({ text: `${file.name} is ${Math.round(file.size / 1024)} KB: at most ${Math.round(limit / 1024)} KB.`, bad: true });
-      return;
-    }
-    await save({ [key]: { upload: await fileToBase64(file) } });
-  }
-
-  const logo = brandingImage(good?.logo ?? null);
-  const icon = brandingImage(good?.icon ?? null);
 
   return (
     <AppShell>
@@ -127,46 +112,12 @@ export default function BrandingSettingsPage() {
                       </span>
                     </label>
                   </div>
-                  <div className="brand-grid two">
-                    <div className="f">
-                      <span>
-                        Company logo <small>upload one (PNG, JPEG, SVG or WebP, up to 200 KB)</small>
-                      </span>
-                      <div className="img-pick">
-                        <span className="img-prev" id="logo-prev">
-                          {/* eslint-disable-next-line @next/next/no-img-element -- the organisation's own logo, kept on the API */}
-                          {logo ? <img src={logo} alt="" /> : <ShieldCheck aria-hidden="true" />}
-                        </span>
-                        <label className="btn sm">
-                          Upload
-                          <input type="file" id="logo-file" accept={ACCEPT} hidden onChange={(event) => void upload("logo", event.target.files?.[0])} />
-                        </label>
-                        {good.logo ? (
-                          <button type="button" className="sm ghost" id="logo-rm" onClick={() => void save({ logo: null })}>
-                            Remove
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="f">
-                      <span>
-                        Browser icon <small>upload one (PNG, JPEG, SVG or WebP, up to 100 KB)</small>
-                      </span>
-                      <div className="img-pick">
-                        <span className="img-prev small" id="icon-prev">
-                          {/* eslint-disable-next-line @next/next/no-img-element -- the organisation's own icon, kept on the API */}
-                          {icon ? <img src={icon} alt="" /> : <ShieldCheck aria-hidden="true" />}
-                        </span>
-                        <label className="btn sm">
-                          Upload
-                          <input type="file" id="icon-file" accept={ACCEPT} hidden onChange={(event) => void upload("icon", event.target.files?.[0])} />
-                        </label>
-                        {good.icon ? (
-                          <button type="button" className="sm ghost" id="icon-rm" onClick={() => void save({ icon: null })}>
-                            Remove
-                          </button>
-                        ) : null}
-                      </div>
+                  <div className="f">
+                    <span>
+                      Logo <small>Hawk AI&apos;s logo, in the menu and on the browser tab. It is fixed; the names above can change.</small>
+                    </span>
+                    <div className="img-pick">
+                      <BrandLogo className="h-14 w-14 rounded-xl" />
                     </div>
                   </div>
                   <div className="f">

@@ -69,6 +69,7 @@ function computeBuildHash() {
     path.join(extensionRoot, "package.json"),
     ...walkFiles(path.join(extensionRoot, "src"), (filePath) => /\.(ts|tsx|js|mjs|json|css|html)$/.test(filePath)),
     ...walkFiles(path.join(extensionRoot, "rules"), (filePath) => /\.json$/.test(filePath)),
+    ...walkFiles(path.join(extensionRoot, "icons"), (filePath) => /\.png$/.test(filePath)),
   ];
   for (const filePath of files.sort()) {
     hash.update(path.relative(extensionRoot, filePath));
@@ -129,6 +130,9 @@ function runtimeFiles(buildHash, distDir) {
       dev_files_included: false,
     }, null, 2)}\n`),
   };
+  for (const filePath of walkFiles(path.join(extensionRoot, "icons"), (p) => p.endsWith(".png"))) {
+    files[path.relative(extensionRoot, filePath).split(path.sep).join("/")] = readFileSync(filePath);
+  }
   for (const filePath of walkFiles(path.join(extensionRoot, "rules"), (p) => p.endsWith(".json"))) {
     files[path.relative(extensionRoot, filePath).split(path.sep).join("/")] = readFileSync(filePath);
   }

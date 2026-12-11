@@ -12,14 +12,14 @@ import {
   Gauge,
   Lock,
   Radar,
-  Satellite,
   Search,
   Settings,
   ShieldCheck,
-  Telescope,
   TriangleAlert,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+
+import { BrandLogo } from "@/components/brand-logo";
 
 const navItems = ["Platform", "Solutions", "Resources", "Company"];
 
@@ -60,11 +60,7 @@ const observations = [
 const palette = ["bg-violet-500", "bg-blue-400", "bg-sky-500", "bg-emerald-400"];
 
 function LogoMark() {
-  return (
-    <span className="grid h-5 w-5 place-items-center rounded-full border border-cyan-200/40 bg-cyan-300/10">
-      <Satellite className="h-3 w-3 text-cyan-200" aria-hidden="true" />
-    </span>
-  );
+  return <BrandLogo className="h-6 w-6 rounded-md" />;
 }
 
 export default function HomePage() {
@@ -72,7 +68,7 @@ export default function HomePage() {
     <main className="min-h-screen overflow-hidden bg-[#030913] text-slate-100">
       <section className="grid min-h-screen grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)_minmax(0,1.15fr)] xl:grid-cols-[260px_minmax(0,1fr)_minmax(0,1.15fr)]">
         <aside className="border-b border-cyan-200/10 bg-[#07131e] px-7 py-8 lg:border-b-0 lg:border-r">
-          <Telescope className="h-11 w-11 text-slate-100" strokeWidth={1.8} aria-hidden="true" />
+          <BrandLogo className="h-14 w-14 rounded-2xl" />
           <p className="mt-10 text-sm font-semibold uppercase tracking-[0.22em] text-slate-500">3. Observatory</p>
           <h1 className="mt-3 text-2xl font-semibold tracking-normal text-white">Observe everything AI.</h1>
           <p className="mt-4 max-w-[14rem] text-sm leading-6 text-slate-300">

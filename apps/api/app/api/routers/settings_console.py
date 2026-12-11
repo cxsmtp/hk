@@ -110,11 +110,9 @@ def get_branding(db: Session = Depends(get_db)):
 
 
 def _image(key: str) -> Response:
-    found = branding.image(key)
-    if found is None:
-        return _refused(404, "No logo is set." if key == "logo" else "No browser icon is set.")
-    data, kind = found
-    return Response(content=data, media_type=kind, headers=branding.IMAGE_HEADERS)
+    # Hawk AI's logo and browser icon are fixed and served with the console (apps/web/public/hawk-ai/logo.png,
+    # app/icon.png): an organisation's upload from before is no longer served.
+    return _refused(404, "The logo is Hawk AI's own, served with the console." if key == "logo" else "The browser icon is Hawk AI's own, served with the console.")
 
 
 @router.get("/branding/logo")
