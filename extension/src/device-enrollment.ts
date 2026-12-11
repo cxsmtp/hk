@@ -370,8 +370,39 @@ export function installDeviceHeartbeat(): void {
   });
 }
 
+export const MANAGED_SETTLE_MS = 1_000;
+let managedWatcherInstalled = false;
+let managedTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Runs `onManagedSettings` when the administrator's managed settings arrive or change (chrome.storage.onChanged, area
+ * "managed"), once per burst of changes.
+ *
+ * A force-installed extension starts before its policy reaches it: Chrome learns the extension's managed schema only
+ * once it is installed, and hands chrome.storage.managed its values a moment after onInstalled / onStartup. Started
+ * with the browser, the extension then saw no server and no enrolment token, did nothing, and enrolled only at the
+ * next heartbeat, up to HEARTBEAT_MINUTES later. The same happens when IT changes the server or rotates the token.
+ */
+export function installManagedSettingsWatcher(onManagedSettings: () => Promise<void> | void): void {
+  if (managedWatcherInstalled) return;
+  const onChanged = (globalThis as { chrome?: typeof chrome }).chrome?.storage?.onChanged;
+  if (!onChanged) return;
+  managedWatcherInstalled = true;
+  onChanged.addListener((_changes, areaName) => {
+    if (areaName !== "managed") return;
+    if (managedTimer) clearTimeout(managedTimer);
+    managedTimer = setTimeout(() => {
+      managedTimer = null;
+      void Promise.resolve().then(onManagedSettings).catch(() => undefined);
+    }, MANAGED_SETTLE_MS);
+  });
+}
+
 export function resetDeviceEnrollmentForTests(): void {
   lastHeartbeatAt = 0;
   triggersInstalled = false;
   enrollInFlight = null;
+  managedWatcherInstalled = false;
+  if (managedTimer) clearTimeout(managedTimer);
+  managedTimer = null;
 }

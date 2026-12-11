@@ -242,6 +242,7 @@ export const browserExtensionRollout: GuideTopic = {
           items: [
             "A machine that never appears: check the policy reached the browser (open `chrome://policy` and look for the extension's settings), and that the machine can reach this server.",
             "A machine without a person: the browser has no profile email and the script found no one signed in to the machine when it ran.",
+            "Updates: each Hawk AI release carries a newer extension version, and managed browsers fetch it from this server by themselves, checking every few hours. To check now on one machine, open `chrome://extensions` (`edge://extensions`), turn on Developer mode and click **Update**; Browser devices then shows the new extension version.",
           ],
         },
       ],

@@ -16,6 +16,10 @@
 // "override_update_url": true}} (with the ExtensionInstallForcelist entry "<id>;<that URL>"). The API writes those
 // values for its own address at GET /downloads/chrome-policy.
 //
+// Version. Chrome installs an update only when the feed offers a higher version than the one installed, so the package
+// carries the product's version (the repository's VERSION, e.g. 0.3.45; --version overrides it), not manifest.json's
+// own: that stayed 0.1.9 from release to release, and no managed browser ever updated.
+//
 // Managed storage. Chrome hands an extension its policy (chrome.storage.managed, read in src/policy-sync.ts) only when
 // the manifest declares a schema: storage.managed_schema is added here, listing the keys src/policy-sync.ts reads.
 
@@ -79,9 +83,28 @@ function run(command, args, env = process.env) {
   if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed with status ${result.status}`);
 }
 
-/** The manifest as packaged: no update_url and no key (see the top of this file), the managed-storage schema declared. */
-export function releaseManifest(manifest) {
-  const out = { ...manifest };
+const VERSION_FILE = path.join(extensionRoot, "..", "VERSION");
+
+/** A version Chrome accepts: one to four dot-separated integers, 0 to 65535, without leading zeros. */
+export function isChromeVersion(value) {
+  const parts = String(value || "").split(".");
+  return parts.length >= 1 && parts.length <= 4
+    && parts.every((part) => /^(0|[1-9]\d{0,4})$/.test(part) && Number(part) <= 65535);
+}
+
+/** The version the package carries (see the top of this file): --version, else VERSION, else manifest.json's. */
+export function releaseVersion(manifest, override = option("version"), versionFile = VERSION_FILE) {
+  const wanted = String(override || "").trim()
+    || (existsSync(versionFile) ? readFileSync(versionFile, "utf8").trim() : "")
+    || String(manifest.version || "");
+  if (!isChromeVersion(wanted)) throw new Error(`"${wanted}" is not a version Chrome accepts (1 to 4 numbers, e.g. 0.3.45).`);
+  return wanted;
+}
+
+/** The manifest as packaged: no update_url and no key (see the top of this file), the managed-storage schema declared,
+ * and the release's version. */
+export function releaseManifest(manifest, version = manifest.version) {
+  const out = { ...manifest, version };
   delete out.update_url;
   delete out.key;
   out.storage = { ...(manifest.storage || {}), managed_schema: SCHEMA_NAME };
@@ -90,9 +113,10 @@ export function releaseManifest(manifest) {
 
 /** The runtime files of the extension, as {name: Buffer}, from the sources and the minified build in dist/. */
 function runtimeFiles(buildHash) {
-  const manifest = JSON.parse(readFileSync(path.join(extensionRoot, "manifest.json"), "utf8"));
+  const source = JSON.parse(readFileSync(path.join(extensionRoot, "manifest.json"), "utf8"));
+  const manifest = releaseManifest(source, releaseVersion(source));
   const files = {
-    "manifest.json": Buffer.from(`${JSON.stringify(releaseManifest(manifest), null, 2)}\n`),
+    "manifest.json": Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`),
     [SCHEMA_NAME]: Buffer.from(`${JSON.stringify(MANAGED_SCHEMA, null, 2)}\n`),
     "options.html": readFileSync(path.join(extensionRoot, "options.html")),
     "blocked.html": readFileSync(path.join(extensionRoot, "blocked.html")),

@@ -354,3 +354,16 @@ def test_deployment_hardening_flags_wildcard_extension_cors_origins(monkeypatch)
     assert payload["status"] == "failed"
     checks = {item["id"]: item for item in payload["checks"]}
     assert checks["extension_cors_origins"]["status"] == "failed"
+
+
+def test_the_extension_this_server_ships_counts_as_a_pinned_extension_origin(monkeypatch) -> None:
+    from app.services import extension_downloads
+
+    monkeypatch.setattr(settings, "extension_cors_origins", "")
+    monkeypatch.setattr(extension_downloads, "shipped_extension_origin", lambda: None)
+    checks = {item["id"]: item for item in evaluate_deployment_hardening({})["checks"]}
+    assert checks["extension_cors_origins"]["status"] == "warning"
+    monkeypatch.setattr(extension_downloads, "shipped_extension_origin", lambda: "chrome-extension://" + "b" * 32)
+    checks = {item["id"]: item for item in evaluate_deployment_hardening({})["checks"]}
+    assert checks["extension_cors_origins"]["status"] == "ok"
+    assert "b" * 32 in checks["extension_cors_origins"]["message"]

@@ -34,6 +34,8 @@ RUN --mount=type=secret,id=ca,required=false \
     if [ -s /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi && \
     npm ci --ignore-scripts --no-audit --no-fund
 COPY extension ./
+# The product's version is the package's (extension/scripts/package-release.mjs): each release is newer, so browsers update.
+COPY VERSION /workspace/VERSION
 ARG HAWK_EXTENSION_ID=""
 RUN --mount=type=secret,id=extension_signing_key,required=false \
     key=""; if [ -s /run/secrets/extension_signing_key ]; then key=/run/secrets/extension_signing_key; fi && \

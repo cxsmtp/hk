@@ -196,6 +196,33 @@ def test_a_signed_release_lists_the_crx_and_the_managed_install(env, signing_key
     assert extension["managedInstall"]["updateUrl"] == "https://localhost:8333/api/downloads/extension-updates.xml"
 
 
+def test_the_shipped_extension_may_call_this_server_across_origins(env, signing_key):
+    # A managed install calls the server from chrome-extension://<id> with no host permission for the server's address
+    # (its manifest lists localhost only), so the browser asks CORS. Before 0.3.45 only EXTENSION_CORS_ORIGINS was
+    # allowed: every silent rollout to a real server address failed to enrol, sync its policy or send telemetry.
+    client = client_for("https://localhost:8333")
+    own = f"chrome-extension://{ext.extension_id_of(signing_key['public_der'])}"
+    preflight = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"}
+
+    # No signed release: nothing beyond the explicit list.
+    make_release(env)
+    assert ext.shipped_extension_origin() is None
+    assert client.options("/extension/enroll", headers={"Origin": own, **preflight}).status_code == 400
+
+    make_release(env, key=signing_key)
+    assert ext.shipped_extension_origin() == own
+    allowed = client.options("/extension/enroll", headers={"Origin": own, **preflight})
+    assert allowed.status_code == 200
+    assert allowed.headers["access-control-allow-origin"] == own
+    catalogue = client.get("/downloads/extension-catalogue", headers={"Origin": own})
+    assert catalogue.headers["access-control-allow-origin"] == own
+    # Only this server's own extension: another extension, or a web page, is still refused.
+    for origin in (f"chrome-extension://{'a' * 32}", "https://evil.example"):
+        refused = client.options("/extension/enroll", headers={"Origin": origin, **preflight})
+        assert refused.status_code == 400 and "access-control-allow-origin" not in refused.headers
+        assert "access-control-allow-origin" not in client.get("/downloads/extension-catalogue", headers={"Origin": origin}).headers
+
+
 def test_a_release_whose_id_does_not_match_its_key_is_not_offered_as_signed(env, signing_key):
     make_release(env, key=signing_key, extension_id="a" * 32)
     client = client_for("https://localhost:8333")

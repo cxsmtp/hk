@@ -29,6 +29,7 @@ from app.api.routers import value_reports
 from app.api.routers import notifications
 from app.api.routers import scim, sso
 from app.core.access_gate import AccessRequired, access_required_response
+from app.services import extension_downloads
 from app.core.config import configured_secret_sources, settings
 from app.core.input_guard import INVALID_INPUT_MESSAGE, NUL_DETAIL, is_input_data_error, nul_refusal
 from app.core.licence_gate import licence_gate
@@ -270,6 +271,18 @@ def _build_cors_allowed_origins(
     )
     return sorted(origin for origin in origins if origin and not _is_wildcard_origin(origin))
 
+
+class ExtensionAwareCORSMiddleware(CORSMiddleware):
+    """CORSMiddleware with the explicit allowlist, plus the browser extension this server ships
+    (extension_downloads.shipped_extension_origin): a managed install calls this server from it with no host permission
+    for the server's address, so without it enrolment, policy sync and telemetry were refused by the browser."""
+
+    def is_allowed_origin(self, origin: str) -> bool:
+        if super().is_allowed_origin(origin):
+            return True
+        return bool(origin) and origin.startswith("chrome-extension://") and origin == extension_downloads.shipped_extension_origin()
+
+
 async def user_activity_middleware(request, call_next):
     """The user activity log (app/services/user_activity.py, CxMissionZero's src/activity-log.js): every signed-in
     request that changes something, and the downloads and exports, once answered. Field names only, never values.
@@ -332,7 +345,7 @@ app.middleware("http")(app_key_route_fence)
 app.middleware("http")(extension_device_route_fence)
 
 app.add_middleware(
-    CORSMiddleware,
+    ExtensionAwareCORSMiddleware,
     allow_origins=_build_cors_allowed_origins(),
     allow_credentials=True,
     allow_methods=["*"],

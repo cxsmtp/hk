@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from app.core.config import settings
 from app.services.connector_secret_service import decrypt_connector_secrets
+from app.services import extension_downloads
 
 _EXTENSION_ORIGIN_PREFIXES = ("chrome-extension://", "moz-extension://", "edge-extension://")
 _SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
@@ -292,6 +293,14 @@ def evaluate_deployment_hardening(
                 "extension_cors_origins",
                 "Extension CORS origins",
                 "Extension CORS origins are explicitly pinned.",
+            )
+        )
+    elif extension_downloads.shipped_extension_origin():
+        checks.append(
+            _ok(
+                "extension_cors_origins",
+                "Extension CORS origins",
+                f"The browser extension this server ships ({extension_downloads.shipped_extension_origin()}) is allowed.",
             )
         )
     else:

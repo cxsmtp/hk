@@ -160,6 +160,24 @@ def _load(root_text: str, stamp: str) -> Release | None:
     )
 
 
+def shipped_extension_origin() -> str | None:
+    """The extension this server ships, as a CORS origin: chrome-extension://<the signed release's ID> (Edge and Brave
+    use the same scheme and ID), or None when the release is not signed.
+
+    A managed install (the silent rollout scripts, GET /downloads/chrome-policy) calls this server from that origin to
+    enrol, sync its policy and send telemetry. Its manifest has host permissions for localhost only, so for any other
+    server address the browser asks CORS (app/main.py ExtensionAwareCORSMiddleware). Only this server's own extension:
+    EXTENSION_CORS_ORIGINS still adds others."""
+
+    try:
+        release = load_release()
+    except Exception:  # noqa: BLE001 - CORS never fails a request on the release folder
+        return None
+    if release is None or not release.signed or not release.extension_id:
+        return None
+    return f"chrome-extension://{release.extension_id}"
+
+
 def extension_id_of(public_key_der: bytes) -> str:
     digest = hashlib.sha256(public_key_der).hexdigest()[:32]
     return "".join(chr(ord("a") + int(digit, 16)) for digit in digest)

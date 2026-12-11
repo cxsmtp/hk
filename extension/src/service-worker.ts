@@ -31,7 +31,13 @@ import {
   normalizeEndpointDecisionAction,
   type EndpointAgentDecision,
 } from "./endpoint-agent";
-import { ensureDeviceEnrollment, installDeviceHeartbeat, rememberAttestedDeviceFacts, sendHeartbeat } from "./device-enrollment";
+import {
+  ensureDeviceEnrollment,
+  installDeviceHeartbeat,
+  installManagedSettingsWatcher,
+  rememberAttestedDeviceFacts,
+  sendHeartbeat,
+} from "./device-enrollment";
 import {
   createCorrelationId,
   applyAttestedEndpointIdentity,
@@ -627,6 +633,18 @@ async function initializeExtensionRuntime(): Promise<void> {
 }
 
 installDeviceHeartbeat();
+
+// The managed settings (server, tenant, enrolment token) usually reach a force-installed extension just after
+// onInstalled / onStartup, and change when IT edits the policy: enrol and sync with them as soon as they are there.
+installManagedSettingsWatcher(async () => {
+  await ensureDeviceEnrollment().catch((error) => {
+    lastExtensionError = `device_enrollment_failed:${String(error)}`;
+  });
+  await safeRefreshPublicCatalogue();
+  await safeSyncPolicyNow();
+  scheduleHealthReport("startup", true);
+  void sendHeartbeat("startup").catch(() => undefined);
+});
 
 chrome.runtime.onInstalled.addListener(() => {
   void initializeExtensionRuntime();

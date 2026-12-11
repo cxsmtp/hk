@@ -369,6 +369,42 @@ def test_public_script_templates_carry_no_tenant_or_token(test_env) -> None:
     assert client.get("/downloads/silent-rollout/other.sh").status_code == 404
 
 
+def _run_linux_script(text: str, root: Path) -> dict[str, dict]:
+    """The Linux script, run for real with sh, writing into folders under root instead of /etc (and not as root)."""
+    import json as _json
+    import subprocess
+
+    folders = [root / folder.strip("/") for folder in rollout.LINUX_POLICY_DIRS]
+    script = text.replace(" ".join(rollout.LINUX_POLICY_DIRS), " ".join(str(folder) for folder in folders))
+    script = script.replace('if [ "$(id -u)" -ne 0 ]; then', "if false; then")
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "rollout.sh").write_text(script)
+    subprocess.run(["sh", str(root / "rollout.sh")], check=True, capture_output=True, timeout=30)
+    return {str(folder): _json.loads((folder / "hawk-ai.json").read_text()) for folder in folders}
+
+
+def test_scripts_without_a_tenant_leave_the_tenant_to_sign_in(tmp_path) -> None:
+    # The public templates (GET /downloads/silent-rollout/...) wrote tenant_id "__HAWK_TENANT_ID__" into the managed
+    # settings. The extension prefers the managed tenant over the one people sign in to, so after signing in in the
+    # extension's options every policy sync was refused (403 "User not in tenant"), found in a real Chromium in 0.3.45.
+    kwargs = dict(extension_id="a" * 32, update_url="https://hawk.example.com/api/downloads/extension-updates.xml", api_base_url="https://hawk.example.com/api")
+    template = rollout.scripts(**kwargs, tenant_id=None, token=None)
+    for folder, policy in _run_linux_script(template["linux"]["text"], tmp_path / "template").items():
+        settings = policy["3rdparty"]["extensions"]["a" * 32]
+        assert "tenant_id" not in settings and "enrollment_token" not in settings, folder
+        assert settings["api_base_url"] == "https://hawk.example.com/api"
+        assert policy["ExtensionInstallForcelist"] == ["a" * 32 + ";https://hawk.example.com/api/downloads/extension-updates.xml"]
+    windows, macos = template["windows"]["text"], template["macos"]["text"]
+    assert f"'tenant_id' = $(if ($TenantId -ne '{rollout.TENANT_PLACEHOLDER}')" in windows
+    assert f"""if [ "$TENANT_ID" != '{rollout.TENANT_PLACEHOLDER}' ]; then defaults write "$EXT" tenant_id""" in macos
+
+    named = rollout.scripts(**kwargs, tenant_id="tenant-1", token="hket" + "_" + "0" * 12 + "_" + "x" * 20)
+    for folder, policy in _run_linux_script(named["linux"]["text"], tmp_path / "named").items():
+        settings = policy["3rdparty"]["extensions"]["a" * 32]
+        assert settings["tenant_id"] == "tenant-1" and settings["enrollment_token"].startswith("hket_"), folder
+        assert settings["browser"] == ("edge" if "edge" in folder else "brave" if "brave" in folder else "chrome")
+
+
 def test_script_values_that_could_break_out_are_refused() -> None:
     with pytest.raises(ValueError):
         rollout.scripts(extension_id="a" * 32, update_url="https://x/u.xml", api_base_url="https://x/api'; rm -rf /", tenant_id="t", token=None)

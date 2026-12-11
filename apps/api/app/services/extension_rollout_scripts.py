@@ -131,8 +131,9 @@ foreach ($Browser in $Browsers.Keys) {{
   # The extension's own settings (chrome.storage.managed).
   $Policy = "$Base\\3rdparty\\extensions\\$ExtensionId\\policy"
   if (-not (Test-Path $Policy)) {{ New-Item -Path $Policy -Force | Out-Null }}
+  # The tenant only when the script names one: a placeholder would win over the tenant people sign in to.
   $Values = [ordered]@{{
-    'api_base_url' = $ApiBaseUrl; 'tenant_id' = $TenantId; 'browser' = $Browser; 'hostname' = $Hostname
+    'api_base_url' = $ApiBaseUrl; 'tenant_id' = $(if ($TenantId -ne '{TENANT_PLACEHOLDER}') {{ $TenantId }} else {{ '' }}); 'browser' = $Browser; 'hostname' = $Hostname
     'serial_number' = $Serial; 'asset_tag' = $AssetTag; 'os_version' = $OsVersion; 'os_user' = $OsUser
   }}
   foreach ($Name in $Values.Keys) {{
@@ -205,7 +206,8 @@ for DOMAIN in {domains}; do
   # The extension's own settings (chrome.storage.managed).
   EXT="/Library/Managed Preferences/$DOMAIN.extensions.$EXTENSION_ID"
   defaults write "$EXT" api_base_url -string "$API_BASE_URL"
-  defaults write "$EXT" tenant_id -string "$TENANT_ID"
+  # The tenant only when the script names one: a placeholder would win over the tenant people sign in to.
+  if [ "$TENANT_ID" != '{TENANT_PLACEHOLDER}' ]; then defaults write "$EXT" tenant_id -string "$TENANT_ID"; fi
   defaults write "$EXT" hostname -string "$HOST_VALUE"
   defaults write "$EXT" os_version -string "$OS_VERSION"
   if [ -n "$SERIAL" ]; then defaults write "$EXT" serial_number -string "$SERIAL"; fi
@@ -268,6 +270,11 @@ case "$ASSET_TAG" in ""|0|"Default string"|"To be filled by O.E.M."|"No Asset Ta
 OS_VERSION=$( (. /etc/os-release 2>/dev/null && printf '%s' "${{PRETTY_NAME:-Linux}}") || uname -sr)
 OS_USER=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$3 != "root" && $3 != "gdm" {{print $3; exit}}' || true)
 
+# The tenant only when the script names one: a placeholder would win over the tenant people sign in to.
+TENANT_LINE=""
+if [ "$TENANT_ID" != '{TENANT_PLACEHOLDER}' ]; then
+  TENANT_LINE="\\"tenant_id\\": \\"$TENANT_ID\\","
+fi
 TOKEN_LINE=""
 if [ "$ENROLLMENT_TOKEN" != '{TOKEN_PLACEHOLDER}' ]; then
   TOKEN_LINE="\\"enrollment_token\\": \\"$ENROLLMENT_TOKEN\\","
@@ -289,7 +296,7 @@ for DIR in {dirs}; do
     "extensions": {{
       "$EXTENSION_ID": {{
         "api_base_url": "$API_BASE_URL",
-        "tenant_id": "$TENANT_ID",
+        $TENANT_LINE
         $TOKEN_LINE
         "browser": "$BROWSER",
         "hostname": "$(json_escape "$HOST_VALUE")",
