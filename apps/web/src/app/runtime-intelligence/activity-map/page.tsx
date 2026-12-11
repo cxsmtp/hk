@@ -289,7 +289,8 @@ function RuntimeIntelligenceActivityMapContent() {
             <>
               <RuntimeIntelligenceTabs />
               <Button variant="outline" onClick={() => setAutoRefresh((value) => !value)}>
-                {autoRefresh ? "Live Stream On" : "Live Stream Off"}
+                {/* Says whether the live stream is connected, not only whether it was asked for. */}
+                {!autoRefresh ? "Live stream off" : streamConnected ? "Live stream connected" : "Live stream connecting…"}
               </Button>
               <Button variant="outline" onClick={() => loadBaseData()}>
                 Refresh
@@ -350,8 +351,8 @@ function RuntimeIntelligenceActivityMapContent() {
             },
             {
               label: "Chain Risk",
-              value: loading ? "—" : graph ? Number(graph.risk_score || 0).toFixed(2) : "Unavailable",
-              hint: "Aggregate runtime chain risk score",
+              value: loading ? "—" : graph ? Number(graph.risk_score || 0).toFixed(2) : "No chain loaded",
+              hint: graph ? "Aggregate runtime chain risk score" : "Load a chain above to see its risk score",
               tone:
                 Number(graph?.risk_score || 0) >= 0.67
                   ? "critical"

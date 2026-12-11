@@ -145,13 +145,21 @@ function displayAction(event: RuntimeTimelineEvent): string {
   return humanizeAction(raw);
 }
 
+// A figure the activity source did not answer for (it failed to load): said plainly, with the note below the figure.
+const SOURCE_DOWN = "Not loaded";
+
+/** "Unavailable" from the presentation layer means the source did not record it: say that, not a bare status word. */
+function notRecorded(value: string): string {
+  return !value || value === "Unavailable" ? "not recorded" : value;
+}
+
 function compactNumber(value: number | null): string {
   if (value === null) return "—";
   return Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(value);
 }
 
 function evidenceText(value: unknown): string {
-  if (value === null || value === undefined) return "Unavailable";
+  if (value === null || value === undefined) return "Not recorded for this activity";
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
 }
 
@@ -414,11 +422,11 @@ export function ObserveWorkspace() {
 
       <section className="grid grid-cols-2 gap-3 xl:grid-cols-5">
         {[
-          { label: "Visible sessions", value: loading ? "—" : runtimeState === "error" ? "Unavailable" : sessions.length.toLocaleString(), icon: Activity, note: "Current filter" },
-          { label: "Governed", value: loading ? "—" : runtimeState === "error" ? "Unavailable" : governedCount.toLocaleString(), icon: ShieldCheck, note: "All proof requirements met" },
-          { label: "Tool calls", value: loading ? "—" : runtimeState === "error" ? "Unavailable" : sessions.reduce((sum, item) => sum + item.calls, 0).toLocaleString(), icon: Blocks, note: "Observed MCP and agent calls" },
+          { label: "Visible sessions", value: loading ? "—" : runtimeState === "error" ? SOURCE_DOWN : sessions.length.toLocaleString(), icon: Activity, note: runtimeState === "error" ? "The activity source did not answer" : "Current filter" },
+          { label: "Governed", value: loading ? "—" : runtimeState === "error" ? SOURCE_DOWN : governedCount.toLocaleString(), icon: ShieldCheck, note: runtimeState === "error" ? "The activity source did not answer" : "All proof requirements met" },
+          { label: "Tool calls", value: loading ? "—" : runtimeState === "error" ? SOURCE_DOWN : sessions.reduce((sum, item) => sum + item.calls, 0).toLocaleString(), icon: Blocks, note: runtimeState === "error" ? "The activity source did not answer" : "Observed MCP and agent calls" },
           { label: "Session tokens", value: loading || !hasKnownTokens ? "Unknown" : compactNumber(knownTokenTotal), icon: Coins, note: hasKnownTokens ? "Known usage; session rows show provenance" : "Provider or hook did not report usage" },
-          { label: "Governed spend", value: loading ? "—" : runtimeState === "error" ? "Unavailable" : formatCost(governedCost), icon: Coins, note: governedCost.provenance === "unknown" ? "No authoritative spend evidence reported" : `${governedCost.provenance} · ${governedCost.source.replaceAll("_", " ")}` },
+          { label: "Governed spend", value: loading ? "—" : runtimeState === "error" ? SOURCE_DOWN : formatCost(governedCost), icon: Coins, note: governedCost.provenance === "unknown" ? "No authoritative spend evidence reported" : `${governedCost.provenance} · ${governedCost.source.replaceAll("_", " ")}` },
         ].map((item) => {
           const Icon = item.icon;
           return (
@@ -549,9 +557,9 @@ export function ObserveWorkspace() {
             <div className="mt-3 grid gap-3 sm:grid-cols-2"><div><p className="text-xs font-medium text-slate-300">Redacted arguments</p><pre className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-white/[0.07] bg-black/20 p-3 text-xs text-slate-400">{evidenceText(selectedActivity.evidence.redactedArguments)}</pre></div><div><p className="text-xs font-medium text-slate-300">Redacted result</p><pre className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-white/[0.07] bg-black/20 p-3 text-xs text-slate-400">{evidenceText(selectedActivity.evidence.redactedResult)}</pre></div></div>
           </section>
           <section><h4 className="font-semibold text-slate-100">Why Hawk acted</h4><p className="mt-2 text-xs text-slate-400">Policy decision: {selectedActivity.decision}. A permitted decision does not prove execution.</p></section>
-          <section><h4 className="font-semibold text-slate-100">Trace evidence</h4><p className="mt-2 text-xs text-slate-400">Action: {selectedActivity.trace.action} · Target: {selectedActivity.trace.target} · Decision: {selectedActivity.trace.decision} · Execution: {selectedActivity.trace.execution}</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><div><p className="text-xs font-medium text-slate-300">Approval</p><pre className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-white/[0.07] bg-black/20 p-3 text-xs text-slate-400">{evidenceText(selectedActivity.evidence.approval)}</pre></div><div><p className="text-xs font-medium text-slate-300">Execution receipt</p><pre className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-white/[0.07] bg-black/20 p-3 text-xs text-slate-400">{evidenceText(selectedActivity.evidence.execution)}</pre></div></div><p className="mt-3 text-xs font-medium text-slate-300">Downstream objects</p><pre className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-white/[0.07] bg-black/20 p-3 text-xs text-slate-400">{selectedActivity.trace.downstreamObjects.length ? evidenceText(selectedActivity.trace.downstreamObjects) : "Unavailable"}</pre></section>
+          <section><h4 className="font-semibold text-slate-100">Trace evidence</h4><p className="mt-2 text-xs text-slate-400">Action: {selectedActivity.trace.action} · Target: {selectedActivity.trace.target} · Decision: {selectedActivity.trace.decision} · Execution: {selectedActivity.trace.execution}</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><div><p className="text-xs font-medium text-slate-300">Approval</p><pre className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-white/[0.07] bg-black/20 p-3 text-xs text-slate-400">{evidenceText(selectedActivity.evidence.approval)}</pre></div><div><p className="text-xs font-medium text-slate-300">Execution receipt</p><pre className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-white/[0.07] bg-black/20 p-3 text-xs text-slate-400">{evidenceText(selectedActivity.evidence.execution)}</pre></div></div><p className="mt-3 text-xs font-medium text-slate-300">Downstream objects</p><pre className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-white/[0.07] bg-black/20 p-3 text-xs text-slate-400">{selectedActivity.trace.downstreamObjects.length ? evidenceText(selectedActivity.trace.downstreamObjects) : "None recorded"}</pre></section>
           <section><h4 className="font-semibold text-slate-100">Related activity</h4><p className="mt-2 text-xs text-slate-400">{selectedActivity.related.length ? selectedActivity.related.join(", ") : "No reliable stored related activity reference."}</p>{selectedActivity.references.gitRefs?.length ? <ul className="mt-2 space-y-1 text-xs text-slate-400">{selectedActivity.references.gitRefs.map((ref) => <li key={ref}>{ref}</li>)}</ul> : null}</section>
-          <section><h4 className="font-semibold text-slate-100">Capture and retention</h4><p className="mt-2 text-xs text-slate-400">Capture: {selectedActivity.capture} · Retention: {selectedActivity.retention}</p></section>
+          <section><h4 className="font-semibold text-slate-100">Capture and retention</h4><p className="mt-2 text-xs text-slate-400">Capture: {notRecorded(selectedActivity.capture)} · Retention: {notRecorded(selectedActivity.retention)}</p></section>
           {traceLoading ? <p className="text-xs text-slate-500">Loading detailed evidence…</p> : null}{traceError ? <p className="text-xs text-amber-200">{traceError}</p> : null}
           {selectedAudit?.eventId === selectedActivity.id && selectedAudit.unavailable ? <p className="text-xs text-amber-200">Prompt audit details are unavailable for this activity.</p> : null}
           <details><summary className="cursor-pointer text-xs font-semibold text-slate-400">Technical details</summary><pre className="mt-2 max-h-48 overflow-auto rounded-xl border border-white/[0.07] bg-black/20 p-3 text-[10px] text-slate-500">{JSON.stringify({ references: selectedActivity.references, event: selectedActivity.rawEvent, audit: selectedActivity.rawAudit, trace: selectedActivity.rawTrace }, null, 2)}</pre></details>

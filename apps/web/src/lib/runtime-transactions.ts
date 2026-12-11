@@ -11,10 +11,4 @@ export function transactionLoadProblem(error: unknown): TransactionLoadProblem {
   return { notFound: false, message: errorText(error, "The AI transaction could not be loaded. Try again in a moment.") };
 }
 
-/** "drift_detected" → "Drift detected": status words as a person reads them. */
-export function readableStatus(value: string | null | undefined, fallback = "Unknown"): string {
-  const text = String(value || "").trim();
-  if (!text || text.toLowerCase() === "unknown") return fallback;
-  const words = text.replace(/[._-]+/g, " ").toLowerCase();
-  return `${words[0].toUpperCase()}${words.slice(1)}`;
-}
+export { readableStatus } from "@/lib/status-words";

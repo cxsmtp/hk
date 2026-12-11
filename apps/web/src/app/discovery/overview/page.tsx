@@ -12,6 +12,7 @@ import { SimpleTable } from "@/components/simple-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { readableStatus } from "@/lib/status-words";
 import type { AISystem, Connector, DriftAlert, ExposureScanState, Finding, ShadowAIEntity } from "@/lib/types";
 
 
@@ -544,9 +545,9 @@ export default function DiscoveryOverviewPage() {
           <div id="scan-control" className="scroll-mt-24 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#1e2433] bg-[#0f1218] p-3">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <Badge className={scanStatusBadgeClass(scanState.status)}>{String(scanState.status || "no_data").toUpperCase()}</Badge>
+                <Badge className={scanStatusBadgeClass(scanState.status)}>{readableStatus(scanState.status || "no_data")}</Badge>
                 <span className="text-xs text-slate-400">
-                  Type: {String(scanState.scan_type || "discovery").toUpperCase()}
+                  Type: {readableStatus(scanState.scan_type || "discovery")}
                 </span>
                 <span className="text-xs text-slate-500">
                   {scanState.last_scan_time ? `Last scan: ${formatDateTime(scanState.last_scan_time)}` : "No successful scan yet"}
@@ -659,7 +660,7 @@ export default function DiscoveryOverviewPage() {
               </div>,
               row.accessSummary || "No scoped tool/action privileges captured yet",
               <div key={`status-${row.id}`} className="space-y-1">
-                <Badge className={localAgentStatusBadgeClass(row.status)}>{row.status}</Badge>
+                <Badge className={localAgentStatusBadgeClass(row.status)}>{readableStatus(row.status)}</Badge>
                 <p className="text-xs text-slate-500">Risk tier: {row.riskTier}</p>
                 <p className="text-xs text-slate-500">{row.linkedAiSystemId ? "AI IAM linked" : "AI IAM link pending"}</p>
               </div>,

@@ -32,6 +32,21 @@ test("transactions have a list page and a tab, and a chain's own address opens i
 });
 
 test("status words are shown as words", () => {
-  assert.match(lib, /export function readableStatus/);
-  assert.match(lib, /replace\(\/\[\._-\]\+\/g, " "\)/);
+  assert.match(lib, /export \{ readableStatus \} from "@\/lib\/status-words";/);
+  assert.match(source("lib/status-words.ts"), /replace\(\/\[\._-\]\+\/g, " "\)/);
+});
+
+test("pages show status words and say what is missing, not enum values or a bare 'Unavailable' (D-034)", () => {
+  const words = source("lib/status-words.ts");
+  assert.match(words, /no_data: "No scan yet"/);
+  const overview = source("app/discovery/overview/page.tsx");
+  assert.match(overview, /\{readableStatus\(scanState\.status \|\| "no_data"\)\}/);
+  assert.doesNotMatch(overview, /"no_data"\)\.toUpperCase\(\)/);
+  const map = source("app/runtime-intelligence/activity-map/page.tsx");
+  assert.match(map, /streamConnected \? "Live stream connected" : "Live stream connecting…"/);
+  assert.match(map, /: "No chain loaded",/);
+  const observe = source("components/lifecycle/observe-workspace.tsx");
+  assert.doesNotMatch(observe, /runtimeState === "error" \? "Unavailable"/);
+  assert.match(observe, /The activity source did not answer/);
+  assert.match(observe, /Capture: \{notRecorded\(selectedActivity\.capture\)\}/);
 });
