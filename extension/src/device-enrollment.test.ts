@@ -7,6 +7,8 @@ import {
   HEARTBEAT_ALARM,
   HEARTBEAT_MINUTES,
   installDeviceHeartbeat,
+  installManagedSettingsWatcher,
+  MANAGED_SETTLE_MS,
   rememberAttestedDeviceFacts,
   resetDeviceEnrollmentForTests,
   sendHeartbeat,
@@ -292,5 +294,45 @@ describe("silent rollout: heartbeat", () => {
     vi.stubGlobal("fetch", fetchMock);
     expect(await sendHeartbeat("startup")).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("silent rollout: managed settings that arrive after start", () => {
+  beforeEach(() => {
+    resetDeviceEnrollmentForTests();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("enrols as soon as the policy reaches the extension, not at the next heartbeat", async () => {
+    // A force-installed extension starts with empty managed storage: Chrome hands it the policy a moment later.
+    const managed: Record<string, unknown> = {};
+    stubChrome({ managed });
+    const changeListeners: Array<(changes: Record<string, unknown>, areaName: string) => void> = [];
+    (globalThis as unknown as { chrome: { storage: Record<string, unknown> } }).chrome.storage.onChanged = {
+      addListener: vi.fn((listener: (changes: Record<string, unknown>, areaName: string) => void) => changeListeners.push(listener)),
+    };
+    const fetchMock = vi.fn(async (url: string) => (String(url).endsWith("/extension/enroll") ? jsonResponse(ENROLLED) : jsonResponse({}, 404)));
+    vi.stubGlobal("fetch", fetchMock);
+    const enrolCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/extension/enroll"));
+    expect(await ensureDeviceEnrollment()).toBeNull();
+    expect(enrolCalls()).toHaveLength(0);
+
+    vi.useFakeTimers();
+    installManagedSettingsWatcher(() => ensureDeviceEnrollment().then(() => undefined));
+    installManagedSettingsWatcher(() => undefined);
+    expect(changeListeners).toHaveLength(1);
+    changeListeners[0]({ tenant_id: { newValue: "tenant-1" } }, "local");
+    Object.assign(managed, MANAGED);
+    // One run for a burst of changes, after they settle.
+    changeListeners[0]({ api_base_url: { newValue: API } }, "managed");
+    changeListeners[0]({ enrollment_token: { newValue: "…" } }, "managed");
+    await vi.advanceTimersByTimeAsync(MANAGED_SETTLE_MS);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(enrolCalls()).toHaveLength(1));
+    expect(String(enrolCalls()[0][0])).toBe(`${API}/extension/enroll`);
   });
 });
