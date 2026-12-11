@@ -27,6 +27,7 @@ from app.api.routers import extension_devices
 from app.api.routers import extension_ai_sites
 from app.api.routers import value_reports
 from app.api.routers import notifications
+from app.api.routers import scim, sso
 from app.core.access_gate import AccessRequired, access_required_response
 from app.core.config import configured_secret_sources, settings
 from app.core.input_guard import INVALID_INPUT_MESSAGE, NUL_DETAIL, is_input_data_error, nul_refusal
@@ -838,6 +839,8 @@ def health_schema():
 app.include_router(auth.router)
 app.include_router(sign_in.router)
 app.include_router(iam.router)
+app.include_router(sso.router)
+app.include_router(scim.router)
 app.include_router(licence.router)
 # The POV / value report (app/services/pov_report_service.py): open after the licence ends (app/core/licence_gate.py).
 app.include_router(value_reports.router)
