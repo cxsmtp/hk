@@ -2,6 +2,12 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.50 — 2026-12-11 15:09 UTC · [#59](https://github.com/cxsmtp/hk/pull/59)
+
+- **Extension updates now reach browsers within minutes, not at the next restart.** In a real Chromium, Chrome downloaded a new version from the Hawk AI server but kept running the old one until the browser restarted, which can take weeks. The extension now takes a downloaded update at once.
+- **AI tabs left open across an update stay protected.** An update cut off the content script in already-open tabs, and it broke one of two ways. If the tab had just opened, Send did nothing until the page was reloaded. If not, prompts went out unchecked. Now the new version injects its content script into the open AI tabs, and the old one steps aside. Tested in Chromium: after a live update, a prompt in a ChatGPT tab left open was checked and sent without a refresh. Tabs already open when the update to this version arrives still need one refresh, since their old script predates this fix.
+- The extension now lists the AI sites it protects as host permissions. Re-injecting a content script needs them; the content scripts already ran on exactly these sites, so the extension can reach nothing new and Chrome's install notice is unchanged.
+
 ## HK-00.03.49 — 2026-12-11 14:28 UTC · [#58](https://github.com/cxsmtp/hk/pull/58)
 
 - **A rollout script filled in by find-and-replace now enrols the computers.** The Windows, macOS and Linux scripts checked for a missing token by comparing it with the placeholder text itself. Replacing `__HAWK_ENROLLMENT_TOKEN__` everywhere also changed that check, so the token counted as missing: the extension was installed, but the computers never enrolled. The check now matches any value that still reads `__HAWK_…__`, which a find-and-replace leaves alone. Found by running the Linux script for real and installing the signed extension in Chromium from a Hawk AI server.

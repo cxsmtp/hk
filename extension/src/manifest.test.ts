@@ -49,4 +49,15 @@ describe("manifest.json as Chrome reads it", () => {
     expect(/^(\*|https?|wss?|file|ftp):\/\/[^/]*\/\*$/.test("https://huggingface.co/chat*")).toBe(false);
     expect(/^(\*|https?|wss?|file|ftp):\/\/[^/]*\/\*$/.test("https://huggingface.co/*")).toBe(true);
   });
+
+  it("holds host permission for every site its content script runs on, so an update can re-inject it", () => {
+    // chrome.scripting.executeScript needs host permission; a content script's own match is not enough. Without it,
+    // the tabs open across an update kept the old, cut-off content script (reinject-content-scripts.ts).
+    const granted = new Set(manifest.host_permissions ?? []);
+    const missing = (manifest.content_scripts ?? [])
+      .flatMap((entry) => entry.matches ?? [])
+      .map((match) => `${match.match(/^(https?:\/\/[^/]+)\//)?.[1] ?? match}/*`)
+      .filter((origin) => !granted.has(origin));
+    expect([...new Set(missing)]).toEqual([]);
+  });
 });

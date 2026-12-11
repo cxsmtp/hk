@@ -1,3 +1,4 @@
+import { reinjectContentScriptsIntoOpenTabs } from "./reinject-content-scripts";
 import {
   classifyDomainStatus,
   domainMatches,
@@ -646,8 +647,12 @@ installManagedSettingsWatcher(async () => {
   void sendHeartbeat("startup").catch(() => undefined);
 });
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener((details) => {
   void initializeExtensionRuntime();
+  if (details?.reason === "update") {
+    // Tabs left open across the update get the new content script; the old one stands down (instance-guard.ts).
+    void reinjectContentScriptsIntoOpenTabs().catch(() => undefined);
+  }
   void enqueueTelemetryEvent({
     event_type: "extension_installed",
     domain: "extension.local",
@@ -656,6 +661,13 @@ chrome.runtime.onInstalled.addListener(() => {
   }).then(() => {
     scheduleTelemetryFlush();
   }).catch(() => undefined);
+});
+
+// Chrome holds a downloaded update until the extension is idle. In a real Chromium the update downloaded from the
+// server waited for the next browser restart, which can be weeks. Reloading takes it at once (what Chrome documents
+// for this event); the tabs left open get the new content script (onInstalled above).
+chrome.runtime.onUpdateAvailable?.addListener(() => {
+  chrome.runtime.reload();
 });
 
 chrome.runtime.onStartup.addListener(() => {
