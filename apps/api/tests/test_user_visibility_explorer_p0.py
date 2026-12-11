@@ -948,3 +948,19 @@ def test_groups_membership_and_effective_pack_references_reuse_policy_pack_recor
     }
     assert user_360.json()["controls_evidence"]["evidence_quality"] == "unknown"
     assert user_360.json()["lineage"]["recent_action_refs"][0]["action_id"] == "group-owner-action"
+
+
+def test_owner_sees_totals_without_a_grant_but_named_people_still_need_one(test_env) -> None:
+    # D-006: the Owner was refused (403) even the organization and department totals, so /users and /ai-ecosystem
+    # showed nothing. Totals carry no names; named people stay behind the explicit, audited grant.
+    client: TestClient = test_env["client"]
+    owner = _register_owner(client, email="user-visibility-owner-totals@example.com")
+    headers = _headers(owner)
+
+    for path in ("/user-visibility/organization", "/user-visibility/departments", "/user-visibility/users/summary"):
+        response = client.get(path, headers=headers)
+        assert response.status_code == 200, (path, response.text)
+
+    named = client.get("/user-visibility/users", headers=headers)
+    assert named.status_code == 403
+    assert named.json()["detail"] == "visibility_capability_required"

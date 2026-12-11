@@ -100,8 +100,16 @@ function isFulfilled<T>(result: PromiseSettledResult<T>): result is PromiseFulfi
   return result.status === "fulfilled";
 }
 
+/** A refusal that only means "people visibility is not granted yet" (app/services/user_visibility_service.py): named
+ * once, with where to turn it on, instead of as a source failure. */
+function needsVisibilityGrant(result: PromiseSettledResult<unknown>): boolean {
+  if (result.status === "fulfilled") return false;
+  const reason = result.reason as { body?: unknown; message?: unknown } | null;
+  return String(reason?.body ?? reason?.message ?? "").includes("visibility_capability_required");
+}
+
 function requestFailure(result: PromiseSettledResult<unknown>, label: string): string | null {
-  if (result.status === "fulfilled") return null;
+  if (result.status === "fulfilled" || needsVisibilityGrant(result)) return null;
   const message = result.reason instanceof Error ? result.reason.message : "Unavailable";
   return `${label}: ${message}`;
 }
@@ -200,6 +208,7 @@ export function AIEcosystemWorkspace() {
   const [issues, setIssues] = useState<string[]>([]);
   // Modules this server has not turned on (GET /system/features): not asked for, and named once instead of as failures.
   const [modulesOff, setModulesOff] = useState<string[]>([]);
+  const [peopleHidden, setPeopleHidden] = useState(false);
 
   const loadOverview = useCallback(async () => {
     setLoadingOverview(true);
@@ -226,6 +235,7 @@ export function AIEcosystemWorkspace() {
       features.maturity_curve ? api.maturityCurveOverview() : off<Awaited<ReturnType<typeof api.maturityCurveOverview>>>(),
     ]);
     const [organization, departments, groups, users, estate, ecosystems, unknownAI, agents, systems, policyPacks, coverage, fallbackCoverage, maturity] = results;
+    setPeopleHidden([organization, departments, groups, users].some(needsVisibilityGrant));
     setOverview({
       organization: isFulfilled(organization) ? organization.value : null,
       departments: isFulfilled(departments) ? departments.value : null,
@@ -410,6 +420,7 @@ export function AIEcosystemWorkspace() {
         </div>
       </section>
 
+      {peopleHidden ? <p role="status" className="rounded-2xl border border-white/[0.08] bg-white/[0.02] px-4 py-3 text-xs leading-5 text-slate-400">Named people are hidden until people visibility is turned on for you. An owner or administrator can turn it on in <Link href="/users" className="text-cyan-200 hover:text-cyan-100">People</Link>; totals are shown without it.</p> : null}
       {modulesOff.length ? <p role="status" className="rounded-2xl border border-white/[0.08] bg-white/[0.02] px-4 py-3 text-xs leading-5 text-slate-400">Not turned on on this server, so not shown here: {modulesOff.join(", ")}. An administrator can turn them on in the server&apos;s settings.</p> : null}
       {issues.length ? <section role="status" className="rounded-2xl border border-amber-300/15 bg-amber-300/[0.04] px-4 py-3 text-xs leading-5 text-amber-100/75"><div className="flex items-start gap-2"><CircleHelp className="mt-0.5 h-4 w-4 shrink-0 text-amber-200" /><div><p className="font-medium text-amber-100">Some source data is unavailable.</p><p className="mt-1">Affected relationships remain Unknown until the source is connected or responds.</p><details className="mt-2"><summary className="cursor-pointer text-amber-100/80">Technical details</summary><p className="mt-2 break-words font-mono text-[10px] text-amber-100/55">{issues.join(" · ")}</p></details></div></div></section> : null}
 

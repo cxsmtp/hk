@@ -229,10 +229,10 @@ function promptSummary(prompt?: UserVisibilityPrompt | null): string {
 function errorMessage(error: unknown): string {
   const raw = errorBody(error) || "Unknown request failure";
   const value = error instanceof Error ? error.message : raw;
-  if (raw.includes("visibility_capability_required")) return "Your role does not currently have this visibility capability.";
+  if (raw.includes("visibility_capability_required")) return "People visibility is not turned on for you yet. An owner or administrator can turn it on here.";
   if (raw.includes("visibility_department_scope_denied")) return "This view is outside your approved department scope.";
   if (raw.includes("visibility_content_retention_disabled")) return "Privileged content reveal is disabled by the tenant retention policy.";
-  if (value.includes("visibility_capability_required")) return "Your role does not currently have this visibility capability.";
+  if (value.includes("visibility_capability_required")) return "People visibility is not turned on for you yet. An owner or administrator can turn it on here.";
   if (value.includes("visibility_department_scope_denied")) return "This view is outside your approved department scope.";
   if (value.includes("visibility_content_retention_disabled")) return "Privileged content reveal is disabled by the tenant retention policy.";
   return value;
@@ -630,8 +630,8 @@ export function UserVisibilityWorkspace() {
         <Card className="border-amber-300/25 bg-amber-300/[0.06]">
           <CardHeader className="gap-2 border-b border-amber-300/15 p-5">
             <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-amber-200">Owner or administrator action</p>
-            <CardTitle className="text-lg">Enable demo visibility</CardTitle>
-            <p className="text-sm leading-6 text-slate-300">Create a tenant-scoped, audited grant for aggregates, user metadata, and action details. This does not reveal raw prompt content or grant privacy, group, or policy management access.</p>
+            <CardTitle className="text-lg">Turn on people visibility</CardTitle>
+            <p className="text-sm leading-6 text-slate-300">Named people and their AI actions are shown only after an audited grant, even to the Owner. Turn it on for yourself: a tenant-scoped grant for totals, people and action details. It does not reveal raw prompt content or give privacy, group or policy management access.</p>
           </CardHeader>
           <CardContent className="space-y-3 p-5">
             <label className="block text-sm font-medium text-slate-200" htmlFor="visibility-recovery-reason">Audit reason</label>
@@ -648,7 +648,7 @@ export function UserVisibilityWorkspace() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-slate-400">The reason is recorded in the tenant audit trail.</p>
               <Button type="button" onClick={() => void enableDemoVisibility()} disabled={loading === "visibility-grant" || !visibilityReasonIsValid}>
-                {loading === "visibility-grant" ? "Enabling visibility…" : "Enable demo visibility"}
+                {loading === "visibility-grant" ? "Turning on…" : "Turn on people visibility"}
               </Button>
             </div>
           </CardContent>
