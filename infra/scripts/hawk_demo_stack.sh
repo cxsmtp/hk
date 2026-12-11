@@ -161,6 +161,7 @@ hawk_stage_build_context() {
     "$HAWK_BUILD_CONTEXT/apps/web" \
     "$HAWK_BUILD_CONTEXT/docs/evidence" \
     "$HAWK_BUILD_CONTEXT/packages" \
+    "$HAWK_BUILD_CONTEXT/simulation_catalog" \
     "$HAWK_BUILD_CONTEXT/infra/scripts"
   export COPYFILE_DISABLE=1
   local HAWK_RSYNC_ARGS=(
@@ -196,6 +197,8 @@ hawk_stage_build_context() {
     "$HAWK_REPO_ROOT/packages/" "$HAWK_BUILD_CONTEXT/packages/"
   rsync "${HAWK_RSYNC_ARGS[@]}" \
     "$HAWK_REPO_ROOT/docs/evidence/" "$HAWK_BUILD_CONTEXT/docs/evidence/"
+  rsync "${HAWK_RSYNC_ARGS[@]}" \
+    "$HAWK_REPO_ROOT/simulation_catalog/" "$HAWK_BUILD_CONTEXT/simulation_catalog/"
   rsync "${HAWK_RSYNC_ARGS[@]}" \
     "$HAWK_REPO_ROOT/infra/scripts/" "$HAWK_BUILD_CONTEXT/infra/scripts/"
   rsync -a \

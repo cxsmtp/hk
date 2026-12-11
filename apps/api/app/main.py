@@ -55,6 +55,7 @@ from app.core.observability import (
 from app.db.session import SessionLocal
 from app.services.audit_service import write_audit_log
 from app.services.schema_health_service import evaluate_schema_health
+from app.services.simulation_catalog_source import SimulationCatalogMissing
 from app.services.production_hardening import (
     ComponentHandshake,
     ProductionCheck,
@@ -213,6 +214,15 @@ app = FastAPI(
 
 # A temporary password to change, or terms of use to accept, first (app/core/access_gate.py).
 app.add_exception_handler(AccessRequired, access_required_response)
+
+
+@app.exception_handler(SimulationCatalogMissing)
+async def simulation_catalog_missing(_request, exc: SimulationCatalogMissing):
+    """The red-team catalog is not on this server: a plain sentence and a code for the console (never the folder's
+    path, which goes to the server log), and 503, not the 500 of an unexpected error."""
+
+    logger.error("simulation catalog folder missing: %s", exc.path)
+    return JSONResponse(status_code=503, content={"detail": {"code": exc.code, "message": exc.message}})
 
 
 @app.exception_handler(RequestValidationError)

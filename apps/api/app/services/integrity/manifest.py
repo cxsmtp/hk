@@ -7,7 +7,7 @@ compared with the files on disk whenever the API checks itself (app/services/int
 Hawk AI ships several images, so each list names its image and what it covers (``cover``: the folders walked and the
 single files), where CxMissionZero's one image has a fixed set (src/, public/, scripts/, node_modules/ and five files):
 
-    api      /workspace: apps/api, packages, docs/evidence, infra/scripts, VERSION, TERMS.md, LICENSE, CHANGELOG.md
+    api      /workspace: apps/api, packages, docs/evidence, infra/scripts, simulation_catalog, VERSION, TERMS.md, LICENSE, CHANGELOG.md
     web      /workspace: apps/web (not node_modules or .next/cache), packages, VERSION
     updater  /app: hawk_updater
     proxy    /: usr/bin/caddy

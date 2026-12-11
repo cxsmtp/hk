@@ -60,3 +60,15 @@ test("the Red team page shows the catalogue's executability split (HK-00.03.29)"
   assert.match(pageSource, /validationApi\.executability\(\)/);
   for (const label of ["Runnable now", "Expected gaps", "Needs an outside environment"]) assert.match(pageSource, new RegExp(label));
 });
+
+test("with no pack listed, Run and Add schedule are off and the page says why in plain words (D-001)", () => {
+  assert.match(page, /disabled=\{props\.busy === "run" \|\| !props\.packs\.length\}/);
+  assert.match(page, /onClick=\{create\} disabled=\{!props\.packs\.length\}/);
+  assert.match(page, /<NoPacksNotice reason=\{props\.packsProblem\} \/>/);
+  // The packs call's failure is kept as a readable reason, not swallowed.
+  assert.match(page, /setPacksProblem\(packsUnavailableMessage\(err\)\)/);
+  assert.match(page, /err\.code === "simulation_catalog_missing"/);
+  // Never the container's folder or the internal error code.
+  assert.doesNotMatch(page, /\/workspace/);
+  assert.doesNotMatch(page, /simulation_catalog_directory_missing/);
+});

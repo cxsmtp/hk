@@ -45,6 +45,7 @@ from app.services.redteam_validation.runs import (
     serialize_run,
     signed_evidence,
 )
+from app.services.simulation_catalog_source import SimulationCatalogMissing
 from app.services.redteam_validation.schedules import create_schedule, serialize_schedule, update_schedule
 from app.services.redteam_validation.targets import (
     KIND_DESCRIPTIONS,
@@ -85,6 +86,9 @@ def _audit(db: Session, ctx: TenantContext, *, action: str, resource_type: str, 
 
 
 def _bad_request(exc: Exception) -> HTTPException:
+    # A missing catalog is the server's fault, not the request's: it goes on to app/main.py's plain 503.
+    if isinstance(exc, SimulationCatalogMissing):
+        raise exc
     return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
 
 
