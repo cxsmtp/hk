@@ -33,7 +33,7 @@ from app.core.tenant import TenantContext
 from app.db.models.notifications import AlertDelivery
 from app.db.session import get_db
 from app.services.audit_service import write_audit_log
-from app.services.notifications import alerts, events
+from app.services.notifications import alerts, events, siem_stream
 
 router = APIRouter(tags=["notifications"])
 ManageContext = Annotated[TenantContext, Depends(require_permission("settings.manage"))]
@@ -185,3 +185,75 @@ def retry_delivery(delivery_id: str, ctx: ManageContext, db: Session = Depends(g
     _audit(db, ctx, "settings.alerts.delivery.retried", "alert_delivery", row.id, {"destinationId": row.destination_id, "eventType": row.event_type})
     db.commit()
     return _answer({"delivery": alerts.delivery_view(row)})
+
+
+# ---- SIEM streaming -------------------------------------------------------------------------------------------------
+
+
+@router.get("/settings/siem")
+def siem_view(ctx: ManageContext, db: Session = Depends(get_db)):
+    streams = siem_stream.list_streams(db, ctx.tenant.id)
+    return _answer(
+        {
+            "streams": [siem_stream.stream_view(db, row) for row in streams],
+            "kinds": [{"id": key, "label": label} for key, label in siem_stream.KINDS.items()],
+            "formats": list(siem_stream.FORMATS),
+            "limits": {"streams": siem_stream.MAX_STREAMS_PER_TENANT, "batch": siem_stream.BATCH},
+            "defaults": {"sourcetype": siem_stream.DEFAULT_SOURCETYPE, "streamName": siem_stream.DEFAULT_SENTINEL_STREAM, "port": 6514},
+        }
+    )
+
+
+@router.post("/settings/siem/streams")
+def create_stream(ctx: ManageContext, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+    try:
+        row = siem_stream.create_stream(db, tenant_id=ctx.tenant.id, body=_body(body), by=_by(ctx))
+    except siem_stream.StreamConfigError as error:
+        db.rollback()
+        return _refused(400, str(error))
+    _audit(db, ctx, "settings.siem.stream.created", "siem_stream", row.id, {"kind": row.kind, "name": row.name, "startFrom": "all" if row.cursor_seq == 0 else "now"})
+    db.commit()
+    return _answer({"stream": siem_stream.stream_view(db, row)}, 201)
+
+
+@router.patch("/settings/siem/streams/{stream_id}")
+def update_stream(stream_id: str, ctx: ManageContext, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+    row = siem_stream.get_stream(db, ctx.tenant.id, stream_id)
+    if row is None:
+        return _refused(404, "No such SIEM stream in this workspace.")
+    try:
+        changed = siem_stream.update_stream(row, _body(body))
+    except siem_stream.StreamConfigError as error:
+        db.rollback()
+        return _refused(400, str(error))
+    _audit(db, ctx, "settings.siem.stream.updated", "siem_stream", row.id, {"changed": changed, "name": row.name})
+    db.commit()
+    return _answer({"stream": siem_stream.stream_view(db, row)})
+
+
+@router.delete("/settings/siem/streams/{stream_id}")
+def delete_stream(stream_id: str, ctx: ManageContext, db: Session = Depends(get_db)):
+    row = siem_stream.get_stream(db, ctx.tenant.id, stream_id)
+    if row is None:
+        return _refused(404, "No such SIEM stream in this workspace.")
+    _audit(db, ctx, "settings.siem.stream.deleted", "siem_stream", row.id, {"kind": row.kind, "name": row.name, "cursor": int(row.cursor_seq or 0)})
+    db.delete(row)
+    db.commit()
+    return _answer({"ok": True})
+
+
+@router.post("/settings/siem/streams/{stream_id}/test")
+def test_stream(stream_id: str, ctx: ManageContext, db: Session = Depends(get_db)):
+    row = siem_stream.get_stream(db, ctx.tenant.id, stream_id)
+    if row is None:
+        return _refused(404, "No such SIEM stream in this workspace.")
+    try:
+        siem_stream.send_test(row)
+    except (siem_stream.StreamSendError, siem_stream.StreamConfigError) as error:
+        message = events.safe_text(str(error), 300)
+        _audit(db, ctx, "settings.siem.stream.tested", "siem_stream", row.id, {"ok": False, "error": message})
+        db.commit()
+        return _refused(400, f"The test event was not accepted: {message}")
+    _audit(db, ctx, "settings.siem.stream.tested", "siem_stream", row.id, {"ok": True})
+    db.commit()
+    return _answer({"message": f"A test event (hawk.siem.test) went to {row.name}."})
