@@ -28,7 +28,7 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  // This response's nonce (src/middleware.ts): the Content-Security-Policy runs only scripts that carry it. Reading it
+  // This response's nonce (src/proxy.ts): the Content-Security-Policy runs only scripts that carry it. Reading it
   // renders every page per request, which a nonce needs (a page built ahead would carry none).
   const nonce = (await headers()).get("x-nonce") || undefined;
   return (

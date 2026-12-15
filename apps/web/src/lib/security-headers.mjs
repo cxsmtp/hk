@@ -1,5 +1,5 @@
 /**
- * The console's own security headers, sent with every page by src/middleware.ts (the front proxy adds nosniff,
+ * The console's own security headers, sent with every page by src/proxy.ts (the front proxy adds nosniff,
  * X-Frame-Options and Referrer-Policy to everything, app/services/https_proxy.py).
  *
  * Content-Security-Policy: scripts only from this origin and only the ones the server marked with this response's
@@ -49,7 +49,7 @@ export function apiOrigins(apiUrl) {
   }
 }
 
-/** A fresh nonce for one response (Web Crypto: the middleware runs on the edge runtime). */
+/** A fresh nonce for one response (Web Crypto, available wherever the proxy runs). */
 export function makeNonce() {
   const bytes = new Uint8Array(16);
   globalThis.crypto.getRandomValues(bytes);

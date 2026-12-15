@@ -2,6 +2,15 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.59 — 2026-12-15 22:29 UTC · [#88](https://github.com/cxsmtp/hk/pull/88)
+
+Dependency updates: the console's framework and the extension's test tools, to their new major versions. Nothing changes on screen.
+
+- **Next.js 16** (from 15.5) and **React 19.3** (from 18.2), **sonner 2** for the console's notices, and **eslint-config-next 16**. Next.js 16 builds with Turbopack: the production build still swaps the demo fallback for its empty stand-in, now through Turbopack's alias as well as webpack's, and a test checks both. The request handler that sets the console's security headers is now `src/proxy.ts`, the name Next.js 16 gives it (it was `middleware.ts`); the headers are unchanged. The tab icon is stored as a 32-bit icon, which Turbopack requires.
+- **Lint.** The React hooks rules now include checks written for the React Compiler, which the console does not use; those three are off. The real findings they raised are fixed: a component defined inside another on the People page, a polling loop on Quick scan that called itself before it was defined, and a chart that changed a variable while drawing.
+- **Extension:** **@types/node 26** and **jsdom 31** for its tests.
+- **Node.js 22 in CI.** The checks ran on Node.js 20, which reached its end of life in April 2026; they now run on 22.23.5, the version the images ship (jsdom 31 needs 22.22 or later). The demo console image moves from Node.js 20 to 22 as well. The SDK's browser-bundle test borrows the console's copy of webpack, which Next.js 16 loads differently; it now works with both.
+
 ## HK-00.03.58 — 2026-12-15 21:32 UTC · [#84](https://github.com/cxsmtp/hk/pull/84)
 
 Dependency updates: the API's libraries with new major versions.

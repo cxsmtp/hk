@@ -103,7 +103,7 @@ def test_api_image_separates_build_toolchain_from_non_root_runtime() -> None:
     assert "USER 1000" in runtime
 
     web = (ROOT / "infra/Dockerfile.web.demo").read_text(encoding="utf-8")
-    assert "node:20-alpine@sha256:" in web
+    assert "node:22-alpine@sha256:" in web
 
 
 def test_production_wrapper_uses_dedicated_env_project_and_volume_without_deleting_volumes() -> None:

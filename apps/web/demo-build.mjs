@@ -20,6 +20,9 @@ export const DEMO_FALLBACK_MARKER = "hawk-demo-fallback-data";
 /** The import the production build replaces, and what it is replaced with. */
 export const DEMO_FALLBACK_REQUEST = /^@\/lib\/demo-fallback$/;
 export const DEMO_FALLBACK_OFF_PATH = fileURLToPath(new URL("./src/lib/demo-fallback-off.ts", import.meta.url));
+/** The same replacement for Turbopack, Next.js 16's default bundler: an exact import, and a path from apps/web. */
+export const DEMO_FALLBACK_SPECIFIER = "@/lib/demo-fallback";
+export const DEMO_FALLBACK_OFF_RELATIVE = "./src/lib/demo-fallback-off.ts";
 
 export function isDemoBuild(env = process.env) {
   return String(env.DEMO_BUILD ?? "").trim() === "1";

@@ -451,7 +451,8 @@ test("root SDK entry bundles for a browser target without Node polyfills", async
   t.after(() => rm(outputPath, { recursive: true, force: true }));
   const webpackModule = await import("../../../apps/web/node_modules/next/dist/compiled/webpack/webpack.js");
   const compiled = webpackModule.default ?? webpackModule;
-  compiled.init();
+  // Next.js 15's bundled webpack loaded lazily and needed init(); Next.js 16's is ready on import.
+  if (typeof compiled.init === "function") compiled.init();
 
   const stats = await new Promise((resolve, reject) => {
     compiled.webpack({

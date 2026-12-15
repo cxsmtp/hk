@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { apiOrigins, contentSecurityPolicy, makeNonce, PERMISSIONS_POLICY } from "../src/lib/security-headers.mjs";
 
-// The console's own security headers (src/middleware.ts, lib/security-headers.mjs): a nonce-based CSP on every page,
+// The console's own security headers (src/proxy.ts, lib/security-headers.mjs): a nonce-based CSP on every page,
 // and the same Permissions-Policy as the front proxy (apps/api/app/services/https_proxy.py).
 const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const directives = (policy) => Object.fromEntries(policy.split("; ").map((part) => {
@@ -44,13 +44,13 @@ test("an API on another address is allowed for requests and images, and only in 
   assert.ok(dev["script-src"].includes("'unsafe-eval'") && dev["connect-src"].includes("ws:"));
 });
 
-test("the middleware sends the policy on the response and to Next.js, and the layout puts the nonce on its script", () => {
-  const middleware = source("src/middleware.ts");
-  assert.match(middleware, /forwarded\.set\("x-nonce", nonce\)/);
-  assert.match(middleware, /forwarded\.set\("Content-Security-Policy", policy\)/);
-  assert.match(middleware, /response\.headers\.set\("Content-Security-Policy", policy\)/);
-  assert.match(middleware, /response\.headers\.set\("Permissions-Policy", PERMISSIONS_POLICY\)/);
-  assert.match(middleware, /dev: process\.env\.NODE_ENV !== "production"/);
+test("the proxy sends the policy on the response and to Next.js, and the layout puts the nonce on its script", () => {
+  const proxy = source("src/proxy.ts");
+  assert.match(proxy, /forwarded\.set\("x-nonce", nonce\)/);
+  assert.match(proxy, /forwarded\.set\("Content-Security-Policy", policy\)/);
+  assert.match(proxy, /response\.headers\.set\("Content-Security-Policy", policy\)/);
+  assert.match(proxy, /response\.headers\.set\("Permissions-Policy", PERMISSIONS_POLICY\)/);
+  assert.match(proxy, /dev: process\.env\.NODE_ENV !== "production"/);
   const layout = source("src/app/layout.tsx");
   assert.match(layout, /\(await headers\(\)\)\.get\("x-nonce"\)/);
   assert.match(layout, /<script nonce=\{nonce\}/);

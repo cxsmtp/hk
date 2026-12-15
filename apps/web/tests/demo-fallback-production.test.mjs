@@ -58,6 +58,11 @@ test("every build but the demo build compiles the demo data module out", () => {
   const demo = hawkNextConfig(BUILD_PHASE, {}, { DEMO_BUILD: "1", NEXT_PUBLIC_DEMO_MODE: "true" });
   assert.equal(demo.env.NEXT_PUBLIC_HAWK_DEMO_BUILD, "1");
   assert.equal(demo.webpack({ plugins: [] }, { webpack }).plugins.length, 0);
+
+  // Turbopack, the default bundler: the same swap, exact import to the module without demo data.
+  assert.deepEqual(production.turbopack.resolveAlias, { "@/lib/demo-fallback": "./src/lib/demo-fallback-off.ts" });
+  assert.deepEqual(development.turbopack.resolveAlias, { "@/lib/demo-fallback": "./src/lib/demo-fallback-off.ts" });
+  assert.deepEqual(demo.turbopack, {});
 });
 
 test("the module production builds get has no demo data, and the demo module carries the marker", () => {
