@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.59 — pending · [#88](https://github.com/cxsmtp/hk/pull/88)
+## HK-00.03.59 — 2026-12-15 22:27 UTC · [#88](https://github.com/cxsmtp/hk/pull/88)
 
 Dependency updates: the console's framework and the extension's test tools, to their new major versions. Nothing changes on screen.
 
