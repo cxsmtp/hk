@@ -35,6 +35,22 @@ jobs:
         with:
           python-version: "3.11"
 
+      # The tests and the API image both install from requirements.lock, so a version changed only in pyproject.toml
+      # or requirements.txt would be tested and shipped at the old version. Both lock files must follow pyproject.toml.
+      - name: Lock files match pyproject.toml
+        run: |
+          python -m pip install "uv==0.11.32"
+          uv lock --check
+          uv export --frozen --no-dev --no-emit-project --no-header --no-annotate --format requirements-txt --quiet -o "$RUNNER_TEMP/requirements.lock"
+          # Compared line by line, ignoring the order of each package's hashes (and so which line ends in " \").
+          if ! diff <(sed 's/ \\$//' requirements.lock | sort) <(sed 's/ \\$//' "$RUNNER_TEMP/requirements.lock" | sort); then
+            echo "::error file=apps/api/requirements.lock::requirements.lock does not match uv.lock. Run in apps/api: uv lock && uv export --frozen --no-dev --no-emit-project --no-header --no-annotate --format requirements-txt -o requirements.lock"
+            exit 1
+          fi
+          for pin in $(grep -E '^[A-Za-z]' requirements.txt | sed -E 's/\[[^]]*\]//; s/ .*//' | tr 'A-Z_' 'a-z-'); do
+            grep -qiE "^${pin//./\\.}( |$)" requirements.lock || { echo "::error file=apps/api/requirements.txt::$pin is not in requirements.lock"; exit 1; }
+          done
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
