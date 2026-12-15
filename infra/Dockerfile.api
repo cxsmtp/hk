@@ -1,4 +1,4 @@
-FROM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c AS builder
+FROM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS builder
 
 COPY apps/api/requirements.lock /tmp/requirements.lock
 # Building behind a company proxy that inspects TLS? Pass its CA certificate (as CxMissionZero's Dockerfile does):
@@ -59,7 +59,7 @@ RUN node scripts/build-bundle.mjs --out /mcp-proxy-release \
     && test -s /mcp-proxy-release/hawk-mcp-proxy.mjs && test -f /mcp-proxy-release/release.json \
     && node /mcp-proxy-release/hawk-mcp-proxy.mjs --version
 
-FROM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c AS api-base
+FROM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS api-base
 
 WORKDIR /workspace/apps/api
 

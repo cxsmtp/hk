@@ -37,6 +37,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import AuthorityInformationAccessOID, ExtensionOID, NameOID
 
+from app.core import tls
 from app.services.state_file import read_state, write_state
 
 UNTRUSTED = {
@@ -626,7 +627,7 @@ def outbound_ssl_context(directory: Path | None = None) -> ssl.SSLContext:
         cached = _context_cache.get("context")
         if cached is not None and _context_cache.get("stamp") == stamp:
             return cached
-        context = ssl.create_default_context(cafile=certifi.where())
+        context = tls.client_context(cafile=certifi.where())
         try:
             context.load_default_certs()
         except ssl.SSLError:

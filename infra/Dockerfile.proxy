@@ -19,7 +19,7 @@ RUN cp /usr/bin/caddy /tmp/caddy && mv /tmp/caddy /usr/bin/caddy \
 
 # ---- The file list: the Caddy binary this image ships, with its SHA-256 (/settings/guide/updates) --------------------------
 # It is built for each platform, so each platform's list differs; the release workflow signs each one.
-FROM --platform=$BUILDPLATFORM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c AS integrity
+FROM --platform=$BUILDPLATFORM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS integrity
 ARG HAWK_COMMIT=""
 ARG HAWK_REPOSITORY=""
 COPY infra/scripts/integrity.py /tool/infra/scripts/integrity.py

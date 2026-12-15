@@ -20,10 +20,11 @@ import email.policy
 import email.utils
 import imaplib
 import re
-import ssl
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+
+from app.core import tls
 
 #: What a backup email's subject starts with: how a new server finds the backups in the mailbox.
 BACKUP_SUBJECT = "Hawk AI backup"
@@ -58,7 +59,7 @@ class MailboxAccount:
 
 
 def _connect(account: MailboxAccount) -> Any:
-    context = ssl.create_default_context()
+    context = tls.client_context()
     if account.secure:
         return imaplib.IMAP4_SSL(account.host, account.port, ssl_context=context, timeout=SOCKET_TIMEOUT)
     client = imaplib.IMAP4(account.host, account.port, timeout=SOCKET_TIMEOUT)

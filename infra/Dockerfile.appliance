@@ -58,7 +58,7 @@
 # this commit, by digest. Third-party images are pinned by digest, as in infra/Dockerfile.api.
 
 # ---- s6-overlay, the supervisor: downloaded on the machine that builds, its pinned SHA-256 checked -------------------
-FROM --platform=$BUILDPLATFORM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c AS s6
+FROM --platform=$BUILDPLATFORM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS s6
 ARG TARGETARCH
 COPY infra/appliance/fetch-s6-overlay.py /tool/fetch-s6-overlay.py
 RUN --mount=type=secret,id=ca,required=false \
@@ -133,7 +133,7 @@ RUN groupadd --system --gid 999 postgres && useradd --system --uid 999 --gid 999
 # The api and web parts keep their own lists (/workspace/integrity.json, /web/workspace/integrity.json), byte for byte
 # the ones the release workflow signed for those images; this one covers what the appliance adds. The same on amd64 and
 # arm64 (no platform's binary in it). Signed by the release workflow.
-FROM --platform=$BUILDPLATFORM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c AS integrity
+FROM --platform=$BUILDPLATFORM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS integrity
 ARG HAWK_COMMIT=""
 ARG HAWK_REPOSITORY=""
 COPY infra/scripts/integrity.py /tool/infra/scripts/integrity.py

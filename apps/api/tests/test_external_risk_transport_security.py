@@ -14,6 +14,7 @@ class _DummySSLContext:
         self.check_hostname = False
         self.verify_mode = ssl.CERT_NONE
         self.options = 0
+        self.verify_flags = ssl.VERIFY_DEFAULT
         self.minimum_version = ssl.TLSVersion.TLSv1_2
         self.loaded_cert_chain: tuple[str, str] | None = None
 

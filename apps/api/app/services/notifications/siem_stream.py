@@ -43,6 +43,7 @@ from urllib.parse import quote, urlsplit
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import tls
 from app.db.models.audit import AuditChainHead, AuditLog
 from app.db.models.notifications import SiemStream
 from app.services import siem_export_service
@@ -247,7 +248,7 @@ def tls_context(config: Mapping[str, Any], sealed: Mapping[str, Any]) -> ssl.SSL
 
     ca_pem = str(config.get("ca_pem") or "").strip()
     try:
-        context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cadata=ca_pem or None)
+        context = tls.client_context(ssl.Purpose.SERVER_AUTH, cadata=ca_pem or None)
     except (ssl.SSLError, ValueError) as error:
         raise StreamConfigError("The CA certificate could not be read: paste it in PEM form (-----BEGIN CERTIFICATE-----).") from error
     context.minimum_version = ssl.TLSVersion.TLSv1_2

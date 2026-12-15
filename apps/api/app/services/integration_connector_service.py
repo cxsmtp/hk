@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.core import tls
 from app.services import connector_http as _connector_http
 from app.services.connector_http import ConnectorHttp
 
@@ -5339,7 +5340,7 @@ def _connector_verify(provider: ProviderDefinition, connector_config: dict[str, 
 
     if "-----BEGIN CERTIFICATE-----" not in pem:
         raise ValueError(f"{provider.display_name}: the certificate must be in PEM form (-----BEGIN CERTIFICATE----- …).")
-    context = ssl.create_default_context(cadata=pem)
+    context = tls.client_context(cadata=pem)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     return context
 
