@@ -2746,7 +2746,7 @@ def gateway_document_complete(
     data = render_document(reconstructed, output_format=output_format, max_bytes=masking_policy.max_document_bytes)
     page_count = None
     if output_format == "pdf":
-        import fitz
+        import pymupdf as fitz
         with fitz.open(stream=data, filetype="pdf") as pdf:
             page_count = len(pdf)
             if page_count > masking_policy.max_document_pages:

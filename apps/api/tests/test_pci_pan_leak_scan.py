@@ -233,7 +233,7 @@ def scan_bytes(data: bytes, *, where: str) -> list[str]:
         return findings
     if data[:5] == b"%PDF-":
         try:
-            import fitz
+            import pymupdf as fitz
 
             with fitz.open(stream=data, filetype="pdf") as pdf:
                 text = "\n".join(page.get_text() for page in pdf)

@@ -12,15 +12,25 @@ from jwt import PyJWTError as JWTError
 from app.core.config import settings
 
 
+# bcrypt reads only the first 72 bytes of a password. bcrypt 4 dropped the rest without a word; bcrypt 5 refuses a
+# longer password with ValueError. Cutting it to 72 bytes here keeps every existing hash working and keeps a long
+# password usable, exactly as before.
+BCRYPT_MAX_PASSWORD_BYTES = 72
+
+
+def _bcrypt_input(password: str) -> bytes:
+    return password.encode("utf-8")[:BCRYPT_MAX_PASSWORD_BYTES]
+
+
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     try:
-        return bcrypt.checkpw(plain_password.encode("utf-8"), hashed_password.encode("utf-8"))
+        return bcrypt.checkpw(_bcrypt_input(plain_password), hashed_password.encode("utf-8"))
     except (ValueError, TypeError):
         return False
 
 
 def get_password_hash(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    return bcrypt.hashpw(_bcrypt_input(password), bcrypt.gensalt()).decode("utf-8")
 
 
 def create_token(subject: str, token_type: str, expires_delta: timedelta, extra: dict[str, Any] | None = None) -> str:

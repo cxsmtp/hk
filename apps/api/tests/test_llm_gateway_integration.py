@@ -1942,7 +1942,7 @@ def test_public_chat_complete_streams_through_provider_seam(test_env, monkeypatc
 
 def test_document_draft_pdf_public_route_returns_readable_download(test_env, monkeypatch: pytest.MonkeyPatch) -> None:
     import base64
-    import fitz
+    import pymupdf as fitz
     import json
 
     client: TestClient = test_env["client"]
@@ -1995,7 +1995,7 @@ def test_document_draft_pdf_public_route_returns_readable_download(test_env, mon
 
 def test_document_pdf_transform_restores_synthetic_value_and_keeps_all_blocks(test_env, monkeypatch: pytest.MonkeyPatch) -> None:
     import base64
-    import fitz
+    import pymupdf as fitz
     import json
 
     client: TestClient = test_env["client"]

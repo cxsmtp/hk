@@ -408,7 +408,7 @@ def _pdf_settings() -> tuple[int, int]:
 def _render(page: Any, dpi: int) -> Any:
     """A page as a grey Pillow image at ``dpi`` (less when that would pass MAX_WORK_PIXELS)."""
 
-    import fitz  # type: ignore
+    import pymupdf as fitz  # type: ignore
     from PIL import Image  # type: ignore
 
     zoom = dpi / 72.0
@@ -427,7 +427,7 @@ def pdf_text(data: bytes, *, ocr: bool = True, budget: Budget | None = None) -> 
     started = time.monotonic()
     out = Extraction(kind="pdf")
     try:
-        import fitz  # type: ignore
+        import pymupdf as fitz  # type: ignore
 
         document = fitz.open(stream=data, filetype="pdf")
     except Exception:  # noqa: BLE001 - not a PDF PyMuPDF opens: the text layer through pypdf, no OCR

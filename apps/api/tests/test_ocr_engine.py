@@ -64,7 +64,7 @@ def _scanned_pdf(*images: Image.Image) -> bytes:
 
 
 def _text_pdf(text: str) -> bytes:
-    import fitz  # type: ignore
+    import pymupdf as fitz  # type: ignore
 
     document = fitz.open()
     page = document.new_page()

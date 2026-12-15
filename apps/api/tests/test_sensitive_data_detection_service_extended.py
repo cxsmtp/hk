@@ -206,7 +206,7 @@ def test_pdf_and_tesseract_extractors_with_fallbacks(monkeypatch: pytest.MonkeyP
             self.pages = [_FakePage()]
 
     fake_pypdf.PdfReader = _FakeReader  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "fitz", fake_fitz)
+    monkeypatch.setitem(sys.modules, "pymupdf", fake_fitz)
     monkeypatch.setitem(sys.modules, "pypdf", fake_pypdf)
     assert "PDF text line" in sds._extract_text_with_pdf_libs(b"%PDF-1.4")
 

@@ -10,6 +10,11 @@ updates:
     open-pull-requests-limit: 5
     groups:
       python-minor-and-patch: { update-types: [minor, patch] }
+    ignore:
+      # PyMuPDF 2 requires onnxruntime and its layout and LLM add-ons: hundreds of MB of native code in the API image
+      # for text extraction that 1.x already does. Stay on 1.x.
+      - dependency-name: pymupdf
+        update-types: [version-update:semver-major]
   - package-ecosystem: npm
     directory: /apps/web
     schedule: { interval: weekly, day: monday }

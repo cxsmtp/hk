@@ -38,7 +38,7 @@ test("signing out clears the session", async ({ page, watch }) => {
   await signIn(page, ADMIN.email, ADMIN.password);
   await expectNoTokensInBrowserStorage(page);
   await signOut(page);
-  await expect(page.getByText("Enterprise Sign In")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Enterprise Sign In" })).toBeVisible();
   const names = (await page.context().cookies()).map((c) => c.name);
   expect(names).not.toContain("hawk_access");
   expect(names).not.toContain("hawk_refresh");
