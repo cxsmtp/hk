@@ -2,6 +2,18 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.57 — 2026-12-15 19:25 UTC · [#83](https://github.com/cxsmtp/hk/pull/83)
+
+Dependency updates: the minor and patch updates Dependabot proposed, tested together.
+
+- **API:** FastAPI 0.168, Starlette 1.10, Uvicorn 0.56, SQLAlchemy 2.1, Pydantic 2.14, Alembic 1.20, Celery 5.7, NumPy 2.4, spaCy 3.8.21, Presidio 2.2.366 and 12 others (Dependabot #78).
+- **Console:** Playwright 1.66, axe-core 4.14, Recharts 3.11, tailwind-merge 3.7, PostCSS 8.5 and three others (#70).
+- **Extension:** Playwright 1.66, esbuild 0.28 and the Chrome type definitions 0.3 (#69).
+- **Build actions:** checkout, setup-python, setup-node, upload and download artifact, and Docker's build, login, metadata, QEMU and Buildx actions, each still pinned to a full commit (#74).
+- **Installer image:** Docker CLI 29.10.2 (#66).
+- **The API image installs what was tested.** The image and the tests install from the hashed `requirements.lock`, which these updates first left at the old versions, so the image build failed. Both lock files are regenerated, and a new CI check fails any change whose lock files do not match `pyproject.toml`.
+- A test that patched the discovery job module through a stand-in object now patches the module itself; the new pytest undoes patches on the object they were made on.
+
 ## HK-00.03.56 — 2026-12-15 16:44 UTC · [#65](https://github.com/cxsmtp/hk/pull/65)
 
 Production readiness: a browser check of all 97 console pages, every tab and the light look's contrast.

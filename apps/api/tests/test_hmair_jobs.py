@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 import inspect
 import os
 from collections.abc import Mapping
@@ -50,28 +49,7 @@ from app.services.hmair.contracts import (
 from app.services.hmair import scan_service
 
 
-class _LazyJobsModule:
-    """Keep absent Task8 production from blocking independent RED groups."""
-
-    _module_name = "app.jobs.hmair_discovery_jobs"
-
-    def _load(self):
-        return importlib.import_module(self._module_name)
-
-    def __getattr__(self, name: str):
-        return getattr(self._load(), name)
-
-    def __setattr__(self, name: str, value: object) -> None:
-        if name == "_module_name":
-            object.__setattr__(self, name, value)
-            return
-        setattr(self._load(), name, value)
-
-    def __delattr__(self, name: str) -> None:
-        delattr(self._load(), name)
-
-
-jobs = _LazyJobsModule()
+from app.jobs import hmair_discovery_jobs as jobs  # noqa: E402
 
 
 def _celery_app():
