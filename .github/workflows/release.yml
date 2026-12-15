@@ -63,7 +63,7 @@ jobs:
     env:
       SYFT_CHECK_FOR_APP_UPDATE: "false"
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Install syft (checksum verified)
@@ -196,7 +196,7 @@ jobs:
         with:
           subject-path: apps/web/package-lock.json
           sbom-path: sbom/hawk-web-npm.cdx.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: sbom-dependencies
           path: sbom/
@@ -216,7 +216,7 @@ jobs:
           - { image: updater, dockerfile: infra/Dockerfile.updater, target: runtime, root: /app, check: '' }
           - { image: installer, dockerfile: infra/Dockerfile.installer, target: runtime, root: /app, check: 'docker compose version && bash --version' }
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Build
@@ -262,7 +262,7 @@ jobs:
       NAME: hawk-smoke
       VOLUME: hawk-smoke-data
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Build (api, web and proxy, then the appliance from them)
@@ -395,12 +395,12 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -411,7 +411,7 @@ jobs:
       - id: name
         run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}-${{ matrix.image }}" >> "$GITHUB_OUTPUT"
       - id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ steps.name.outputs.image }}
           # main / master publish :latest and :<version>, whichever branch is the repository's default.
@@ -468,7 +468,7 @@ jobs:
           done
           { echo "contexts<<EOF"; printf '%s' "$contexts"; echo "EOF"; } >> "$GITHUB_OUTPUT"
       - id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.dockerfile }}
@@ -504,7 +504,7 @@ jobs:
           docker rm "$id" > /dev/null
           jq '{version, build_hash, signed, extension_id, crx}' browser-extension/release.json
           test "$(jq -r '.extension_id // ""' browser-extension/release.json)" = "$EXPECTED_ID"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: matrix.image == 'api'
         with:
           name: browser-extension
@@ -786,7 +786,7 @@ jobs:
           subject-digest: ${{ steps.build.outputs.digest }}
           sbom-path: sbom/hawk-${{ matrix.image }}-arm64.cdx.json
           push-to-registry: true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: sbom-${{ matrix.image }}
           path: sbom/
@@ -802,7 +802,7 @@ jobs:
       # Create the release when the tag has none yet, and attach the files. Nothing else.
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: sbom-*
           path: sbom
