@@ -89,16 +89,19 @@ export default function QuickScanPage() {
 
   const poll = useCallback(
     (id: string) => {
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(async () => {
-        try {
-          const next = await show(id);
-          if (isRunning(next)) poll(id);
-          else if (next.status === "completed") toast.success("QuickScan complete.");
-        } catch (error) {
-          setLoadError(message(error));
-        }
-      }, POLL_MS);
+      const wait = () => {
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(async () => {
+          try {
+            const next = await show(id);
+            if (isRunning(next)) wait();
+            else if (next.status === "completed") toast.success("QuickScan complete.");
+          } catch (error) {
+            setLoadError(message(error));
+          }
+        }, POLL_MS);
+      };
+      wait();
     },
     [show],
   );

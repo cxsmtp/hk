@@ -22,6 +22,29 @@ import { askConfirm } from "@/components/confirm-dialog";
  * sign-in, unlock, sign out, turn access off and remove, never beyond their own permissions. People who joined by
  * themselves (CC-01.116.00) are listed at the top for review.
  */
+/** One action button in a person's drawer. Defined once, outside the drawer, so React keeps the same buttons
+ * (and the keyboard focus on them) from one render to the next. */
+function PersonAction({
+  what,
+  title,
+  text,
+  danger,
+  onAct,
+}: {
+  what: string;
+  title: string;
+  text: string;
+  danger?: boolean;
+  onAct: (what: string) => void;
+}) {
+  return (
+    <button type="button" className={`person-act ${danger ? "danger" : ""}`} onClick={() => onAct(what)}>
+      <b>{title}</b>
+      <span>{text}</span>
+    </button>
+  );
+}
+
 export default function PeoplePage() {
   const [d, setD] = useState<IamView | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -730,12 +753,6 @@ function PersonDrawer({ d, u, onClose, reload, onTemporary }: { d: IamView; u: I
       toast.error(said(error));
     }
   };
-  const Action = ({ what, title, text, danger }: { what: string; title: string; text: string; danger?: boolean }) => (
-    <button type="button" className={`person-act ${danger ? "danger" : ""}`} onClick={() => act(what)}>
-      <b>{title}</b>
-      <span>{text}</span>
-    </button>
-  );
   return (
     <div className="drawer-wrap" id="person-drawer">
       <div className="drawer-shade" onClick={onClose} />
@@ -853,12 +870,12 @@ function PersonDrawer({ d, u, onClose, reload, onTemporary }: { d: IamView; u: I
         <div className="panel mt">
           <h2>Sign-in and access</h2>
           <div className="person-acts">
-            <Action what="reset" title="Reset password" text="A new temporary password, shown once. Their current one stops working and they are signed out everywhere." />
-            {u.status === "locked" ? <Action what="unlock" title="Unlock now" text="Locked after too many wrong passwords: let them try again at once." /> : null}
-            {u.twoStep && !self ? <Action what="two-step" title="Reset two-step sign-in" text="Lost their phone and recovery codes: two-step sign-in is taken off and they set it up again." /> : null}
-            <Action what="signout" title="Sign out everywhere" text="End every session they have open, on every device." />
-            {self ? null : <Action what="toggle" title={u.active ? "Turn access off" : "Turn access on"} text={u.active ? "They are signed out at once and cannot sign in." : "They can sign in again, with the role and team above."} />}
-            {self ? null : <Action what="remove" title="Remove" text="Take them out of this tenant. With no other tenant left, their account is turned off." danger />}
+            <PersonAction onAct={act} what="reset" title="Reset password" text="A new temporary password, shown once. Their current one stops working and they are signed out everywhere." />
+            {u.status === "locked" ? <PersonAction onAct={act} what="unlock" title="Unlock now" text="Locked after too many wrong passwords: let them try again at once." /> : null}
+            {u.twoStep && !self ? <PersonAction onAct={act} what="two-step" title="Reset two-step sign-in" text="Lost their phone and recovery codes: two-step sign-in is taken off and they set it up again." /> : null}
+            <PersonAction onAct={act} what="signout" title="Sign out everywhere" text="End every session they have open, on every device." />
+            {self ? null : <PersonAction onAct={act} what="toggle" title={u.active ? "Turn access off" : "Turn access on"} text={u.active ? "They are signed out at once and cannot sign in." : "They can sign in again, with the role and team above."} />}
+            {self ? null : <PersonAction onAct={act} what="remove" title="Remove" text="Take them out of this tenant. With no other tenant left, their account is turned off." danger />}
           </div>
           {can(d, "security.sso") ? (
             <p className="small muted mt">

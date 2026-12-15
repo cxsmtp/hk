@@ -7,7 +7,7 @@ import { contentSecurityPolicy, makeNonce, PERMISSIONS_POLICY } from "@/lib/secu
  * (lib/security-headers.mjs). Next.js reads the policy from the request to put the nonce on its scripts, and
  * app/layout.tsx reads x-nonce for the theme script; the browser gets the same policy on the response.
  */
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const nonce = makeNonce();
   const policy = contentSecurityPolicy({
     nonce,

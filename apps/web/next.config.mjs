@@ -3,7 +3,14 @@ import { readFileSync } from "node:fs";
 import { PHASE_PRODUCTION_BUILD } from "next/constants.js";
 
 import { guideAliasRedirects } from "./src/lib/guide/aliases.mjs";
-import { DEMO_FALLBACK_OFF_PATH, DEMO_FALLBACK_REQUEST, assertDemoFlagsAllowed, isDemoBuild } from "./demo-build.mjs";
+import {
+  DEMO_FALLBACK_OFF_PATH,
+  DEMO_FALLBACK_OFF_RELATIVE,
+  DEMO_FALLBACK_REQUEST,
+  DEMO_FALLBACK_SPECIFIER,
+  assertDemoFlagsAllowed,
+  isDemoBuild,
+} from "./demo-build.mjs";
 
 /** Hawk AI's version, from the one VERSION file at the root of the repository (apps/api/app/version.py reads it too). */
 function hawkVersion() {
@@ -34,6 +41,9 @@ export function hawkNextConfig(phase, _context, env = process.env) {
     async redirects() {
       return guideAliasRedirects();
     },
+    // Turbopack (the default for next dev and next build): the demo data module is not compiled in at all.
+    turbopack: demoBuild ? {} : { resolveAlias: { [DEMO_FALLBACK_SPECIFIER]: DEMO_FALLBACK_OFF_RELATIVE } },
+    // webpack (next dev --webpack): the same replacement.
     webpack(config, { webpack }) {
       if (!demoBuild) {
         // The demo data module is not compiled in at all: its import resolves to the module that has none.

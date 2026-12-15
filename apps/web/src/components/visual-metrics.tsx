@@ -187,11 +187,10 @@ export function DistributionDonutCard({
   slices: Slice[];
 }) {
   const total = Math.max(1, slices.reduce((acc, item) => acc + item.value, 0));
-  let cursor = 0;
-  const gradients = slices.map((slice) => {
-    const start = Math.round((cursor / total) * 360);
-    cursor += slice.value;
-    const end = Math.round((cursor / total) * 360);
+  const ends = slices.reduce<number[]>((acc, slice) => [...acc, (acc[acc.length - 1] ?? 0) + slice.value], []);
+  const gradients = slices.map((slice, index) => {
+    const start = Math.round(((ends[index] - slice.value) / total) * 360);
+    const end = Math.round((ends[index] / total) * 360);
     return `${slice.color} ${start}deg ${end}deg`;
   });
   const style = {
