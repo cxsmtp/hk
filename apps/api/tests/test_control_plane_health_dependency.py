@@ -381,3 +381,37 @@ def test_artifact_storage_unavailable_blocks_gateway_route_with_fail_secure_audi
             .order_by(EvidenceNode.created_at.desc())
         )
         assert node is not None
+
+
+def test_redis_checks_are_shared_so_an_unreachable_redis_cannot_pile_up_requests(monkeypatch) -> None:
+    # 0.3.56: with Redis unreachable every guarded request opened its own connection and waited on name resolution;
+    # requests piled up for over a minute and sign-in waited behind them. Concurrent and back-to-back requests now share
+    # one check for REDIS_CHECKS_TTL_SECONDS, and the outage still blocks (fail-secure).
+    import threading
+    import time as _time
+
+    from app.services import control_plane_health_service as service
+
+    calls = []
+
+    def slow_unreachable(*, strict_mode: bool):
+        calls.append(1)
+        _time.sleep(0.3)
+        return service.ControlPlaneCheckResult(ok=False, status="unavailable", detail="redis unreachable"), None
+
+    monkeypatch.setattr(service, "_check_redis_connectivity", slow_unreachable)
+    service.reset_redis_checks_cache()
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(service._redis_dependent_checks(strict_mode=True))) for _ in range(20)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(calls) == 1
+    assert len(results) == 20 and all(not r["redis"].ok for r in results)
+
+    service._redis_dependent_checks(strict_mode=True)
+    assert len(calls) == 1
+    monkeypatch.setattr(service, "REDIS_CHECKS_TTL_SECONDS", 0.0)
+    service._redis_dependent_checks(strict_mode=True)
+    assert len(calls) == 2

@@ -53,9 +53,9 @@ jobs:
             cp "$f" "$changed/$f"
           done
           ./gitleaks dir "$changed" --no-banner --redact --verbose --config .gitleaks.toml
-      - name: Whole history (report)
-        # Reported, not yet blocking: the history predates this check. Make it blocking once its findings are cleared.
-        continue-on-error: true
+      - name: Whole history
+        # Blocking. The findings already in the history were checked by hand (all fake values in tests and example
+        # data) and are listed by fingerprint in .gitleaksignore, which gitleaks reads from the repository root.
         run: ./gitleaks git . --no-banner --redact --verbose --config .gitleaks.toml
 
   python-dependencies:

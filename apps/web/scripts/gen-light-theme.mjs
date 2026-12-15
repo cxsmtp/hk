@@ -133,6 +133,9 @@ function lightSurface(c) {
   if (c.family && !NEUTRAL.has(c.family)) {
     if (c.shade >= 800) return rgba(shadeOf(c, 50), 1);
     if (c.shade <= 400 && c.alpha < 0.5) return rgba(shadeOf(c, Math.max(c.shade, 400)), Math.min(c.alpha * 1.25, 0.2));
+    // A faint tint of a strong colour (a red "block" badge, bg-red-500/10): a solid pale tint, so its dark coloured
+    // text keeps 4.5:1 whatever row or panel it sits on (see-through, it came out 3.8:1 on a grey row).
+    if (c.alpha < 0.5) return rgba(shadeOf(c, 50), 1);
     return null; // a solid coloured button or badge reads the same on white
   }
   if (L >= 0.12) return null; // already light enough
@@ -165,14 +168,15 @@ function lightText(c) {
     if (L > 0.1) return rgba([71, 85, 105], a); // slate-600
     return rgba([100, 116, 139], a); // dim text on dark: slate-500, still AA on white
   }
+  // Coloured text is drawn solid: faded coloured text (text-orange-200/60) on a tinted background fell below 4.5:1.
   if (c.family) {
     const amberish = ["amber", "yellow", "lime", "orange", "brand"].includes(c.family);
     const target = c.shade <= 500 ? (amberish ? 800 : 700) : Math.max(c.shade, amberish ? 800 : 700);
-    return rgba(shadeOf(c, Math.min(target, 900)), a);
+    return rgba(shadeOf(c, Math.min(target, 900)), 1);
   }
   const [h, s, l] = rgbToHsl(c.rgb);
   if (l <= 0.4) return null;
-  return rgba(hslToRgb([h, Math.min(s, 0.8), 0.3]), a);
+  return rgba(hslToRgb([h, Math.min(s, 0.8), 0.3]), 1);
 }
 
 /** Lines (borders, dividers, rings). */
@@ -307,6 +311,42 @@ for (const token of [...tokens].sort()) {
   if (util[1] === "placeholder") selector += "::placeholder";
   if (util[1] === "divide") selector += " > :not([hidden]) ~ :not([hidden])";
   rules.push({ media, css: `:root[data-theme="light"] ${selector} { ${decl}; }` });
+}
+
+// Decorative gradients written as one arbitrary class (bg-[radial-gradient(…),linear-gradient(135deg,#111827,…)]): the
+// text on them turns dark above, so their dark stops must turn light too, or the heading is dark on dark. Coloured
+// tints (a faint cyan glow) stay as they are: they read on white.
+function lightGradientStop(rgb, alpha) {
+  const c = { rgb, alpha };
+  if (luminance(rgb) >= 0.12 || !isNeutral(c)) return null;
+  const [h, s] = rgbToHsl(rgb);
+  return rgba(hslToRgb([h, Math.min(s, 0.3), 0.975]), alpha);
+}
+function lightGradient(value) {
+  let changed = false;
+  const out = value
+    .replace(/rgba?\((\d+),(\d+),(\d+)(?:,([0-9.]+))?\)/g, (all, r, g, b, a) => {
+      const v = lightGradientStop([+r, +g, +b], a === undefined ? 1 : +a);
+      if (!v) return all;
+      changed = true;
+      return v.replace(/ /g, "");
+    })
+    .replace(/#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-fA-F])/g, (all, hex) => {
+      const v = lightGradientStop(hexToRgb(hex), 1);
+      if (!v) return all;
+      changed = true;
+      return v;
+    });
+  return changed ? out.replace(/_/g, " ") : null;
+}
+for (const file of files(src)) {
+  const text = readFileSync(file, "utf8");
+  for (const match of text.matchAll(/(?<![\w-])bg-\[((?:radial|linear)-gradient[^\s"'`]*)\]/g)) {
+    const v = lightGradient(match[1]);
+    if (!v) continue;
+    const css = `:root[data-theme="light"] .${escape(match[0])} { background-image: ${v}; }`;
+    if (!rules.some((r) => r.css === css)) rules.push({ media: null, css });
+  }
 }
 
 const plain = rules.filter((r) => !r.media).map((r) => r.css);

@@ -964,3 +964,29 @@ def test_owner_sees_totals_without_a_grant_but_named_people_still_need_one(test_
     named = client.get("/user-visibility/users", headers=headers)
     assert named.status_code == 403
     assert named.json()["detail"] == "visibility_capability_required"
+
+
+def test_my_access_says_what_the_caller_holds_so_the_console_asks_only_for_that(test_env) -> None:
+    # 0.3.56: the console asked for named people, actions and groups on every visit and logged a refused (403) request
+    # each time. It now asks /user-visibility/my-access first; the answer must match what the routes allow.
+    client: TestClient = test_env["client"]
+    owner = _register_owner(client, email="user-visibility-my-access@example.com")
+    headers = _headers(owner)
+
+    before = client.get("/user-visibility/my-access", headers=headers)
+    assert before.status_code == 200, before.text
+    assert before.json() == {"capabilities": ["view_aggregates"], "organization_wide": False, "departments": []}
+    assert client.get("/user-visibility/users", headers=headers).status_code == 403
+
+    granted = _grant_visibility(client, owner, user_id=owner["user_id"], capabilities=["view_aggregates", "view_user_metadata"])
+    assert granted.status_code == 201, granted.text
+
+    after = client.get("/user-visibility/my-access", headers=headers).json()
+    assert after["capabilities"] == ["view_aggregates", "view_user_metadata"]
+    assert after["organization_wide"] is True
+    assert client.get("/user-visibility/users", headers=headers).status_code == 200
+    assert client.get("/user-visibility/groups", headers=headers).status_code == 200
+    assert "view_action_details" not in after["capabilities"]
+    assert client.get("/user-visibility/actions", headers=headers).status_code == 403
+
+    assert client.get("/user-visibility/my-access").status_code in {401, 403}

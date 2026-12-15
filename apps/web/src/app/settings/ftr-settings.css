@@ -14,7 +14,7 @@
   --line-hi: #36454f;
   --text: #e6ecef;
   --muted: #94a3af;
-  --faint: #6c7b87;
+  --faint: #8191a0; /* 4.5:1 or more on the panels (WCAG AA) */
   --cyan: var(--brand);
   --violet: var(--brand);
   --green: #4cc38a;
@@ -41,7 +41,7 @@
   --line-hi: #ccd4da;
   --text: #17212a;
   --muted: #566573;
-  --faint: #8794a0;
+  --faint: #5f6d7a; /* 4.5:1 or more on the panels (WCAG AA) */
   --green: #18794e;
   --amber: #9a6700;
   --red: #c4302b;

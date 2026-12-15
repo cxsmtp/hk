@@ -5,6 +5,7 @@ import time
 import math
 import json
 import logging
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -297,6 +298,75 @@ def _check_artifact_storage() -> ControlPlaneCheckResult:
         return ControlPlaneCheckResult(ok=False, status="unavailable", detail=_failed("artifact storage unavailable", exc))
 
 
+# Redis, the worker's and the scheduler's heartbeats and registrations, checked once for every guarded request,
+# opened a new Redis connection each time. With Redis unreachable each attempt waits on name resolution (the 2-second
+# socket timeouts do not cover it): requests piled up for over a minute and took sign-in down with them (0.3.56, seen
+# in CI). The answer is now shared: one request checks, the others in the meantime wait for it, and it is kept for
+# REDIS_CHECKS_TTL_SECONDS. A Redis outage still blocks within those seconds (fail-secure); recovery shows as fast.
+REDIS_CHECKS_TTL_SECONDS = 3.0
+_redis_checks_lock = threading.Lock()
+_redis_checks_cache: tuple[tuple[Any, ...], float, dict[str, ControlPlaneCheckResult]] | None = None
+
+
+def _redis_checks_key(strict_mode: bool) -> tuple[Any, ...]:
+    # The functions are part of the key, so a test (or a hot fix) that replaces one gets a fresh answer.
+    return (
+        strict_mode,
+        settings.redis_url,
+        _redis_client,
+        _check_redis_connectivity,
+        _check_celery_heartbeat,
+        _check_component_registration,
+    )
+
+
+def reset_redis_checks_cache() -> None:
+    global _redis_checks_cache
+    with _redis_checks_lock:
+        _redis_checks_cache = None
+
+
+def _redis_dependent_checks(*, strict_mode: bool) -> dict[str, ControlPlaneCheckResult]:
+    global _redis_checks_cache
+    key = _redis_checks_key(strict_mode)
+    cached = _redis_checks_cache
+    if cached and cached[0] == key and time.monotonic() - cached[1] < REDIS_CHECKS_TTL_SECONDS:
+        return dict(cached[2])
+    with _redis_checks_lock:
+        cached = _redis_checks_cache
+        if cached and cached[0] == key and time.monotonic() - cached[1] < REDIS_CHECKS_TTL_SECONDS:
+            return dict(cached[2])
+        found: dict[str, ControlPlaneCheckResult] = {}
+        redis_check, redis_client = _check_redis_connectivity(strict_mode=strict_mode)
+        found["redis"] = redis_check
+        found["celery_worker"] = _check_celery_heartbeat(
+            redis_client=redis_client,
+            key=CELERY_WORKER_HEARTBEAT_KEY,
+            actor="celery_worker",
+            strict_mode=strict_mode,
+        )
+        found["celery_beat"] = _check_celery_heartbeat(
+            redis_client=redis_client,
+            key=CELERY_BEAT_HEARTBEAT_KEY,
+            actor="celery_beat",
+            strict_mode=strict_mode,
+        )
+        found["celery_worker_component"] = _check_component_registration(
+            redis_client=redis_client,
+            key=CELERY_WORKER_COMPONENT_KEY,
+            expected_component_type="worker",
+            strict_mode=strict_mode,
+        )
+        found["celery_beat_component"] = _check_component_registration(
+            redis_client=redis_client,
+            key=CELERY_BEAT_COMPONENT_KEY,
+            expected_component_type="celery_beat",
+            strict_mode=strict_mode,
+        )
+        _redis_checks_cache = (key, time.monotonic(), found)
+        return dict(found)
+
+
 def evaluate_control_plane_health(db: Session) -> ControlPlaneHealthReport:
     strict_mode = bool(settings.control_plane_strict_dependency_checks)
 
@@ -307,32 +377,7 @@ def evaluate_control_plane_health(db: Session) -> ControlPlaneHealthReport:
     if strict_mode:
         checks["migrations"] = _check_migrations_applied(db, strict_mode=strict_mode)
 
-        redis_check, redis_client = _check_redis_connectivity(strict_mode=strict_mode)
-        checks["redis"] = redis_check
-        checks["celery_worker"] = _check_celery_heartbeat(
-            redis_client=redis_client,
-            key=CELERY_WORKER_HEARTBEAT_KEY,
-            actor="celery_worker",
-            strict_mode=strict_mode,
-        )
-        checks["celery_beat"] = _check_celery_heartbeat(
-            redis_client=redis_client,
-            key=CELERY_BEAT_HEARTBEAT_KEY,
-            actor="celery_beat",
-            strict_mode=strict_mode,
-        )
-        checks["celery_worker_component"] = _check_component_registration(
-            redis_client=redis_client,
-            key=CELERY_WORKER_COMPONENT_KEY,
-            expected_component_type="worker",
-            strict_mode=strict_mode,
-        )
-        checks["celery_beat_component"] = _check_component_registration(
-            redis_client=redis_client,
-            key=CELERY_BEAT_COMPONENT_KEY,
-            expected_component_type="celery_beat",
-            strict_mode=strict_mode,
-        )
+        checks.update(_redis_dependent_checks(strict_mode=strict_mode))
     else:
         checks["migrations"] = ControlPlaneCheckResult(
             ok=True,
