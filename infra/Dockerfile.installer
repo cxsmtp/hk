@@ -14,7 +14,7 @@ COPY VERSION /app/VERSION
 COPY infra/installer/hawk-install.sh /app/hawk-install.sh
 
 # ---- The file list: every file the installer ships, with its SHA-256 --------------------------------------------------
-FROM --platform=$BUILDPLATFORM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c AS integrity
+FROM --platform=$BUILDPLATFORM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS integrity
 ARG HAWK_COMMIT=""
 ARG HAWK_REPOSITORY=""
 COPY infra/scripts/integrity.py /tool/infra/scripts/integrity.py
