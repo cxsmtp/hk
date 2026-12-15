@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.58 — pending · [#84](https://github.com/cxsmtp/hk/pull/84)
+## HK-00.03.58 — 2026-12-15 21:32 UTC · [#84](https://github.com/cxsmtp/hk/pull/84)
 
 Dependency updates: the API's libraries with new major versions.
 
