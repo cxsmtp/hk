@@ -26,7 +26,7 @@ dependencies = [
     "pytest==9.2.0",
     "pytest-xdist==3.9.0",
     "pytesseract==0.3.13",
-    "PyMuPDF==1.26.4",
+    "PyMuPDF==2.2",
     "pypdf==6.21.4",
     "spacy==3.8.21",
     "presidio-analyzer==2.2.366",
