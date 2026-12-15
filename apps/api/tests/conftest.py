@@ -58,3 +58,14 @@ def _sign_in_store_fresh():
     yield
     sign_in_store.store().clear()
     refusal_audit.reset_all()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_redis_dependent_checks():
+    # The control plane's Redis checks are shared for a few seconds (control_plane_health_service): each test starts
+    # with none kept, so a test that changes Redis or a heartbeat sees its own state.
+    from app.services.control_plane_health_service import reset_redis_checks_cache
+
+    reset_redis_checks_cache()
+    yield
+    reset_redis_checks_cache()
