@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.57 — pending · [#83](https://github.com/cxsmtp/hk/pull/83)
+## HK-00.03.57 — 2026-12-15 19:25 UTC · [#83](https://github.com/cxsmtp/hk/pull/83)
 
 Dependency updates: the minor and patch updates Dependabot proposed, tested together.
 
