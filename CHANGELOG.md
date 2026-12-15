@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.56 — pending · [#65](https://github.com/cxsmtp/hk/pull/65)
+## HK-00.03.56 — 2026-12-15 16:33 UTC · [#65](https://github.com/cxsmtp/hk/pull/65)
 
 Production readiness: a browser check of all 97 console pages, every tab and the light look's contrast.
 
