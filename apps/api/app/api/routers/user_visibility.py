@@ -29,6 +29,7 @@ from app.services.user_visibility_service import (
     list_groups,
     list_users,
     list_visibility_access_grants,
+    my_visibility_access,
     organization_summary,
     request_prompt_reveal,
     update_privacy_settings,
@@ -137,6 +138,14 @@ def get_access_grants(
 ):
     items = list_visibility_access_grants(db, tenant_id=ctx.tenant.id)
     return ListEnvelope[dict[str, Any]](items=items, total=len(items), page=1, page_size=len(items) or 1)
+
+
+@router.get("/my-access")
+def get_my_visibility_access(
+    ctx: TenantContext = Depends(require_permission("identities.view")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return my_visibility_access(db, tenant_id=ctx.tenant.id, actor_user_id=ctx.user.id, tenant_role=ctx.role)
 
 
 @router.get("/privacy-settings")

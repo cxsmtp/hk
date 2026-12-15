@@ -213,6 +213,25 @@ def require_visibility_capability(
     return scope
 
 
+def my_visibility_access(db: Session, *, tenant_id: str, actor_user_id: str, tenant_role: str) -> dict[str, Any]:
+    """What the signed-in person may see here, so the console asks only for what is granted (no refused calls).
+
+    The same rules as require_visibility_capability: aggregates for the Owner and administrators without a grant, and
+    everything else from the person's own active grants. It names no one else and reveals no grant but their own."""
+    if tenant_role not in TENANT_VISIBILITY_ROLES:
+        return {"capabilities": [], "organization_wide": False, "departments": []}
+    scope = _active_visibility_scope(db, tenant_id=tenant_id, user_id=actor_user_id)
+    capabilities = set(scope.capabilities)
+    organization_wide = scope.departments is None
+    if tenant_role in VISIBILITY_ADMIN_ROLES:
+        capabilities.add(VIEW_AGGREGATES)
+    return {
+        "capabilities": sorted(capabilities),
+        "organization_wide": organization_wide,
+        "departments": [] if scope.departments is None else sorted(scope.departments),
+    }
+
+
 def _tenant_member_exists(db: Session, *, tenant_id: str, user_id: str) -> bool:
     return db.scalar(
         select(UserTenantRole.user_id).where(

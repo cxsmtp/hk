@@ -1,6 +1,7 @@
 import { clearSession, getSession, sessionHeaders } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/api-url";
 import { ApiError } from "@/lib/api-error";
+import { createVisibilityGate, VISIBILITY_REFUSAL } from "@/lib/visibility-access.mjs";
 import { ALL_FEATURES_ON, readSystemFeatures, type SystemFeatures } from "@/lib/system-features";
 export { ApiError, apiErrorMessage, errorBody, errorText } from "@/lib/api-error";
 import type { AccountObservationList, AccountPolicyResponse } from "@/lib/account-identity";
@@ -698,6 +699,16 @@ export type CurrentUser = {
   version?: string;
   // Two-step sign-in for this person (/settings/guide/people-and-access).
   two_step?: TwoStepState | null;
+};
+
+// Named people need an audited grant (lib/visibility-access.mjs): calls the person is not granted are answered here.
+const visibilityGate = createVisibilityGate({
+  loadAccess: () => request<{ capabilities: string[] }>("/user-visibility/my-access"),
+  refuse: () => new ApiError(403, JSON.stringify({ detail: VISIBILITY_REFUSAL })),
+});
+const visibilityKey = () => {
+  const session = getSession();
+  return `${session?.tenantId || ""}:${session?.user?.id || ""}`;
 };
 
 export const api = {
@@ -1417,7 +1428,8 @@ export const api = {
     sort_direction?: "asc" | "desc";
     page?: number;
     page_size?: number;
-  }) => request<ListEnvelope<UserVisibilityUser>>(`/user-visibility/users${boundedQuery(params || {})}`),
+  }) => visibilityGate.guard(visibilityKey(), "view_user_metadata", () =>
+    request<ListEnvelope<UserVisibilityUser>>(`/user-visibility/users${boundedQuery(params || {})}`)),
   userVisibilityDirectorySummary: () =>
     request<UserVisibilityDirectorySummary>("/user-visibility/users/summary"),
   userVisibilityUser: (userId: string) =>
@@ -1457,9 +1469,11 @@ export const api = {
     end_time?: string;
     page?: number;
     page_size?: number;
-  }) => request<ListEnvelope<UserVisibilityAction>>(`/user-visibility/actions${boundedQuery(params || {})}`),
+  }) => visibilityGate.guard(visibilityKey(), "view_action_details", () =>
+    request<ListEnvelope<UserVisibilityAction>>(`/user-visibility/actions${boundedQuery(params || {})}`)),
   userVisibilityGroups: (params?: { page?: number; page_size?: number }) =>
-    request<ListEnvelope<UserVisibilityGroup>>(`/user-visibility/groups${boundedQuery(params || {})}`),
+    visibilityGate.guard(visibilityKey(), "view_user_metadata", () =>
+      request<ListEnvelope<UserVisibilityGroup>>(`/user-visibility/groups${boundedQuery(params || {})}`)),
   userVisibilityGroup: (groupId: string) =>
     request<UserVisibilityGroupDetail>(
       `/user-visibility/groups/${encodeURIComponent(groupId)}`,
@@ -1481,7 +1495,7 @@ export const api = {
   }) => request<UserVisibilityAccessGrant>(
     "/user-visibility/access-grants",
     { method: "POST", body: JSON.stringify(payload) },
-  ),
+  ).finally(() => visibilityGate.clear()),
   requestUserVisibilityPromptReveal: (actionId: string, payload: {
     purpose: "security_investigation" | "audit" | "incident_response" | "privacy_review";
     reason: string;

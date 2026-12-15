@@ -2,6 +2,15 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.56 — pending · [#65](https://github.com/cxsmtp/hk/pull/65)
+
+Production readiness: a browser check of all 97 console pages, every tab and the light look's contrast.
+
+- **Readable in the light look (the default).** The banners at the top of Users, Assets, Simulations and nine other pages stayed dark while their text turned dark, so their headings and buttons could not be read. The small coloured text under the selected menu item, some badges ("block", "Not enforced by Hawk") and the settings pages' grey notes were below the 4.5:1 contrast that WCAG AA asks for. All 97 pages now pass an automatic contrast check, and a browser test keeps it that way.
+- **No refused requests for named people.** Users and AI ecosystem asked for named people, their actions and groups on every visit, and the browser logged a refused (403) request each time the visibility grant was not there. The console now asks the server once what you may see (`/api/user-visibility/my-access`) and only asks for what is granted. What the pages show is unchanged.
+- **Dependency updates.** Dependabot now proposes weekly updates for the API, the console, the extension, the container images and the build actions, each tested by the full CI before anyone merges it.
+- **Secret scanning of the whole history now blocks.** The findings already in the history were checked by hand (all made-up values in tests and examples, none a real credential) and are listed in `.gitleaksignore`; anything new fails the check.
+
 ## HK-00.03.55 — 2026-12-11 18:59 UTC · [#64](https://github.com/cxsmtp/hk/pull/64)
 
 Fixes from the browser test report of 0.3.30 (42 findings). Each was checked against the current code first; the ones already fixed are noted.
