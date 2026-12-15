@@ -269,7 +269,7 @@ def document_html(document: Mapping[str, Any], *, generated: str) -> str:
 def html_to_pdf(markup: str) -> bytes:
     """A4 pages from simple HTML (PyMuPDF's Story)."""
 
-    import fitz  # PyMuPDF, already a dependency (requirements.txt)
+    import pymupdf as fitz  # PyMuPDF, already a dependency (requirements.txt)
 
     story = fitz.Story(html=markup)
     buffer = io.BytesIO()

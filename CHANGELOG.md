@@ -2,6 +2,15 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.58 — 2026-12-15 21:32 UTC · [#84](https://github.com/cxsmtp/hk/pull/84)
+
+Dependency updates: the API's libraries with new major versions.
+
+- **Redis client 8.2** (from 6.2), **pypdf 7.3** (from 6.21) and **bcrypt 5.1** (from 4.0).
+- **Passwords longer than 72 bytes keep working.** bcrypt reads only a password's first 72 bytes. bcrypt 4 dropped the rest without a word; bcrypt 5 refuses such a password, which would have turned a long password into a server error. Hawk AI now cuts it to 72 bytes itself, exactly as before, so every existing password and hash still works.
+- **PyMuPDF 1.28** (from 1.26), not 2.2. PyMuPDF 2 requires onnxruntime and its layout and LLM add-ons: hundreds of MB of native code in the API image for the text extraction 1.x already does. Dependabot is told to skip PyMuPDF 2, and the code imports `pymupdf` instead of the deprecated name `fitz`.
+- **Image release fixed.** The 0.3.57 image build stopped at its browser tests: the console's newer Next.js announces each page's title to screen readers, so "Enterprise Sign In" appears twice on the sign-in page and the tests could not tell which to check. They now look for the sign-in heading itself.
+
 ## HK-00.03.57 — 2026-12-15 19:25 UTC · [#83](https://github.com/cxsmtp/hk/pull/83)
 
 Dependency updates: the minor and patch updates Dependabot proposed, tested together.

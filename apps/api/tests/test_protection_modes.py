@@ -345,7 +345,7 @@ CUSTOMER_ROWS = [
 
 
 def _customer_pdf() -> bytes:
-    import fitz
+    import pymupdf as fitz
 
     doc = fitz.open()
     page = doc.new_page()

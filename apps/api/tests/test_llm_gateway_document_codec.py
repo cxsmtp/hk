@@ -4,7 +4,7 @@ import io
 import json
 import zipfile
 
-import fitz
+import pymupdf as fitz
 import pytest
 
 from app.services.llm_gateway_secure.document_codec import (

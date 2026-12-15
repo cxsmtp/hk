@@ -31,7 +31,7 @@ test("the Hawk AI logo is on the tab, grows with its line on hover and cannot be
 
 test("the sign-in page renders", async ({ page }) => {
   await page.goto("/login");
-  await expect(page.getByText("Enterprise Sign In")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Enterprise Sign In" })).toBeVisible();
   await expect(page.locator("input[autocomplete=username]")).toBeVisible();
   await expect(page.locator("input[autocomplete=current-password]")).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign In", exact: true })).toBeEnabled();

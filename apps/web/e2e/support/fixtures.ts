@@ -60,7 +60,7 @@ export { expect };
  */
 export async function signIn(page: Page, email: string, password: string): Promise<void> {
   await page.goto("/login");
-  await expect(page.getByText("Enterprise Sign In")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Enterprise Sign In" })).toBeVisible();
   await page.locator("input[autocomplete=username]").fill(email);
   await page.locator("input[autocomplete=current-password]").fill(password);
   await page.getByRole("button", { name: "Sign In", exact: true }).click();
