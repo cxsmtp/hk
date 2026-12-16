@@ -39,7 +39,7 @@ function Stage({
   return (
     <article
       tabIndex={0}
-      className="min-w-0 border-b border-white/[0.07] px-5 py-5 outline-none transition focus-visible:ring-2 focus-visible:ring-orange-400/70 lg:border-b-0 lg:border-r last:lg:border-r-0"
+      className="min-w-0 border-b border-white/[0.07] px-5 py-5 outline-hidden transition focus-visible:ring-2 focus-visible:ring-orange-400/70 lg:border-b-0 lg:border-r last:lg:border-r-0"
       aria-labelledby={`governance-stage-${number}`}
     >
       <div className="flex items-start gap-3">

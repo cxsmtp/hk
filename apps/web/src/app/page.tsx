@@ -114,7 +114,7 @@ export default function HomePage() {
 
             <div className="mt-auto max-w-[34rem] pb-5">
               <p className="text-xs font-semibold uppercase tracking-[0.24em] text-cyan-200">Enterprise AI Observatory</p>
-              <h2 className="mt-4 text-5xl font-semibold leading-[1.02] tracking-normal text-white sm:text-6xl">
+              <h2 className="mt-4 text-5xl font-semibold leading-[1.02] tracking-normal text-white sm:text-6xl sm:leading-none">
                 From Observation To Assurance
               </h2>
               <p className="mt-5 max-w-md text-sm leading-7 text-slate-200">

@@ -135,7 +135,7 @@ export function AssetsWorkspace() {
             <div className="mb-3"><h2 className="text-sm font-semibold text-white">Searchable inventory</h2><p className="mt-1 text-xs text-slate-500">Find identities, owners, models, and access context.</p></div>
             <label className="relative block">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600" />
-              <input aria-label="Search identities, owners, and models" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search identities, owners, or models" className="h-10 w-full rounded-xl border border-white/[0.07] bg-black/20 pl-10 pr-3 text-sm text-slate-200 outline-none placeholder:text-slate-600 focus:border-orange-400/30" />
+              <input aria-label="Search identities, owners, and models" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search identities, owners, or models" className="h-10 w-full rounded-xl border border-white/[0.07] bg-black/20 pl-10 pr-3 text-sm text-slate-200 outline-hidden placeholder:text-slate-600 focus:border-orange-400/30" />
             </label>
           </div>
           <div className="max-h-[44rem] overflow-y-auto p-2">

@@ -52,7 +52,7 @@ const PROVIDER_KINDS = Object.keys(PROVIDER_KIND_LABELS) as ProviderKind[];
 const ALL_SCOPES = Object.keys(SCOPE_LABELS) as AppKeyScope[];
 const FIELD = "grid gap-1 text-sm text-slate-300";
 const SELECT =
-  "h-10 w-full rounded-md border border-[#1e2433] bg-[#0e1018] px-3 text-sm text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400";
+  "h-10 w-full rounded-md border border-[#1e2433] bg-[#0e1018] px-3 text-sm text-slate-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-400";
 
 function message(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;

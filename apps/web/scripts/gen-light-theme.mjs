@@ -43,7 +43,7 @@ const PALETTE = Object.fromEntries(
     fuchsia: "fdf4ff fae8ff f5d0fe f0abfc e879f9 d946ef c026d3 a21caf 86198f 701a75 4a044e",
     pink: "fdf2f8 fce7f3 fbcfe8 f9a8d4 f472b6 ec4899 db2777 be185d 9d174d 831843 500724",
     rose: "fff1f2 ffe4e6 fecdd3 fda4af fb7185 f43f5e e11d48 be123c 9f1239 881337 4c0519",
-    // tailwind.config.ts: the brand scale is Tailwind's orange.
+    // src/app/globals.css (@theme): the brand scale is Tailwind's orange.
     brand: "fff7ed ffedd5 fed7aa fdba74 fb923c f97316 ea580c c2410c 9a3412 7c2d12 431407",
   }).map(([name, list]) => [name, Object.fromEntries(list.split(" ").map((hex, i) => [SHADES[i], `#${hex}`]))]),
 );
@@ -102,8 +102,10 @@ const INK = [15, 23, 42]; // slate-900: the light look's ink, for faint lines an
 function parseColour(value, alphaPart) {
   let alpha = 1;
   if (alphaPart) {
+    const bracketed = /^\/?\[/.test(alphaPart);
     const raw = alphaPart.replace(/^\//, "").replace(/^\[|\]$/g, "");
-    alpha = raw.includes(".") ? Number(raw) : Number(raw) / 100;
+    // /[0.08] is a fraction; /8 and /2.5 (Tailwind 4) are percentages.
+    alpha = bracketed && raw.includes(".") ? Number(raw) : Number(raw) / 100;
     if (raw.endsWith("%")) alpha = Number(raw.slice(0, -1)) / 100;
   }
   if (value === "white") return { rgb: [255, 255, 255], alpha, named: "white" };
@@ -195,7 +197,7 @@ function lightLine(c) {
 }
 
 // ---- classes -------------------------------------------------------------------------------------------------------
-const UTIL = /^(bg|text|border(?:-[trblxy])?|divide|ring|ring-offset|outline|from|via|to|fill|stroke|placeholder|decoration|accent|caret|shadow)-(\[#[0-9a-fA-F]{3,8}\]|white|black|[a-z]+-\d{2,3})(\/(?:\[[0-9.]+%?\]|\d{1,3}))?$/;
+const UTIL = /^(bg|text|border(?:-[trblxy])?|divide|ring|ring-offset|outline|from|via|to|fill|stroke|placeholder|decoration|accent|caret|shadow)-(\[#[0-9a-fA-F]{3,8}\]|white|black|[a-z]+-\d{2,3})(\/(?:\[[0-9.]+%?\]|\d{1,3}(?:\.\d+)?))?$/;
 
 function files(dir) {
   const found = [];
@@ -229,15 +231,16 @@ function declarations(util, colour) {
     }
     case "from": {
       const v = lightSurface(c);
-      return v && `--tw-gradient-from: ${v} var(--tw-gradient-from-position); --tw-gradient-to: transparent var(--tw-gradient-to-position); --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to)`;
+      // Tailwind 4 builds the stops from these colour variables, so only the colour changes.
+      return v && `--tw-gradient-from: ${v}`;
     }
     case "via": {
       const v = lightSurface(c);
-      return v && `--tw-gradient-to: transparent var(--tw-gradient-to-position); --tw-gradient-stops: var(--tw-gradient-from), ${v} var(--tw-gradient-via-position), var(--tw-gradient-to)`;
+      return v && `--tw-gradient-via: ${v}`;
     }
     case "to": {
       const v = lightSurface(c);
-      return v && `--tw-gradient-to: ${v} var(--tw-gradient-to-position)`;
+      return v && `--tw-gradient-to: ${v}`;
     }
     case "text":
     case "placeholder":
@@ -266,7 +269,7 @@ function declarations(util, colour) {
       return v && `outline-color: ${v}`;
     }
     case "shadow": {
-      return luminance(c.rgb) < 0.05 ? `--tw-shadow-color: rgba(15, 23, 42, 0.08); --tw-shadow: var(--tw-shadow-colored)` : null;
+      return luminance(c.rgb) < 0.05 ? `--tw-shadow-color: rgba(15, 23, 42, 0.08)` : null;
     }
     default: {
       const v = lightLine(c);

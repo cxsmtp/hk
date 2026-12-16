@@ -249,7 +249,7 @@ function ConnectorFleet({
                       {friendlyProviderName(provider, providerKey)} · {category}
                     </div>
                   </div>
-                  <Badge className={cn("shrink-0 rounded-sm font-mono text-[9px] uppercase", state.tone)}>{state.label}</Badge>
+                  <Badge className={cn("shrink-0 rounded-xs font-mono text-[9px] uppercase", state.tone)}>{state.label}</Badge>
                 </div>
                 <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-[#273045] pt-3 text-[11px]">
                   <div>
@@ -334,7 +334,7 @@ function ConnectorFleet({
                       <p className="text-xs font-semibold text-slate-300">{provider.display_name}</p>
                       <p className="mt-1 text-[9px] uppercase tracking-[0.1em] text-slate-600">{customerConnectorCategory(provider.category, provider.provider_key)}</p>
                     </div>
-                    <Badge className="rounded-sm border-[#3a455c] bg-transparent font-mono text-[9px] uppercase text-slate-500">{providerConnectionLabel(provider)}</Badge>
+                    <Badge className="rounded-xs border-[#3a455c] bg-transparent font-mono text-[9px] uppercase text-slate-500">{providerConnectionLabel(provider)}</Badge>
                   </div>
                   <div className="mt-3 flex flex-wrap gap-1.5">
                     <span className={cn("border px-2 py-1 text-[9px]", capabilities.discover ? "border-cyan-400/20 text-cyan-200" : "border-slate-600/30 text-slate-600")}>Discover</span>
@@ -432,7 +432,7 @@ function CoveragePath({
           <h4 className="mt-1 text-sm font-semibold text-slate-100">{title}</h4>
           <p className="mt-1 max-w-xl text-[11px] leading-5 text-slate-500">{description}</p>
         </div>
-        <Badge className={cn("rounded-sm font-mono text-[9px] uppercase", tone === "mint" ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-200" : "border-amber-400/25 bg-amber-400/10 text-amber-200")}>
+        <Badge className={cn("rounded-xs font-mono text-[9px] uppercase", tone === "mint" ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-200" : "border-amber-400/25 bg-amber-400/10 text-amber-200")}>
           {mode}
         </Badge>
       </div>
@@ -679,7 +679,7 @@ function ConnectorProofWorkspace({
                 <div className="text-xs font-semibold text-slate-200">Connector pull</div>
                 <div className="mt-1 font-mono text-[9px] text-slate-600">{formatDate(selectedEvaluation?.latest_pull?.created_at)}</div>
               </div>
-              <Badge className="rounded-sm border-amber-400/25 bg-amber-400/10 font-mono text-[9px] uppercase text-amber-200">
+              <Badge className="rounded-xs border-amber-400/25 bg-amber-400/10 font-mono text-[9px] uppercase text-amber-200">
                 {sentenceCase(selectedEvaluation?.latest_pull?.status || "Unknown")}
               </Badge>
             </div>
@@ -700,7 +700,7 @@ function ConnectorProofWorkspace({
                     <div className="text-xs font-semibold text-slate-200">Managed Chrome action</div>
                     <div className="mt-1 font-mono text-[9px] text-slate-600">{formatDate(action.created_at)}</div>
                   </div>
-                  <Badge className={cn("rounded-sm font-mono text-[9px] uppercase", isBlocked ? "border-rose-400/30 bg-rose-400/10 text-rose-200" : "border-emerald-400/25 bg-emerald-400/10 text-emerald-200")}>
+                  <Badge className={cn("rounded-xs font-mono text-[9px] uppercase", isBlocked ? "border-rose-400/30 bg-rose-400/10 text-rose-200" : "border-emerald-400/25 bg-emerald-400/10 text-emerald-200")}>
                     {isBlocked ? "Pre-Action Blocked" : action.decision_badge || sentenceCase(action.decision)}
                   </Badge>
                 </div>
@@ -728,7 +728,7 @@ function ConnectorProofWorkspace({
                   <div className="text-xs font-semibold text-slate-200">No inline Gmail action observed</div>
                   {action ? (
                     <Badge className={cn(
-                      "rounded-sm font-mono text-[9px] uppercase",
+                      "rounded-xs font-mono text-[9px] uppercase",
                       hasTelemetryOnlyAction
                         ? "border-amber-400/25 bg-amber-400/10 text-amber-200"
                         : "border-slate-500/30 bg-slate-500/10 text-slate-300",

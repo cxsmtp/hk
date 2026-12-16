@@ -75,7 +75,7 @@ export function BrandLogo({ className = "h-9 w-9 rounded-xl" }: { className?: st
         onContextMenu={block}
         onDragStart={block}
         onCopy={block}
-        className={`block shrink-0 cursor-zoom-in select-none overflow-hidden bg-white outline-none transition-transform duration-200 hover:scale-110 focus-visible:ring-2 focus-visible:ring-orange-400 ${className}`}
+        className={`block shrink-0 cursor-zoom-in select-none overflow-hidden bg-white outline-hidden transition-transform duration-200 hover:scale-110 focus-visible:ring-2 focus-visible:ring-orange-400 ${className}`}
         style={picture}
       />
       {mounted && at

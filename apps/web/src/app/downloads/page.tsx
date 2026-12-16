@@ -198,7 +198,7 @@ function McpProxyCard({ item }: { item: DownloadItem }) {
 }
 
 const MCP_SELECT =
-  "h-9 w-full rounded-md border border-[#1e2433] bg-[#0e1018] px-2 text-sm text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400";
+  "h-9 w-full rounded-md border border-[#1e2433] bg-[#0e1018] px-2 text-sm text-slate-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-400";
 
 function McpConfigGenerator() {
   const [client, setClient] = useState<McpClient>("claude-desktop");

@@ -34,7 +34,7 @@ export function KpiStrip({ items }: { items: KpiItem[] }) {
                   <button
                     type="button"
                     aria-label={`${item.label} formula and source`}
-                    className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#3a4a65] bg-[#0f1218] text-[11px] font-semibold text-slate-300 transition hover:border-brand-400/60 hover:text-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/40"
+                    className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#3a4a65] bg-[#0f1218] text-[11px] font-semibold text-slate-300 transition hover:border-brand-400/60 hover:text-brand-200 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-400/40"
                   >
                     <CircleHelp className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>

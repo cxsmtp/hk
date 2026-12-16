@@ -57,7 +57,7 @@ function errorText(error: unknown): string {
 }
 
 function Chip({ className, children }: { className: string; children: ReactNode }) {
-  return <Badge className={cn("rounded-sm text-[10px] font-semibold", className)}>{children}</Badge>;
+  return <Badge className={cn("rounded-xs text-[10px] font-semibold", className)}>{children}</Badge>;
 }
 
 export function DriveAgentAccessSection() {

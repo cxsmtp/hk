@@ -68,7 +68,7 @@ function PathRow({ path }: { path: ControlCoveragePath }) {
             <div key={assertion.assertion_id} className="border border-[#252e42] bg-[#121823] p-3">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs font-semibold capitalize text-slate-200">{assertion.dimension}</span>
-                <span className={`rounded-sm border px-2 py-1 font-mono text-[9px] uppercase tracking-wider ${stateClass(assertion.state)}`}>
+                <span className={`rounded-xs border px-2 py-1 font-mono text-[9px] uppercase tracking-wider ${stateClass(assertion.state)}`}>
                   {stateLabel(assertion.state)}
                 </span>
               </div>
@@ -77,7 +77,7 @@ function PathRow({ path }: { path: ControlCoveragePath }) {
               {assertion.evidence_refs.length ? (
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {assertion.evidence_refs.map((reference) => (
-                    <span key={reference} className="max-w-full truncate rounded-sm bg-cyan-400/[0.07] px-2 py-1 font-mono text-[9px] text-cyan-200/80" title={reference}>
+                    <span key={reference} className="max-w-full truncate rounded-xs bg-cyan-400/[0.07] px-2 py-1 font-mono text-[9px] text-cyan-200/80" title={reference}>
                       {reference}
                     </span>
                   ))}

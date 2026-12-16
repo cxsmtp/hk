@@ -236,7 +236,7 @@ function ReportBody({ report }: { report: ValueReport }) {
     <div className="space-y-5">
       <section data-ui="value-report-answer" className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0a0f16] p-5 sm:p-7">
         <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-orange-300">{report.headline.kicker}</p>
-        <p className="mt-2 max-w-4xl text-2xl font-semibold leading-tight tracking-[-0.025em] text-slate-100 sm:text-3xl">{report.headline.sentence}.</p>
+        <p className="mt-2 max-w-4xl text-2xl font-semibold leading-tight tracking-[-0.025em] text-slate-100 sm:text-3xl sm:leading-9">{report.headline.sentence}.</p>
         <div className="mt-4 flex h-1 w-24 overflow-hidden rounded-full" aria-hidden="true">
           <span className="w-1/2 bg-brand-500" />
           <span className="w-1/2 bg-blue-500" />

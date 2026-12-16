@@ -363,7 +363,7 @@ export function AIEstateIntelligence() {
                 {loadState === "loading" ? "Loading" : loadState === "ready" ? "Current snapshot" : loadState === "stale" ? "Stale snapshot" : "Unavailable"}
               </span>
             </div>
-            <h1 className="max-w-2xl font-serif text-4xl leading-[0.98] tracking-[-0.035em] text-white md:text-5xl">
+            <h1 className="max-w-2xl font-serif text-4xl leading-[0.98] tracking-[-0.035em] text-white md:text-5xl md:leading-none">
               AI estate inventory
             </h1>
             <p className="mt-4 max-w-2xl text-sm leading-6 text-slate-400">
@@ -398,7 +398,7 @@ export function AIEstateIntelligence() {
                 </div>
                 <label className="flex min-w-[230px] items-center gap-2 rounded-xl border border-white/[0.08] bg-black/20 px-3 py-2">
                   <Search className="h-4 w-4 text-slate-500" />
-                  <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search estate" className="w-full bg-transparent text-xs text-slate-200 outline-none placeholder:text-slate-600" />
+                  <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search estate" className="w-full bg-transparent text-xs text-slate-200 outline-hidden placeholder:text-slate-600" />
                 </label>
               </div>
               <div className="divide-y divide-white/[0.055]">
