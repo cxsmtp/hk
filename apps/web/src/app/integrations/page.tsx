@@ -856,7 +856,7 @@ export default function IntegrationsPage() {
           <label htmlFor="connector-provider" className="text-xs font-medium text-slate-400">Provider</label>
           <select
             id="connector-provider"
-            className="mt-1 h-10 w-full rounded-md border border-[#303a50] bg-[#0b1018] px-3 text-sm text-slate-200 outline-none focus:border-brand-400/60 focus:ring-1 focus:ring-brand-400/30"
+            className="mt-1 h-10 w-full rounded-md border border-[#303a50] bg-[#0b1018] px-3 text-sm text-slate-200 outline-hidden focus:border-brand-400/60 focus:ring-1 focus:ring-brand-400/30"
             value={selectedProvider}
             onChange={(event) => chooseProvider(event.target.value)}
           >
@@ -945,7 +945,7 @@ export default function IntegrationsPage() {
                   ) : field.kind === "multiline" ? (
                     <textarea
                       id={`setup-${field.key}`}
-                      className="mt-1 h-24 w-full rounded-md border border-[#1e2433] bg-[#0e1018] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+                      className="mt-1 h-24 w-full rounded-md border border-[#1e2433] bg-[#0e1018] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-400"
                       value={setupValues[field.key] ?? ""}
                       onChange={(event) => setSetupValues((current) => ({ ...current, [field.key]: event.target.value }))}
                       spellCheck={false}
@@ -955,7 +955,7 @@ export default function IntegrationsPage() {
                   ) : field.kind === "secret_multiline" ? (
                     <textarea
                       id={`setup-${field.key}`}
-                      className="mt-1 h-24 w-full rounded-md border border-[#1e2433] bg-[#0e1018] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+                      className="mt-1 h-24 w-full rounded-md border border-[#1e2433] bg-[#0e1018] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-400"
                       value={setupValues[field.key] ?? ""}
                       onChange={(event) => setSetupValues((current) => ({ ...current, [field.key]: event.target.value }))}
                       spellCheck={false}

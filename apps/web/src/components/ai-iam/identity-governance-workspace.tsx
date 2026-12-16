@@ -245,7 +245,7 @@ export function IdentityGovernanceWorkspace({
           <select
             value={statusFilter}
             onChange={(event) => setStatusFilter(event.target.value)}
-            className="h-10 rounded-md border border-[#303a50] bg-[#0b1018] px-3 text-sm text-slate-200 outline-none focus:border-orange-400/60"
+            className="h-10 rounded-md border border-[#303a50] bg-[#0b1018] px-3 text-sm text-slate-200 outline-hidden focus:border-orange-400/60"
           >
             <option value="all">All statuses</option>
             {statuses.map((status) => <option key={status} value={status}>{humanize(status)}</option>)}
@@ -269,7 +269,7 @@ export function IdentityGovernanceWorkspace({
                   <span className="block truncate text-sm font-semibold text-slate-100">{agent.name}</span>
                   <span className="mt-1 block truncate font-mono text-[10px] text-slate-600">{agent.id}</span>
                 </button>
-                <Badge className={cn("shrink-0 rounded-sm font-mono text-[9px] uppercase", statusTone(agent.status))}>{humanize(agent.status)}</Badge>
+                <Badge className={cn("shrink-0 rounded-xs font-mono text-[9px] uppercase", statusTone(agent.status))}>{humanize(agent.status)}</Badge>
               </div>
               <dl className="grid grid-cols-2 gap-3 text-xs">
                 <div><dt className="text-slate-600">Owner</dt><dd className={cn("mt-1 truncate", profile?.owner?.trim() ? "text-slate-300" : "font-medium text-amber-200")}>{profile?.owner?.trim() || "Unknown owner"}</dd></div>
@@ -314,7 +314,7 @@ export function IdentityGovernanceWorkspace({
                       <span className="mt-1 block font-mono text-[10px] text-slate-600">{agent.id}</span>
                     </button>
                     <div className="mt-2 flex items-center gap-2">
-                      <Badge className={cn("rounded-sm font-mono text-[9px] uppercase", statusTone(agent.status))}>{humanize(agent.status)}</Badge>
+                      <Badge className={cn("rounded-xs font-mono text-[9px] uppercase", statusTone(agent.status))}>{humanize(agent.status)}</Badge>
                       <span className="text-[10px] text-slate-600">{humanize(profile?.type || agent.agent_type || "agent")}</span>
                     </div>
                   </td>
@@ -383,7 +383,7 @@ export function IdentityGovernanceWorkspace({
               <article key={`${event.id}:violation-mobile`} className="space-y-3 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-100">{humanize(event.final_decision)}</p><p className="mt-1 truncate text-xs text-slate-500">{event.tool_name || event.api_endpoint || "Unknown action surface"}</p></div>
-                  <Badge className={cn("rounded-sm font-mono text-[9px] uppercase", statusTone(event.final_decision))}>{humanize(event.final_decision)}</Badge>
+                  <Badge className={cn("rounded-xs font-mono text-[9px] uppercase", statusTone(event.final_decision))}>{humanize(event.final_decision)}</Badge>
                 </div>
                 <dl className="grid grid-cols-2 gap-3 text-xs">
                   <div><dt className="text-slate-600">Identity</dt><dd className="mt-1 truncate text-slate-300">{event.actor_id || "Unknown"}</dd></div>
@@ -401,7 +401,7 @@ export function IdentityGovernanceWorkspace({
               <tbody className="divide-y divide-[#20293a]">
                 {visibleViolations.map((event) => (
                   <tr key={event.id} className="transition hover:bg-white/[0.025]">
-                    <td className="px-6 py-4"><Badge className={cn("rounded-sm font-mono text-[9px] uppercase", statusTone(event.final_decision))}>{humanize(event.final_decision)}</Badge></td>
+                    <td className="px-6 py-4"><Badge className={cn("rounded-xs font-mono text-[9px] uppercase", statusTone(event.final_decision))}>{humanize(event.final_decision)}</Badge></td>
                     <td className="px-4 py-4 text-sm font-medium text-slate-200">{event.actor_id || "Unknown"}</td>
                     <td className="px-4 py-4 text-xs text-slate-400">{event.tool_name || event.api_endpoint || "Unknown"}</td>
                     <td className="px-4 py-4 max-w-48 truncate text-xs text-slate-400">{event.policy_version_id || "Unknown"}</td>
@@ -483,7 +483,7 @@ export function IdentityGovernanceWorkspace({
                         <p className="text-sm font-semibold text-slate-100">{humanize(event.final_decision)}</p>
                         <p className="mt-1 text-xs text-slate-500">{event.tool_name || event.api_endpoint || "Unknown action surface"}</p>
                       </div>
-                      <Badge className={cn("rounded-sm font-mono text-[9px] uppercase", statusTone(event.final_decision))}>{humanize(event.final_decision)}</Badge>
+                      <Badge className={cn("rounded-xs font-mono text-[9px] uppercase", statusTone(event.final_decision))}>{humanize(event.final_decision)}</Badge>
                     </div>
                     <dl className="mt-4 grid gap-2 text-xs sm:grid-cols-2">
                       <div><dt className="text-slate-600">Policy</dt><dd className="mt-1 break-all text-slate-300">{event.policy_version_id || "Unknown"}</dd></div>

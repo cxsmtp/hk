@@ -82,7 +82,7 @@ export function MobileLifecycleNav() {
       {mounted ? createPortal(<>
       <div
         className={cn(
-          "fixed inset-0 z-[70] bg-[#030612]/70 backdrop-blur-sm transition-opacity duration-200",
+          "fixed inset-0 z-[70] bg-[#030612]/70 backdrop-blur-xs transition-opacity duration-200",
           open ? "opacity-100" : "pointer-events-none invisible opacity-0",
         )}
         onClick={() => setOpen(false)}

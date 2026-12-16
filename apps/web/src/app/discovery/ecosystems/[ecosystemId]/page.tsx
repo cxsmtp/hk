@@ -329,7 +329,7 @@ export default function EvidenceResolvedEcosystemPage() {
                 <span className="rounded-full border border-emerald-300/15 bg-emerald-300/[0.05] px-3 py-1 font-mono text-[8px] uppercase tracking-[0.16em] text-emerald-100">{formatDiscoveryLabel(ecosystem.resolution_state)}</span>
                 <span className="rounded-full border border-white/[0.08] bg-white/[0.025] px-3 py-1 font-mono text-[8px] uppercase tracking-[0.16em] text-slate-400">v{ecosystem.methodology_version}</span>
               </div>
-              <h2 className="mt-6 max-w-3xl text-2xl font-medium leading-tight tracking-[-0.025em] text-white lg:text-4xl">Why Hawk believes this ecosystem exists</h2>
+              <h2 className="mt-6 max-w-3xl text-2xl font-medium leading-tight tracking-[-0.025em] text-white lg:text-4xl lg:leading-10">Why Hawk believes this ecosystem exists</h2>
               <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-400">{ecosystem.why.statement}</p>
               <div className="mt-6 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                 {heroStats.map(({ label, value, Icon }) => (

@@ -23,7 +23,7 @@ export function ImprovementList({ improvements }: { improvements: ControlCoverag
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h4 className="text-sm font-semibold capitalize text-slate-100">{humanize(item.deployment_type)}</h4>
-                    <span className="rounded-sm border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-amber-200">
+                    <span className="rounded-xs border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-amber-200">
                       Conditional
                     </span>
                   </div>
@@ -35,7 +35,7 @@ export function ImprovementList({ improvements }: { improvements: ControlCoverag
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {item.dimensions.map((dimension) => (
-                  <span key={dimension} className="rounded-sm bg-[#20283a] px-2 py-1 text-[10px] capitalize text-slate-300">
+                  <span key={dimension} className="rounded-xs bg-[#20283a] px-2 py-1 text-[10px] capitalize text-slate-300">
                     {dimension}
                   </span>
                 ))}

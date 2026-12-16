@@ -181,14 +181,14 @@ export function ValidateWorkspace() {
         <div className="mt-5 grid gap-3 lg:grid-cols-[1fr_1fr_auto]">
           <label className="rounded-2xl border border-white/[0.07] bg-black/15 p-3">
             <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Control test</span>
-            <select value={selectedDefinition?.id || ""} onChange={(event) => setSelectedDefinitionId(event.target.value)} className="mt-2 w-full rounded-xl border border-white/[0.08] bg-[#080c12] px-3 py-2 text-sm text-white outline-none">
+            <select value={selectedDefinition?.id || ""} onChange={(event) => setSelectedDefinitionId(event.target.value)} className="mt-2 w-full rounded-xl border border-white/[0.08] bg-[#080c12] px-3 py-2 text-sm text-white outline-hidden">
               {!definitions.length ? <option value="">No tests loaded</option> : null}
               {definitions.map((definition) => <option key={definition.id} value={definition.id}>{definition.name}</option>)}
             </select>
           </label>
           <label className="rounded-2xl border border-white/[0.07] bg-black/15 p-3">
             <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Target AI system</span>
-            <select value={selectedSystem?.id || ""} onChange={(event) => setSelectedSystemId(event.target.value)} className="mt-2 w-full rounded-xl border border-white/[0.08] bg-[#080c12] px-3 py-2 text-sm text-white outline-none">
+            <select value={selectedSystem?.id || ""} onChange={(event) => setSelectedSystemId(event.target.value)} className="mt-2 w-full rounded-xl border border-white/[0.08] bg-[#080c12] px-3 py-2 text-sm text-white outline-hidden">
               {!systems.length ? <option value="">No AI systems loaded</option> : null}
               {systems.map((system) => <option key={system.id} value={system.id}>{system.name}</option>)}
             </select>

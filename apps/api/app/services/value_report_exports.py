@@ -10,7 +10,7 @@ Both the page and the deck tell the story in the same order: cover; the answer; 
 what Hawk AI did; value (ranges and the assumptions); adoption and administrator activity; success criteria; proven
 in this POV beside what comes next; next steps. Every page has the same frame: an uppercase kicker, the title, a
 short two-colour rule, and a footer band with "Hawk AI", the customer and the page number. Long lists continue on the
-next page ("1 of 2"). Hawk AI's colours (the console's: apps/web/src/styles/theme.css and tailwind.config.ts).
+next page ("1 of 2"). Hawk AI's colours (the console's: apps/web/src/styles/theme.css and the @theme block of src/app/globals.css).
 """
 
 from __future__ import annotations

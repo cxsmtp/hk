@@ -76,7 +76,7 @@ export function JumpTo() {
         <kbd className="hidden rounded border border-[#2a3348] px-1.5 py-0.5 font-mono text-[10px] text-slate-500 xl:inline">Ctrl K</kbd>
       </button>
       {open ? (
-        <div className="hawk-overlay fixed inset-0 z-[80] flex items-start justify-center bg-[#030612]/60 px-4 pt-[max(12vh,env(safe-area-inset-top))] backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && close()}>
+        <div className="hawk-overlay fixed inset-0 z-[80] flex items-start justify-center bg-[#030612]/60 px-4 pt-[max(12vh,env(safe-area-inset-top))] backdrop-blur-xs" onMouseDown={(event) => event.target === event.currentTarget && close()}>
           <div role="dialog" aria-label="Jump to" className="w-[min(620px,94vw)] overflow-hidden rounded-2xl border border-[#263047] bg-[#0b1220] shadow-2xl">
             <div className="flex items-center gap-2 border-b border-[#1e2433] px-4 py-3">
               <Search className="h-4 w-4 text-slate-500" />
@@ -96,7 +96,7 @@ export function JumpTo() {
                 }}
                 placeholder="Jump to a page…"
                 autoComplete="off"
-                className="w-full bg-transparent text-sm text-slate-100 outline-none placeholder:text-slate-500"
+                className="w-full bg-transparent text-sm text-slate-100 outline-hidden placeholder:text-slate-500"
               />
               <kbd className="rounded border border-[#2a3348] px-1.5 py-0.5 font-mono text-[10px] text-slate-500">Esc</kbd>
             </div>

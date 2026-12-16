@@ -2,6 +2,13 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.61 — pending · [#PR](https://github.com/cxsmtp/hk/pull/PR)
+
+Dependency update: the console's styling engine, Tailwind CSS 4 (from 3.4). Pages look the same as before (Dependabot #77).
+
+- **Tailwind CSS 4.** Its settings now live in the console's stylesheet instead of `tailwind.config.ts`, and it no longer needs autoprefixer. Classes Tailwind 4 renamed are updated (`rounded-sm`, `outline-none`, `backdrop-blur-sm`); the automatic upgrade tool was not used, because it also rewrote words in ordinary page text and code that only looked like class names.
+- **Same layout.** Every page was captured in light and dark before and after, and on the pages that differed the size and place of every element compared. Tailwind 4 changed four defaults that moved things by a few pixels; each is put back: the gap between stacked items (`space-y-*`, by a generated stylesheet a test keeps in step), the text sizes' line heights, the look of a file picker's "Choose files" button, and table cells' padding. Four headings whose size grows on wider screens keep their old line height. Colour contrast is unchanged on every page.
+
 ## HK-00.03.60 — 2026-12-15 23:33 UTC · [#89](https://github.com/cxsmtp/hk/pull/89)
 
 Dependency updates: the server images' Python, and the extension's test runner.

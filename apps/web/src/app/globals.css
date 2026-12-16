@@ -1,528 +1,602 @@
-@import "../styles/theme.css";
-@import "../styles/light-theme.generated.css";
-@import "reactflow/dist/style.css";
+/*
+ * Tailwind CSS 4 puts its styles in cascade layers (theme, base, components, utilities), and any style outside a layer
+ * beats every layered one. With Tailwind 3 everything was in one cascade, ordered as written here, so each part below
+ * is placed in the layer that keeps the order it had:
+ * - the colour variables, React Flow's styles: before Tailwind's reset (base);
+ * - the generated light look: in utilities, before Tailwind's utilities, winning on its more specific selectors;
+ * - Tailwind 3's spacing between children (space-y-*): in utilities, right after Tailwind's own, which it replaces
+ *   (scripts/gen-space-compat.mjs explains why);
+ * - the rest of this file: in utilities, after Tailwind's utilities, as it came after them before.
+ */
+@layer theme, base, components, utilities;
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "../styles/theme.css" layer(base);
+@import "reactflow/dist/style.css" layer(base);
+@import "../styles/light-theme.generated.css" layer(utilities);
 
-html {
-  -webkit-text-size-adjust: 100%;
-  text-size-adjust: 100%;
-  color-scheme: dark;
+@import "tailwindcss";
+@import "../styles/space-compat.generated.css" layer(utilities);
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  --color-brand-50: #fff7ed;
+  --color-brand-100: #ffedd5;
+  --color-brand-200: #fed7aa;
+  --color-brand-300: #fdba74;
+  --color-brand-400: #fb923c;
+  --color-brand-500: #f97316;
+  --color-brand-600: #ea580c;
+  --color-brand-700: #c2410c;
+  --color-brand-800: #9a3412;
+  --color-brand-900: #7c2d12;
+
+  --font-sans: Syne, ui-sans-serif, system-ui;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular;
+
+  --shadow-panel: 0 18px 40px rgba(3, 6, 20, 0.4);
+
+  /* Tailwind 3's line heights, in rem. Tailwind 4 gives these as ratios (text-sm: 1.25/0.875), which a child with its
+     own size (text-[10px]) inherits as a ratio, so its line gets shorter; Tailwind 3's inherit as a fixed height. */
+  --text-xs--line-height: 1rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl--line-height: 2rem;
+  --text-3xl--line-height: 2.25rem;
+  --text-4xl--line-height: 2.5rem;
 }
 
-body {
-  overflow-wrap: break-word;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  /* With viewport-fit=cover (layout.tsx), keep clear of a phone's notch in landscape. */
-  padding-left: env(safe-area-inset-left);
-  padding-right: env(safe-area-inset-right);
-  background:
-    radial-gradient(circle at 20% 0%, rgba(249, 115, 22, 0.14) 0, transparent 45%),
-    radial-gradient(circle at 90% 5%, rgba(59, 130, 246, 0.12) 0, transparent 45%),
-    hsl(var(--background));
-  color: hsl(var(--foreground));
-  font-family: "Syne", "Manrope", system-ui, sans-serif;
-  min-height: 100vh;
-  min-height: 100dvh;
-}
-
-* {
-  border-color: hsl(var(--border));
-}
-
-/* Dark look: pages that still use slate + white utility classes (written for a light page) are brought in line. */
-:root:not([data-theme="light"]) .text-slate-900 {
-  color: #f1f5f9 !important;
-}
-
-:root:not([data-theme="light"]) .text-slate-800 {
-  color: #e2e8f0 !important;
-}
-
-:root:not([data-theme="light"]) .text-slate-700,
-:root:not([data-theme="light"]) .text-slate-600,
-:root:not([data-theme="light"]) .text-slate-500,
-:root:not([data-theme="light"]) .text-slate-400 {
-  color: #94a3b8 !important;
-}
-
-:root:not([data-theme="light"]) .bg-white {
-  background-color: #13161f !important;
-}
-
-:root:not([data-theme="light"]) .bg-white\/80,
-:root:not([data-theme="light"]) .bg-white\/90 {
-  background-color: rgba(19, 22, 31, 0.9) !important;
-}
-
-:root:not([data-theme="light"]) .bg-slate-100 {
-  background-color: #0e1018 !important;
-}
-
-:root:not([data-theme="light"]) .bg-slate-50 {
-  background-color: #101524 !important;
-}
-
-:root:not([data-theme="light"]) .border-slate-200 {
-  border-color: #2a3348 !important;
-}
-
-/* Boost contrast on custom dark-border utilities used across cards/tables. */
-:root:not([data-theme="light"]) .border-\[\#1e2433\],
-:root:not([data-theme="light"]) .border-\[\#20283a\] {
-  border-color: #2a3348 !important;
-}
-
-:root:not([data-theme="light"]) .hover\:bg-brand-50:hover,
-:root:not([data-theme="light"]) .hover\:bg-brand-50\/60:hover,
-:root:not([data-theme="light"]) .hover\:bg-brand-100:hover {
-  background-color: rgba(249, 115, 22, 0.12) !important;
-}
-
-@keyframes hawk-evidence-river-arrival {
-  0% {
-    opacity: 0;
-    transform: translateX(28px) scale(0.92);
+/* Tailwind 4's reset changed defaults Tailwind 3 had: buttons get the pointer, placeholders a grey, a file picker's
+   "Choose files" button keeps the browser's own look (Tailwind 4 strips it to bare text), and table cells their 1px. */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
   }
-  65% {
-    opacity: 1;
-    transform: translateX(-3px) scale(1.02);
+  input::placeholder,
+  textarea::placeholder {
+    color: #9ca3af;
   }
-  100% {
-    opacity: 1;
-    transform: translateX(0) scale(1);
+  /* Tailwind 3 kept the browser's button but in the page's font, which sets the picker's height. */
+  ::file-selector-button {
+    all: revert;
+    appearance: button;
+    font: inherit;
+  }
+  /* Tailwind 3 left table cells their 1px padding (Chromium sets it from the table, so revert cannot bring it back)
+     and list options the browser's; Tailwind 4 resets every padding. */
+  th,
+  td {
+    padding: 1px;
+  }
+  option,
+  optgroup {
+    padding: revert;
   }
 }
 
-.hawk-evidence-river-new {
-  animation: hawk-evidence-river-arrival 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
+@layer utilities {
 
-.hawk-evidence-river .react-flow__node {
-  cursor: pointer;
-}
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    color-scheme: dark;
+  }
 
-.hawk-evidence-river .react-flow__node.selected .hawk-evidence-river-node {
-  border-color: rgba(251, 191, 36, 0.85);
-  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.12), 0 22px 60px rgba(0, 0, 0, 0.48);
-}
+  body {
+    overflow-wrap: break-word;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    /* With viewport-fit=cover (layout.tsx), keep clear of a phone's notch in landscape. */
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    background:
+      radial-gradient(circle at 20% 0%, rgba(249, 115, 22, 0.14) 0, transparent 45%),
+      radial-gradient(circle at 90% 5%, rgba(59, 130, 246, 0.12) 0, transparent 45%),
+      hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-family: "Syne", "Manrope", system-ui, sans-serif;
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
 
-/* An event reached with Tab shows where focus is (React Flow sets outline: none on its nodes). */
-.hawk-evidence-river .react-flow__node:focus-visible {
-  outline: none;
-}
+  * {
+    border-color: hsl(var(--border));
+  }
 
-.hawk-evidence-river .react-flow__node:focus-visible .hawk-evidence-river-node {
-  border-color: rgba(251, 146, 60, 0.95);
-  box-shadow: 0 0 0 3px rgba(251, 146, 60, 0.55), 0 22px 60px rgba(0, 0, 0, 0.48);
-}
+  /* Dark look: pages that still use slate + white utility classes (written for a light page) are brought in line. */
+  :root:not([data-theme="light"]) .text-slate-900 {
+    color: #f1f5f9 !important;
+  }
 
-/* The flow layer of each link moves while the river runs (as React Flow's animated edges do). */
-.hawk-evidence-river .hawk-evidence-river-flowing {
-  stroke-dasharray: 5;
-  animation: dashdraw 0.5s linear infinite;
-}
+  :root:not([data-theme="light"]) .text-slate-800 {
+    color: #e2e8f0 !important;
+  }
 
-.hawk-evidence-river .react-flow__handle {
-  opacity: 0;
-}
+  :root:not([data-theme="light"]) .text-slate-700,
+  :root:not([data-theme="light"]) .text-slate-600,
+  :root:not([data-theme="light"]) .text-slate-500,
+  :root:not([data-theme="light"]) .text-slate-400 {
+    color: #94a3b8 !important;
+  }
 
-.hawk-evidence-river-paused .hawk-evidence-river-flowing,
-.hawk-evidence-river-paused .hawk-evidence-river-new {
-  animation-play-state: paused;
-}
+  :root:not([data-theme="light"]) .bg-white {
+    background-color: #13161f !important;
+  }
 
-@media (prefers-reduced-motion: reduce) {
-  .hawk-evidence-river-new,
+  :root:not([data-theme="light"]) .bg-white\/80,
+  :root:not([data-theme="light"]) .bg-white\/90 {
+    background-color: rgba(19, 22, 31, 0.9) !important;
+  }
+
+  :root:not([data-theme="light"]) .bg-slate-100 {
+    background-color: #0e1018 !important;
+  }
+
+  :root:not([data-theme="light"]) .bg-slate-50 {
+    background-color: #101524 !important;
+  }
+
+  :root:not([data-theme="light"]) .border-slate-200 {
+    border-color: #2a3348 !important;
+  }
+
+  /* Boost contrast on custom dark-border utilities used across cards/tables. */
+  :root:not([data-theme="light"]) .border-\[\#1e2433\],
+  :root:not([data-theme="light"]) .border-\[\#20283a\] {
+    border-color: #2a3348 !important;
+  }
+
+  :root:not([data-theme="light"]) .hover\:bg-brand-50:hover,
+  :root:not([data-theme="light"]) .hover\:bg-brand-50\/60:hover,
+  :root:not([data-theme="light"]) .hover\:bg-brand-100:hover {
+    background-color: rgba(249, 115, 22, 0.12) !important;
+  }
+
+  @keyframes hawk-evidence-river-arrival {
+    0% {
+      opacity: 0;
+      transform: translateX(28px) scale(0.92);
+    }
+    65% {
+      opacity: 1;
+      transform: translateX(-3px) scale(1.02);
+    }
+    100% {
+      opacity: 1;
+      transform: translateX(0) scale(1);
+    }
+  }
+
+  .hawk-evidence-river-new {
+    animation: hawk-evidence-river-arrival 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .hawk-evidence-river .react-flow__node {
+    cursor: pointer;
+  }
+
+  .hawk-evidence-river .react-flow__node.selected .hawk-evidence-river-node {
+    border-color: rgba(251, 191, 36, 0.85);
+    box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.12), 0 22px 60px rgba(0, 0, 0, 0.48);
+  }
+
+  /* An event reached with Tab shows where focus is (React Flow sets outline: none on its nodes). */
+  .hawk-evidence-river .react-flow__node:focus-visible {
+    outline: none;
+  }
+
+  .hawk-evidence-river .react-flow__node:focus-visible .hawk-evidence-river-node {
+    border-color: rgba(251, 146, 60, 0.95);
+    box-shadow: 0 0 0 3px rgba(251, 146, 60, 0.55), 0 22px 60px rgba(0, 0, 0, 0.48);
+  }
+
+  /* The flow layer of each link moves while the river runs (as React Flow's animated edges do). */
   .hawk-evidence-river .hawk-evidence-river-flowing {
-    animation: none !important;
+    stroke-dasharray: 5;
+    animation: dashdraw 0.5s linear infinite;
   }
-}
 
-/* ---- Responsive foundations (every page, every browser) ------------------------------------------------------------ */
+  .hawk-evidence-river .react-flow__handle {
+    opacity: 0;
+  }
 
-/* Grid items may shrink below their content's widest word or table (the usual cause of a page wider than a phone). */
-:where(.grid, .inline-grid) > * {
-  min-width: 0;
-}
+  .hawk-evidence-river-paused .hawk-evidence-river-flowing,
+  .hawk-evidence-river-paused .hawk-evidence-river-new {
+    animation-play-state: paused;
+  }
 
-/* Media and long words never push the page wider than the window. */
-img,
-video,
-canvas,
-iframe {
-  max-width: 100%;
-}
-/* break-word, not anywhere: a long id still wraps, but a table's columns keep their natural widths. */
-code,
-kbd,
-samp,
-pre,
-.font-mono,
-td,
-dd {
-  overflow-wrap: break-word;
-}
-pre {
-  white-space: pre-wrap;
-}
+  @media (prefers-reduced-motion: reduce) {
+    .hawk-evidence-river-new,
+    .hawk-evidence-river .hawk-evidence-river-flowing {
+      animation: none !important;
+    }
+  }
 
-/* Text for screen readers only (Tailwind's sr-only) is placed absolutely where it would have been: inside a wide
-   table that scrolls, that can be past the window's edge, and an absolute box is not cut off by a scroll box that is
-   not itself positioned, so the whole page scrolled sideways. Pinned to its container's corner instead (anything
-   focusable keeps Tailwind's placement, so focusing it never jumps the page). */
-.sr-only:not(:is(a, button, input, select, textarea, [tabindex])) {
-  left: 0;
-  top: 0;
-}
+  /* ---- Responsive foundations (every page, every browser) ------------------------------------------------------------ */
 
-/* A visible focus ring for keyboard users wherever a control has not drawn its own. */
-:where(a, button, summary, [role="button"], [tabindex]):focus-visible {
-  outline: 2px solid rgba(251, 146, 60, 0.9);
-  outline-offset: 2px;
-}
+  /* Grid items may shrink below their content's widest word or table (the usual cause of a page wider than a phone). */
+  :where(.grid, .inline-grid) > * {
+    min-width: 0;
+  }
 
-/* Form controls: the same look in Safari, Chrome, Edge and Firefox. */
-:where(input[type="search"]) {
-  -webkit-appearance: none;
-  appearance: none;
-}
-:where(input[type="search"])::-webkit-search-decoration {
-  -webkit-appearance: none;
-}
-:where(input[type="date"], input[type="datetime-local"], input[type="time"]) {
-  min-height: 2.5rem;
-  color-scheme: dark;
-}
-:where(input, select, textarea, button) {
-  max-width: 100%;
-}
+  /* Media and long words never push the page wider than the window. */
+  img,
+  video,
+  canvas,
+  iframe {
+    max-width: 100%;
+  }
+  /* break-word, not anywhere: a long id still wraps, but a table's columns keep their natural widths. */
+  code,
+  kbd,
+  samp,
+  pre,
+  .font-mono,
+  td,
+  dd {
+    overflow-wrap: break-word;
+  }
+  pre {
+    white-space: pre-wrap;
+  }
 
-/* The top bar's frosted glass (Safari needs the prefixed property). */
-.hawk-topbar {
-  padding-top: max(0.625rem, env(safe-area-inset-top));
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-}
-@media (min-width: 1024px) {
+  /* Text for screen readers only (Tailwind's sr-only) is placed absolutely where it would have been: inside a wide
+     table that scrolls, that can be past the window's edge, and an absolute box is not cut off by a scroll box that is
+     not itself positioned, so the whole page scrolled sideways. Pinned to its container's corner instead (anything
+     focusable keeps Tailwind's placement, so focusing it never jumps the page). */
+  .sr-only:not(:is(a, button, input, select, textarea, [tabindex])) {
+    left: 0;
+    top: 0;
+  }
+
+  /* A visible focus ring for keyboard users wherever a control has not drawn its own. */
+  :where(a, button, summary, [role="button"], [tabindex]):focus-visible {
+    outline: 2px solid rgba(251, 146, 60, 0.9);
+    outline-offset: 2px;
+  }
+
+  /* Form controls: the same look in Safari, Chrome, Edge and Firefox. */
+  :where(input[type="search"]) {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  :where(input[type="search"])::-webkit-search-decoration {
+    -webkit-appearance: none;
+  }
+  :where(input[type="date"], input[type="datetime-local"], input[type="time"]) {
+    min-height: 2.5rem;
+    color-scheme: dark;
+  }
+  :where(input, select, textarea, button) {
+    max-width: 100%;
+  }
+
+  /* The top bar's frosted glass (Safari needs the prefixed property). */
   .hawk-topbar {
-    padding-top: max(0.875rem, env(safe-area-inset-top));
+    padding-top: max(0.625rem, env(safe-area-inset-top));
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
   }
-}
-.hawk-drawer {
-  padding-top: env(safe-area-inset-top);
-  padding-bottom: env(safe-area-inset-bottom);
-}
-.hawk-page {
-  padding-bottom: max(2rem, calc(env(safe-area-inset-bottom) + 1rem));
-}
-
-/* Dialogs fit the window, scroll inside themselves, and keep clear of the notch and the home bar. */
-dialog {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  max-width: calc(100vw - 1rem);
-  max-height: calc(100vh - 1rem);
-  max-height: calc(100dvh - 1rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-}
-
-@media (max-width: 767.98px) {
-  /* iOS Safari zooms into any field whose text is under 16 px: keep them at 16 on a phone. */
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
-  select,
-  textarea {
-    font-size: 16px !important;
+  @media (min-width: 1024px) {
+    .hawk-topbar {
+      padding-top: max(0.875rem, env(safe-area-inset-top));
+    }
   }
-}
-
-/* Tables become cards wherever they would not fit (always on a phone): one card a row, each cell under its column's
-   name. components/responsive-tables.tsx decides (data-cards="stack" or "table") and gives the names; a table that
-   must stay a grid says data-table="scroll" and keeps its own scroll box. */
-table[data-cards="stack"] {
-  display: block;
-  width: 100% !important;
-  min-width: 0 !important;
-  max-width: 100%;
-  border-collapse: separate;
-}
-table[data-cards="stack"] > thead,
-table[data-cards="stack"] tr[data-card-head] {
-  position: absolute !important;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-table[data-cards="stack"] > tbody,
-table[data-cards="stack"] > tfoot,
-table[data-cards="stack"] > caption {
-  display: block;
-  width: 100%;
-}
-table[data-cards="stack"] > tbody > tr,
-table[data-cards="stack"] > tfoot > tr {
-  display: block;
-  width: 100%;
-  margin: 0 0 0.625rem;
-  padding: 0.5rem 0.875rem;
-  border: 1px solid rgba(148, 163, 184, 0.16) !important;
-  border-radius: 0.75rem;
-  background: rgba(255, 255, 255, 0.022);
-}
-table[data-cards="stack"] > tbody > tr:first-child {
-  margin-top: 0.75rem;
-}
-table[data-cards="stack"] > tbody > tr:last-child {
-  margin-bottom: 0;
-}
-table[data-cards="stack"] > tbody > tr > :is(td, th),
-table[data-cards="stack"] > tfoot > tr > :is(td, th) {
-  position: relative;
-  display: block;
-  width: auto !important;
-  min-width: 0 !important;
-  max-width: none !important;
-  height: auto !important;
-  min-height: 2rem;
-  padding: 0.4rem 0 0.4rem calc(min(38%, 9.5rem) + 0.75rem) !important;
-  border: 0 !important;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.08) !important;
-  text-align: left !important;
-  white-space: normal !important;
-  overflow-wrap: anywhere;
-  background: transparent;
-}
-table[data-cards="stack"] > tbody > tr > :is(td, th):last-child {
-  border-bottom: 0 !important;
-}
-table[data-cards="stack"] > tbody > tr > :is(td, th)::before {
-  content: attr(data-label);
-  position: absolute;
-  left: 0;
-  top: 0.5rem;
-  width: min(38%, 9.5rem);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.45;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: #8a97ab;
-  overflow-wrap: break-word;
-}
-/* No column name (a tick box, an actions cell) or a cell across the whole row: the full width of the card. */
-table[data-cards="stack"] > tbody > tr > :is(td, th):not([data-label]),
-table[data-cards="stack"] > tbody > tr > :is(td, th)[data-label=""],
-table[data-cards="stack"] > tbody > tr > :is(td, th)[colspan]:not([colspan="1"]) {
-  padding-left: 0 !important;
-}
-table[data-cards="stack"] > tbody > tr > :is(td, th):not([data-label])::before,
-table[data-cards="stack"] > tbody > tr > :is(td, th)[data-label=""]::before,
-table[data-cards="stack"] > tbody > tr > :is(td, th)[colspan]:not([colspan="1"])::before {
-  content: none;
-}
-/* A cell with nothing in it and no column name (an unused tick box, an empty actions cell) is left out. */
-table[data-cards="stack"] > tbody > tr > :is(td, th):not([data-label]):empty,
-table[data-cards="stack"] > tbody > tr > :is(td, th)[data-label=""]:empty {
-  display: none;
-}
-/* An empty cell says so rather than leaving a gap. */
-table[data-cards="stack"] > tbody > tr > :is(td, th)[data-label]:not([data-label=""]):empty::after {
-  content: "—";
-  color: #64748b;
-}
-/* A box that only existed to scroll a wide table sideways has nothing left to scroll: it never scrolls (clip where
-   the browser has it, hidden before Safari 16). */
-:is(div, section):has(> table[data-cards="stack"]) {
-  overflow-x: hidden !important;
-  overflow-x: clip !important;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
+  .hawk-drawer {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
   }
-}
-
-/* The pages before the console: the full height of the window on iOS Safari too, clear of the notch. */
-.hawk-signin {
-  min-height: 100vh;
-  min-height: 100dvh;
-  padding-top: max(2.5rem, env(safe-area-inset-top));
-  padding-bottom: max(2.5rem, env(safe-area-inset-bottom));
-}
-
-/* A file to upload (Settings → Backups & health's restore, Settings → Licence and the deactivation page): a field
-   with a real button in it, readable in both looks, with a focus ring for the keyboard. The browser's own picker
-   button (::file-selector-button; ::-webkit-file-upload-button for older Safari, in a rule of its own so a browser
-   that does not know one selector keeps the other). */
-input[type="file"].hawk-file {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  padding: 4px;
-  font: inherit;
-  font-size: 14px;
-  line-height: 1.4;
-  color: #e6ecef;
-  background: #161e24;
-  border: 1px solid #36454f;
-  border-radius: 8px;
-  cursor: pointer;
-  outline: none;
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-input[type="file"].hawk-file:hover {
-  border-color: #fb923c;
-}
-input[type="file"].hawk-file:focus-visible {
-  border-color: #fb923c;
-  box-shadow: 0 0 0 3px rgba(251, 146, 60, 0.35);
-  outline: 2px solid transparent;
-}
-input[type="file"].hawk-file::file-selector-button {
-  min-height: 34px;
-  margin: 0 10px 0 0;
-  padding: 4px 14px;
-  font: inherit;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: #e6ecef;
-  background: #1e2932;
-  border: 1px solid #4b5b67;
-  border-radius: 7px;
-  cursor: pointer;
-}
-input[type="file"].hawk-file::-webkit-file-upload-button {
-  min-height: 34px;
-  margin: 0 10px 0 0;
-  padding: 4px 14px;
-  font: inherit;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: #e6ecef;
-  background: #1e2932;
-  border: 1px solid #4b5b67;
-  border-radius: 7px;
-  cursor: pointer;
-}
-input[type="file"].hawk-file:hover::file-selector-button {
-  border-color: #fb923c;
-}
-:root[data-theme="light"] input[type="file"].hawk-file {
-  color: #17212a;
-  background: #ffffff;
-  border-color: #ccd4da;
-}
-:root[data-theme="light"] input[type="file"].hawk-file:hover,
-:root[data-theme="light"] input[type="file"].hawk-file:focus-visible {
-  border-color: #c2410c;
-}
-:root[data-theme="light"] input[type="file"].hawk-file:focus-visible {
-  box-shadow: 0 0 0 3px rgba(194, 65, 12, 0.22);
-}
-:root[data-theme="light"] input[type="file"].hawk-file::file-selector-button {
-  color: #17212a;
-  background: #f1f4f6;
-  border-color: #aab6bf;
-}
-:root[data-theme="light"] input[type="file"].hawk-file::-webkit-file-upload-button {
-  color: #17212a;
-  background: #f1f4f6;
-  border-color: #aab6bf;
-}
-:root[data-theme="light"] input[type="file"].hawk-file:hover::file-selector-button {
-  border-color: #c2410c;
-}
-
-/* ---- The light look (the default; lib/theme.ts). The pages' own colour classes are turned light by
-   ../styles/light-theme.generated.css; what follows is the frame around them. ---------------------------------- */
-:root[data-theme="light"] {
-  color-scheme: light;
-}
-:root[data-theme="light"] body {
-  background:
-    radial-gradient(circle at 18% 0%, rgba(249, 115, 22, 0.07) 0, transparent 42%),
-    radial-gradient(circle at 92% 4%, rgba(59, 130, 246, 0.06) 0, transparent 42%),
-    #f4f6f9;
-  color: #0f172a;
-}
-:root[data-theme="light"] :where(input[type="date"], input[type="datetime-local"], input[type="time"]) {
-  color-scheme: light;
-}
-/* Soft shadows: depth without the dark look's heavy ones. */
-:root[data-theme="light"] .shadow-panel,
-:root[data-theme="light"] .shadow-sm {
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 14px rgba(15, 23, 42, 0.05);
-}
-:root[data-theme="light"] .shadow-xl,
-:root[data-theme="light"] .shadow-2xl {
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
-}
-:root[data-theme="light"] [class*="shadow-[0_0"],
-:root[data-theme="light"] [class*="shadow-[inset"] {
-  box-shadow: none;
-}
-/* The top bar and the side menu: white glass on the light page. */
-:root[data-theme="light"] .hawk-topbar {
-  background-color: rgba(255, 255, 255, 0.86);
-}
-:root[data-theme="light"] .hawk-drawer,
-:root[data-theme="light"] aside[aria-label="Primary navigation"] {
-  background-color: #ffffff;
-}
-/* Active navigation and the primary accent: the brand orange, dark enough to read on white. */
-:root[data-theme="light"] [aria-current="page"].bg-orange-400\/\[0\.11\],
-:root[data-theme="light"] .bg-orange-400\/\[0\.11\] {
-  background-color: #fff3e6;
-  box-shadow: inset 0 0 0 1px rgba(234, 88, 12, 0.22);
-}
-/* Tables as cards on a phone. */
-@media all {
-  :root[data-theme="light"] table[data-cards="stack"] > tbody > tr,
-  :root[data-theme="light"] table[data-cards="stack"] > tfoot > tr {
-    border-color: #e2e8f0 !important;
-    background: #ffffff;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  .hawk-page {
+    padding-bottom: max(2rem, calc(env(safe-area-inset-bottom) + 1rem));
   }
-  :root[data-theme="light"] table[data-cards="stack"] > tbody > tr > :is(td, th) {
-    border-bottom-color: #f1f5f9 !important;
+
+  /* Dialogs fit the window, scroll inside themselves, and keep clear of the notch and the home bar. */
+  dialog {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    max-width: calc(100vw - 1rem);
+    max-height: calc(100vh - 1rem);
+    max-height: calc(100dvh - 1rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   }
-  :root[data-theme="light"] table[data-cards="stack"] > tbody > tr > :is(td, th)::before {
+
+  @media (max-width: 767.98px) {
+    /* iOS Safari zooms into any field whose text is under 16 px: keep them at 16 on a phone. */
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+  }
+
+  /* Tables become cards wherever they would not fit (always on a phone): one card a row, each cell under its column's
+     name. components/responsive-tables.tsx decides (data-cards="stack" or "table") and gives the names; a table that
+     must stay a grid says data-table="scroll" and keeps its own scroll box. */
+  table[data-cards="stack"] {
+    display: block;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100%;
+    border-collapse: separate;
+  }
+  table[data-cards="stack"] > thead,
+  table[data-cards="stack"] tr[data-card-head] {
+    position: absolute !important;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  table[data-cards="stack"] > tbody,
+  table[data-cards="stack"] > tfoot,
+  table[data-cards="stack"] > caption {
+    display: block;
+    width: 100%;
+  }
+  table[data-cards="stack"] > tbody > tr,
+  table[data-cards="stack"] > tfoot > tr {
+    display: block;
+    width: 100%;
+    margin: 0 0 0.625rem;
+    padding: 0.5rem 0.875rem;
+    border: 1px solid rgba(148, 163, 184, 0.16) !important;
+    border-radius: 0.75rem;
+    background: rgba(255, 255, 255, 0.022);
+  }
+  table[data-cards="stack"] > tbody > tr:first-child {
+    margin-top: 0.75rem;
+  }
+  table[data-cards="stack"] > tbody > tr:last-child {
+    margin-bottom: 0;
+  }
+  table[data-cards="stack"] > tbody > tr > :is(td, th),
+  table[data-cards="stack"] > tfoot > tr > :is(td, th) {
+    position: relative;
+    display: block;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 2rem;
+    padding: 0.4rem 0 0.4rem calc(min(38%, 9.5rem) + 0.75rem) !important;
+    border: 0 !important;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.08) !important;
+    text-align: left !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+    background: transparent;
+  }
+  table[data-cards="stack"] > tbody > tr > :is(td, th):last-child {
+    border-bottom: 0 !important;
+  }
+  table[data-cards="stack"] > tbody > tr > :is(td, th)::before {
+    content: attr(data-label);
+    position: absolute;
+    left: 0;
+    top: 0.5rem;
+    width: min(38%, 9.5rem);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.45;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #8a97ab;
+    overflow-wrap: break-word;
+  }
+  /* No column name (a tick box, an actions cell) or a cell across the whole row: the full width of the card. */
+  table[data-cards="stack"] > tbody > tr > :is(td, th):not([data-label]),
+  table[data-cards="stack"] > tbody > tr > :is(td, th)[data-label=""],
+  table[data-cards="stack"] > tbody > tr > :is(td, th)[colspan]:not([colspan="1"]) {
+    padding-left: 0 !important;
+  }
+  table[data-cards="stack"] > tbody > tr > :is(td, th):not([data-label])::before,
+  table[data-cards="stack"] > tbody > tr > :is(td, th)[data-label=""]::before,
+  table[data-cards="stack"] > tbody > tr > :is(td, th)[colspan]:not([colspan="1"])::before {
+    content: none;
+  }
+  /* A cell with nothing in it and no column name (an unused tick box, an empty actions cell) is left out. */
+  table[data-cards="stack"] > tbody > tr > :is(td, th):not([data-label]):empty,
+  table[data-cards="stack"] > tbody > tr > :is(td, th)[data-label=""]:empty {
+    display: none;
+  }
+  /* An empty cell says so rather than leaving a gap. */
+  table[data-cards="stack"] > tbody > tr > :is(td, th)[data-label]:not([data-label=""]):empty::after {
+    content: "—";
     color: #64748b;
   }
-}
-/* Charts and graphs drawn for the dark look. */
-:root[data-theme="light"] .recharts-cartesian-grid line {
-  stroke: #e2e8f0;
-}
-:root[data-theme="light"] .recharts-cartesian-axis-tick-value,
-:root[data-theme="light"] .recharts-text {
-  fill: #475569;
-}
-:root[data-theme="light"] .recharts-default-tooltip {
-  background: #ffffff !important;
-  border-color: #e2e8f0 !important;
-  color: #0f172a;
-}
-:root[data-theme="light"] .react-flow__controls-button {
-  background: #ffffff;
-  border-color: #e2e8f0;
-  color: #0f172a;
-  fill: #0f172a;
-}
-:root[data-theme="light"] .react-flow__minimap {
-  background: #f8fafc;
-}
+  /* A box that only existed to scroll a wide table sideways has nothing left to scroll: it never scrolls (clip where
+     the browser has it, hidden before Safari 16). */
+  :is(div, section):has(> table[data-cards="stack"]) {
+    overflow-x: hidden !important;
+    overflow-x: clip !important;
+  }
 
-/* A setting of the whole server, shown read-only to a workspace admin (components/server-setting-note.tsx). */
-fieldset.ro-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-fieldset.ro-fieldset:disabled { opacity: 0.85; }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
+  /* The pages before the console: the full height of the window on iOS Safari too, clear of the notch. */
+  .hawk-signin {
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding-top: max(2.5rem, env(safe-area-inset-top));
+    padding-bottom: max(2.5rem, env(safe-area-inset-bottom));
+  }
+
+  /* A file to upload (Settings → Backups & health's restore, Settings → Licence and the deactivation page): a field
+     with a real button in it, readable in both looks, with a focus ring for the keyboard. The browser's own picker
+     button (::file-selector-button; ::-webkit-file-upload-button for older Safari, in a rule of its own so a browser
+     that does not know one selector keeps the other). */
+  input[type="file"].hawk-file {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 4px;
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.4;
+    color: #e6ecef;
+    background: #161e24;
+    border: 1px solid #36454f;
+    border-radius: 8px;
+    cursor: pointer;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  input[type="file"].hawk-file:hover {
+    border-color: #fb923c;
+  }
+  input[type="file"].hawk-file:focus-visible {
+    border-color: #fb923c;
+    box-shadow: 0 0 0 3px rgba(251, 146, 60, 0.35);
+    outline: 2px solid transparent;
+  }
+  input[type="file"].hawk-file::file-selector-button {
+    min-height: 34px;
+    margin: 0 10px 0 0;
+    padding: 4px 14px;
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #e6ecef;
+    background: #1e2932;
+    border: 1px solid #4b5b67;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  input[type="file"].hawk-file::-webkit-file-upload-button {
+    min-height: 34px;
+    margin: 0 10px 0 0;
+    padding: 4px 14px;
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #e6ecef;
+    background: #1e2932;
+    border: 1px solid #4b5b67;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  input[type="file"].hawk-file:hover::file-selector-button {
+    border-color: #fb923c;
+  }
+  :root[data-theme="light"] input[type="file"].hawk-file {
+    color: #17212a;
+    background: #ffffff;
+    border-color: #ccd4da;
+  }
+  :root[data-theme="light"] input[type="file"].hawk-file:hover,
+  :root[data-theme="light"] input[type="file"].hawk-file:focus-visible {
+    border-color: #c2410c;
+  }
+  :root[data-theme="light"] input[type="file"].hawk-file:focus-visible {
+    box-shadow: 0 0 0 3px rgba(194, 65, 12, 0.22);
+  }
+  :root[data-theme="light"] input[type="file"].hawk-file::file-selector-button {
+    color: #17212a;
+    background: #f1f4f6;
+    border-color: #aab6bf;
+  }
+  :root[data-theme="light"] input[type="file"].hawk-file::-webkit-file-upload-button {
+    color: #17212a;
+    background: #f1f4f6;
+    border-color: #aab6bf;
+  }
+  :root[data-theme="light"] input[type="file"].hawk-file:hover::file-selector-button {
+    border-color: #c2410c;
+  }
+
+  /* ---- The light look (the default; lib/theme.ts). The pages' own colour classes are turned light by
+     ../styles/light-theme.generated.css; what follows is the frame around them. ---------------------------------- */
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+  :root[data-theme="light"] body {
+    background:
+      radial-gradient(circle at 18% 0%, rgba(249, 115, 22, 0.07) 0, transparent 42%),
+      radial-gradient(circle at 92% 4%, rgba(59, 130, 246, 0.06) 0, transparent 42%),
+      #f4f6f9;
+    color: #0f172a;
+  }
+  :root[data-theme="light"] :where(input[type="date"], input[type="datetime-local"], input[type="time"]) {
+    color-scheme: light;
+  }
+  /* Soft shadows: depth without the dark look's heavy ones. */
+  :root[data-theme="light"] .shadow-panel,
+  :root[data-theme="light"] .shadow-sm {
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 14px rgba(15, 23, 42, 0.05);
+  }
+  :root[data-theme="light"] .shadow-xl,
+  :root[data-theme="light"] .shadow-2xl {
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
+  }
+  :root[data-theme="light"] [class*="shadow-[0_0"],
+  :root[data-theme="light"] [class*="shadow-[inset"] {
+    box-shadow: none;
+  }
+  /* The top bar and the side menu: white glass on the light page. */
+  :root[data-theme="light"] .hawk-topbar {
+    background-color: rgba(255, 255, 255, 0.86);
+  }
+  :root[data-theme="light"] .hawk-drawer,
+  :root[data-theme="light"] aside[aria-label="Primary navigation"] {
+    background-color: #ffffff;
+  }
+  /* Active navigation and the primary accent: the brand orange, dark enough to read on white. */
+  :root[data-theme="light"] [aria-current="page"].bg-orange-400\/\[0\.11\],
+  :root[data-theme="light"] .bg-orange-400\/\[0\.11\] {
+    background-color: #fff3e6;
+    box-shadow: inset 0 0 0 1px rgba(234, 88, 12, 0.22);
+  }
+  /* Tables as cards on a phone. */
+  @media all {
+    :root[data-theme="light"] table[data-cards="stack"] > tbody > tr,
+    :root[data-theme="light"] table[data-cards="stack"] > tfoot > tr {
+      border-color: #e2e8f0 !important;
+      background: #ffffff;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    :root[data-theme="light"] table[data-cards="stack"] > tbody > tr > :is(td, th) {
+      border-bottom-color: #f1f5f9 !important;
+    }
+    :root[data-theme="light"] table[data-cards="stack"] > tbody > tr > :is(td, th)::before {
+      color: #64748b;
+    }
+  }
+  /* Charts and graphs drawn for the dark look. */
+  :root[data-theme="light"] .recharts-cartesian-grid line {
+    stroke: #e2e8f0;
+  }
+  :root[data-theme="light"] .recharts-cartesian-axis-tick-value,
+  :root[data-theme="light"] .recharts-text {
+    fill: #475569;
+  }
+  :root[data-theme="light"] .recharts-default-tooltip {
+    background: #ffffff !important;
+    border-color: #e2e8f0 !important;
+    color: #0f172a;
+  }
+  :root[data-theme="light"] .react-flow__controls-button {
+    background: #ffffff;
+    border-color: #e2e8f0;
+    color: #0f172a;
+    fill: #0f172a;
+  }
+  :root[data-theme="light"] .react-flow__minimap {
+    background: #f8fafc;
+  }
+
+  /* A setting of the whole server, shown read-only to a workspace admin (components/server-setting-note.tsx). */
+  fieldset.ro-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+  fieldset.ro-fieldset:disabled { opacity: 0.85; }
+}

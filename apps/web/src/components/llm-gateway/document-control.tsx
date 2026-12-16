@@ -306,7 +306,7 @@ export function DocumentControl() {
 
         <div className="space-y-2">
           <label className={inputLabel()} htmlFor="gateway-document-instruction">Instruction</label>
-          <textarea id="gateway-document-instruction" value={instruction} onChange={(event) => setInstruction(event.target.value)} maxLength={12000} rows={4} required className="w-full resize-y rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-cyan-300/50" placeholder={mode === "draft" ? "Describe the document to create…" : "Describe how to transform the uploaded document…"} />
+          <textarea id="gateway-document-instruction" value={instruction} onChange={(event) => setInstruction(event.target.value)} maxLength={12000} rows={4} required className="w-full resize-y rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-hidden focus:border-cyan-300/50" placeholder={mode === "draft" ? "Describe the document to create…" : "Describe how to transform the uploaded document…"} />
           <p className="text-right text-[10px] text-slate-600">{instruction.length.toLocaleString()} / 12,000 characters</p>
         </div>
 

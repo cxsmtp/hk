@@ -140,9 +140,19 @@ test("the light look is the default, set before the page is drawn, and each brow
   const sw = source("components/theme-switch.tsx");
   for (const label of ['"Light"', '"Dark"', '"System"']) assert.ok(sw.includes(label), label);
   const css = source("app/globals.css");
-  assert.ok(css.includes('@import "../styles/light-theme.generated.css";'));
+  assert.ok(css.includes('@import "../styles/light-theme.generated.css" layer(utilities);'));
   assert.ok(css.includes(':root:not([data-theme="light"]) .text-slate-500'), "the dark look's own remaps stay dark-only");
   assert.ok(source("styles/theme.css").includes(':root[data-theme="light"] {'));
+});
+
+test("Tailwind 3's spacing between children is kept for every space class the pages use", () => {
+  const run = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/gen-space-compat.mjs", import.meta.url)), "--check"], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  const css = source("styles/space-compat.generated.css");
+  assert.ok(css.includes(":where(.space-y-4 > :not(:last-child)) { margin-block-start: revert-layer; margin-block-end: revert-layer; }"));
+  assert.ok(css.includes(".space-y-4 > :not([hidden]) ~ :not([hidden]) { margin-top: calc(var(--spacing) * 4); margin-bottom: 0px; }"));
+  // Loaded right after Tailwind's utilities, which it replaces.
+  assert.ok(source("app/globals.css").includes('@import "tailwindcss";\n@import "../styles/space-compat.generated.css" layer(utilities);'));
 });
 
 test("the generated light look is up to date with the colour classes the pages use", () => {

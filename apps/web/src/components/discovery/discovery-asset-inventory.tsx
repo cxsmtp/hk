@@ -17,7 +17,7 @@ import {
   TruthBadge,
 } from "./discovery-workspace-frame";
 
-const SELECT_STYLE = "h-9 rounded-xl border border-white/10 bg-[#0c141d] px-3 text-xs text-slate-300 outline-none transition focus:border-cyan-300/40";
+const SELECT_STYLE = "h-9 rounded-xl border border-white/10 bg-[#0c141d] px-3 text-xs text-slate-300 outline-hidden transition focus:border-cyan-300/40";
 
 export function DiscoveryAssetInventory() {
   const [assets, setAssets] = useState<DiscoveryAssetSummary[]>([]);
@@ -93,7 +93,7 @@ export function DiscoveryAssetInventory() {
       <div className="mt-5 flex flex-col gap-3 rounded-2xl border border-white/[0.07] bg-[#0d151e] p-3 lg:flex-row lg:items-center">
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-600" />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search canonical name, provider, product or framework" className="h-9 w-full rounded-xl border border-white/10 bg-[#081019] pl-9 pr-3 text-xs text-slate-200 outline-none placeholder:text-slate-600 focus:border-cyan-300/40" />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search canonical name, provider, product or framework" className="h-9 w-full rounded-xl border border-white/10 bg-[#081019] pl-9 pr-3 text-xs text-slate-200 outline-hidden placeholder:text-slate-600 focus:border-cyan-300/40" />
         </div>
         <div className="flex flex-wrap gap-2">
           <span className="inline-flex items-center gap-1.5 px-1 font-mono text-[9px] uppercase tracking-[0.15em] text-slate-600"><Filter className="h-3 w-3" /> Filters</span>

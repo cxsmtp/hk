@@ -334,7 +334,7 @@ function CompositeAssetCard({ asset, onRefresh }: { asset: ChatGPTDesktopComposi
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                 <div><div className="flex items-center gap-2"><Layers3 className="h-4 w-4 text-orange-200/70" /><p className="text-xs font-semibold text-slate-100">Why this action is controlled</p></div><p className="mt-1.5 text-[10px] text-slate-600">Resolve the current mandatory floors and semantic path from server evidence. Read-only.</p></div>
                 <div className="flex gap-2">
-                  <select value={action} onChange={(event) => setAction(event.target.value as ChatGPTDesktopAction)} className="h-9 min-w-0 rounded-xl border border-white/[0.08] bg-[#090d12] px-3 text-[11px] text-slate-300 outline-none sm:min-w-60">
+                  <select value={action} onChange={(event) => setAction(event.target.value as ChatGPTDesktopAction)} className="h-9 min-w-0 rounded-xl border border-white/[0.08] bg-[#090d12] px-3 text-[11px] text-slate-300 outline-hidden sm:min-w-60">
                     {ACTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                   </select>
                   <Button size="sm" variant="outline" onClick={() => void resolvePlan()} disabled={planLoading}>{planLoading ? <LoaderCircle className="mr-2 h-3.5 w-3.5 animate-spin" /> : <Fingerprint className="mr-2 h-3.5 w-3.5" />}Resolve</Button>
