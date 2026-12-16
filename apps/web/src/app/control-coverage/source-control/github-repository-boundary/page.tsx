@@ -8,7 +8,6 @@ import {
   Check,
   Eye,
   GitBranch,
-  Github,
   KeyRound,
   LockKeyhole,
   RefreshCw,
@@ -16,6 +15,7 @@ import {
   UsersRound,
   X,
 } from "lucide-react";
+import { Github } from "@/components/github-icon";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";

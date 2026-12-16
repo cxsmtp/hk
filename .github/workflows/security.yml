@@ -87,7 +87,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "22.23.5"
+          node-version: "26.15.0"
       - name: Production dependencies have no high or critical vulnerability
         working-directory: ${{ matrix.dir }}
         run: npm audit --omit=dev --audit-level=high

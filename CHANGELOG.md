@@ -2,6 +2,16 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.62 — 2026-12-16 01:10 UTC · [#98](https://github.com/cxsmtp/hk/pull/98)
+
+Dependency updates: Dependabot's second round of new major versions. Nothing changes on screen.
+
+- **Node.js 26** (from 22) in the console's image, the appliance and CI. Node.js 26 became the long-term-support line in October 2026; 22 leaves maintenance in April 2027 (Dependabot #91).
+- **PostgreSQL 16.16** rebuilt with the latest Debian security fixes, in the appliance and the one-machine install (#90).
+- **ESLint 10** for the console's code checks (#96). The console now lists the three ESLint plugins it uses directly instead of through Next.js's ESLint bundle, whose other plugins it never loaded and which do not yet work with ESLint 10.
+- **lucide-react 1** for the console's icons (#93). It no longer ships brand logos, so the GitHub icon is kept as a copy of the one it drew before.
+- **@types/node 26** for the console (#94) and **TypeScript 7** for the extension (#92). The console stays on TypeScript 5.9: TypeScript 7 no longer includes the programming interface its code checks are built on, so it waits for those tools to catch up (#95).
+
 ## HK-00.03.61 — 2026-12-16 00:14 UTC · [#97](https://github.com/cxsmtp/hk/pull/97)
 
 Dependency update: the console's styling engine, Tailwind CSS 4 (from 3.4). Pages look the same as before (Dependabot #77).
