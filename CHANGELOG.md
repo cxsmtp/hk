@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.63 — pending
+## HK-00.03.63 — 2026-12-16 21:16 UTC
 
 **Hawk AI needs a licence from the first start: the 3-day trial is gone.** Red-team results also say why governance refused a test.
 
