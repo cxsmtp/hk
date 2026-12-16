@@ -33,7 +33,7 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: "3.11"
+          python-version: "3.14"
 
       # The tests and the API image both install from requirements.lock, so a version changed only in pyproject.toml
       # or requirements.txt would be tested and shipped at the old version. Both lock files must follow pyproject.toml.
@@ -127,7 +127,7 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: "3.11"
+          python-version: "3.14"
 
       - name: Install dependencies
         run: |

@@ -31,6 +31,21 @@ updates:
     directory: /infra
     schedule: { interval: weekly, day: monday }
     open-pull-requests-limit: 3
+    ignore:
+      # Python 3.15: presidio-analyzer (latest 2.2.366) caps preshed below 3.0.14, and only preshed 3.0.14 and later
+      # have Python 3.15 wheels. Stay on 3.14 until presidio lifts the cap.
+      - dependency-name: python
+        versions: [">=3.15"]
+      # Redis 8 writes its data in RDB format 17 (8.12); Redis 7.4 reads up to 12. The appliance image carries Redis,
+      # and a self-update rollback starts the previous image on the same /data/redis, which Redis 7.4 would then refuse
+      # to load. Moving to Redis 8 needs a rollback that clears or converts Redis's data first.
+      - dependency-name: redis
+        update-types: [version-update:semver-major]
+      # A new PostgreSQL major version cannot open the previous one's data directory: it takes a pg_upgrade or a dump
+      # and restore, and the version before cannot read the result if an update is rolled back. That is a planned
+      # migration with its own release, not a weekly bump.
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }

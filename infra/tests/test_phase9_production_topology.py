@@ -94,7 +94,7 @@ def test_production_admin_bootstrap_is_explicit_one_time_and_stdin_only() -> Non
 def test_api_image_separates_build_toolchain_from_non_root_runtime() -> None:
     dockerfile = (ROOT / "infra/Dockerfile.api").read_text(encoding="utf-8")
     assert " AS builder" in dockerfile
-    assert "python:3.11-slim@sha256:" in dockerfile
+    assert "python:3.14-slim@sha256:" in dockerfile
     runtime = dockerfile.split("FROM ", 2)[-1]
     assert "build-essential" not in runtime
     assert "libpq-dev" not in runtime

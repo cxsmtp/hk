@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlparse
 
+from app.core import tls
+
 
 SENSITIVE_QUERY_KEYS = {
     "token",
@@ -156,7 +158,7 @@ def build_ssl_context(
 
             ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         except Exception:
-            ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+            ctx = tls.client_context(purpose=ssl.Purpose.SERVER_AUTH)
     else:
         explicit_ca_bundle = str(policy.get("ca_bundle_path") or auth.get("ca_bundle_path") or "").strip()
         env_ca_bundle = str(os.getenv("SSL_CERT_FILE") or os.getenv("REQUESTS_CA_BUNDLE") or "").strip()
@@ -175,9 +177,9 @@ def build_ssl_context(
                 ca_bundle_path = ""
 
         if ca_bundle_path:
-            ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH, cafile=ca_bundle_path)
+            ctx = tls.client_context(purpose=ssl.Purpose.SERVER_AUTH, cafile=ca_bundle_path)
         else:
-            ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+            ctx = tls.client_context(purpose=ssl.Purpose.SERVER_AUTH)
 
     ctx.check_hostname = True
     ctx.verify_mode = ssl.CERT_REQUIRED

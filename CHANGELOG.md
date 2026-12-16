@@ -2,6 +2,15 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.60 — 2026-12-15 23:33 UTC · [#89](https://github.com/cxsmtp/hk/pull/89)
+
+Dependency updates: the server images' Python, and the extension's test runner.
+
+- **Python 3.14** (from 3.11) in every server image and in CI. Python 3.11 gets security fixes only until October 2027; 3.14 until 2030. Not 3.15: Presidio, which finds personal data in prompts, pins a spaCy component that has no build for 3.15 yet. Dependabot is told to wait for it.
+- **Certificate checks.** Since Python 3.13, HTTPS connections reject certificates that bend the certificate standard (RFC 5280), for example by leaving out the field that names the issuing key, as many corporate inspection proxies and private CAs do. Hawk AI's outbound connections (SIEM, mail, connectors, threat feeds, the update server) would have stopped working behind such a proxy after the upgrade. They keep Python 3.11's rules: the certificate must still be valid, trusted and for the right name.
+- **Redis stays on 7.4.** Redis 8 saves its data in a newer format that Redis 7.4 cannot read, so rolling an appliance back after an update would lose the queue and cached sessions. PostgreSQL stays on 16 for the same reason: a new major needs its data upgraded and the old version cannot read the result. Dependabot no longer proposes major versions of either; they will come with a planned data migration.
+- **Extension:** **vitest 5** for its unit tests (Dependabot #86).
+
 ## HK-00.03.59 — 2026-12-15 22:29 UTC · [#88](https://github.com/cxsmtp/hk/pull/88)
 
 Dependency updates: the console's framework and the extension's test tools, to their new major versions. Nothing changes on screen.

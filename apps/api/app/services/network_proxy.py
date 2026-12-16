@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Mapping, MutableMapping
 from urllib.parse import quote, unquote, urlsplit
 
+from app.core import tls
 from app.services.state_file import StateFileError, read_state, write_state
 
 NETWORK_FILE = "network.json"
@@ -253,7 +254,7 @@ def open_tunnel(proxy: str, host: str, port: int, *, timeout: float = 10.0) -> s
     try:
         sock: socket.socket = socket.create_connection((proxy_host, proxy_port), timeout=timeout)
         if p.scheme == "https":
-            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=proxy_host)
+            sock = tls.client_context().wrap_socket(sock, server_hostname=proxy_host)
     except socket.timeout as error:
         raise StepError("proxy", f"The proxy {label} did not answer within {round(timeout)} seconds.", code="ETIMEDOUT") from error
     except OSError as error:

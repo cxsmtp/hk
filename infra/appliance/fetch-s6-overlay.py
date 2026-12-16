@@ -3,7 +3,7 @@ the SHA-256 pinned here, and unpack it into a folder that the image copies to it
 
     python fetch-s6-overlay.py <version> <amd64|arm64> <out-folder>
 
-Standard library only (the build stage is python:3.11-slim). Nothing is unpacked unless its checksum matches. To move
+Standard library only (the build stage is python:3.14-slim). Nothing is unpacked unless its checksum matches. To move
 to another version, take the .sha256 files published with it (each archive's own), check them against a download,
 and change VERSION and SHA256 together.
 """

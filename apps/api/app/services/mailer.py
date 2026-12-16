@@ -46,6 +46,7 @@ from email.utils import formataddr, make_msgid
 from pathlib import Path
 from typing import Any
 
+from app.core import tls
 from app.core.config import settings
 from app.services.pci_controls import scrub_pan
 
@@ -533,7 +534,7 @@ def _tls_context(smtp: Smtp) -> ssl.SSLContext:
     if key not in _warned:
         _warned.add(key)
         log.warning("! [mail] Certificate checks are off for the mail server %s:%s. Its identity is not verified.", smtp.host, smtp.port)
-    context = ssl.create_default_context()
+    context = tls.client_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     return context
