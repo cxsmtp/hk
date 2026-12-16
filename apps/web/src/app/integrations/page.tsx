@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Building2, CheckCircle2, Cloud, DatabaseZap, ExternalLink, Github, KeyRound, Network, PlugZap, ShieldCheck, UsersRound } from "lucide-react";
+import { AlertTriangle, Building2, CheckCircle2, Cloud, DatabaseZap, ExternalLink, KeyRound, Network, PlugZap, ShieldCheck, UsersRound } from "lucide-react";
+import { Github } from "@/components/github-icon";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";

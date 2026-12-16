@@ -78,7 +78,7 @@ def test_every_base_is_pinned_by_digest_or_is_a_named_part_of_the_same_build() -
     compose = text("deploy/compose.yaml")
     for image in re.findall(r"^FROM (postgres:\S+|redis:\S+) AS", DOCKERFILE, re.MULTILINE):
         assert image in compose, image
-    assert "node:22.23.5-trixie-slim@sha256:" in DOCKERFILE
+    assert "node:26.15.0-trixie-slim@sha256:" in DOCKERFILE
 
 
 def test_the_build_script_hands_in_the_parts_it_builds() -> None:

@@ -3,9 +3,9 @@ import typescriptPlugin from "@typescript-eslint/eslint-plugin";
 import typescriptParser from "@typescript-eslint/parser";
 import reactHooksPlugin from "eslint-plugin-react-hooks";
 
-// Native flat config keeps linting independent of the legacy module-resolution
-// patch used by eslint-config-next, which is unreliable with this workspace's
-// isolated dependency layout.
+// Native flat config with the three plugins the console uses, installed directly
+// (not through eslint-config-next, whose import, jsx-a11y and react plugins are not
+// used here and do not yet support ESLint 10).
 export default [
   {
     ignores: [

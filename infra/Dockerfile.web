@@ -1,14 +1,14 @@
 # The web console. Stages:
 #   build, deps, integrity, runtime  the production image deploy/compose.yaml runs (target: runtime);
 #   dev                              the last stage, the default for the development compose files (npm run dev).
-# The base image is pinned by digest: node 22 (LTS; node 20 is past its end of life). The runtime takes Alpine's security
+# The base image is pinned by digest: node 26 (LTS; node 22 leaves maintenance in April 2027). The runtime takes Alpine's security
 # fixes released since that image was made (apk upgrade), so the container scan (.github/workflows/security.yml) stays clean.
 #
 # The console is built once, on the machine that builds (BUILDPLATFORM), and the same files go into the amd64 and the
 # arm64 image: their file lists are then the same, byte for byte, as the release workflow requires (/settings/guide/updates).
 # Only the production node_modules are installed for each platform (deps).
 
-FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS build
 
 WORKDIR /workspace/apps/web
 
@@ -40,7 +40,7 @@ RUN npm run build \
     && rm -rf node_modules && npm cache clean --force
 
 # The production dependencies, for the platform the image is for.
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS deps
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS deps
 WORKDIR /workspace/apps/web
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN --mount=type=secret,id=ca,required=false \
@@ -60,7 +60,7 @@ COPY --from=build /workspace/VERSION /workspace/VERSION
 RUN python /tool/infra/scripts/integrity.py write /workspace --image web --commit "$HAWK_COMMIT" --repository "$HAWK_REPOSITORY" \
       --tree apps/web --tree packages --file VERSION --skip-dir apps/web/node_modules --skip-dir apps/web/.next/cache
 
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS runtime
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS runtime
 
 # Alpine's security fixes, then no package manager at run time (as CxMissionZero's image): Next.js is started with node.
 RUN --mount=type=secret,id=ca,required=false \
@@ -90,7 +90,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 
 CMD ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0", "--port", "3000"]
 
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS dev
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS dev
 
 WORKDIR /workspace/apps/web
 

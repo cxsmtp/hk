@@ -21,6 +21,11 @@ updates:
     open-pull-requests-limit: 5
     groups:
       web-minor-and-patch: { update-types: [minor, patch] }
+    ignore:
+      # TypeScript 7 ships no JavaScript API, which typescript-eslint (the console's lint) needs; it accepts < 6.1.
+      # The extension, checked by tsc alone, is on 7.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
   - package-ecosystem: npm
     directory: /extension
     schedule: { interval: weekly, day: monday }
