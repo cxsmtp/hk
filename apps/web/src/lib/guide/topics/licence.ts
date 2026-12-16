@@ -4,21 +4,21 @@ import type { GuideTopic } from "../types";
 export const licence: GuideTopic = {
   slug: "licence",
   title: "Licence",
-  summary: "The 3-day trial every installation starts with, the installation ID, the licence request, the .hawkai licence file, licensed users and the grace period, the five modules, the banner and the deactivation page, and a proof-of-value (POV) licence with its report.",
+  summary: "Why nothing works without a licence (there is no trial), the installation ID, the licence request, the .hawkai licence file, licensed users and the grace period, the five modules, the banner and the deactivation page, and a proof-of-value (POV) licence with its report.",
   sections: [
     {
-      id: "trial",
-      title: "The 3-day trial",
+      id: "licence-required",
+      title: "Nothing works without a licence",
       blocks: [
         {
           kind: "p",
-          text: "Every installation of Hawk AI works for **3 days (72 hours)** from its first start, without a licence. After that it needs a licence made for that installation by the owner of Hawk AI, imported as a `.hawkai` file. An installation upgraded from an earlier version gets its 3 days from the upgrade.",
+          text: "Hawk AI does nothing until a licence made for the installation by the owner of Hawk AI is uploaded as a `.hawkai` file. **There is no trial.** From the first start, every page shows that Hawk AI needs a licence, with the installation ID: people can sign in, but no feature opens and none is shown, and the API refuses everything else. An owner or admin of the server signs in on that page, downloads the licence request, sends it to us at cyquake.com and uploads the licence they receive; everything then opens. An installation upgraded from a version that still had a trial stops at the upgrade until a licence is uploaded.",
         },
         {
           kind: "list",
           items: [
-            "During the trial, owners and admins see a banner at the top of every page with the time left. With a licence, the banner comes back in its last 30 days.",
-            "Setting the server's clock back or forward does not lengthen the trial: Hawk AI never goes back to an earlier time than it has seen, and the trial also ends once 72 hours have been seen to pass.",
+            "Owners and admins see a banner at the top of every page in a licence's last 30 days, with the time left.",
+            "Setting the server's clock back does not lengthen a licence: Hawk AI never goes back to an earlier time than it has seen.",
             "Without a licence for several tenants, Hawk AI serves one tenant, with no cap on its users.",
           ],
         },
@@ -31,7 +31,7 @@ export const licence: GuideTopic = {
       blocks: [
         {
           kind: "p",
-          text: "Each installation is given a random installation ID the first time it starts, such as `HK-ABCD-EFGH-JKLM-NPQR`. [Settings → Licence](/settings/activation) shows it with a **Copy** button, the trial's start and end, and the licence in force with how long is left.",
+          text: "Each installation is given a random installation ID the first time it starts, such as `HK-ABCD-EFGH-JKLM-NPQR`. [Settings → Licence](/settings/activation) shows it with a **Copy** button, and the licence in force with how long is left (or that there is none).",
         },
         {
           kind: "p",
@@ -91,7 +91,7 @@ export const licence: GuideTopic = {
       blocks: [
         {
           kind: "p",
-          text: "A licence turns each of the five modules on or off. During the trial, and with a licence of the earlier format, every module is on.",
+          text: "A licence turns each of the five modules on or off. With a licence of the earlier format every module is on; without a licence none is.",
         },
         {
           kind: "list",
@@ -116,7 +116,7 @@ export const licence: GuideTopic = {
         {
           kind: "list",
           items: [
-            "Once the trial is over without a licence, or the licence has expired, every page shows that the product has been deactivated, whom to contact, and the installation ID with its **Copy** button. The API answers every other request the same way, and background work stops.",
+            "Before a licence is uploaded, every page shows that Hawk AI needs a licence; once the licence has expired, that the product has been deactivated, whom to contact, and the installation ID with its **Copy** button. The API answers every other request the same way, and background work stops.",
             "Nothing is deleted. An owner or admin of the server signs in on that page, downloads the licence request if needed, and uploads the `.hawkai` licence: everything comes back as it was.",
             "The health checks, first-run setup, signing in and the licence itself stay open, and so does Let's Encrypt's renewal check.",
             "The **POV / value report** stays open too, for owners and admins: after a POV licence ends, its report and its snapshots can still be read and exported (see below).",
@@ -125,7 +125,7 @@ export const licence: GuideTopic = {
         {
           kind: "note",
           tone: "info",
-          text: "The licence and the trial are kept in the database and checked each time they are read: a date or an installation ID changed by hand counts for nothing (a changed installation ID gets a new ID, without a trial).",
+          text: "The licence is kept in the database and checked each time it is read: a date or an installation ID changed by hand counts for nothing (a changed installation ID gets a new ID, and needs a licence made for it).",
         },
       ],
     },

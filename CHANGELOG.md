@@ -2,6 +2,15 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.63 — pending
+
+**Hawk AI needs a licence from the first start: the 3-day trial is gone.** Red-team results also say why governance refused a test.
+
+- **No trial.** Until a `.hawkai` licence for the server is uploaded, every page shows "Hawk AI needs a licence" with the server's installation ID, and nothing else opens: people can sign in, but no feature is shown and the API refuses everything except signing in, the licence pages and the public downloads. An owner or admin signs in on that page, downloads the licence request, sends it to us and uploads the licence they receive; everything then opens. On a new server the first administrator can do this before choosing their own password or accepting the terms. A licence that has ended still shows "The product has been deactivated", as before. Nothing is deleted in either case.
+- **Upgrading.** A server still in its trial stops at this update until a licence is uploaded. Servers with a licence in force are not affected.
+- **Settings → Licence, About and the admin guide** no longer mention a trial. The status line reads "Hawk AI · Not licensed" until a licence is uploaded, and the API's log says the same at start-up. The licence alert says "No licence" rather than "The licence has ended" on a server that never had one.
+- **Red team: a readable reason when governance blocks a test.** A scenario refused because the AI system is not approved now says "blocked by governance: this AI system is not approved yet: approve it under Policies → Governance & Approvals, then run the pack again" (and likewise for a missing risk tier or a retired system). It used to say "GovernanceViolationError: Governance context blocked".
+
 ## HK-00.03.62 — 2026-12-16 01:10 UTC · [#98](https://github.com/cxsmtp/hk/pull/98)
 
 Dependency updates: Dependabot's second round of new major versions. Nothing changes on screen.

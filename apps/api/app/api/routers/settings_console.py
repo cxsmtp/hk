@@ -336,7 +336,7 @@ def about(ctx: TenantContext = Depends(require_tenant), db: Session = Depends(ge
             "active": product["active"],
             "until": product["until"],
             "daysLeft": product["daysLeft"],
-            "trial": product["trial"],
+            "reason": product["reason"],
             "installationId": product["installationId"],
             "activation": product["activation"],
             "message": product["message"],

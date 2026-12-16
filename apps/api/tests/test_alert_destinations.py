@@ -149,11 +149,13 @@ def test_events_that_are_not_alerts_and_the_server_s_own_events() -> None:
 
 def test_licence_alerts() -> None:
     assert events.licence_alert({"active": True, "warn": False}) is None
-    assert events.licence_alert({"active": True, "warn": True, "trial": True, "daysLeft": 2}) is None
-    soon = events.licence_alert({"active": True, "warn": True, "trial": False, "daysLeft": 5, "until": "2027-01-01T00:00:00Z"})
+    soon = events.licence_alert({"active": True, "warn": True, "daysLeft": 5, "until": "2027-01-01T00:00:00Z"})
     assert soon.type == "licence.expiring" and soon.severity == "high" and "5 days" in soon.title
     ended = events.licence_alert({"active": False})
     assert ended.severity == "critical"
+    # No licence uploaded yet (there is no trial): said as such, not as an ended licence.
+    none = events.licence_alert({"active": False, "reason": "no_licence"})
+    assert none.severity == "critical" and none.title.startswith("No licence")
 
 
 # ---- Payload shapes -------------------------------------------------------------------------------------------------

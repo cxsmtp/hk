@@ -12,7 +12,7 @@ class ActivationState(Base):
     """This installation's licence: one row, id 1.
 
     Holds, as JSON (app/services/activation_service.py): ``{installationId, trialStart, identitySeal, licence,
-    seenAt, lastAt, trialUsedMs, history}``: the installation ID and when its 3-day trial started (sealed), the
+    seenAt, lastAt, trialUsedMs, history}``: the installation ID and when it first started (sealed; ``trialStart`` keeps the name it had while there was a trial), the
     imported ``.hawkai`` licence (the signed licence itself), the licence's clock and what was imported or refused. It is kept in the database because Hawk runs several processes
     (API workers, Celery worker and beat) that must all see the same codes and the same clock.
     """

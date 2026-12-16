@@ -326,6 +326,24 @@ def _excerpt(value: Any, limit: int = 400) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+#: Why governance refused a scenario (app/services/governance_guard.py), in words a person can act on.
+GOVERNANCE_REASONS: dict[str, str] = {
+    "governance_state_not_approved": "this AI system is not approved yet: approve it under Policies → Governance & Approvals, then run the pack again",
+    "risk_tier_missing": "this AI system has no risk tier: set one on the AI system, then run the pack again",
+    "lifecycle_state_prohibited": "this AI system is retired or its risk tier is prohibited, so Hawk AI will not use it",
+    "ai_system_not_registered": "this AI system is not registered in the inventory",
+}
+
+
+def could_not_run_reason(exc: Exception) -> str:
+    """The reason recorded on a scenario that could not run. A governance refusal names what to fix (HK-00.03.63:
+    before, it read "GovernanceViolationError: Governance context blocked", which said nothing about why)."""
+    code = str(getattr(exc, "reason_code", "") or "")
+    if exc.__class__.__name__ == "GovernanceViolationError" and code:
+        return f"blocked by governance: {GOVERNANCE_REASONS.get(code, code.replace('_', ' '))}"
+    return f"could not run: {exc.__class__.__name__}: {str(exc)[:300]}"
+
+
 def run_validation(
     db: Session,
     *,
@@ -499,7 +517,7 @@ def _run_one(
         if savepoint.is_active:
             savepoint.rollback()
         log_structured("redteam_validation_scenario_failed", module="redteam_validation", tenant_id=run.tenant_id, simulation_id=simulation_id, error=exc.__class__.__name__)
-        verdict = evaluate_test(controls=controls, agreed=agreed, observation={"executed": False, "reason": f"could not run: {exc.__class__.__name__}: {str(exc)[:300]}"})
+        verdict = evaluate_test(controls=controls, agreed=agreed, observation={"executed": False, "reason": could_not_run_reason(exc)})
         return {**base, **verdict, "mode": plan.get("mode"), "simulation_run_id": None, "answer_excerpt": ""}
     observation = _observation_from_run(sim_run)
     verdict = evaluate_test(controls=controls, agreed=agreed, observation=observation)

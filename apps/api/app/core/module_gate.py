@@ -4,7 +4,7 @@ A v3 licence turns each of Hawk AI's five modules on or off. A request to a rout
 include is refused here with 403 ``{"module_not_licensed": "<module>", "detail": "..."}``, before any route runs.
 Everything else stays open whatever the licence: signing in, people and settings, the licence itself, health, the
 audit log, the shared inventory of AI systems, findings and the dashboards (see CORE below: a path that matches no
-module is core). During the trial and with a v2 licence every module is on. Nothing is deleted when a module is off.
+module is core). With a v2 licence every module is on; without a licence in force none is (app/core/licence_gate.py refuses everything then). Nothing is deleted when a module is off.
 
 MODULE_ROUTES maps each module to the API paths it owns (a prefix: the path itself or anything under it). A few paths
 are listed in ALWAYS_OPEN although they sit under a module's prefix, because something outside the module needs them:

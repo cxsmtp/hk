@@ -1,8 +1,9 @@
 """The licence gate (app/services/activation_service.py, /settings/guide/licence).
 
-Once an installation's 3-day trial is over without a licence, or its licence has expired, Hawk AI stops: every
-request is refused with the message that it has been deactivated, and the console shows the deactivation page,
-where an owner or admin of the installation signs in and imports a ``.hawkai`` licence file. Only the health
+Until a ``.hawkai`` licence for this installation has been imported (there is no trial), and once it has expired,
+Hawk AI does nothing: every request is refused (503, ``deactivated: true``, with ``reason`` "no_licence" or
+"expired"), and the console shows the licence page instead of any feature, where an owner or admin of the
+installation signs in and imports a ``.hawkai`` licence file. Only the health
 checks, the licence routes, first-run setup, signing in and the signed-in session (who is signed in, their
 workspaces), the public downloads, and the POV / value report (REPORT_OPEN_PREFIXES: a POV's report must stay
 readable after the POV licence has ended, app/services/pov_report_service.py) stay open. Those routes still need
@@ -68,10 +69,12 @@ def licence_open(path: str) -> bool:
     return any(path == prefix or path.startswith(prefix + "/") for prefix in REPORT_OPEN_PREFIXES)
 
 
-def deactivated_response() -> JSONResponse:
+def deactivated_response(product: dict | None = None) -> JSONResponse:
+    reason = str((product or {}).get("reason") or "expired")
+    message = str((product or {}).get("message") or activation_service.DEACTIVATED_MESSAGE)
     return JSONResponse(
         status_code=503,
-        content={"error": activation_service.DEACTIVATED_MESSAGE, "deactivated": True},
+        content={"error": message, "deactivated": True, "reason": reason},
         headers={"Cache-Control": "no-store"},
     )
 
@@ -82,4 +85,6 @@ async def licence_gate(request, call_next):
         return await call_next(request)
     if await run_in_threadpool(activation_service.licence_active):
         return await call_next(request)
-    return deactivated_response()
+    # Refused: why (no licence yet, or ended) and what to do, from the same licence state.
+    product = await run_in_threadpool(activation_service.read_product)
+    return deactivated_response(product)

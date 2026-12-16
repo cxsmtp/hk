@@ -1,10 +1,12 @@
-"""The product licence (/settings/guide/licence): a 3-day trial per installation, then a ``.hawkai`` licence file.
+"""The product licence (/settings/guide/licence): nothing works without a ``.hawkai`` licence file. There is no trial.
 
 Every installation gets a random installation ID the first time it starts (kept in the activation_state row with
-when its trial started). Hawk AI works for 72 hours from then without a licence. After that every request is
-refused with the message that it has been deactivated, until an owner or admin of the installation imports a
-``.hawkai`` licence file made for this installation ID by the owner of Hawk AI. Data is never deleted. An
-installation upgraded from a version without the trial gets its 72 hours from the upgrade.
+when it first started). Until an owner or admin of the installation imports a ``.hawkai`` licence file made for this
+installation ID by the owner of Hawk AI, and again once that licence has expired, every request is refused (the
+licence gate, app/core/licence_gate.py): people can sign in, and an owner or admin can download the licence request
+and import the licence, but no feature works and none is shown. Data is never deleted. Before HK-00.03.63 a new
+installation worked for 72 hours without a licence (a trial); an installation upgraded during that trial stops at
+the upgrade until a licence is imported.
 
 A ``.hawkai`` file is a small JSON file, ``{"format": "hawkai-licence", "v": 3, "licence": "HK3.<payload>.<sig>"}``
 (other fields in it are for people to read and are ignored). The licence is base64url: the payload is JSON
@@ -29,10 +31,10 @@ The ``tenants`` scope names how many tenants the installation may have (``maxTen
 active users each tenant may have (``maxUsers``). Tenants and users already there are never removed or disabled.
 
 What is kept of an imported licence is the signed licence itself, and it is checked again each time it is read: a
-date changed by hand in the database counts for nothing. The installation ID and the trial's start are sealed with
-a key derived from the server's SECRET_KEY: changed by hand, the installation gets a new ID and no trial. The time
-the licence goes by never goes back (``seenAt``), and the trial also ends once 72 hours have been seen to pass
-(``trialUsedMs``), so setting the server's clock back or forward does not lengthen it.
+date changed by hand in the database counts for nothing. The installation ID and its first start (stored as
+``trialStart``, the name it had while there was a trial) are sealed with a key derived from the server's SECRET_KEY:
+changed by hand, the installation gets a new ID, and a licence made for the old one no longer applies. The time the
+licence goes by never goes back (``seenAt``), so setting the server's clock back does not lengthen a licence.
 """
 
 from __future__ import annotations
@@ -90,16 +92,18 @@ REQUEST_FORMAT = "hawkai-licence-request"
 DAY_MS = 24 * 60 * 60 * 1000
 HOUR_MS = 60 * 60 * 1000
 MINUTE_MS = 60 * 1000
-#: Without a licence, each installation works for this long from its first start.
-TRIAL_HOURS = 72
-TRIAL_MS = TRIAL_HOURS * HOUR_MS
 #: A clock found this much behind the last one seen has been set back (less is two processes a moment apart).
 CLOCK_BACK_MS = 5 * MINUTE_MS
-#: Admins are told this long before a licence expires (and throughout the trial).
+#: Admins are told this long before a licence expires.
 WARN_DAYS = 30
 
-#: What every request is answered with once it has stopped.
+#: What every request is answered with once a licence has expired.
 DEACTIVATED_MESSAGE = "The product has been deactivated. Please contact us at cyquake.com."
+#: What every request is answered with before any licence has been imported (there is no trial).
+NO_LICENCE_MESSAGE = (
+    "Hawk AI needs a licence. An owner or admin of this server signs in, downloads the licence request under "
+    "Settings → Licence, sends it to us at cyquake.com and uploads the .hawkai licence file they receive."
+)
 
 #: How many history entries are kept.
 HISTORY_LIMIT = 50
@@ -239,7 +243,7 @@ def normalize_installation_id(value: Any) -> str:
 
 
 def _identity_seal(installation_id: str, trial_start: str) -> str:
-    """The seal of the installation ID and the trial's start: a key derived from SECRET_KEY, so a hand-made change in
+    """The seal of the installation ID and its first start (``trialStart``): a key derived from SECRET_KEY, so a hand-made change in
     the database does not verify."""
     secret = str(getattr(settings, "secret_key", "") or "")
     key = hashlib.sha256(b"hawk-ai-installation-identity\x00" + secret.encode("utf-8")).digest()
@@ -405,10 +409,11 @@ def licence_from_file(data: bytes | None, filename: str | None) -> tuple[str, st
 
 
 class ActivationStore:
-    """This installation's identity, trial, licence and the history of licences imported or refused. ``save`` keeps
-    the state (the activation_state row); ``keys`` are the keys a kept licence is checked with (the trusted ones
-    unless given); ``trial_floor`` is the earliest the trial may have started when none is recorded (the oldest
-    account, when the row is missing on a database that has accounts)."""
+    """This installation's identity, licence and the history of licences imported or refused. ``save`` keeps the
+    state (the activation_state row); ``keys`` are the keys a kept licence is checked with (the trusted ones unless
+    given); ``trial_floor`` is the earliest first start to record when none is (the oldest account, when the row is
+    missing on a database that has accounts). ``trialStart`` and ``trialUsedMs`` keep their names from when there was
+    a trial: the first start is part of the identity's seal."""
 
     def __init__(
         self,
@@ -464,16 +469,16 @@ class ActivationStore:
         )
 
     def ensure_identity(self, now: float | None = None) -> bool:
-        """Give the installation its ID and trial when it has none yet. Returns whether anything changed (saved)."""
+        """Give the installation its ID when it has none yet. Returns whether anything changed (saved)."""
         if self._identity_ok():
             return False
         now = now_ms() if now is None else now
         s = self._state
         seen = parse_ms(s["seenAt"]) or 0
         if self._had_identity:
-            # The ID, the trial's start or their seal were changed outside Hawk AI: a new ID, and no trial.
+            # The ID, the first start or their seal were changed outside Hawk AI: a new ID, and the licence is dropped.
             start = 0.0
-            note = "The installation's identity did not verify (changed outside Hawk AI): a new installation ID, without a trial."
+            note = "The installation's identity did not verify (changed outside Hawk AI): a new installation ID; import a licence made for it."
             logger.warning("Licence: %s", note)
             s["history"] = [{"outcome": "identity", "reason": note, "at": iso(now), "by": "Hawk AI server"}, *s["history"]][:HISTORY_LIMIT]
             s["licence"] = None
@@ -496,7 +501,7 @@ class ActivationStore:
 
     def now(self, now: float | None = None) -> float:
         """The time the licence goes by: never earlier than the latest it has seen (kept, at most hourly), so setting
-        the server's clock back does not undo an end date. Also counts the time seen to pass for the trial."""
+        the server's clock back does not undo an end date."""
         now = now_ms() if now is None else now
         self.ensure_identity(now)
         s = self._state
@@ -520,22 +525,6 @@ class ActivationStore:
         if changed:
             self._try_save()
         return max(now, seen)
-
-    def _trial_used(self, now: float) -> float:
-        last = parse_ms(self._state["lastAt"])
-        pending = now - last if last is not None and now > last else 0
-        return self._state["trialUsedMs"] + pending
-
-    def trial(self, now: float | None = None) -> dict[str, Any]:
-        """The trial: {start, end, active, msLeft}. It ends 72 hours after it started by the licence's clock, or once
-        72 hours have been seen to pass, whichever comes first."""
-        raw = now_ms() if now is None else now
-        t = self.now(raw)
-        start = parse_ms(self._state["trialStart"]) or 0
-        unused = max(0.0, TRIAL_MS - self._trial_used(raw))
-        end = min(start + TRIAL_MS, t + unused)
-        left = max(0.0, end - t)
-        return {"start": iso(start), "end": iso(end), "active": left > 0, "msLeft": left}
 
     # -- The licence --
 
@@ -650,31 +639,31 @@ class ActivationStore:
         return [dict(h) if isinstance(h, dict) else h for h in self._state["history"]]
 
     def product(self, now: float | None = None) -> dict[str, Any]:
-        """Whether Hawk AI may work: during the trial, or while a licence for this installation is in date.
-        {active, until, daysLeft, hoursLeft, warn, trial, trialEnds, installationId, activation, message}."""
+        """Whether Hawk AI may work: only while a licence for this installation is in date (there is no trial).
+        {active, reason, until, daysLeft, hoursLeft, warn, installationId, activation, message}. ``reason`` is ""
+        while licensed, "no_licence" before any licence was imported, "expired" once the licence has ended."""
         raw = now_ms() if now is None else now
-        trial = self.trial(raw)
         t = self.now(raw)
         lic = self.licence(raw)
         licensed_until = (parse_ms(lic["expires"]) or 0) if lic and lic["valid"] else 0
-        in_trial = bool(trial["active"]) and licensed_until <= t
-        until = licensed_until if licensed_until > t else (parse_ms(trial["end"]) or 0)
-        active = in_trial or licensed_until > t
+        # An ended licence still names its end date, so the console can say when it ended.
+        until = licensed_until or ((parse_ms(lic["expires"]) or 0) if lic else 0)
+        active = licensed_until > t
+        reason = "" if active else ("expired" if lic else "no_licence")
         ms_left = max(0.0, until - t) if active else 0.0
         days_left = math.ceil(ms_left / DAY_MS)
         return {
             "active": active,
-            "until": iso(until),
+            "reason": reason,
+            "until": iso(until) if until else "",
             "daysLeft": days_left,
             "hoursLeft": math.ceil(ms_left / HOUR_MS),
-            # Admins see the banner throughout the trial, and in a licence's last 30 days.
-            "warn": active and (in_trial or days_left <= WARN_DAYS),
-            "trial": in_trial,
-            "trialEnds": trial["end"],
-            # The modules in force: every one during the trial (and with a v2 licence), the licence's own otherwise,
-            # none once Hawk AI has stopped. The licensed users: None is no cap (the trial, a v2 licence).
-            "modules": dict(lic["modules"]) if lic and lic["valid"] and not in_trial else (dict(ALL_MODULES) if active else dict(NO_MODULES)),
-            "licensedUsers": lic["licensedUsers"] if lic and lic["valid"] and not in_trial else None,
+            # Admins see the banner in a licence's last 30 days.
+            "warn": active and days_left <= WARN_DAYS,
+            # The modules in force: the licence's own (every one with a v2 licence); none without a licence in force.
+            # The licensed users: None is no cap (a v2 licence).
+            "modules": dict(lic["modules"]) if active and lic else dict(NO_MODULES),
+            "licensedUsers": lic["licensedUsers"] if active and lic else None,
             "installationId": self._state["installationId"],
             "activation": (
                 {
@@ -694,7 +683,7 @@ class ActivationStore:
             # The licence's kind and, for a POV licence, its window (kept after it ends, for the POV report).
             "licenceType": lic["licenceType"] if lic else None,
             "pov": pov_window(lic, t),
-            "message": "" if active else DEACTIVATED_MESSAGE,
+            "message": "" if active else (DEACTIVATED_MESSAGE if reason == "expired" else NO_LICENCE_MESSAGE),
         }
 
 
@@ -738,7 +727,7 @@ def load_store(db: Session, *, for_update: bool = False, commit: bool = False) -
     with ``commit``); ``for_update`` locks the row until the transaction ends, for a licence being recorded.
 
     The row is made by migration 0106 on every database, so it is missing only on a new database (no accounts yet)
-    or when it was deleted by hand: then the trial counts from the oldest account."""
+    or when it was deleted by hand: then the first start is the oldest account's."""
     statement = select(ActivationState).where(ActivationState.id == STATE_ROW_ID)
     if for_update:
         statement = statement.with_for_update()
@@ -766,13 +755,13 @@ def load_store(db: Session, *, for_update: bool = False, commit: bool = False) -
     return ActivationStore(row.state if row is not None else None, save=save, trial_floor=floor)
 
 
-#: The last product licence this process read: used when the state cannot be read (never a fresh trial).
+#: The last product licence this process read: used when the state cannot be read.
 _last_product: dict[str, Any] | None = None
 
 
 def read_product(now: float | None = None) -> dict[str, Any]:
     """The product licence as every process sees it. If the state cannot be read, the last one this process read
-    still applies, up to its date; without one, Hawk AI is not active (a missing table never starts a new trial)."""
+    still applies, up to its date; without one, Hawk AI is not active."""
     global _last_product
     try:
         with licence_session_factory() as db:
@@ -785,7 +774,7 @@ def read_product(now: float | None = None) -> dict[str, Any]:
         last = _last_product
         if last and last["active"] and (parse_ms(last["until"]) or 0) > t:
             return last
-        return {**ActivationStore(None).product(t), "active": False, "warn": False, "trial": False, "message": DEACTIVATED_MESSAGE, "modules": dict(NO_MODULES)}
+        return {**ActivationStore(None).product(t), "active": False, "reason": "expired", "warn": False, "message": DEACTIVATED_MESSAGE, "modules": dict(NO_MODULES)}
 
 
 def licence_active(now: float | None = None) -> bool:
@@ -794,7 +783,7 @@ def licence_active(now: float | None = None) -> bool:
 
 def licensed_modules(now: float | None = None) -> dict[str, bool]:
     """The modules in force for every process (app/core/module_gate.py): {discover, browser, govern, gateway,
-    redteam}. All on during the trial and with a v2 licence; the licence's own with a v3 one."""
+    redteam}. All on with a v2 licence; the licence's own with a v3 one; none without a licence in force."""
     modules = read_product(now).get("modules")
     if not isinstance(modules, dict):
         return dict(NO_MODULES)
@@ -803,22 +792,22 @@ def licensed_modules(now: float | None = None) -> dict[str, bool]:
 
 def licensed_user_cap(now: float | None = None) -> int | None:
     """The number of licensed users in force (people using AI through Hawk AI in a rolling 30 days), or None for no
-    cap (the trial, a v2 licence)."""
+    cap (a v2 licence)."""
     value = read_product(now).get("licensedUsers")
     return int(value) if _is_int(value) and value >= 1 else None
 
 
 def licence_for_admins(db: Session) -> dict[str, Any]:
-    """The product licence's end, for the admins' banner during the trial and in a licence's last 30 days."""
+    """The product licence's end, for the admins' banner in a licence's last 30 days."""
     product = load_store(db).product()
     return {
         key: product.get(key)
-        for key in ("until", "daysLeft", "hoursLeft", "warn", "trial", "activation", "installationId", "modules", "licensedUsers", "licenceType", "pov")
+        for key in ("active", "reason", "until", "daysLeft", "hoursLeft", "warn", "activation", "installationId", "modules", "licensedUsers", "licenceType", "pov")
     }
 
 
 def start_installation(session_factory: Callable[[], Session] | None = None, log: Callable[[str], None] | None = None) -> None:
-    """At start-up: the installation gets its ID and its trial starts, if it has none yet; the log says where it is."""
+    """At start-up: the installation gets its ID, if it has none yet; the log says where it is."""
     factory = session_factory or licence_session_factory
     with factory() as db:
         store = load_store(db, commit=True)
@@ -826,12 +815,12 @@ def start_installation(session_factory: Callable[[], Session] | None = None, log
         db.commit()
     if log is None:
         return
-    if product["trial"]:
-        log(f"[licence] Installation {product['installationId']}: trial until {product['until']} ({plural(product['hoursLeft'], 'hour')} left). Import a .hawkai licence under Settings → Licence.")
-    elif product["active"]:
+    if product["active"]:
         log(f"[licence] Installation {product['installationId']}: licensed until {product['until']}.")
+    elif product["reason"] == "no_licence":
+        log(f"[licence] Installation {product['installationId']}: no licence. Nothing works until an owner or admin signs in and imports a .hawkai licence for this installation under Settings → Licence (there is no trial).")
     else:
-        log(f"[licence] Installation {product['installationId']}: no licence in force. Hawk AI is deactivated until a .hawkai licence for this installation is imported.")
+        log(f"[licence] Installation {product['installationId']}: the licence has ended. Hawk AI is deactivated until a .hawkai licence for this installation is imported.")
 
 
 # ---- Several tenants, and the active users in each ----------------------------------------------------------------

@@ -809,7 +809,7 @@ export const api = {
   setupStatus: () => request<{ setup: boolean }>("/setup", undefined, false),
   setup: (payload: { code: string; email: string; name: string; password: string }) =>
     request<LoginResponse | TwoStepChallenge>("/setup", { method: "POST", body: JSON.stringify(payload) }, false),
-  // The product licence (/settings/guide/licence): the trial, the installation ID, the .hawkai licence file.
+  // The product licence (/settings/guide/licence): the installation ID and the .hawkai licence file (no trial).
   getLicence: () => request<LicenceStatus>("/licence", undefined, false),
   getLicenceStatus: () => request<LicenceView>("/licence/status"),
   downloadLicenceRequest: () => requestBlob("/licence/request"),

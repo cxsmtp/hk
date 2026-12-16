@@ -3,7 +3,7 @@
 - GET /licence: whether Hawk AI works, until when, and this installation's ID. Open to everyone (the licence gate
   lets it through): the deactivation page asks it before anyone signs in.
 - GET /licence/status: the whole picture for a tenant's owners and admins (Settings → Licence, and the deactivation
-  page once an administrator has signed in): the installation ID, the trial, the licence in force, the history.
+  page once an administrator has signed in): the installation ID, the licence in force, the history.
 - GET /licence/request: the ``.hawkai-request`` file an administrator sends to the owner of Hawk AI, who makes a
   licence for this installation from it. Nothing secret is in it.
 - GET /licence/usage: the licensed users for owners and admins (Settings → Licence): how many people used AI through
@@ -85,14 +85,12 @@ def _organisation(db: Session) -> str:
 
 def _view(db: Session, store: activation_service.ActivationStore, *, can_manage: bool) -> dict[str, Any]:
     product = store.product()
-    trial = store.trial()
     return {
         # Owners and admins reach this; the licence is the whole server's, so only its administrators import one
         # (app/core/installation.py).
         "canManage": can_manage,
         "keyConfigured": len(ISSUER_KEYS) > 0,
         "installationId": product["installationId"],
-        "trial": {"start": trial["start"], "end": trial["end"], "active": product["trial"]},
         "licence": store.licence(),
         "tenants": store.tenants(),
         "product": product,
@@ -122,8 +120,8 @@ def licence(response: Response, db: Session = Depends(get_db)):
     db.commit()
     return {
         "active": product["active"],
+        "reason": product["reason"],
         "until": product["until"],
-        "trial": product["trial"],
         "installationId": product["installationId"],
         "message": product["message"],
     }
@@ -153,7 +151,6 @@ def licence_request(db: Session = Depends(get_db), ctx: TenantContext = Depends(
         "hostname": host or socket.gethostname(),
         "publicUrl": public_url,
         "version": APP_VERSION,
-        "trialEnds": product["trialEnds"],
         "requestedAt": activation_service.iso(activation_service.now_ms()),
         "requestedBy": ctx.user.email if ctx.user else "",
     }
