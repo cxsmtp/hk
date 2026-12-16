@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.61 — pending · [#PR](https://github.com/cxsmtp/hk/pull/PR)
+## HK-00.03.61 — pending · [#97](https://github.com/cxsmtp/hk/pull/97)
 
 Dependency update: the console's styling engine, Tailwind CSS 4 (from 3.4). Pages look the same as before (Dependabot #77).
 
