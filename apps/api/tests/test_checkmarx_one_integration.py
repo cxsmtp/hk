@@ -555,10 +555,12 @@ class TestFullPull:
         assert "Auth failed" in result.error
 
     def test_api_error_returns_error(self, mock_client: CheckmarxOneClient) -> None:
-        with patch.object(mock_client, "list_projects", side_effect=RuntimeError("timeout")):
+        with patch.object(mock_client, "list_projects", side_effect=RuntimeError("timeout at https://internal.example?token=abc")):
             result = pull_all_findings(mock_client)
         assert result.status == "error"
-        assert "timeout" in result.error
+        # A library or runtime error is named by its class; its text (hosts, URLs) stays in the server log.
+        assert "RuntimeError" in result.error
+        assert "internal.example" not in result.error
 
     def test_empty_projects_returns_success(self, mock_client: CheckmarxOneClient) -> None:
         with patch.object(mock_client, "list_projects", return_value={"projects": []}):

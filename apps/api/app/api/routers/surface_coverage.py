@@ -94,8 +94,14 @@ class UnifiedSurfaceEventRequest(BaseModel):
     ai_usage_detected: bool | None = None
 
 
+#: Events one batch request may carry: each is evaluated and written in this request, so the loop has a fixed bound.
+MAX_BATCH_EVENTS = 500
+#: Items in one Microsoft Graph change-notification delivery: Microsoft batches them, so the bound is roomier.
+MAX_GRAPH_NOTIFICATIONS = 1000
+
+
 class UnifiedSurfaceBatchRequest(BaseModel):
-    events: list[UnifiedSurfaceEventRequest]
+    events: list[UnifiedSurfaceEventRequest] = Field(max_length=MAX_BATCH_EVENTS)
 
 
 class EndpointHeartbeatRequest(BaseModel):
@@ -123,7 +129,7 @@ class SlackEventApiRequest(BaseModel):
 
 
 class O365GraphEventRequest(BaseModel):
-    value: list[dict[str, Any]] = Field(default_factory=list)
+    value: list[dict[str, Any]] = Field(default_factory=list, max_length=MAX_GRAPH_NOTIFICATIONS)
 
 
 class GoogleWorkspaceRawEventRequest(BaseModel):

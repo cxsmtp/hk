@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.core.log_config import logged_failure
 from app.services.audit_service import write_audit_log
 from app.services.brain.providers.base import LLMProvider
 from app.services.brain.secure_llm import secure_brain_generate_json
@@ -240,13 +241,14 @@ class ModelCouncil:
                 )
                 output_json = generated
             except Exception as exc:  # noqa: BLE001
-                output_json = {"error": str(exc)}
+                failure = f"provider_error:{logged_failure(exc, what=f'Brain council: provider {provider.name} failed')}"
+                output_json = {"error": failure}
                 output_hash = _stable_hash(output_json)
                 row = ModelOutput(
                     provider=provider.name,
                     ok=False,
                     output=None,
-                    error=str(exc),
+                    error=failure,
                     output_hash=output_hash,
                 )
             outputs.append(row)

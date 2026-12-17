@@ -122,7 +122,7 @@ static NSDictionary *HawkSocketExchange(NSString *socketPath, NSString *clientAp
     setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
     struct sockaddr_un address = {0};
     address.sun_family = AF_UNIX;
-    strlcpy(address.sun_path, path.fileSystemRepresentation, sizeof(address.sun_path));
+    if (strlcpy(address.sun_path, path.fileSystemRepresentation, sizeof(address.sun_path)) >= sizeof(address.sun_path)) { close(descriptor); HawkSetError(errorOut, 2, @"endpoint broker unavailable"); return nil; }
     if (connect(descriptor, (struct sockaddr *)&address, sizeof(address)) != 0) { close(descriptor); HawkSetError(errorOut, 2, @"endpoint broker unavailable"); return nil; }
     NSDictionary *request = @{ @"protocol_version": @1, @"request_id": NSUUID.UUID.UUIDString, @"op": @"governance_status", @"client_app": clientApp ?: @"Unknown client" };
     NSMutableData *encoded = [[NSJSONSerialization dataWithJSONObject:request options:0 error:nil] mutableCopy];

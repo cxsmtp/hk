@@ -206,6 +206,18 @@ def redact_fields(fields: dict[str, Any]) -> dict[str, Any]:
     return {str(key): redact_value(str(key), value) for key, value in fields.items()}
 
 
+_failure_logger = logging.getLogger("app.failure")
+
+
+def logged_failure(exc: BaseException, *, what: str, logger: logging.Logger | None = None) -> str:
+    """For an error that is shown to a caller or kept in a record they can read: the whole exception (message and trace)
+    goes to the server log, redacted like every line, and what is returned is only its class name. An exception's own
+    text can carry an upstream answer body, a URL, a host name, a path or a database statement."""
+
+    (logger or _failure_logger).warning("%s", what, exc_info=exc, extra={"error_type": exc.__class__.__name__})
+    return exc.__class__.__name__
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Formatters
 # ---------------------------------------------------------------------------------------------------------------------

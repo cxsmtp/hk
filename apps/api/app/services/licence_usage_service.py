@@ -32,6 +32,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.log_config import mask_email
 from app.db.models.licence_usage import LicenceUsageDay, LicenceUsageState, LicenceUser
 from app.services import activation_service
 
@@ -329,7 +330,7 @@ def deliver(addresses: list[str], subject: str, text: str) -> None:
             try:
                 mailer.send_mail([address], subject=subject, text=text)
             except Exception as error:  # noqa: BLE001
-                logger.warning("[licence] Could not email %s: %s", address, error)
+                logger.warning("[licence] Could not email %s: %s", mask_email(address), error)
 
     threading.Thread(target=send, daemon=True, name="hawk-licence-usage").start()
 

@@ -143,10 +143,14 @@ class RunningPolicyStatusResponse(BaseModel):
     running_versions: list[RunningPolicyVersionResponse]
 
 
+MAX_SCOPED_RULES = 500
+
+
 class ScopedRulesUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    scoped_rules: list[dict[str, Any]] = Field(default_factory=list)
+    # Each rule is validated and normalised in the request: a fixed bound on how many.
+    scoped_rules: list[dict[str, Any]] = Field(default_factory=list, max_length=MAX_SCOPED_RULES)
 
 
 class ScopedRulesResponse(BaseModel):

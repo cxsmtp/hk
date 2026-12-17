@@ -83,57 +83,56 @@ def _check_structure(blocks: tuple[DocumentBlock, ...], *, max_chars: int) -> No
 
 def _check_docx_archive(data: bytes) -> None:
     try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-        infos = archive.infolist()
-        if not infos or len(infos) > MAX_ZIP_ENTRIES:
-            raise DocumentCodecError("invalid_document_archive")
-        expanded = 0
-        names: set[str] = set()
-        for info in infos:
-            path = PurePosixPath(info.filename)
-            name = info.filename.lower()
-            if (
-                info.filename.startswith("/")
-                or "\\" in info.filename
-                or ".." in path.parts
-                or info.filename in names
-                or (info.external_attr >> 16) & 0o170000 == 0o120000
-            ):
-                raise DocumentCodecError("unsafe_document_archive")
-            names.add(info.filename)
-            expanded += info.file_size
-            if info.file_size > MAX_EXPANDED_BYTES or expanded > MAX_EXPANDED_BYTES:
-                raise DocumentCodecError("document_expanded_limit")
-            if info.file_size > MAX_ZIP_RATIO * max(1, info.compress_size):
-                raise DocumentCodecError("document_compression_limit")
-            if name == "docprops/thumbnail.jpeg":
-                if hashlib.sha256(archive.read(info)).hexdigest() != _EMPTY_DOCX_THUMBNAIL_SHA256:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            infos = archive.infolist()
+            if not infos or len(infos) > MAX_ZIP_ENTRIES:
+                raise DocumentCodecError("invalid_document_archive")
+            expanded = 0
+            names: set[str] = set()
+            for info in infos:
+                path = PurePosixPath(info.filename)
+                name = info.filename.lower()
+                if (
+                    info.filename.startswith("/")
+                    or "\\" in info.filename
+                    or ".." in path.parts
+                    or info.filename in names
+                    or (info.external_attr >> 16) & 0o170000 == 0o120000
+                ):
+                    raise DocumentCodecError("unsafe_document_archive")
+                names.add(info.filename)
+                expanded += info.file_size
+                if info.file_size > MAX_EXPANDED_BYTES or expanded > MAX_EXPANDED_BYTES:
+                    raise DocumentCodecError("document_expanded_limit")
+                if info.file_size > MAX_ZIP_RATIO * max(1, info.compress_size):
+                    raise DocumentCodecError("document_compression_limit")
+                if name == "docprops/thumbnail.jpeg":
+                    if hashlib.sha256(archive.read(info)).hexdigest() != _EMPTY_DOCX_THUMBNAIL_SHA256:
+                        raise DocumentCodecError("unsupported_document_content")
+                    continue
+                if name in _EMPTY_DOCX_CUSTOM_XML_HASHES:
+                    if hashlib.sha256(archive.read(info)).hexdigest() != _EMPTY_DOCX_CUSTOM_XML_HASHES[name]:
+                        raise DocumentCodecError("unsupported_document_content")
+                    continue
+                if any(part in name for part in (
+                    "vbaproject", "activex", "embeddings/", "media/", "charts/", "comments", "footnotes", "endnotes",
+                    "header", "footer", "customxml/", "people/", "webextensions/",
+                )):
                     raise DocumentCodecError("unsupported_document_content")
-                continue
-            if name in _EMPTY_DOCX_CUSTOM_XML_HASHES:
-                if hashlib.sha256(archive.read(info)).hexdigest() != _EMPTY_DOCX_CUSTOM_XML_HASHES[name]:
+                if not (name.endswith(".xml") or name.endswith(".rels")) and name != "[content_types].xml":
                     raise DocumentCodecError("unsupported_document_content")
-                continue
-            if any(part in name for part in (
-                "vbaproject", "activex", "embeddings/", "media/", "charts/", "comments", "footnotes", "endnotes",
-                "header", "footer", "customxml/", "people/", "webextensions/",
-            )):
-                raise DocumentCodecError("unsupported_document_content")
-            if not (name.endswith(".xml") or name.endswith(".rels")) and name != "[content_types].xml":
-                raise DocumentCodecError("unsupported_document_content")
-        if "word/document.xml" not in names or "[Content_Types].xml" not in names:
-            raise DocumentCodecError("invalid_document_archive")
-        for name in names:
-            if name.endswith(".xml") or name.endswith(".rels"):
-                payload = archive.read(name)
-                if b'TargetMode="External"' in payload or b"TargetMode='External'" in payload:
-                    raise DocumentCodecError("unsupported_document_content")
-                if any(tag in payload for tag in (
-                    b"altChunk", b"txbxContent", b"<w:drawing", b"<w:pict", b"<w:object",
-                    b"commentRange", b"commentReference",
-                )) or re.search(rb"<w:(?:ins|del|moveFrom|moveTo|sdt)(?:\s|>)", payload):
-                    raise DocumentCodecError("unsupported_document_content")
-        archive.close()
+            if "word/document.xml" not in names or "[Content_Types].xml" not in names:
+                raise DocumentCodecError("invalid_document_archive")
+            for name in names:
+                if name.endswith(".xml") or name.endswith(".rels"):
+                    payload = archive.read(name)
+                    if b'TargetMode="External"' in payload or b"TargetMode='External'" in payload:
+                        raise DocumentCodecError("unsupported_document_content")
+                    if any(tag in payload for tag in (
+                        b"altChunk", b"txbxContent", b"<w:drawing", b"<w:pict", b"<w:object",
+                        b"commentRange", b"commentReference",
+                    )) or re.search(rb"<w:(?:ins|del|moveFrom|moveTo|sdt)(?:\s|>)", payload):
+                        raise DocumentCodecError("unsupported_document_content")
     except DocumentCodecError:
         raise
     except (zipfile.BadZipFile, RuntimeError, OSError, ValueError):
@@ -156,26 +155,28 @@ def parse_document(
     if name.endswith(".pdf") and mime == PDF_MIME and data.startswith(b"%PDF-"):
         try:
             pdf = fitz.open(stream=data, filetype="pdf")
-            if pdf.needs_pass:
-                raise DocumentCodecError("encrypted_document")
-            if not 1 <= len(pdf) <= max_pages:
-                raise DocumentCodecError("document_page_limit")
-            blocks: list[DocumentBlock] = []
-            for page_number, page in enumerate(pdf):
-                if page.get_images(full=True) or any(page.widgets() or ()) or any(page.annots() or ()):
-                    raise DocumentCodecError("unsupported_document_content")
-                for text_block in page.get_text("blocks", sort=True):
-                    if len(text_block) < 7 or text_block[6] != 0:
-                        continue
-                    for line in str(text_block[4] or "").splitlines():
-                        if line.strip():
-                            blocks.append(DocumentBlock(kind="paragraph", text=_check_text(line.strip(), max_chars=max_chars), page=page_number))
-                            if len(blocks) > MAX_BLOCKS or sum(len(block.text) for block in blocks) > max_chars:
-                                raise DocumentCodecError("document_text_limit")
-            result = ParsedDocument("pdf", tuple(blocks), len(pdf))
-            _check_structure(result.blocks, max_chars=max_chars)
-            pdf.close()
-            return result
+            try:
+                if pdf.needs_pass:
+                    raise DocumentCodecError("encrypted_document")
+                if not 1 <= len(pdf) <= max_pages:
+                    raise DocumentCodecError("document_page_limit")
+                blocks: list[DocumentBlock] = []
+                for page_number, page in enumerate(pdf):
+                    if page.get_images(full=True) or any(page.widgets() or ()) or any(page.annots() or ()):
+                        raise DocumentCodecError("unsupported_document_content")
+                    for text_block in page.get_text("blocks", sort=True):
+                        if len(text_block) < 7 or text_block[6] != 0:
+                            continue
+                        for line in str(text_block[4] or "").splitlines():
+                            if line.strip():
+                                blocks.append(DocumentBlock(kind="paragraph", text=_check_text(line.strip(), max_chars=max_chars), page=page_number))
+                                if len(blocks) > MAX_BLOCKS or sum(len(block.text) for block in blocks) > max_chars:
+                                    raise DocumentCodecError("document_text_limit")
+                result = ParsedDocument("pdf", tuple(blocks), len(pdf))
+                _check_structure(result.blocks, max_chars=max_chars)
+                return result
+            finally:
+                pdf.close()
         except DocumentCodecError:
             raise
         except Exception:
@@ -422,55 +423,56 @@ def render_document(parsed: ParsedDocument, *, output_format: str, max_bytes: in
         data = out.getvalue()
     elif output_format == "pdf":
         pdf = fitz.open()
-        page = pdf.new_page()
-        y = 72.0
-        width = page.rect.width - 144
-        numbered_index = 0
-        for block in parsed.blocks:
-            if block.kind == "list" and block.list_type == "number":
-                numbered_index += 1
-            else:
-                numbered_index = 0
-            texts = ([" | ".join(row) for row in block.rows] if block.kind == "table" else [block.text])
-            size = 16 if block.kind == "heading" else 11
-            for text in texts:
-                if any(ord(char) < 32 and char not in "\n\t" or ord(char) > 126 for char in text):
-                    pdf.close()
-                    raise DocumentCodecError("document_text_unrenderable")
-                prefix = (
-                    "- " if block.kind == "list" and block.list_type == "bullet"
-                    else f"{numbered_index}. " if block.kind == "list" and block.list_type == "number"
-                    else ""
-                )
-                words = (prefix + text).split()
-                line = ""
-                lines: list[str] = []
-                for word in words:
-                    while word:
-                        next_line = f"{line} {word}".strip()
-                        if fitz.get_text_length(next_line, fontname="helv", fontsize=size) <= width:
-                            line = next_line
-                            break
-                        if line:
-                            lines.append(line)
-                            line = ""
-                            continue
-                        split_at = 1
-                        while split_at < len(word) and fitz.get_text_length(word[:split_at + 1], fontname="helv", fontsize=size) <= width:
-                            split_at += 1
-                        lines.append(word[:split_at])
-                        word = word[split_at:]
-                if line:
-                    lines.append(line)
-                for rendered_line in lines:
-                    if y > page.rect.height - 72:
-                        page = pdf.new_page()
-                        y = 72.0
-                    page.insert_text((72, y), rendered_line, fontsize=size)
-                    y += size * 1.45
-                y += 8
-        data = pdf.tobytes()
-        pdf.close()
+        try:
+            page = pdf.new_page()
+            y = 72.0
+            width = page.rect.width - 144
+            numbered_index = 0
+            for block in parsed.blocks:
+                if block.kind == "list" and block.list_type == "number":
+                    numbered_index += 1
+                else:
+                    numbered_index = 0
+                texts = ([" | ".join(row) for row in block.rows] if block.kind == "table" else [block.text])
+                size = 16 if block.kind == "heading" else 11
+                for text in texts:
+                    if any(ord(char) < 32 and char not in "\n\t" or ord(char) > 126 for char in text):
+                        raise DocumentCodecError("document_text_unrenderable")
+                    prefix = (
+                        "- " if block.kind == "list" and block.list_type == "bullet"
+                        else f"{numbered_index}. " if block.kind == "list" and block.list_type == "number"
+                        else ""
+                    )
+                    words = (prefix + text).split()
+                    line = ""
+                    lines: list[str] = []
+                    for word in words:
+                        while word:
+                            next_line = f"{line} {word}".strip()
+                            if fitz.get_text_length(next_line, fontname="helv", fontsize=size) <= width:
+                                line = next_line
+                                break
+                            if line:
+                                lines.append(line)
+                                line = ""
+                                continue
+                            split_at = 1
+                            while split_at < len(word) and fitz.get_text_length(word[:split_at + 1], fontname="helv", fontsize=size) <= width:
+                                split_at += 1
+                            lines.append(word[:split_at])
+                            word = word[split_at:]
+                    if line:
+                        lines.append(line)
+                    for rendered_line in lines:
+                        if y > page.rect.height - 72:
+                            page = pdf.new_page()
+                            y = 72.0
+                        page.insert_text((72, y), rendered_line, fontsize=size)
+                        y += size * 1.45
+                    y += 8
+            data = pdf.tobytes()
+        finally:
+            pdf.close()
     else:
         raise DocumentCodecError("unsupported_document_format")
     if len(data) > max_bytes:

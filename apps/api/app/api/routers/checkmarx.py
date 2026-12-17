@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.log_config import logged_failure
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.models.monitoring import Connector
@@ -448,8 +449,7 @@ def full_data_pull(
                 )
                 ingested_count += 1
             except Exception as exc:  # noqa: BLE001 - counted and said in the response
-                logger.warning("Checkmarx signal not ingested: %s", exc, extra={"connector_id": connector.id})
-                failures.append(f"{signal['signal_type']}: {exc}")
+                failures.append(f"{signal['signal_type']}: {logged_failure(exc, what='Checkmarx signal not ingested', logger=logger)}")
         db.commit()
         response["signals_ingested"] = ingested_count
         if failures:

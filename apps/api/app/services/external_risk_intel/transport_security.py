@@ -9,6 +9,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlparse
 
 from app.core import tls
+from app.core.config import settings
 
 
 SENSITIVE_QUERY_KEYS = {
@@ -143,6 +144,29 @@ def validate_transport_security(
     )
 
 
+def contained_tls_file(value: str, *, label: str) -> str:
+    """A file named by a source's transport policy or auth config (written by a workspace administrator), only when it
+    resolves, symlinks followed, to a regular file inside EXTERNAL_RISK_TLS_DIR. Any other path on the server
+    (``/run/secrets/...``, the server's own TLS key, ``../``) is refused before it is opened or even checked for."""
+
+    root_text = str(getattr(settings, "external_risk_tls_dir", "") or "").strip()
+    if not root_text:
+        raise ValueError(f"{label}_not_allowed")
+    try:
+        root = Path(root_text).resolve()
+        candidate = Path(value)
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        resolved = candidate.resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"{label}_not_allowed") from exc
+    if not resolved.is_relative_to(root):
+        raise ValueError(f"{label}_not_allowed")
+    if not resolved.is_file():
+        raise ValueError(f"invalid_{label}")
+    return str(resolved)
+
+
 def build_ssl_context(
     *,
     transport_policy: dict[str, Any] | None,
@@ -161,6 +185,8 @@ def build_ssl_context(
             ctx = tls.client_context(purpose=ssl.Purpose.SERVER_AUTH)
     else:
         explicit_ca_bundle = str(policy.get("ca_bundle_path") or auth.get("ca_bundle_path") or "").strip()
+        if explicit_ca_bundle:
+            explicit_ca_bundle = contained_tls_file(explicit_ca_bundle, label="ca_bundle_path")
         env_ca_bundle = str(os.getenv("SSL_CERT_FILE") or os.getenv("REQUESTS_CA_BUNDLE") or "").strip()
         ca_bundle_path = explicit_ca_bundle or env_ca_bundle
         if ca_bundle_path and not Path(ca_bundle_path).is_file():
@@ -198,7 +224,10 @@ def build_ssl_context(
     cert_file = str(auth.get("mtls_client_cert_path") or "").strip()
     key_file = str(auth.get("mtls_client_key_path") or "").strip()
     if cert_file and key_file:
-        ctx.load_cert_chain(certfile=cert_file, keyfile=key_file)
+        ctx.load_cert_chain(
+            certfile=contained_tls_file(cert_file, label="mtls_client_cert_path"),
+            keyfile=contained_tls_file(key_file, label="mtls_client_key_path"),
+        )
     elif bool(policy.get("require_mtls", False)):
         raise ValueError("mtls_required_but_no_client_cert")
 

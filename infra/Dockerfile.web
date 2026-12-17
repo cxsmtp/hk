@@ -105,3 +105,7 @@ COPY VERSION /workspace/VERSION
 EXPOSE 3000
 RUN chown -R 1000:1000 /workspace/apps/web /workspace/packages
 USER 1000
+# The development server (infra/docker-compose.yml, docker-compose.test.yml, podman-compose.yml start `next dev` on
+# 3000): healthy once it serves the sign-in page; its first compile is slow, hence the longer start period.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3000/login',{signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]

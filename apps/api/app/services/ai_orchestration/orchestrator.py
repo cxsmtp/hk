@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -25,6 +26,18 @@ from app.services.control_graph_service import CANONICAL_CONTROLS, normalize_con
 from app.services.crq_service import compute_control_crq_profile, compute_remediation_crq
 from app.services.evidence_service import create_evidence_node
 from app.services.llm_gateway_secure import SecureCallContext
+
+
+logger = logging.getLogger(__name__)
+
+
+def _failure_reason(kind: str, exc: BaseException) -> str:
+    """The rejection reason the caller sees (and the trace keeps): the kind of failure and the exception's class, never
+    its text, which can carry a provider's answer body, a URL, a host or a database message. The whole error goes to the
+    server log, with the request's correlation id."""
+
+    logger.warning("Orchestration %s", kind, exc_info=exc, extra={"reason_code": kind})
+    return f"{kind}:{exc.__class__.__name__}"
 
 
 def _compact_json(value: Any) -> str:
@@ -433,7 +446,7 @@ def run_orchestration_task(
                     output_schema_valid = True
                 except Exception as schema_exc:  # noqa: BLE001
                     status = "output_schema_invalid"
-                    rejection_reason = f"output_schema_invalid:{schema_exc}"
+                    rejection_reason = _failure_reason("output_schema_invalid", schema_exc)
                     guidance = _fallback_guidance(
                         normalized_task,
                         reason="output_schema_invalid",
@@ -445,7 +458,7 @@ def run_orchestration_task(
                     raw_output = guidance.model_dump()
         except Exception as exc:  # noqa: BLE001
             status = "provider_error"
-            rejection_reason = f"provider_error:{exc}"
+            rejection_reason = _failure_reason("provider_error", exc)
             guidance = _fallback_guidance(
                 normalized_task,
                 reason="provider_unavailable",

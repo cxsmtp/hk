@@ -37,6 +37,7 @@ from typing import Any
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from app.core.log_config import mask_email
 from app.core.config import settings
 from app.core.log_config import recent_error_lines
 from app.services import action_links, error_counter, hands_off, mailer, support_desk
@@ -315,7 +316,7 @@ class SelfCheck:
                 self.send(message, address)
                 sent += 1
             except Exception as error:  # noqa: BLE001 - said in the log; the self-check carries on
-                log.warning("[self-check] Could not email %s: %s", address, error)
+                log.warning("[self-check] Could not email %s: %s", mask_email(address), error)
         return sent
 
     def tell_administrators(self, db: Session, problem: dict[str, Any], build: Callable[[str, str], Any], **options: Any) -> int:

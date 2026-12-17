@@ -291,6 +291,11 @@ services:
   # version's schema, and exits; api, worker and beat wait for it.
   migrate:
     <<: [*hawk-hardening, *hawk-api-image]
+    # Also in hawk-hardening; repeated here so that tools which do not resolve a list of merge keys (KICS) see them.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     restart: "no"
     environment:
       <<: *hawk-environment
@@ -312,6 +317,10 @@ services:
 
   api:
     <<: [*hawk-hardening, *hawk-api-image]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       <<: *hawk-environment
       COMPONENT_TYPE: api
@@ -378,6 +387,10 @@ services:
 
   worker:
     <<: [*hawk-hardening, *hawk-api-image]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       <<: *hawk-environment
       COMPONENT_TYPE: worker
@@ -404,6 +417,10 @@ services:
 
   beat:
     <<: [*hawk-hardening, *hawk-api-image]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       <<: *hawk-environment
       COMPONENT_TYPE: celery_beat

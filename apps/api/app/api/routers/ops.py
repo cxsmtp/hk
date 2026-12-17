@@ -9,6 +9,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.log_config import logged_failure
 from app.api.envelopes import MAX_PAGE, MAX_PAGE_SIZE, ListEnvelope
 from app.core.config import settings
 from app.core.observability import (
@@ -103,7 +104,7 @@ def _read_celery_queue_depth() -> CeleryQueueDepthResponse:
         queues = {name: int(redis_client.llen(name)) for name in queue_names}
         return CeleryQueueDepthResponse(queues=queues, error=None)
     except (RedisError, ValueError) as exc:
-        return CeleryQueueDepthResponse(queues=default_map, error=str(exc))
+        return CeleryQueueDepthResponse(queues=default_map, error=f"queue_depth_unavailable:{logged_failure(exc, what='Celery queue depth could not be read')}")
     finally:
         if redis_client is not None:
             redis_client.close()

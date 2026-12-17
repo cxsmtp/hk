@@ -56,6 +56,11 @@ function blockHtml(block: GuideBlock): string {
         .join("")}</tbody></table>`;
     case "note":
       return `<p class="note ${block.tone}">${inlineHtml(block.text)}</p>`;
+    default: {
+      // Exhaustive: a new block kind fails to compile here.
+      const unhandled: never = block;
+      return unhandled;
+    }
   }
 }
 

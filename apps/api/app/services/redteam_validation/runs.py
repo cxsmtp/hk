@@ -31,6 +31,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.log_config import logged_failure
 from app.core.observability import log_structured
 from app.db.models.ai_system import AISystem
 from app.db.models.monitoring import DriftAlert
@@ -341,7 +342,17 @@ def could_not_run_reason(exc: Exception) -> str:
     code = str(getattr(exc, "reason_code", "") or "")
     if exc.__class__.__name__ == "GovernanceViolationError" and code:
         return f"blocked by governance: {GOVERNANCE_REASONS.get(code, code.replace('_', ' '))}"
-    return f"could not run: {exc.__class__.__name__}: {str(exc)[:300]}"
+    return f"could not run: {_shown_error(exc, limit=300)}"
+
+
+def _shown_error(exc: Exception, *, limit: int) -> str:
+    """An error as the run shows it: Hawk AI's own errors and invalid values say why (they are written for a person);
+    any other exception (a library's or the database's, whose text can carry hosts, paths or statements) is named by
+    its class only, the whole error going to the server log."""
+
+    if isinstance(exc, ValueError) or type(exc).__module__.startswith("app."):
+        return f"{exc.__class__.__name__}: {str(exc)[:limit]}"
+    return logged_failure(exc, what="Red-team validation: a run or scenario failed")
 
 
 def run_validation(
@@ -415,7 +426,7 @@ def run_validation(
             )
     except Exception as exc:  # noqa: BLE001 - recorded on the run
         run.status = "failed"
-        run.error_message = f"{exc.__class__.__name__}: {str(exc)[:500]}"
+        run.error_message = _shown_error(exc, limit=500)
     finally:
         if world:
             try:

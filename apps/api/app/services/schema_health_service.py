@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,17 @@ from sqlalchemy.orm import Session
 
 
 ALEMBIC_RELATIVE_PATH = Path("app/db/migrations/alembic.ini")
+
+logger = logging.getLogger(__name__)
+
+
+def _failure_note(what: str, exc: Exception) -> str:
+    """A note for the report, which unauthenticated health answers carry: the kind of failure only, never the
+    database's or alembic's own message (it can name the host, the user, a path or the statement). The whole error
+    goes to the server log."""
+
+    logger.warning("Schema health: %s", what, exc_info=exc, extra={"reason_code": "schema_health_note"})
+    return f"{what}: {exc.__class__.__name__}"
 
 
 @dataclass(frozen=True)
@@ -127,20 +139,20 @@ def evaluate_schema_health(db: Session) -> SchemaHealthReport:
         context = MigrationContext.configure(db.connection())
         current_heads = sorted(set(context.get_current_heads()))
     except SQLAlchemyError as exc:
-        notes.append(f"migration current head query failed: {exc}")
+        notes.append(_failure_note("migration current head query failed", exc))
     except Exception as exc:  # noqa: BLE001
-        notes.append(f"migration current head context failed: {exc}")
+        notes.append(_failure_note("migration current head context failed", exc))
 
     alembic_ini = _alembic_ini()
     if not alembic_ini.exists():
-        notes.append(f"missing alembic config: {alembic_ini}")
+        notes.append(f"missing alembic config: {ALEMBIC_RELATIVE_PATH}")
     else:
         try:
             config = Config(str(alembic_ini))
             script = ScriptDirectory.from_config(config)
             expected_heads = sorted(set(script.get_heads()))
         except Exception as exc:  # noqa: BLE001
-            notes.append(f"migration expected head load failed: {exc}")
+            notes.append(_failure_note("migration expected head load failed", exc))
 
     if expected_heads and current_heads:
         pending_migrations = sorted(set(expected_heads) - set(current_heads))

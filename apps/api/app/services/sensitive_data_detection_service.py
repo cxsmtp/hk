@@ -574,8 +574,8 @@ def _extract_text_with_pdf_libs(file_bytes: bytes) -> str:
     try:
         import pymupdf as fitz  # type: ignore
 
-        doc = fitz.open(stream=file_bytes, filetype="pdf")
-        return "\n".join(page.get_text("text") for page in doc)
+        with fitz.open(stream=file_bytes, filetype="pdf") as doc:
+            return "\n".join(page.get_text("text") for page in doc)
     except Exception:
         pass
 

@@ -1,7 +1,14 @@
-# Run with a fresh explicit project name; no native ports, bind mounts or data.
+# Run with a fresh explicit project name; no native ports, bind mounts or data. Nothing is published, so the disposable
+# database's fixed test password never leaves the compose network. Every container drops its Linux capabilities and may
+# not gain privileges (PostgreSQL's and Redis's entrypoints keep only what they need to set up and drop to their own user).
 services:
   db:
     image: postgres:16
+    cap_drop:
+      - ALL
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -15,6 +22,11 @@ services:
       - test-db:/var/lib/postgresql/data
   redis:
     image: redis:7
+    cap_drop:
+      - ALL
+    cap_add: [CHOWN, SETGID, SETUID]
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -25,6 +37,10 @@ services:
       context: ..
       dockerfile: infra/Dockerfile.api
       target: test
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       HAWK_DISPOSABLE_TEST_ENV: "1"
       DATABASE_URL: "postgresql+psycopg2://postgres:postgres@db:5432/hawk_test"

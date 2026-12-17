@@ -21,6 +21,7 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.log_config import logged_failure
 from app.core.config import settings
 from app.core.control_engine import AIAction, evaluate_control_engine, map_generic_decision
 from app.core.control_engine.canonical_action import CanonicalProjectionError
@@ -3953,7 +3954,8 @@ def _evaluate_browser_interaction_and_record_impl(
             actor_user_id=actor_user_id,
             routing=routing,
             stage="browser_interaction_eval",
-            error=str(exc),
+            # The audit record keeps the kind of failure only: the exception's text could quote the prompt.
+            error=logged_failure(exc, what="Browser interaction evaluation failed"),
             fallback_applied="gateway",
         )
         tier = "clear_positive"

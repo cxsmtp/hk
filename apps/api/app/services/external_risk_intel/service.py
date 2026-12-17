@@ -6,6 +6,7 @@ from typing import Any, Callable
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
+from app.core.log_config import logged_failure
 from app.db.models.external_risk import (
     ExternalRiskAssetMapping,
     ExternalRiskImpact,
@@ -780,7 +781,7 @@ def run_sync(
             # Never fail the full sync on a single-source processing issue.
             transport_failures += 1
             source.last_sync_status = "failed"
-            source.last_sync_error = f"source_processing_failed:{type(exc).__name__}:{exc}"
+            source.last_sync_error = f"source_processing_failed:{logged_failure(exc, what='External risk source could not be processed')}"
             _ingest_transport_failure_signal(
                 db,
                 tenant_id=tenant_id,

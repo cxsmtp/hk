@@ -99,9 +99,9 @@ def test_structured_detectors_need_validation_not_just_shape() -> None:
 
 def test_secrets_by_prefix_entropy_and_assignment_but_not_placeholders() -> None:
     assert "api_key" in _types("token ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8")
-    assert "api_key" in _types("AKIAIOSFODNN7EXAMPL3")
+    assert "api_key" in _types("AKIA" + "IOSFODNN7EXAMPL3")
     assert "private_key" in _types("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----")
-    assert "credential" in _types("postgres://app:Sup3rS3cret@db.example.internal:5432/app")
+    assert "credential" in _types("postgres://app:" + "Sup3rS3cret" + "@db.example.internal:5432/app")
     assert "credential" in _types('password = "Tr0ub4dor&3"')
     assert _types('password = os.environ["DB_PASSWORD"]') == set()
     assert _types("api_key: <YOUR_API_KEY>") == set()

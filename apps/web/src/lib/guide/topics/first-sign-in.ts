@@ -21,7 +21,7 @@ export const firstSignIn: GuideTopic = {
         },
         {
           kind: "p",
-          text: "A new installation works for 3 days from its first start. Owners and admins see the time left in a banner at the top of every page: before it runs out, download the licence request under [Settings → Licence](/settings/activation), send it to us at cyquake.com and upload the `.hawkai` licence you receive ([Licence](/settings/guide/licence)).",
+          text: "Nothing works until a licence is uploaded (there is no trial): every page shows that Hawk AI needs a licence, with the installation ID. Download the licence request under [Settings → Licence](/settings/activation), send it to us at cyquake.com and upload the `.hawkai` licence you receive ([Licence](/settings/guide/licence)).",
         },
       ],
     },

@@ -164,7 +164,7 @@ function unavailable(requestId: string, error: string): EndpointAgentEvaluation 
 }
 
 function newRequestId(): string {
-  return globalThis.crypto?.randomUUID?.() || `chrome-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return globalThis.crypto?.randomUUID?.() || `chrome-${Date.now()}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
 export function getEndpointIdentityWithEndpointAgent(

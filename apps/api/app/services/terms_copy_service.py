@@ -29,6 +29,7 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from app.core.log_config import mask_email
 from app.db.models.access import TermsAcceptance, TermsCopyEmail
 from app.services import mailer
 
@@ -271,7 +272,7 @@ def deliver_due(db: Session, *, now: datetime | None = None) -> dict[str, int]:
             else:
                 row.next_attempt_at = now + _backoff(row.attempts)
                 counts["retrying"] += 1
-            log.warning("[terms] The copy of the licence agreement for %s was not sent (try %s): %s", row.to_email, row.attempts, row.last_error)
+            log.warning("[terms] The copy of the licence agreement for %s was not sent (try %s): %s", mask_email(row.to_email), row.attempts, row.last_error)
             continue
         row.attempts += 1
         row.status = "sent"

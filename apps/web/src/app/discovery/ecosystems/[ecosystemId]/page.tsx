@@ -158,7 +158,7 @@ function ProofList({ title, items }: { title: string; items: VerificationProof[]
 function verificationIdempotencyKey(action: "start" | "retry", ecosystemId: string) {
   const nonce = typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    : `${Date.now()}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
   return `adv-ui:${action}:${ecosystemId}:${nonce}`;
 }
 

@@ -53,7 +53,6 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
           python -m pip install --require-hashes -r requirements.lock
 
       - name: Run unit tests (SQLite, feature flags disabled per unit profile)
@@ -131,7 +130,6 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
           python -m pip install --require-hashes -r requirements.lock
 
       - name: Run isolated API, worker, beat, migrations and integration acceptance

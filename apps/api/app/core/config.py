@@ -477,6 +477,10 @@ class Settings(BaseSettings):
     simulation_browser_execution_enabled: bool = False
     simulation_browser_execution_timeout_seconds: int = 45
     simulation_evidence_dir: str = "./evidence"
+    # The only folder an external risk source's transport policy may name files in (ca_bundle_path,
+    # mtls_client_cert_path, mtls_client_key_path): a workspace administrator sets those paths, and the server reads
+    # them. Empty: such paths are refused (SSL_CERT_FILE / REQUESTS_CA_BUNDLE and the default trust still apply).
+    external_risk_tls_dir: str = ""
     # Enforce mode: prompts, pastes and file content on AI sites are confirmed by the server detectors (source code,
     # custom dictionaries, exact data match, OCR) before they go out, even when the extension's local checks pass.
     # The local regex stays a fast pre-filter for obvious blocks. Discovery/monitor mode never waits on the server.

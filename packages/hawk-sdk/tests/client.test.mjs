@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { chmod, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -1088,7 +1088,7 @@ async function startEndpoint(handler) {
 
 test("chatCompletions calls the gateway with an application key and no tenant header", async () => {
   const calls = [];
-  const appKey = `hk_app_${"0".repeat(12)}_${Math.random().toString(36).slice(2)}`;
+  const appKey = `hk_app_${"0".repeat(12)}_${randomBytes(8).toString("hex")}`;
   const client = new HawkClient({
     apiUrl: "http://hawk.local:8000",
     apiKey: appKey,
