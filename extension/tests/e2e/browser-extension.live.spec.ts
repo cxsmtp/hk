@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -253,7 +254,7 @@ class BackendClient {
   }
 
   async registerFreshOwner(): Promise<TenantSession> {
-    const suffix = `${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+    const suffix = `${Date.now()}-${randomBytes(4).toString("hex")}`;
     const email = `ext-live-${suffix}@example.com`;
     const payload = await this.request<JsonRecord>(
       "POST",
@@ -284,7 +285,7 @@ class BackendClient {
 
   async emitUnknownDomainDiscovery(domain: string): Promise<JsonRecord> {
     return await this.request<JsonRecord>("POST", "/telemetry/browser", {
-      correlation_id: `ext-live-seed-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+      correlation_id: `ext-live-seed-${Date.now()}-${randomBytes(3).toString("hex")}`,
       event_type: "unknown_ai_detected",
       domain,
       url: `https://${domain}/`,

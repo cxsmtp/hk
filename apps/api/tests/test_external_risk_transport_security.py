@@ -33,22 +33,65 @@ def test_build_ssl_context_uses_explicit_ca_bundle_path(monkeypatch, tmp_path) -
         return _DummySSLContext()
 
     monkeypatch.setattr(ts.ssl, "create_default_context", _fake_create_default_context)
+    monkeypatch.setattr(ts.settings, "external_risk_tls_dir", str(tmp_path))
     ctx = ts.build_ssl_context(
         transport_policy={"minimum_tls_version": "TLSv1.3", "ca_bundle_path": str(ca_path)},
         auth_config={},
     )
     assert isinstance(ctx, _DummySSLContext)
-    assert captured == [str(ca_path)]
+    assert captured == [str(ca_path.resolve())]
     assert ctx.verify_mode == ssl.CERT_REQUIRED
     assert ctx.minimum_version == ssl.TLSVersion.TLSv1_3
 
 
-def test_build_ssl_context_rejects_invalid_explicit_ca_bundle_path() -> None:
+def test_build_ssl_context_rejects_invalid_explicit_ca_bundle_path(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(ts.settings, "external_risk_tls_dir", str(tmp_path))
     with pytest.raises(ValueError, match="invalid_ca_bundle_path"):
         ts.build_ssl_context(
-            transport_policy={"ca_bundle_path": "/definitely/missing/ca.pem"},
+            transport_policy={"ca_bundle_path": str(tmp_path / "missing-ca.pem")},
             auth_config={},
         )
+
+
+def _fail_context(*, purpose: ssl.Purpose, cafile: str | None = None) -> _DummySSLContext:  # noqa: ARG001
+    raise AssertionError("no SSL context may be built from a refused path")
+
+
+@pytest.mark.parametrize("configured", [False, True])
+@pytest.mark.parametrize("field", ["ca_bundle_path", "mtls_client_cert_path", "mtls_client_key_path"])
+def test_build_ssl_context_refuses_tenant_paths_outside_the_tls_dir(monkeypatch, tmp_path, configured, field) -> None:
+    # A workspace administrator writes the transport policy and auth config; the server must not open (or reveal the
+    # existence of) its own files on their say-so: secrets, its TLS key, another folder reached with "../".
+    allowed = tmp_path / "tls"
+    allowed.mkdir()
+    outside = tmp_path / "server-secret.pem"
+    outside.write_text("not for tenants")
+    (allowed / "client.pem").write_text("cert")
+    (allowed / "link.pem").symlink_to(outside)
+    monkeypatch.setattr(ts.settings, "external_risk_tls_dir", str(allowed) if configured else "")
+    monkeypatch.setattr(ts.ssl, "create_default_context", _fail_context if field == "ca_bundle_path" else (lambda **_kw: _DummySSLContext()))
+    for value in (str(outside), "../server-secret.pem", str(allowed / "link.pem"), "/etc/passwd"):
+        auth = {"mtls_client_cert_path": str(allowed / "client.pem"), "mtls_client_key_path": str(allowed / "client.pem")}
+        policy: dict = {}
+        if field == "ca_bundle_path":
+            policy[field] = value
+        else:
+            auth[field] = value
+        # Unconfigured, every such path is refused (the certificate is checked before its key).
+        with pytest.raises(ValueError, match=f"{field}_not_allowed" if configured else "_path_not_allowed"):
+            ts.build_ssl_context(transport_policy=policy, auth_config=auth)
+
+
+def test_build_ssl_context_loads_client_certificate_inside_the_tls_dir(monkeypatch, tmp_path) -> None:
+    (tmp_path / "client.pem").write_text("cert")
+    (tmp_path / "client.key").write_text("key")
+    monkeypatch.setattr(ts.settings, "external_risk_tls_dir", str(tmp_path))
+    monkeypatch.setattr(ts.ssl, "create_default_context", lambda **_kw: _DummySSLContext())
+    ctx = ts.build_ssl_context(
+        transport_policy={},
+        auth_config={"mtls_client_cert_path": "client.pem", "mtls_client_key_path": str(tmp_path / "client.key")},
+    )
+    assert ctx.loaded_cert_chain == (str((tmp_path / "client.pem").resolve()), str((tmp_path / "client.key").resolve()))
 
 
 def test_build_ssl_context_falls_back_to_certifi_bundle(monkeypatch, tmp_path) -> None:

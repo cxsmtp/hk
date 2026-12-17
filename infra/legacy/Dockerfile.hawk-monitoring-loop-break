@@ -1,3 +1,5 @@
 FROM hawk-api-h2-mcp-recovery:local
 
 COPY apps/api/app/services/monitoring_service.py /workspace/apps/api/app/services/monitoring_service.py
+# As the base image: the API image's non-root user (the copied file stays root-owned, read-only to it).
+USER 1000

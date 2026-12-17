@@ -191,7 +191,7 @@ def test_tenant_configured_keyword_still_blocks() -> None:
         ("my api_key abcdef123456", True),
         ("secret: hunter2hunter", True),
         ("token=abcdefghijkl", True),
-        ("api_key = sk_live_abcdefghijkl", True),
+        ("api_key = " + "sk_live_" + "abcdefghijkl", True),
     ],
 )
 def test_api_key_detector_needs_a_value_not_just_the_word(text: str, is_value: bool) -> None:

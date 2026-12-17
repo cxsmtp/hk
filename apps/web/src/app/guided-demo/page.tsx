@@ -163,7 +163,7 @@ function buildInitialSteps(): StepState[] {
 }
 
 function shortId() {
-  return Math.random().toString(36).slice(2, 8);
+  return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function requireString(value: string | undefined, label: string): string {

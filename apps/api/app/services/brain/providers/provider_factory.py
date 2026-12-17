@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.log_config import logged_failure
 from app.core.config import settings
 from app.services.brain.providers.anthropic_provider import AnthropicProvider
 from app.services.brain.providers.base import LLMProvider
@@ -97,7 +98,7 @@ def provider_health(provider_name: str) -> dict[str, Any]:
             "name": normalized,
             "ok": False,
             "model": "",
-            "error": str(exc),
+            "error": f"provider_unavailable:{logged_failure(exc, what=f'Brain provider {normalized} unavailable')}",
         }
 
 

@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from app.core.log_config import mask_email
 from app.core.config import settings
 from app.services import backup_archive as archive
 from app.services import pg_tools
@@ -453,7 +454,7 @@ def last_words(
                 (send or mailer.send_mail)([address], subject=subject, text="\n\n".join(lines), attachments=attachments)
                 result["mailed"] += 1
             except Exception as error:  # noqa: BLE001
-                log.warning("[backup] Could not email %s: %s", address, error)
+                log.warning("[backup] Could not email %s: %s", mask_email(address), error)
 
     worker = threading.Thread(target=deliver, daemon=True, name="hawk-last-words")
     worker.start()

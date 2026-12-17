@@ -349,7 +349,9 @@ def _raise_fail_closed(
     failure_payload = {
         "request_id": request_id,
         "reason": "database_unavailable",
-        "error": str(error),
+        # The audit record and the evidence node are readable in the tenant: the kind of error only, never the
+        # database's message (it can name the host, the user and the statement). The whole error is in the log below.
+        "error": error.__class__.__name__,
         "final_decision": "block",
         "route_key": route_key,
     }

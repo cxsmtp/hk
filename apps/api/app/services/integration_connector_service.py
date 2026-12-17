@@ -4584,7 +4584,19 @@ def explain_connector_error(provider: ProviderDefinition | None, exc: BaseExcept
         if isinstance(exc, httpx.ProxyError):
             return f"The proxy refused the connection to {where}: {text[:200]}. Check Settings → Network & proxy."
         return f"Could not connect to {where} ({text[:200] or type(exc).__name__}). Check this server's internet access and Settings → Network & proxy."
-    return str(exc) or type(exc).__name__
+    return _unexplained_error(exc)
+
+
+def _unexplained_error(exc: BaseException) -> str:
+    """Any other failure: Hawk AI's own errors and invalid values are written for a person and are shown (secrets
+    redacted); anything else (a library's or the database's error, whose text can carry hosts, paths or statements) is
+    shown by its kind only, the whole error going to the server log."""
+
+    from app.core.log_config import logged_failure, redact_text
+
+    if isinstance(exc, ValueError) or type(exc).__module__.startswith("app."):
+        return redact_text(str(exc), max_len=500) or type(exc).__name__
+    return f"{logged_failure(exc, what='Connector read failed', logger=logger)}; the details are in the server log."
 
 
 _ITEM_ID_KEYS = ("id", "uuid", "_id", "key", "name", "Id", "ID")

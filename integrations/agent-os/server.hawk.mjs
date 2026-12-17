@@ -9,6 +9,7 @@ import { HawkAgentBindingBlockedError, createAgentOsBinding } from "./hawk-bindi
 dotenv.config();
 
 const app = express();
+app.disable("x-powered-by");
 app.use(cors());
 app.use(express.json());
 
@@ -303,7 +304,8 @@ async function runAgentLoop(messages, model, maxIterations = 8) {
         if (error instanceof HawkAgentBindingBlockedError) {
           result = `Blocked by Hawk: ${error.reasonCode}`;
         } else {
-          result = `Tool error: ${error.message}`;
+          console.error("Agent tool call failed:", error);
+          result = "Tool error: the tool call failed.";
         }
       }
       messages.push({ role: "tool", content: String(result) });

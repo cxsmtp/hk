@@ -96,7 +96,7 @@ function createLiveSessionId() {
   if (typeof globalThis.crypto?.randomUUID === "function") {
     return globalThis.crypto.randomUUID();
   }
-  return `live-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+  return `live-${Date.now()}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
 function formatUsd(value: unknown) {

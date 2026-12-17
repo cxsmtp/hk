@@ -278,31 +278,35 @@ def _frames(data: bytes) -> list[Any]:
         raise _Stop(NOTE_UNSUPPORTED) from None
     except Exception:  # noqa: BLE001 - damaged file
         raise _Stop(NOTE_UNREADABLE) from None
-    width, height = image.size
-    if width <= 0 or height <= 0:
-        raise _Stop(NOTE_UNREADABLE)
-    if width * height > MAX_SOURCE_PIXELS:
-        raise _Stop(NOTE_TOO_LARGE)
-    count = 1
-    if str(image.format or "").upper() == "TIFF":
-        count = max(1, min(MAX_TIFF_FRAMES, int(getattr(image, "n_frames", 1) or 1)))
-    frames: list[Any] = []
+    # The frames are copies: the source image (and its decoder) is closed however this ends.
     try:
-        for index in range(count):
-            if index:
-                image.seek(index)
-                if image.size[0] * image.size[1] > MAX_SOURCE_PIXELS:
-                    raise _Stop(NOTE_TOO_LARGE)
-            frame = image.copy()
-            frames.append(ImageOps.exif_transpose(frame) if index == 0 else frame)
-    except _Stop:
-        raise
-    except Image.DecompressionBombError:
-        raise _Stop(NOTE_TOO_LARGE) from None
-    except Exception:  # noqa: BLE001 - truncated or damaged data: the frames read so far, or nothing
-        if not frames:
-            raise _Stop(NOTE_UNREADABLE) from None
-    return frames
+        width, height = image.size
+        if width <= 0 or height <= 0:
+            raise _Stop(NOTE_UNREADABLE)
+        if width * height > MAX_SOURCE_PIXELS:
+            raise _Stop(NOTE_TOO_LARGE)
+        count = 1
+        if str(image.format or "").upper() == "TIFF":
+            count = max(1, min(MAX_TIFF_FRAMES, int(getattr(image, "n_frames", 1) or 1)))
+        frames: list[Any] = []
+        try:
+            for index in range(count):
+                if index:
+                    image.seek(index)
+                    if image.size[0] * image.size[1] > MAX_SOURCE_PIXELS:
+                        raise _Stop(NOTE_TOO_LARGE)
+                frame = image.copy()
+                frames.append(ImageOps.exif_transpose(frame) if index == 0 else frame)
+        except _Stop:
+            raise
+        except Image.DecompressionBombError:
+            raise _Stop(NOTE_TOO_LARGE) from None
+        except Exception:  # noqa: BLE001 - truncated or damaged data: the frames read so far, or nothing
+            if not frames:
+                raise _Stop(NOTE_UNREADABLE) from None
+        return frames
+    finally:
+        image.close()
 
 
 def prepare(image: Any, *, enlarge: bool = True) -> Any:

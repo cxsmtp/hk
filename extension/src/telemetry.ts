@@ -505,7 +505,7 @@ export function createCorrelationId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
-  return `corr-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return `corr-${Date.now()}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
 let runtimeSessionId: string | null = null;

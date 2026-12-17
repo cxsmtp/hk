@@ -485,3 +485,28 @@ def test_kit_has_no_markdown_and_every_script_has_help() -> None:
         with pytest.raises(SystemExit) as stopped:
             module.main(["--help"])
         assert stopped.value.code == 0
+
+
+def test_insecure_transport_is_only_for_https_localhost(monkeypatch) -> None:
+    # --insecure-localhost turns off the certificate check: never for another host, whatever its name starts with,
+    # and also for scripts (demo.py scenario) that build the transport without client_from_args's check.
+    def no_network(*_args, **_kwargs):
+        raise AssertionError("a refused URL must not be fetched")
+
+    monkeypatch.setattr(hawk_client.urllib.request, "urlopen", no_network)
+    send = hawk_client.urllib_transport(insecure=True)
+    for url in ("https://localhost.attacker.example/api/health", "https://127.0.0.1.nip.io/api", "https://localhost@attacker.example/", "https://hawk.example.com/api"):
+        assert not hawk_client.is_https_localhost(url)
+        with pytest.raises(ValueError, match="only for https://localhost"):
+            send("GET", url, {}, None)
+    for url in ("https://localhost/api", "https://127.0.0.1:3443/api", "https://[::1]/api"):
+        assert hawk_client.is_https_localhost(url)
+    assert not hawk_client.is_https_localhost("http://localhost/api")
+
+    class Args:
+        api = "https://localhost.attacker.example/api"
+        insecure_localhost = True
+        ca_file = ""
+
+    with pytest.raises(SystemExit):
+        hawk_client.client_from_args(Args(), sign_in=False)

@@ -105,6 +105,11 @@ export function GuideBlockView({ block }: { block: GuideBlock }) {
           <GuideText text={block.text} />
         </div>
       );
+    default: {
+      // Exhaustive: a new block kind fails to compile here.
+      const unhandled: never = block;
+      return unhandled;
+    }
   }
 }
 

@@ -1,7 +1,22 @@
+# Disposable integration and e2e stack (infra/scripts/run_ci_integration.sh, run_e2e_harness.sh). PostgreSQL and Redis
+# are not published (only the compose network reaches them, so their fixed test password never leaves it); the API and
+# the console are published on this machine only (127.0.0.1). Every container drops its Linux capabilities and may not
+# gain privileges (PostgreSQL's and Redis's entrypoints keep only what they need to set up and drop to their own user).
+x-test-hardening: &test-hardening
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
 services:
   db:
     image: postgres:16
     container_name: ai_control_test_db
+    cap_drop:
+      - ALL
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -15,6 +30,11 @@ services:
   redis:
     image: redis:7
     container_name: ai_control_test_redis
+    cap_drop:
+      - ALL
+    cap_add: [CHOWN, SETGID, SETUID]
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -22,6 +42,7 @@ services:
       retries: 30
 
   api:
+    <<: *test-hardening
     build:
       context: ..
       dockerfile: infra/Dockerfile.api
@@ -47,7 +68,7 @@ services:
       redis:
         condition: service_healthy
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     command:
       [
         "bash",
@@ -67,6 +88,7 @@ services:
       start_period: 20s
 
   worker:
+    <<: *test-hardening
     build:
       context: ..
       dockerfile: infra/Dockerfile.api
@@ -104,6 +126,7 @@ services:
       start_period: 20s
 
   celery-beat:
+    <<: *test-hardening
     build:
       context: ..
       dockerfile: infra/Dockerfile.api
@@ -141,6 +164,7 @@ services:
       start_period: 20s
 
   web:
+    <<: *test-hardening
     build:
       context: ..
       dockerfile: infra/Dockerfile.web
@@ -152,7 +176,7 @@ services:
       api:
         condition: service_healthy
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     command: ["bash", "-lc", "npm ci && npm run dev -- --hostname 0.0.0.0 --port 3000"]
     volumes:
       - ../apps/web:/workspace/apps/web

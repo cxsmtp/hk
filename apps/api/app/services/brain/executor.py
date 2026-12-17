@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.log_config import logged_failure
 from app.db.models.evidence import EvidenceNode
 from app.db.models.maturity import ControlConflict
 from app.db.models.snapshot import AuditorSnapshot
@@ -420,7 +421,12 @@ def execute_plan(
                     )
         except Exception as exc:
             status = "fail"
-            error = str(exc)
+            # A refusal or an invalid argument (app/services/mcp/registry.py) says why in words meant for the user;
+            # anything else is shown by its kind only, the whole error being in the server log.
+            if isinstance(exc, (PermissionError, ValueError)):
+                error = str(exc)[:500]
+            else:
+                error = f"tool_error:{logged_failure(exc, what=f'Brain tool {step.tool} failed')}"
             result = {"error": error}
 
         save_tool_call_finish(

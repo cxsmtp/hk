@@ -1,5 +1,11 @@
+# Every container drops its Linux capabilities and may not gain privileges; PostgreSQL's and Redis's entrypoints keep
+# only what they need to set up their data folder and drop to their own user.
 x-api-common: &api-common
   image: hawk-api-demo:local
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
   build:
     context: ${HAWK_BUILD_CONTEXT:-..}
     dockerfile: infra/Dockerfile.api
@@ -33,6 +39,11 @@ services:
   db:
     image: postgres:16
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
@@ -52,6 +63,13 @@ services:
   redis:
     image: redis:7
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    # DAC_OVERRIDE: infra/legacy/docker-compose.production.yml starts redis-server through sh, as root, past the
+    # entrypoint that would drop to the redis user, and it must still write its AOF in the redis-owned /data.
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    security_opt:
+      - no-new-privileges:true
     networks:
       - hawk-demo
     healthcheck:
@@ -164,6 +182,10 @@ services:
 
   web:
     image: hawk-web-demo:local
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     build:
       context: ${HAWK_BUILD_CONTEXT:-..}
       dockerfile: infra/Dockerfile.web.demo

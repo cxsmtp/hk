@@ -16,6 +16,7 @@ import ssl
 import stat
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -56,6 +57,16 @@ def short(value: Any, limit: int = 300) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "..."
 
 
+def is_https_localhost(url: str) -> bool:
+    """https:// to this machine (by host name, not by prefix: https://localhost.example.com is another machine)."""
+
+    try:
+        parts = urllib.parse.urlsplit(url)
+        return parts.scheme.lower() == "https" and (parts.hostname or "").lower() in {"localhost", "127.0.0.1", "::1"}
+    except ValueError:
+        return False
+
+
 def urllib_transport(*, ca_file: Optional[str] = None, insecure: bool = False, timeout: float = 180.0) -> Transport:
     """The real network. ``insecure`` skips certificate checks (only for https://localhost with Hawk AI's self-signed
     certificate; prefer ``ca_file``)."""
@@ -69,6 +80,8 @@ def urllib_transport(*, ca_file: Optional[str] = None, insecure: bool = False, t
         context.verify_mode = ssl.CERT_NONE
 
     def send(method: str, url: str, headers: Dict[str, str], body: Optional[bytes]) -> Tuple[int, bytes]:
+        if insecure and not ca_file and not is_https_localhost(url):
+            raise ValueError("insecure (no certificate check) is only for https://localhost; use ca_file for other hosts")
         request = urllib.request.Request(url, data=body, method=method, headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=timeout, context=context) as response:  # noqa: S310 - http(s) only
@@ -170,7 +183,7 @@ def add_connection_args(parser: Any) -> None:
 
 
 def client_from_args(args: Any, *, sign_in: bool = True, transport: Optional[Transport] = None) -> HawkClient:
-    if getattr(args, "insecure_localhost", False) and not args.api.lower().startswith(("https://localhost", "https://127.0.0.1")):
+    if getattr(args, "insecure_localhost", False) and not is_https_localhost(args.api):
         raise SystemExit("--insecure-localhost is only for https://localhost; use --ca-file for other hosts.")
     client = HawkClient(args.api, transport=transport or urllib_transport(ca_file=args.ca_file or None, insecure=bool(getattr(args, "insecure_localhost", False)), timeout=float(getattr(args, "timeout", 180.0))))
     if not sign_in:

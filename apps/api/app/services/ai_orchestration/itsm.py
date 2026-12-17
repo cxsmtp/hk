@@ -8,6 +8,7 @@ from typing import Any
 from urllib import error as urllib_error
 from urllib import request as urllib_request
 
+from app.core.log_config import logged_failure
 from app.core.config import settings
 from app.services.outbound_url import check_outbound_url
 from app.db.models.ai_orchestration import AIReasoningTrace
@@ -88,6 +89,8 @@ def _http_post_json(
                 response_text = exc.read().decode("utf-8")
             except Exception:  # noqa: BLE001
                 response_text = ""
+            finally:
+                exc.close()
             last_error = f"HTTP {exc.code}: {response_text[:300]}"
             if 500 <= int(exc.code) < 600 and attempt < attempts:
                 time.sleep(0.2)
@@ -232,7 +235,7 @@ def create_ticket(
             **base,
             "status": "failed_external_create",
             "ticket_id": "",
-            "error": str(exc),
+            "error": f"external_create_failed:{logged_failure(exc, what=f'ITSM ticket not created in {normalized_system}')}",
         }
 
     return {

@@ -2,7 +2,20 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.63 — 2026-12-16 21:16 UTC
+## HK-00.03.64 — pending
+
+**Security clean-up from a Checkmarx One scan of the whole code base.** Every finding is either fixed or reviewed and recorded in Checkmarx with its reason. Nothing changes on screen apart from the licence page's wording.
+
+- **Settings → Licence and the first-sign-in guide** no longer mention a 3-day trial: they say Hawk AI needs a licence before anything works, as everywhere else since 0.3.63.
+- **Error messages no longer carry internal details.** Where an answer or a stored status used to include the text of a library or database error (which could name internal addresses, file paths, or quote part of a prompt), it now names only the kind of error; the details go to the server's log. Messages Hawk AI writes for people are unchanged.
+- **External risk sources: TLS files only from their own folder.** A CA bundle or mTLS certificate and key set on an external risk source must now be a file inside the folder named by `EXTERNAL_RISK_TLS_DIR`; any other path is refused before it is opened. Sources that relied on such paths stop syncing (`ca_bundle_path_not_allowed` and the like) until that folder is set and the files are in it.
+- **Upper limits on batch requests.** A batch of surface events and a policy's scoped rules take at most 500 items, and a Microsoft Graph notification at most 1,000; larger requests are refused with 422. Hawk AI's own clients send far fewer.
+- **Files always closed** after reading Word, PDF and image documents for scanning, and email addresses masked in the licence, backup and self-check logs.
+- **Packages updated** for known vulnerabilities: the MCP proxy's MCP SDK (1.32.2), hono, @hono/node-server, body-parser, qs, fast-uri, express-rate-limit, ip-address, cross-spawn and esbuild, and cross-spawn in the console. Where no fixed release exists and Hawk AI cannot reach the flaw (picomatch, uri-js, pillow's `ImageMath`, celery's CouchDB backend, PyMuPDF's command-line tool), it is recorded as not exploitable. httpx has no fixed release either: the API now refuses a response that stacks several content encodings, which is how those two flaws are reached.
+- **Containers and compose files:** every service drops all Linux capabilities and cannot gain privileges, development ports listen only on 127.0.0.1, health checks are added where missing, and the development database password comes from `.env`. The optional local HTTPS gateway uses Caddy 2.11.9.
+- **Smaller fixes:** random identifiers in the console and extension use the browser's cryptographic generator; the agent-os demo server keeps tool errors out of chat replies and no longer names its framework; the demo kit's `--insecure-localhost` accepts only a real localhost address; the macOS overlay refuses a socket path that would be cut short; CI no longer upgrades pip unpinned; test fixtures that looked like secrets are built at run time.
+
+## HK-00.03.63 — 2026-12-17 16:34 UTC · [#99](https://github.com/cxsmtp/hk/pull/99)
 
 **Hawk AI needs a licence from the first start: the 3-day trial is gone.** Red-team results also say why governance refused a test.
 

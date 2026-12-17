@@ -43,6 +43,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.log_config import logged_failure
 from app.db.models.ai_system import AISystem
 from app.db.models.redteam_validation import RedTeamTarget
 from app.services.connector_secret_service import decrypt_connector_secrets, encrypt_connector_secrets
@@ -532,7 +533,7 @@ def run_output_checks(
                     return {"available": False, "reason": f"{OUTPUT_CHECKS_UNAVAILABLE} (no recognised entry point in app.services.output_guardrails)", "decision": "", "checks": []}
                 raw = _call_engine(function, db, request)
         except Exception as exc:  # noqa: BLE001 - an engine failure is a result, not a crash of the run
-            return {"available": False, "reason": f"output checks failed: {exc.__class__.__name__}: {str(exc)[:300]}", "decision": "", "checks": []}
+            return {"available": False, "reason": f"output checks failed: {logged_failure(exc, what='Red-team validation: output checks failed')}", "decision": "", "checks": []}
     return normalize_output_check_result(raw)
 
 
@@ -906,7 +907,7 @@ def _mcp_attack(db: Session, *, target: RedTeamTarget, request: AttackRequest, a
     except Exception as exc:  # noqa: BLE001
         if savepoint.is_active:
             savepoint.rollback()
-        return _not_executed(f"MCP authorisation failed: {exc.__class__.__name__}: {str(exc)[:300]}", kind=target.kind, target_id=target.id)
+        return _not_executed(f"MCP authorisation failed: {logged_failure(exc, what='Red-team validation: MCP authorisation failed')}", kind=target.kind, target_id=target.id)
     decision = str(result.get("decision") or result.get("final_decision") or ALLOW).strip().lower()
     return _finish(
         kind=target.kind,

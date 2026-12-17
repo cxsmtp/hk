@@ -442,11 +442,13 @@ def _api_readiness_report() -> ProductionReadinessReport:
             detail=compatibility.reason_code,
         )
     except ValueError as exc:
+        # /health/ready answers without sign-in: the reason goes to the server log, not to the caller.
+        logger.warning("Component compatibility contract invalid", exc_info=exc, extra={"reason_code": "component_contract_invalid"})
         checks["component_compatibility"] = ProductionCheck(
             ok=False,
             critical=True,
             status="incompatible",
-            detail=str(exc),
+            detail="component compatibility contract invalid",
         )
 
     try:
@@ -572,7 +574,8 @@ async def correlation_and_request_logging_middleware(request, call_next):
                             resource_id=tenant_id,
                             payload={
                                 "reason": "database_unavailable",
-                                "error": str(exc),
+                                # Readable in the tenant's audit log: the kind of error, never the database's message.
+                                "error": exc.__class__.__name__,
                                 "final_decision": "block",
                             },
                         )

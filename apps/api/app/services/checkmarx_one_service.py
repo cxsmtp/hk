@@ -38,6 +38,7 @@ from urllib.parse import urlencode
 
 import httpx
 
+from app.core.log_config import logged_failure
 from app.services.outbound_destination_policy import (
     OutboundDestinationPolicy,
     build_outbound_destination_policy,
@@ -993,7 +994,8 @@ def pull_all_findings(
         )
     except Exception as exc:
         return CheckmarxPullResult(
-            status="error", error=str(exc),
+            # Hawk AI's own errors (CheckmarxApiError) are sentences for the admin; anything else is named by its class.
+            status="error", error=str(exc) if type(exc).__module__.startswith("app.") else f"Pull failed ({logged_failure(exc, what='Checkmarx One pull failed', logger=logger)}); the details are in the server log.",
             projects_pulled=0, scans_pulled=0, findings_pulled=0,
             findings=[], scan_summaries=[], raw_projects=[], raw_scans=[],
         )

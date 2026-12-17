@@ -1,3 +1,14 @@
-FROM caddy:2.8.4-alpine
+# The same Caddy image as the production proxy (infra/Dockerfile.proxy), pinned by digest, with Alpine's security fixes
+# released since it was made applied at build time.
+FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+RUN apk upgrade --no-cache
 
+# The binary's own file capability (to bind ports below 1024) is dropped by copying it: it would stop Caddy from
+# starting under cap_drop ALL (infra/docker-compose.local-production-gateway.yml), and the gateway listens on 8443 only.
+RUN cp /usr/bin/caddy /tmp/caddy && mv /tmp/caddy /usr/bin/caddy
 COPY infra/Caddyfile.local-production /etc/caddy/Caddyfile
+
+# Healthy while Caddy accepts connections on its TLS port (no admin API: the Caddyfile turns it off). A TCP check, so
+# the gateway's health does not depend on the API and the console behind it.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["nc", "-z", "127.0.0.1", "8443"]
