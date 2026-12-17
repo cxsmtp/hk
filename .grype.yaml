@@ -170,3 +170,23 @@ ignore:
     package:
       name: util-linux-extra
       type: deb
+  # shadow (account tools) in the PostgreSQL (Debian 13) and Redis (Debian 12) images, checked 2026-12-17:
+  # CVE-2026-150246, a local user who can make a privileged process run usermod with an argument they control (for
+  # example a real name stored by AccountsService) can, with a symbolic-link race, overwrite /etc/passwd. Neither
+  # container ever runs usermod, useradd or any account tool: both start their one server as uid 999 with a fixed
+  # command, no-new-privileges, all capabilities dropped, a read-only root and the internal network only, and have no
+  # login, AccountsService or other local users. Debian's fix (1:4.17.5-0+deb13u1, 1:4.13.1+dfsg1-0+deb12u1) is in no
+  # postgres:16.16 or redis:7.4 image yet. TEMPORARY: bump the digests in deploy/compose.yaml (and
+  # infra/Dockerfile.appliance for PostgreSQL) and remove these entries as soon as images with the fixed shadow exist.
+  - vulnerability: CVE-2026-150246
+    package:
+      name: login.defs
+      type: deb
+  - vulnerability: CVE-2026-150246
+    package:
+      name: passwd
+      type: deb
+  - vulnerability: CVE-2026-150246
+    package:
+      name: login
+      type: deb

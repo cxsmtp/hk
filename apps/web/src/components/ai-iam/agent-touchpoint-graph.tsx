@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { useMemo } from "react";
 
 import { Badge } from "@/components/ui/badge";

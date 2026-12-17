@@ -2,7 +2,7 @@
 
 import "@/styles/ftr.css";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";

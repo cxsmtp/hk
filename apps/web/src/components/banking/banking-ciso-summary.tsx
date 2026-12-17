@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { AlertTriangle, Bot, Database, Route, ShieldCheck, Wrench } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 

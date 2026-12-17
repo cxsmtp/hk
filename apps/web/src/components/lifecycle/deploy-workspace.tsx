@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, CircleHelp, Eye, RefreshCw, ShieldCheck, Unplug } from "lucide-react";
 
@@ -77,17 +77,23 @@ export function DeployWorkspace() {
   const [reenrollmentBundle, setReenrollmentBundle] = useState<EndpointReenrollmentAuthorization | null>(null);
   const [reenrollingEndpoint, setReenrollingEndpoint] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // The three methods' cards need only the deployment telemetry: they show it as soon as it arrives instead of
+  // saying "Loading" until the slowest of the page's five sources answers.
+  const [methodsLoading, setMethodsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [endpointHealthState, setEndpointHealthState] = useState<"loading" | "loaded" | "error">("loading");
   const [endpointFloorState, setEndpointFloorState] = useState<"loading" | "loaded" | "error">("loading");
 
   async function load() {
     setLoading(true);
+    setMethodsLoading(true);
+    const deploymentRequest = api.deploymentCoverage();
+    void deploymentRequest.then(setDeployment, () => undefined).finally(() => setMethodsLoading(false));
     try {
       const coverageOn = await api.systemFeatures().then((f) => f.control_coverage !== false, () => true);
       setCoverageEnabled(coverageOn);
       const [deploymentResult, coverageResult, healthResult, endpointFloorResult, endpointHealthResult] = await Promise.allSettled([
-        api.deploymentCoverage(),
+        deploymentRequest,
         coverageOn ? api.controlCoverage(30) : Promise.resolve(null),
         api.pilotHealth(),
         api.getEndpointFloorStatus(),
@@ -141,7 +147,7 @@ export function DeployWorkspace() {
       <WorkspaceHeader eyebrow="Deployments" title="Connect the three control methods" description="Set up Browser Extension, MCP Gateway or LLM Gateway, then review the evidence each connection returns. Endpoint Agent and Desktop Guard are in preview and not yet available for download." actions={<Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw className={cn("mr-2 h-4 w-4", loading && "animate-spin")} />Refresh evidence</Button>} />
       {error ? <div className="rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-sm text-amber-200">{error}</div> : null}
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Deployment methods">
-        {DEPLOYMENT_METHODS.map((method) => <article key={method.key} className="rounded-[20px] border border-white/[0.07] bg-[#0c1016] p-4"><div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-slate-100">{method.label}</p><p className="mt-1 text-[11px] text-slate-500">{method.observe}</p></div><span className={cn("rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em]", methodStatus(method.key) === "Controlled" ? "border-emerald-400/20 text-emerald-300" : methodStatus(method.key) === "Unknown" ? "border-slate-400/20 text-slate-500" : "border-orange-400/20 text-orange-200")}>{loading ? "Loading" : methodStatus(method.key)}</span></div><p className="mt-3 text-[11px] leading-5 text-slate-600">{method.control}. Missing evidence stays Unknown.</p><Link href={method.href} className="mt-3 inline-flex items-center text-[11px] font-semibold text-orange-200 hover:text-orange-100">View setup and evidence <ArrowUpRight className="ml-1 h-3 w-3" /></Link></article>)}
+        {DEPLOYMENT_METHODS.map((method) => <article key={method.key} className="rounded-[20px] border border-white/[0.07] bg-[#0c1016] p-4"><div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-slate-100">{method.label}</p><p className="mt-1 text-[11px] text-slate-500">{method.observe}</p></div><span className={cn("rounded-full border px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em]", methodStatus(method.key) === "Controlled" ? "border-emerald-400/20 text-emerald-300" : methodStatus(method.key) === "Unknown" ? "border-slate-400/20 text-slate-500" : "border-orange-400/20 text-orange-200")}>{methodsLoading ? "Loading" : methodStatus(method.key)}</span></div><p className="mt-3 text-[11px] leading-5 text-slate-600">{method.control}. Missing evidence stays Unknown.</p><Link href={method.href} className="mt-3 inline-flex items-center text-[11px] font-semibold text-orange-200 hover:text-orange-100">View setup and evidence <ArrowUpRight className="ml-1 h-3 w-3" /></Link></article>)}
       </section>
       <section className="grid gap-3 sm:grid-cols-2" aria-label="Preview methods">
         {PREVIEW_METHODS.map((method) => <article key={method.key} className="rounded-[20px] border border-dashed border-white/[0.08] bg-[#0c1016]/60 p-4"><div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-slate-300">{method.label}</p><p className="mt-1 text-[11px] text-slate-600">{method.observe}</p></div><span className="rounded-full border border-slate-400/20 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-400">Preview</span></div><p className="mt-3 text-[11px] leading-5 text-slate-500">{PREVIEW_NOT_AVAILABLE}. It is not one of the working control methods and is not counted as installed.</p></article>)}

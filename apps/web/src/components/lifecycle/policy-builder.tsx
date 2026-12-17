@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Eye, FileCheck2, Loader2, Plus, Search, ShieldCheck, Sparkles } from "lucide-react";
 import { toast } from "sonner";

@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowUpRight, CircleAlert, CloudCog, Fingerprint, GitBranch, Network, Radio, RefreshCw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";

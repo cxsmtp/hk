@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/link";
 
 import { TruthBadge, formatDiscoveryLabel, formatDiscoveryTime } from "./discovery-workspace-frame";
 import { DEMO_READINESS_DEFINITIONS, resolveDemoReadinessState } from "./discovery-demo-readiness-state";

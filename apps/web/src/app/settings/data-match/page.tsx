@@ -2,7 +2,7 @@
 
 import "../ftr-settings.css";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 
 import { AppShell } from "@/components/app-shell";

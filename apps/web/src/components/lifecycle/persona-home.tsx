@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/link";
 import { ArrowRight, BriefcaseBusiness, Code2, Eye, Scale, SlidersHorizontal } from "lucide-react";
 
 import { cn } from "@/lib/utils";

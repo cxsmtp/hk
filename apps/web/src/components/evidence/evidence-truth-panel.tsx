@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/link";
 import { Activity, HelpCircle, PlugZap, TestTube2 } from "lucide-react";
 
 type EvidenceFact = {

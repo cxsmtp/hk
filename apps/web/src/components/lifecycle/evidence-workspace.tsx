@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { useEffect, useMemo, useState } from "react";
 import { Archive, Clock3, FileCheck2, Fingerprint, RefreshCw } from "lucide-react";
 

@@ -2,7 +2,7 @@
 
 import "../settings/ftr-settings.css";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { toast } from "sonner";

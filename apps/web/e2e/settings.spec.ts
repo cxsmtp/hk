@@ -213,3 +213,23 @@ test("Compliance → Data requests: record one, open it with its trail, export i
     expect(report.sideScrollers.filter((b) => !b.intended), `${width}px`).toEqual([]);
   }
 });
+
+test("The menus do not prefetch every page, so a click in Settings' menu opens the page at once", async ({ page }) => {
+  // Every page is rendered per request (its CSP nonce): prefetching the ~40 menu links rendered them all on the server
+  // at each page view, and a click waited behind them for seconds, looking as if nothing happened (0.3.63).
+  const prefetched: string[] = [];
+  page.on("request", (request) => {
+    if (request.headers()["next-router-prefetch"] || /[?&]_rsc=/.test(request.url())) prefetched.push(new URL(request.url()).pathname);
+  });
+  await page.goto("/settings/people");
+  await expect(page.getByRole("heading", { level: 1, name: "People" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(prefetched, "pages fetched before any click").toEqual([]);
+  for (const [label, path, heading] of [["Compliance", "/settings/compliance", "Compliance"], ["Network & proxy", "/settings/network", "Network & proxy"], ["People", "/settings/people", "People"]]) {
+    const started = Date.now();
+    await page.locator("nav.set-nav").getByRole("link", { name: label, exact: true }).click();
+    await page.waitForURL(`**${path}`);
+    expect(Date.now() - started, `${label} opened`).toBeLessThan(3000);
+    await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+  }
+});

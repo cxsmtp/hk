@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ReactFlow, { getBezierPath, type Edge, type EdgeProps, type Node } from "reactflow";
 import { Activity, AlarmClock, ArrowRight, CheckCircle2, FileCheck2, Pause, Play, ShieldAlert, ShieldCheck } from "lucide-react";

@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowRight, Bot, Boxes, KeyRound, RefreshCw, Search, UserRoundCheck } from "lucide-react";
 
