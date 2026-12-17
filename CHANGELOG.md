@@ -10,6 +10,7 @@ Every release, newest first: the version shown bottom-left in the console (HK-xx
 - **Upgrading.** A server still in its trial stops at this update until a licence is uploaded. Servers with a licence in force are not affected.
 - **Settings → Licence, About and the admin guide** no longer mention a trial. The status line reads "Hawk AI · Not licensed" until a licence is uploaded, and the API's log says the same at start-up. The licence alert says "No licence" rather than "The licence has ended" on a server that never had one.
 - **Red team: a readable reason when governance blocks a test.** A scenario refused because the AI system is not approved now says "blocked by governance: this AI system is not approved yet: approve it under Policies → Governance & Approvals, then run the pack again" (and likewise for a missing risk tier or a retired system). It used to say "GovernanceViolationError: Governance context blocked".
+- **Security: newer PostgreSQL image.** The bundled PostgreSQL 16.16 image is the newest build, with Debian's fixed OpenSSL (3.5.10) and C library (2.41-12+deb13u6); the scan exceptions for them are removed. The Redis image is unchanged: no newer build has the fixes yet.
 
 ## HK-00.03.62 — 2026-12-16 01:10 UTC · [#98](https://github.com/cxsmtp/hk/pull/98)
 
