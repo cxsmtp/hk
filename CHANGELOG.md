@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.64 — pending
+## HK-00.03.64 — 2026-12-17 19:23 UTC
 
 **Security clean-up from a Checkmarx One scan of the whole code base.** Every finding is either fixed or reviewed and recorded in Checkmarx with its reason. Nothing changes on screen apart from the licence page's wording.
 
