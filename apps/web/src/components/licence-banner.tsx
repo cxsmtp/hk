@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { useEffect, useState } from "react";
 
 import { api } from "@/lib/api";
@@ -8,7 +8,7 @@ import { LICENCE_CHANGED_EVENT, licenceBannerText, povBadgeText, povBannerText, 
 import type { AdminLicence } from "@/lib/licence";
 
 /**
- * The 3-day trial, or a licence's last 30 days (/settings/guide/licence): owners and admins are told, with the end
+ * A licence's last 30 days (/settings/guide/licence): owners and admins are told, with the end
  * and the time left, at the top of every page, until a .hawkai licence moves it (Settings → Licence). Also when the
  * licensed users reach 90% of the licence, go over it (the 7-day grace period) or stay over it after. With a POV
  * licence, a "POV" badge and the days left, with a link to the POV report.

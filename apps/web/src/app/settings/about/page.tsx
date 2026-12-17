@@ -2,7 +2,7 @@
 
 import "../ftr-settings.css";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { Fragment, useEffect, useRef, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -264,7 +264,7 @@ export default function AboutSettingsPage() {
                     <dt>Licence</dt>
                     <dd>
                       Proprietary ·{" "}
-                      {licence.active ? (licence.trial ? `3-day trial, until ${date(licence.until)}` : licence.activation ? `licensed to ${licence.activation.org}, until ${date(licence.until)}` : `works until ${date(licence.until)}`) : licence.message || "deactivated"}
+                      {licence.active ? (licence.activation ? `licensed to ${licence.activation.org}, until ${date(licence.until)}` : `works until ${date(licence.until)}`) : licence.message || "not licensed"}
                       {licence.installationId ? ` · installation ${licence.installationId}` : ""}
                     </dd>
                   </div>

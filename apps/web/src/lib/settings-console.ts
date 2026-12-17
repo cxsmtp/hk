@@ -62,7 +62,7 @@ export type AboutView = {
   appName: string;
   version: string;
   versionLabel: string;
-  licence: { active: boolean; until: string; daysLeft: number; trial?: boolean; installationId?: string; activation: { org: string; expires: string; at?: string } | null; message: string };
+  licence: { active: boolean; reason?: "" | "no_licence" | "expired"; until: string; daysLeft: number; installationId?: string; activation: { org: string; expires: string; at?: string } | null; message: string };
   terms: { version: string; accepted: boolean; at: string | null; acceptanceId?: string | null; scope?: "organisation" | "user" | null; canManage?: boolean };
   organisationName: string;
   changelog: string;

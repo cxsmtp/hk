@@ -99,21 +99,22 @@ test("Two-step sign-in: setting it up shows a QR code", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Turn on two-step sign-in" })).toBeVisible();
 });
 
-test("Licence shows the installation ID and the trial, gives the licence request and refuses a file that is not a licence", async ({ page, watch }) => {
+test("Licence shows the installation ID and the licence in force, gives the licence request and refuses a file that is not a licence", async ({ page, watch }) => {
   // The refused upload is expected here.
   watch.allow(400, /^\/api\/licence\/import$/);
   await page.goto("/settings/activation");
   await expect(page.getByRole("heading", { level: 1, name: "Licence" })).toBeVisible();
   const status = await callApi(page, "GET", "/licence/status");
   expect(status.status).toBe(200);
-  // A fresh installation: its own ID, and the 3-day trial from its first start.
+  // Its own ID, and the licence the harness uploaded at the start (there is no trial: nothing works without one).
   expect(status.json.installationId).toMatch(/^HK-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
-  expect(status.json.trial.active).toBe(true);
-  expect(Date.parse(status.json.trial.end) - Date.parse(status.json.trial.start)).toBe(72 * 60 * 60 * 1000);
+  expect(status.json.trial).toBeUndefined();
+  expect(status.json.product.active).toBe(true);
+  expect(status.json.product.reason).toBe("");
   await expect(page.locator("[data-ui=installation-id] code")).toHaveText(status.json.installationId);
-  await expect(page.locator("[data-ui=licence-product]")).toContainText("Hawk AI · Trial · Until");
-  // The admins' banner shows the time left.
-  await expect(page.locator("[data-ui=licence-banner]")).toContainText("Hawk AI trial:");
+  await expect(page.locator("[data-ui=licence-product]")).toContainText("Hawk AI · Licensed · Until the end of");
+  // A year left: no banner.
+  await expect(page.locator("[data-ui=licence-banner]")).toHaveCount(0);
   // The server's administrator gets the request and the upload, without the read-only note.
   expect(status.json.canManage).toBe(true);
   const download = page.waitForEvent("download");
@@ -124,17 +125,17 @@ test("Licence shows the installation ID and the trial, gives the licence request
   await page.locator("#licence-file").setInputFiles({ name: "not-a-licence.hawkai", mimeType: "application/octet-stream", buffer: Buffer.from("{}") });
   await page.getByRole("button", { name: "Upload .hawkai licence" }).click();
   await expect(page.locator("[data-ui=licence-upload] [role=status]")).toHaveText("This file is not a Hawk AI licence.");
-  // Still in the trial: nothing changed.
-  expect((await callApi(page, "GET", "/licence")).json.trial).toBe(true);
+  // The licence in force is unchanged.
+  expect((await callApi(page, "GET", "/licence")).json.active).toBe(true);
 });
 
 test("The deactivation page shows the installation ID and, signed in as the administrator, the upload, on a phone too", async ({ page }) => {
-  // The trial has not ended here: the licence's answer is made to say so for this page only.
+  // The licence has not ended here: the licence's answer is made to say so for this page only.
   await page.route(/\/api\/licence$/, (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ active: false, until: "2026-11-28T12:00:00.000Z", trial: false, installationId: "HK-TEST-TEST-TEST-TEST", message: "The product has been deactivated. Please contact us at cyquake.com." }),
+      body: JSON.stringify({ active: false, reason: "expired", until: "2026-11-28T12:00:00.000Z", installationId: "HK-TEST-TEST-TEST-TEST", message: "The product has been deactivated. Please contact us at cyquake.com." }),
     }),
   );
   await page.setViewportSize({ width: 375, height: 800 });
@@ -148,6 +149,29 @@ test("The deactivation page shows the installation ID and, signed in as the admi
   await expect(screen.getByRole("button", { name: "Upload .hawkai licence" })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test("Without a licence every page asks for one (there is no trial), and the administrator can upload it", async ({ page, watch }) => {
+  // Without a licence a page's own requests are refused (503) until the licence screen takes over.
+  watch.allow(503, /^\/api\//);
+  // A server with no licence yet: the licence's answer is made to say so for this page only.
+  await page.route(/\/api\/licence$/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ active: false, reason: "no_licence", until: "", installationId: "HK-TEST-TEST-TEST-TEST", message: "Hawk AI needs a licence." }),
+    }),
+  );
+  for (const path of ["/", "/settings/activation", "/validation/red-team"]) {
+    await page.goto(path);
+    const screen = page.locator("[data-ui=licence-deactivated]");
+    await expect(screen.getByRole("heading", { level: 1, name: "Hawk AI needs a licence." })).toBeVisible();
+    // No feature is shown behind it.
+    await expect(page.locator("nav")).toHaveCount(0);
+  }
+  const screen = page.locator("[data-ui=licence-deactivated]");
+  await expect(screen.locator("[data-ui=licence-request]")).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Upload .hawkai licence" })).toBeVisible();
 });
 
 test("One workspace: its owner is the server's administrator and changes the whole server's settings", async ({ page }) => {
@@ -187,5 +211,25 @@ test("Compliance → Data requests: record one, open it with its trail, export i
     const report = await measureLayout(page);
     expect(report.pageOverflow, `${width}px`).toBe(0);
     expect(report.sideScrollers.filter((b) => !b.intended), `${width}px`).toEqual([]);
+  }
+});
+
+test("The menus do not prefetch every page, so a click in Settings' menu opens the page at once", async ({ page }) => {
+  // Every page is rendered per request (its CSP nonce): prefetching the ~40 menu links rendered them all on the server
+  // at each page view, and a click waited behind them for seconds, looking as if nothing happened (0.3.63).
+  const prefetched: string[] = [];
+  page.on("request", (request) => {
+    if (request.headers()["next-router-prefetch"] || /[?&]_rsc=/.test(request.url())) prefetched.push(new URL(request.url()).pathname);
+  });
+  await page.goto("/settings/people");
+  await expect(page.getByRole("heading", { level: 1, name: "People" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(prefetched, "pages fetched before any click").toEqual([]);
+  for (const [label, path, heading] of [["Compliance", "/settings/compliance", "Compliance"], ["Network & proxy", "/settings/network", "Network & proxy"], ["People", "/settings/people", "People"]]) {
+    const started = Date.now();
+    await page.locator("nav.set-nav").getByRole("link", { name: label, exact: true }).click();
+    await page.waitForURL(`**${path}`);
+    expect(Date.now() - started, `${label} opened`).toBeLessThan(3000);
+    await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
   }
 });

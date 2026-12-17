@@ -46,6 +46,12 @@ export default [
       "react-hooks/purity": "off",
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
       "@typescript-eslint/no-explicit-any": "off",
+      // Links go through src/components/link.tsx, which does not prefetch (every page renders per request).
+      "no-restricted-imports": ["error", { paths: [{ name: "next/link", message: "Import Link from \"@/components/link\" (no prefetch)." }] }],
     },
+  },
+  {
+    files: ["src/components/link.tsx"],
+    rules: { "no-restricted-imports": "off" },
   },
 ];

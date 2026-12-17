@@ -41,7 +41,7 @@ test("only a .hawkai file of at most 16 KB is sent", async () => {
   assert.equal(licenceFileProblem({ name: "acme.hawkai", size: 0 }), "This file is empty.");
 });
 
-test("the admins' banner shows the trial's time left, and a licence's last 30 days", async () => {
+test("the admins' banner shows a licence's last 30 days (there is no trial)", async () => {
   const { licenceBannerText, timeLeftText } = await loadLicence();
   assert.equal(licenceBannerText(null), "");
   assert.equal(timeLeftText(72, 3), "3 days");
@@ -49,31 +49,24 @@ test("the admins' banner shows the trial's time left, and a licence's last 30 da
   assert.equal(timeLeftText(5, 1), "5 hours");
   assert.equal(timeLeftText(24, 1), "1 day");
   assert.equal(timeLeftText(undefined, 12), "12 days");
+  assert.equal(licenceBannerText({ until: "2027-11-01T00:00:00.000Z", daysLeft: 31, hoursLeft: 744, warn: false }), "");
   assert.equal(
-    licenceBannerText({ until: "2026-11-28T12:00:00.000Z", daysLeft: 3, hoursLeft: 53, warn: true, trial: true }),
-    "Hawk AI trial: 2 days 5 hours left (until 28 Nov 2026, 12:00 UTC). Download the licence request under Settings → Licence, send it to us at cyquake.com, then upload the .hawkai licence you receive.",
-  );
-  assert.equal(licenceBannerText({ until: "2027-11-01T00:00:00.000Z", daysLeft: 31, hoursLeft: 744, warn: false, trial: false }), "");
-  assert.equal(
-    licenceBannerText({ until: "2027-11-01T00:00:00.000Z", daysLeft: 30, hoursLeft: 720, warn: true, trial: false }),
+    licenceBannerText({ until: "2027-11-01T00:00:00.000Z", daysLeft: 30, hoursLeft: 720, warn: true }),
     "Hawk AI's licence ends at the end of 31 October 2027 (UTC): 30 days left. Please contact us at cyquake.com for a new .hawkai licence, then upload it under Settings → Licence.",
   );
   assert.match(licenceBannerText({ until: "2027-11-01T00:00:00.000Z", daysLeft: 1, hoursLeft: 3, warn: true }), /: 3 hours left\./);
 });
 
-test("Settings → Licence says the trial or the licence, the tenants it allows and what was imported", async () => {
+test("Settings → Licence says the licence (or that there is none), the tenants it allows and what was imported", async () => {
   const { productStatusLine, tenantsStatusLine, historyLine, activatedText } = await loadLicence();
+  assert.equal(productStatusLine({ active: false, reason: "no_licence", until: "", activation: null }), "Hawk AI · Not licensed");
   assert.equal(
-    productStatusLine({ active: true, trial: true, until: "2026-11-28T12:00:00.000Z", activation: null }),
-    "Hawk AI · Trial · Until 28 Nov 2026, 12:00 UTC",
-  );
-  assert.equal(
-    productStatusLine({ active: true, trial: false, until: "2027-08-01T00:00:00.000Z", activation: { org: "Acme Corp", expires: "2027-08-01T00:00:00.000Z" } }),
+    productStatusLine({ active: true, until: "2027-08-01T00:00:00.000Z", activation: { org: "Acme Corp", expires: "2027-08-01T00:00:00.000Z" } }),
     "Hawk AI · Licensed · Until the end of 31 Jul 2027 (UTC) · Acme Corp",
   );
   assert.equal(
-    productStatusLine({ active: false, trial: false, until: "2026-11-28T12:00:00.000Z", activation: null }),
-    "Hawk AI · Deactivated · Until 28 Nov 2026, 12:00 UTC",
+    productStatusLine({ active: false, reason: "expired", until: "2026-11-28T00:00:00.000Z", activation: { org: "Acme Corp", expires: "2026-11-28T00:00:00.000Z" } }),
+    "Hawk AI · Deactivated · Until the end of 27 Nov 2026 (UTC) · Acme Corp",
   );
   const tenants = { org: "Acme Corp", maxTenants: 3, maxUsers: 25, expires: "2027-11-01T00:00:00.000Z", daysLeft: 300, valid: true, warn: false };
   assert.equal(tenantsStatusLine(tenants), "Several tenants · Unlocked · Acme Corp · Up to 3 tenants · Up to 25 active users in each · Until 1 Nov 2027");

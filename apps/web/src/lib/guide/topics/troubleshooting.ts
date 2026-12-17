@@ -14,7 +14,7 @@ export const troubleshooting: GuideTopic = {
       blocks: [
         {
           kind: "p",
-          text: "The API answers under `/api` on Hawk AI's address. These need no sign-in and stay open even when the trial or the licence has ended:",
+          text: "The API answers under `/api` on Hawk AI's address. These need no sign-in and stay open even without a licence, or when it has ended:",
         },
         {
           kind: "table",
@@ -174,7 +174,7 @@ export const troubleshooting: GuideTopic = {
       blocks: [
         {
           kind: "p",
-          text: "The 3-day trial is over without a licence, or the licence has expired. Nothing is deleted: an owner or admin of the server signs in on that page and uploads the `.hawkai` licence made for the installation ID it shows, and everything comes back ([Licence](/settings/guide/licence)).",
+          text: "No licence has been uploaded yet (the page then says Hawk AI needs a licence: there is no trial), or the licence has expired. Nothing is deleted: an owner or admin of the server signs in on that page and uploads the `.hawkai` licence made for the installation ID it shows, and everything comes back ([Licence](/settings/guide/licence)).",
         },
       ],
     },

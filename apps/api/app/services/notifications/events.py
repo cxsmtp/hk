@@ -257,8 +257,10 @@ def licence_alert(product: Mapping[str, Any], *, at: datetime | None = None) -> 
 
     moment = at or now()
     if not product.get("active"):
+        if product.get("reason") == "no_licence":
+            return Alert(type="licence.expiring", severity="critical", title="No licence: Hawk AI does nothing until one is uploaded", summary="Upload the .hawkai licence under Settings → Licence (there is no trial).", group="licence", occurred_at=moment, source_ref=f"licence-{moment:%Y%m%d}")
         return Alert(type="licence.expiring", severity="critical", title="The licence has ended: Hawk AI has stopped", summary="Import a new licence under Settings → Licence.", group="licence", occurred_at=moment, source_ref=f"licence-{moment:%Y%m%d}")
-    if product.get("warn") and not product.get("trial"):
+    if product.get("warn"):
         days = int(product.get("daysLeft") or 0)
         severity = "high" if days <= 7 else "medium"
         until = str(product.get("until") or "")[:10]

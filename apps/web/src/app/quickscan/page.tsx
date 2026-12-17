@@ -3,7 +3,7 @@
 import "../settings/ftr-settings.css";
 import "./quickscan.css";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 

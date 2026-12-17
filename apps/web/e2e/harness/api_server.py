@@ -5,6 +5,10 @@ FIRST_RUN_ACCESS with ADMIN_EMAIL + ADMIN_PASSWORD (set by playwright.config.ts)
 known temporary password, so the tests sign in as them deterministically and go through the forced password change
 and the terms of use, as a new installation does. ACCEPT_TERMS is left unset on purpose.
 
+Nothing works without a licence (there is no trial, app/services/activation_service.py), so this script signs one
+for the test installation with a throwaway key made for this run, trusted by this process only: the published
+issuer key is never needed, and a real server never trusts this key (it exists only in this process's memory).
+
     python apps/web/e2e/harness/api_server.py --port 18000 --state-dir <empty or missing folder>
 """
 
@@ -51,6 +55,7 @@ def main() -> None:
     from app.db.session import Base, engine
 
     Base.metadata.create_all(bind=engine)
+    _license_this_installation()
     # The front proxy's headers (X-Forwarded-Proto, -Prefix) are trusted from the test proxy on this machine only.
     uvicorn.run(
         "app.main:app",
@@ -61,6 +66,38 @@ def main() -> None:
         access_log=False,
         log_level="warning",
     )
+
+
+def _license_this_installation() -> None:
+    """A one-year licence, every module on, for this throwaway installation (see the module docstring)."""
+    from datetime import datetime, timedelta, timezone
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    sys.path.insert(0, str(ROOT / "tools"))
+    import hawk_licence
+
+    from app.db.session import SessionLocal
+    from app.services import activation_service
+
+    key = Ed25519PrivateKey.generate()
+    activation_service.ISSUER_KEYS.append(hawk_licence.public_key_text(key))
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        store = activation_service.load_store(db, commit=True)
+        payload = hawk_licence.make_payload(
+            installation_id=store.installation_id,
+            org="E2E Organisation",
+            users=1000,
+            expires=now + timedelta(days=365),
+            modules={module: True for module in hawk_licence.MODULES},
+            issued=now,
+        )
+        result = store.check(hawk_licence.sign(key, payload))
+        if not result["valid"]:
+            raise SystemExit(f"The test licence was refused: {result.get('reason')}")
+        store.record(result, "browser-test harness")
+        db.commit()
 
 
 if __name__ == "__main__":

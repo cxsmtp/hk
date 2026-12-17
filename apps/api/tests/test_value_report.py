@@ -155,7 +155,7 @@ def test_an_old_licence_file_inspects_as_production(tool, key, tmp_path):
 
 def _pov(env, *, start="2026-11-20T00:00:00.000Z", expires="2026-12-01T00:00:00.000Z") -> dict[str, str]:
     client = env["client"]
-    headers = owner_headers(client)
+    headers = owner_headers(env)
     response = upload(client, headers, v3_file(v3(env["key"], installation_id(env), licenceType="pov", povStart=start, expires=expires, issued="2026-11-20T00:00:00.000Z")))
     assert response.status_code == 200, response.text
     assert "(POV from 2026-11-20)" in response.json()["imported"]
@@ -194,7 +194,7 @@ def test_the_report_routes_are_admin_only_and_tenant_scoped(env):
     from test_activation_licence import add_member
 
     client = env["client"]
-    headers = owner_headers(client)
+    headers = owner_headers(env)
     add_member(env, "viewer@example.com", "viewer")
     viewer = sign_in(client, "viewer@example.com")
     assert client.get("/reports/value", headers=viewer).status_code == 403

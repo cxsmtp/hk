@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { useEffect, useState } from "react";
 import { CheckCircle2, Code2, Database, FlaskConical, GitBranch, Gauge, MousePointerClick, Network, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
 

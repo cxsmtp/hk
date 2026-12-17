@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import Link from "@/components/link";
 import { api } from "@/lib/api";
 import type { TelemetryImportResult } from "@/lib/types";
 import { Button } from "@/components/ui/button";

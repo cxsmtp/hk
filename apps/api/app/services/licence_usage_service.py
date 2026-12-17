@@ -8,7 +8,7 @@ identities. Each person is counted once for the whole installation, by their ema
 The count is kept as people use AI (``admit``), one row per person (licence_users), and counted on read with an index
 on last_seen; the daily count is kept for the trend (``snapshot``, every day from Celery beat and on read).
 
-Over the licence's number (``maxUsers`` of a v3 licence; a v2 licence and the trial have none): up to 10% more people
+Over the licence's number (``maxUsers`` of a v3 licence; a v2 licence has none): up to 10% more people
 (rounded up) keep being admitted for a grace period of 7 days from the moment the number was first exceeded, and the
 administrators are told at once (the console banner, an email to the owners and admins when email is set up, and the
 audit log). After the 7 days, the people beyond the number are refused: the extension is told the person is not

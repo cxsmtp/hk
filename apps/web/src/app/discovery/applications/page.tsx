@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { useMemo, useState, useEffect } from "react";
 import { toast } from "sonner";
 

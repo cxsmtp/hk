@@ -28,7 +28,7 @@ class ValueReportSnapshot(Base, UUIDPrimaryKeyMixin):
     )
 
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
-    #: The licence the report was made under ("" when there was none, e.g. during the trial).
+    #: The licence the report was made under ("" when there was none).
     licence_id: Mapped[str] = mapped_column(String(128), nullable=False, default="", server_default="")
     #: "pov" or "production" (the licence's kind when it was made).
     licence_type: Mapped[str] = mapped_column(String(16), nullable=False, default="production", server_default="production")

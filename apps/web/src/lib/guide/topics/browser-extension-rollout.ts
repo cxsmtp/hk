@@ -253,7 +253,7 @@ export const browserExtensionRollout: GuideTopic = {
       blocks: [
         {
           kind: "p",
-          text: "At the end of a trial, or when a computer leaves, run the same rollout script in its uninstall mode. It removes only Hawk AI's policy entries (other extensions' entries stay), and the browsers then remove the extension at their next policy refresh.",
+          text: "At the end of a proof of value, or when a computer leaves, run the same rollout script in its uninstall mode. It removes only Hawk AI's policy entries (other extensions' entries stay), and the browsers then remove the extension at their next policy refresh.",
         },
         {
           kind: "table",

@@ -176,8 +176,10 @@ test("defaults in the settings tables are deploy/.env.example's, and the dates a
       }
   assert.ok(checked >= 10, `${checked} defaults checked`);
   const all = texts().out.join("\n");
-  assert.match(repo("apps/api/app/services/activation_service.py"), /TRIAL_HOURS = 72\n/);
-  assert.match(all, /3 days \(72 hours\)/);
+  // No trial (HK-00.03.63): the service has none, and the guide says so and never promises one.
+  assert.doesNotMatch(repo("apps/api/app/services/activation_service.py"), /TRIAL_HOURS/);
+  assert.match(all, /There is no trial\./);
+  assert.doesNotMatch(all, /3-day trial|3 days \(72 hours\)/);
   assert.match(repo("apps/api/app/services/activation_service.py"), /MAX_FILE_BYTES = 16 \* 1024/);
   assert.match(all, /any file over 16 KB/);
   assert.doesNotMatch(all, /January 2027|product activation code|Activation codes|`HK1\./);

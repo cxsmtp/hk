@@ -48,6 +48,7 @@ from test_activation_licence import (  # noqa: F401 - fixtures
 pytestmark = pytest.mark.real_licence
 
 ALL = {"discover": True, "browser": True, "govern": True, "gateway": True, "redteam": True}
+NONE = {module: False for module in ALL}
 
 
 def v3(private_key, installation: str, **payload) -> str:
@@ -131,17 +132,18 @@ def test_the_v3_file_is_read(key):
 
 def test_the_product_carries_the_modules_and_licensed_users(key):
     store = ActivationStore()
-    trial = store.product(ms("2026-11-25T12:00:00"))
-    assert trial["trial"] is True and trial["modules"] == ALL and trial["licensedUsers"] is None
+    unlicensed = store.product(ms("2026-11-25T12:00:00"))
+    assert unlicensed["active"] is False and unlicensed["modules"] == NONE and unlicensed["licensedUsers"] is None
     code = v3(key, store.installation_id, maxUsers=12, modules={**ALL, "redteam": False})
     result = store.check(code, now=ms("2026-11-25T13:00:00"))
     assert result["valid"], result
     store.record(result, "owner@example.com")
     product = store.product(ms("2026-11-25T14:00:00"))
-    assert product["trial"] is False and product["modules"]["redteam"] is False and product["licensedUsers"] == 12
+    assert product["active"] is True and product["modules"]["redteam"] is False and product["licensedUsers"] == 12
     assert store.tenants(ms("2026-11-25T14:00:00")) is None
     # Expired: no module (the licence gate answers first anyway).
-    assert store.product(ms("2028-01-01T00:00:00"))["modules"] == {m: False for m in activation_service.MODULES}
+    expired = store.product(ms("2028-01-01T00:00:00"))
+    assert expired["reason"] == "expired" and expired["modules"] == NONE and expired["licensedUsers"] is None
 
 
 def test_an_older_v3_licence_does_not_undo_a_newer_one(key):
@@ -198,7 +200,7 @@ def test_core_routes_belong_to_no_module(path):
 
 def _licensed(env, **payload) -> dict[str, str]:
     client = env["client"]
-    headers = owner_headers(client)
+    headers = owner_headers(env)
     ours = installation_id(env)
     response = upload(client, headers, v3_file(v3(env["key"], ours, **payload)))
     assert response.status_code == 200, response.text
@@ -239,9 +241,19 @@ def test_the_extension_goes_inert_when_the_browser_module_is_off(env):
     assert client.post("/telemetry/browser/interaction-eval", headers=headers, json={"prompt_preview_redacted": "x"}).json()["module_not_licensed"] == "browser"
 
 
-def test_every_module_is_on_during_the_trial(env):
+def test_no_module_is_on_without_a_licence(env):
     client = env["client"]
-    headers = owner_headers(client)
+    headers = owner_headers(env)
+    assert client.get("/auth/me", headers=headers).json()["modules"] == NONE
+    # The extension's policy sync is refused by the licence gate, as every other route.
+    sync = client.get("/extension/policy-sync", headers=headers)
+    assert sync.status_code == 503 and sync.json()["deactivated"] is True and sync.json()["reason"] == "no_licence"
+
+
+def test_every_module_is_on_with_a_v2_licence(env):
+    client = env["client"]
+    headers = owner_headers(env)
+    assert upload(client, headers, licence_file(make_licence(env["key"], installation_id(env)))).status_code == 200
     assert client.get("/auth/me", headers=headers).json()["modules"] == ALL
     assert client.get("/extension/policy-sync", headers=headers).json()["licence"] == {
         "licensed": True, "reason": None, "message": None, "inert": False, "modules": ALL,
@@ -307,7 +319,7 @@ def test_service_identities_and_people_without_identity_are_not_counted(db):
 
 def test_console_admins_are_counted_only_when_they_use_ai(env):
     client = env["client"]
-    headers = owner_headers(client)
+    headers = _licensed(env)
     for path in ("/auth/me", "/licence/status", "/extension/policy-sync"):
         assert client.get(path, headers=headers).status_code == 200
     # The extension's heartbeat is not AI use either.

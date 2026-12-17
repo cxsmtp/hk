@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -18,7 +18,6 @@ import {
   povBadgeText,
   productStatusLine,
   shortDate,
-  shortMoment,
   tenantsStatusLine,
   timeLeftText,
   VALUE_REPORT_HREF,
@@ -28,8 +27,8 @@ import { SET_BY_SERVER } from "@/lib/settings-console";
 import { errorBody } from "@/lib/api-error";
 
 /**
- * Settings → Licence (/settings/guide/licence): this installation's ID, its 3-day trial or the licence in force and
- * how long is left, the licence request to send to the owner of Hawk AI, the upload of the .hawkai licence they make
+ * Settings → Licence (/settings/guide/licence): this installation's ID, the licence in force (or that there is none: nothing
+ * works without one, there is no trial) and how long is left, the licence request to send to the owner of Hawk AI, the upload of the .hawkai licence they make
  * for this installation, and what was imported or refused; the modules the licence turns on, and the licensed users
  * (people using AI through Hawk AI in 30 days) against its number; the licence's type (production, or a POV with its
  * window and a link to the POV report). Owners and admins; only the server's administrators import a licence.
@@ -82,10 +81,6 @@ export default function LicencePage() {
                     <span className={`ml-2 font-semibold ${product.warn ? "text-amber-300" : "text-slate-400"}`}>{timeLeftText(product.hoursLeft, product.daysLeft)} left</span>
                   ) : null}
                 </li>
-                <li data-ui="licence-trial" className="text-slate-400">
-                  Trial: {shortMoment(view.trial.start)} to {shortMoment(view.trial.end)}
-                  {view.trial.active ? " (in progress)" : licence?.valid ? " (licensed)" : " (ended)"}
-                </li>
                 {licence ? (
                   <li data-ui="licence-holder" className="break-words">
                     Licensed to <strong>{licence.org}</strong> · {licence.valid ? `until the end of ${lastDayOf(licence.expires, "short")} (UTC)` : `expired ${shortDate(licence.expires)}`} ·{" "}
@@ -128,12 +123,12 @@ export default function LicencePage() {
         {view ? (
           <PageSection
             title="Modules"
-            description={product?.trial ? "Every module is on during the trial." : "Each module is on or off in the licence. A module that is off keeps its data; its pages and API say it is not licensed, and the browser extension stops monitoring when Browser protection is off."}
+            description={!product?.active ? "No module works until a licence is uploaded." : "Each module is on or off in the licence. A module that is off keeps its data; its pages and API say it is not licensed, and the browser extension stops monitoring when Browser protection is off."}
           >
             <LicenceModulesList modules={view.modules ?? product?.modules} />
           </PageSection>
         ) : null}
-        {view ? <LicenceUsageSection key={licence?.id ?? "trial"} /> : null}
+        {view ? <LicenceUsageSection key={licence?.id ?? "none"} /> : null}
         <PageSection
           title="Get and upload a licence"
           description="The request names this installation, its address, its version and your organisation; nothing secret is in it. The licence you receive works only on this installation."

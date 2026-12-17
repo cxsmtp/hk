@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -8,15 +8,16 @@ import { InstallationId, LicenceRequestButton, LicenceUpload } from "@/component
 import { api } from "@/lib/api";
 import { getSession, setSession } from "@/lib/auth";
 import { activatedText, isOpenAfterLicenceEnds, lastDayOf, LICENCE_DEACTIVATED_EVENT, VALUE_REPORT_HREF } from "@/lib/licence";
-import type { LicenceView } from "@/lib/licence";
+import type { LicenceReason, LicenceView } from "@/lib/licence";
 import { isTwoStepChallenge, refusalFrom } from "@/lib/sign-in";
 import type { TwoStepChallenge } from "@/lib/sign-in";
 import type { LoginResponse } from "@/lib/types";
 import { errorBody } from "@/lib/api-error";
 
 /**
- * The deactivation page (/settings/guide/licence): once the installation's 3-day trial is over without a licence, or
- * its licence has expired, every page shows that Hawk AI has been deactivated, with this installation's ID. An owner
+ * The licence page (/settings/guide/licence): until a licence is uploaded (there is no trial), and once it has
+ * expired, every page shows this instead of any feature: that Hawk AI needs a licence (or has been deactivated), with
+ * this installation's ID. Anyone can sign in, but nothing else opens; an owner
  * or admin of the server signs in here (the API lets sign-in and the licence routes through) to download the
  * licence request and upload the .hawkai licence; the page then reloads and everything works again as it was.
  * The POV / value report stays open (the API lets it through too), so a proof of value's report outlives its licence.
@@ -24,6 +25,7 @@ import { errorBody } from "@/lib/api-error";
 export function LicenceGate({ children }: { children: React.ReactNode }) {
   const [deactivated, setDeactivated] = useState(false);
   const [installationId, setInstallationId] = useState("");
+  const [reason, setReason] = useState<LicenceReason>("");
   const pathname = usePathname();
 
   useEffect(() => {
@@ -34,6 +36,7 @@ export function LicenceGate({ children }: { children: React.ReactNode }) {
       .getLicence()
       .then((licence) => {
         if (licence?.installationId) setInstallationId(licence.installationId);
+        if (licence?.reason) setReason(licence.reason);
         if (licence && licence.active === false) setDeactivated(true);
       })
       .catch(() => undefined);
@@ -51,14 +54,14 @@ export function LicenceGate({ children }: { children: React.ReactNode }) {
       </>
     );
   }
-  return <DeactivatedScreen installationId={installationId} />;
+  return <DeactivatedScreen installationId={installationId} reason={reason} />;
 }
 
 type Phase = "checking" | "signin" | "twostep" | "ready" | "not-admin";
 
 const field = "mt-1 w-full min-w-0 rounded-lg border border-white/[0.1] bg-[#07090d] px-3 py-2 text-sm text-slate-100";
 
-function DeactivatedScreen({ installationId }: { installationId: string }) {
+function DeactivatedScreen({ installationId, reason }: { installationId: string; reason: LicenceReason }) {
   const [phase, setPhase] = useState<Phase>("checking");
   const [view, setView] = useState<LicenceView | null>(null);
   const [email, setEmail] = useState("");
@@ -157,19 +160,38 @@ function DeactivatedScreen({ installationId }: { installationId: string }) {
   }
 
   const shownId = view?.installationId || installationId;
+  // Before any licence was uploaded: a new server, not a deactivated one.
+  const unlicensed = (view?.product.reason || reason) === "no_licence";
 
   return (
     <div data-ui="licence-deactivated" className="grid min-h-screen place-items-center overflow-x-hidden bg-[#07090d] px-4 py-6 text-slate-100">
       <main className="w-full min-w-0 max-w-[560px] rounded-2xl border border-white/[0.08] bg-[#0a0f16] px-5 py-6 shadow-2xl sm:px-6 sm:py-7">
         <div className="mb-4 text-sm font-semibold text-slate-400">Hawk AI</div>
-        <h1 className="mb-2 text-xl font-semibold">The product has been deactivated.</h1>
-        <p className="mb-3.5 text-sm">
-          Please contact us at <strong>cyquake.com</strong>.
-        </p>
-        <p className="mb-4 text-[13.5px] text-slate-400">
-          This installation&apos;s trial or licence has ended. Nothing has been deleted: your settings, history and data are kept, and everything works again as soon as a
-          licence for this installation is uploaded.
-        </p>
+        {unlicensed ? (
+          <>
+            <h1 className="mb-2 text-xl font-semibold" data-ui="licence-required">
+              Hawk AI needs a licence.
+            </h1>
+            <p className="mb-3.5 text-sm">
+              Nothing works until a licence for this server is uploaded. To get one, contact us at <strong>cyquake.com</strong>.
+            </p>
+            <p className="mb-4 text-[13.5px] text-slate-400">
+              An owner or admin of this server signs in below, downloads the licence request, sends it to us, and uploads the .hawkai licence file they receive. Everyone else
+              can use Hawk AI once that is done.
+            </p>
+          </>
+        ) : (
+          <>
+            <h1 className="mb-2 text-xl font-semibold">The product has been deactivated.</h1>
+            <p className="mb-3.5 text-sm">
+              Please contact us at <strong>cyquake.com</strong>.
+            </p>
+            <p className="mb-4 text-[13.5px] text-slate-400">
+              This installation&apos;s licence has ended. Nothing has been deleted: your settings, history and data are kept, and everything works again as soon as a
+              licence for this installation is uploaded.
+            </p>
+          </>
+        )}
         <InstallationId id={shownId} />
 
         <section className="mt-5 border-t border-white/[0.08] pt-4">

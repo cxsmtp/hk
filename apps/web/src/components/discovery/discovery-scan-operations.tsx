@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import Link from "@/components/link";
 import { Activity, Check, ChevronDown, ChevronRight, CircleAlert, Laptop, Play, RefreshCw, RotateCcw, ScanSearch, ShieldCheck, Square } from "lucide-react";
 import { toast } from "sonner";
 

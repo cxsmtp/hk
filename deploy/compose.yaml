@@ -506,7 +506,7 @@ services:
   # The application connects as the database's owner, `hawk` (the migrations and a few start-up schema checks need
   # it); a separate, least-privileged role for the running services is planned.
   postgres:
-    image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    image: postgres:16.16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
     restart: unless-stopped
     logging: *hawk-logging
     user: "999:999"

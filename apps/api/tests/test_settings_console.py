@@ -327,7 +327,8 @@ def test_about_has_the_version_licence_terms_and_version_log(env, tmp_path, monk
     viewer = member(env, "viewer@acme.test", "viewer")
     view = c.get("/settings/about", headers=viewer["h"]).json()
     assert view["versionLabel"].startswith("HK-") and view["version"]
-    assert view["licence"]["active"] is True and view["licence"]["until"]
+    # No licence imported in this test (there is no trial): the page says so rather than a date.
+    assert view["licence"]["active"] is False and view["licence"]["reason"] == "no_licence" and view["licence"]["until"] == ""
     assert view["terms"]["version"] and "accepted" in view["terms"]
     assert view["changelog"].startswith("# Version log") and "## HK-09.09.09" in view["changelog"]
     assert view["notices"] == {"name": "THIRD_PARTY_NOTICES", "text": "libfoo: MIT"}

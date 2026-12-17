@@ -62,129 +62,13 @@ ignore:
     package:
       name: zlib1g
       type: deb
-  # OpenSSL in the PostgreSQL image (Debian 13): nine High CVEs fixed in Debian's 3.5.10-1~deb13u1, which no postgres:16
-  # image carries yet (checked 2026-12-08 with grype 0.99.1: 16.16, 16.16-trixie and the pinned digest all have
-  # 3.5.9-1~deb13u1; the alpine images would change the C library under existing data, so they are not an option).
-  # PostgreSQL uses OpenSSL only for TLS to the other Hawk AI containers on the internal network: it publishes no port,
-  # and accepts only SCRAM-SHA-256 over TLS 1.2+ from them (deploy/compose.yaml). Hawk AI's own Python images apply
-  # Debian's security updates at build time, so they carry the fixed version and do not rely on this entry. TEMPORARY:
-  # bump the postgres digest in deploy/compose.yaml and remove these entries as soon as an image has 3.5.10 or later.
-  - vulnerability: CVE-2026-84786
-    package:
-      name: libssl3t64
-      type: deb
-  - vulnerability: CVE-2026-84786
-    package:
-      name: openssl
-      type: deb
-  - vulnerability: CVE-2026-84786
-    package:
-      name: openssl-provider-legacy
-      type: deb
-  - vulnerability: CVE-2026-88823
-    package:
-      name: libssl3t64
-      type: deb
-  - vulnerability: CVE-2026-88823
-    package:
-      name: openssl
-      type: deb
-  - vulnerability: CVE-2026-88823
-    package:
-      name: openssl-provider-legacy
-      type: deb
-  - vulnerability: CVE-2026-95691
-    package:
-      name: libssl3t64
-      type: deb
-  - vulnerability: CVE-2026-95691
-    package:
-      name: openssl
-      type: deb
-  - vulnerability: CVE-2026-95691
-    package:
-      name: openssl-provider-legacy
-      type: deb
-  - vulnerability: CVE-2026-95692
-    package:
-      name: libssl3t64
-      type: deb
-  - vulnerability: CVE-2026-95692
-    package:
-      name: openssl
-      type: deb
-  - vulnerability: CVE-2026-95692
-    package:
-      name: openssl-provider-legacy
-      type: deb
-  - vulnerability: CVE-2026-107493
-    package:
-      name: libssl3t64
-      type: deb
-  - vulnerability: CVE-2026-107493
-    package:
-      name: openssl
-      type: deb
-  - vulnerability: CVE-2026-107493
-    package:
-      name: openssl-provider-legacy
-      type: deb
-  - vulnerability: CVE-2026-107494
-    package:
-      name: libssl3t64
-      type: deb
-  - vulnerability: CVE-2026-107494
-    package:
-      name: openssl
-      type: deb
-  - vulnerability: CVE-2026-107494
-    package:
-      name: openssl-provider-legacy
-      type: deb
-  - vulnerability: CVE-2026-107496
-    package:
-      name: libssl3t64
-      type: deb
-  - vulnerability: CVE-2026-107496
-    package:
-      name: openssl
-      type: deb
-  - vulnerability: CVE-2026-107496
-    package:
-      name: openssl-provider-legacy
-      type: deb
-  - vulnerability: CVE-2026-121482
-    package:
-      name: libssl3t64
-      type: deb
-  - vulnerability: CVE-2026-121482
-    package:
-      name: openssl
-      type: deb
-  - vulnerability: CVE-2026-121482
-    package:
-      name: openssl-provider-legacy
-      type: deb
-  - vulnerability: CVE-2026-124709
-    package:
-      name: libssl3t64
-      type: deb
-  - vulnerability: CVE-2026-124709
-    package:
-      name: openssl
-      type: deb
-  - vulnerability: CVE-2026-124709
-    package:
-      name: openssl-provider-legacy
-      type: deb
-  # glibc in the PostgreSQL (Debian 13) and Redis (Debian 12) images: CVE-2026-84243 (gettext loads a message catalog
-  # named by the LANGUAGE variable) and CVE-2026-136270 (OUTPUT_CHARSET passed to setuid programs). Both need an
-  # attacker who can set environment variables inside the container, and the second also needs setuid programs to run;
-  # the database and Redis containers start with a fixed environment from deploy/compose.yaml, as uid 999, with
-  # no-new-privileges and all capabilities dropped, on the internal network only. No postgres:16.16 or redis:7.4.12
-  # image carries Debian's fixed glibc yet (checked 2026-12-09: postgres:16.16 still ships 2.41-12+deb13u5). Bump the
-  # digests in deploy/compose.yaml and remove these entries as soon as images with libc6 2.41-12+deb13u6 (postgres) and
-  # 2.36-9+deb12u15 (redis) or later exist.
+  # glibc in the Redis image (Debian 12): CVE-2026-84243 (gettext loads a message catalog named by the LANGUAGE
+  # variable) and CVE-2026-136270 (OUTPUT_CHARSET passed to setuid programs). Both need an attacker who can set
+  # environment variables inside the container, and the second also needs setuid programs to run; the Redis container
+  # starts with a fixed environment from deploy/compose.yaml, as uid 999, with no-new-privileges and all capabilities
+  # dropped, on the internal network only. The pinned PostgreSQL image carries Debian's fixed glibc (2.41-12+deb13u6,
+  # bumped 2026-12-17); no redis:7.4 image does yet (checked 2026-12-17: still 2.36-9+deb12u14). Bump the redis digest
+  # in deploy/compose.yaml and remove these entries as soon as an image with libc6 2.36-9+deb12u15 or later exists.
   - vulnerability: CVE-2026-84243
     package:
       name: libc6
@@ -285,4 +169,24 @@ ignore:
   - vulnerability: CVE-2026-53615
     package:
       name: util-linux-extra
+      type: deb
+  # shadow (account tools) in the PostgreSQL (Debian 13) and Redis (Debian 12) images, checked 2026-12-17:
+  # CVE-2026-150246, a local user who can make a privileged process run usermod with an argument they control (for
+  # example a real name stored by AccountsService) can, with a symbolic-link race, overwrite /etc/passwd. Neither
+  # container ever runs usermod, useradd or any account tool: both start their one server as uid 999 with a fixed
+  # command, no-new-privileges, all capabilities dropped, a read-only root and the internal network only, and have no
+  # login, AccountsService or other local users. Debian's fix (1:4.17.5-0+deb13u1, 1:4.13.1+dfsg1-0+deb12u1) is in no
+  # postgres:16.16 or redis:7.4 image yet. TEMPORARY: bump the digests in deploy/compose.yaml (and
+  # infra/Dockerfile.appliance for PostgreSQL) and remove these entries as soon as images with the fixed shadow exist.
+  - vulnerability: CVE-2026-150246
+    package:
+      name: login.defs
+      type: deb
+  - vulnerability: CVE-2026-150246
+    package:
+      name: passwd
+      type: deb
+  - vulnerability: CVE-2026-150246
+    package:
+      name: login
       type: deb

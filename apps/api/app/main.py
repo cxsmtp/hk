@@ -92,7 +92,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     if is_postgres(settings.database_url):
         backup_service.decide_once()
     instance_lock = InstanceLock(settings.database_url, name="api").acquire()
-    # The licence (app/services/activation_service.py): the installation's ID, and its 3-day trial from this first start.
+    # The licence (app/services/activation_service.py): the installation's ID (nothing works until a licence is imported: there is no trial).
     try:
         activation_service.start_installation(SessionLocal, log=lambda line: print(line, flush=True))
     except Exception as error:  # noqa: BLE001 - a database not migrated yet: the first request does it
