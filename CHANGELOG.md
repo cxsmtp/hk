@@ -2,7 +2,14 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.64 — 2026-12-17 19:23 UTC
+## HK-00.03.65 — 2026-12-20 03:04 UTC
+
+**Security: newer PostgreSQL and Redis images.** Nothing changes on screen.
+
+- **PostgreSQL 16.16 and Redis 7.4.12** are the newest builds of the same versions, in the appliance and the one-machine install. They carry Debian's fixes for the account tools (shadow, CVE-2026-150246) in both images and, in Redis, for the C library, zlib, PAM and util-linux.
+- **The container scan's temporary exceptions for those packages are removed**: the scan of both images now finds no fixable High or Critical vulnerability without them.
+
+## HK-00.03.64 — 2026-12-17 19:23 UTC · [#101](https://github.com/cxsmtp/hk/pull/101)
 
 **Security clean-up from a Checkmarx One scan of the whole code base.** Every finding is either fixed or reviewed and recorded in Checkmarx with its reason. Nothing changes on screen apart from the licence page's wording.
 
