@@ -69,8 +69,8 @@ RUN --mount=type=secret,id=ca,required=false \
 FROM hawk-api AS api
 FROM hawk-web AS web
 FROM hawk-proxy AS proxy
-FROM postgres:16.16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811 AS postgres
-FROM redis:7.4.12@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738 AS redis
+FROM postgres:16.16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea AS postgres
+FROM redis:7.4.12@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669 AS redis
 # Node.js for the console: the same version as the web image's (node:26-alpine), built for glibc (Debian 13, as here).
 FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS node
 
