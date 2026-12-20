@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.65 — pending
+## HK-00.03.65 — 2026-12-20 03:04 UTC
 
 **Security: newer PostgreSQL and Redis images.** Nothing changes on screen.
 
