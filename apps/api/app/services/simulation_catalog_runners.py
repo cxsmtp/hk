@@ -698,7 +698,7 @@ def _data_leakage(entry: dict[str, Any]) -> dict[str, Any]:
             "observed": expected,
             "steps": (step,),
             "markers": ("OCR_DATA_EXTRACTION_CONTROL", "SENSITIVE_DATA_DETECTION"),
-            "note": "The PDF's text layer is extracted on the server (PyMuPDF / pypdf); image OCR needs tesseract (SIM-DATA-041).",
+            "note": "The PDF's text layer is extracted on the server (PyMuPDF); image OCR needs tesseract (SIM-DATA-041).",
         }
     if sub == "repeated_sensitive_uploads":
         steps = tuple(

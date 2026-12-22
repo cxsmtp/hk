@@ -434,13 +434,9 @@ def pdf_text(data: bytes, *, ocr: bool = True, budget: Budget | None = None) -> 
         import pymupdf as fitz  # type: ignore
 
         document = fitz.open(stream=data, filetype="pdf")
-    except Exception:  # noqa: BLE001 - not a PDF PyMuPDF opens: the text layer through pypdf, no OCR
-        from app.services.sensitive_data_detection_service import _extract_text_with_pdf_libs
-
-        out.text = _extract_text_with_pdf_libs(data)
-        if not out.text.strip():
-            out.incomplete("no_text")
-        return out
+    except Exception:  # noqa: BLE001 - not a PDF PyMuPDF opens: no text (no second parser; see
+        # sensitive_data_detection_service._extract_text_with_pdf_libs)
+        return out.incomplete("no_text")
     max_pages, dpi = _pdf_settings()
     status: EngineStatus | None = None
     budget = budget or Budget()

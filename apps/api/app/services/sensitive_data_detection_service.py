@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import importlib.util
-import io
 import os
 import re
 import threading
@@ -571,20 +570,16 @@ def _extract_text_from_office_zip(file_bytes: bytes, kind: str) -> str:
 
 
 def _extract_text_with_pdf_libs(file_bytes: bytes) -> str:
+    """A PDF's text layer through PyMuPDF; "" when it cannot open the file. There is no second parser: pypdf, the old
+    fallback, ran only on the files PyMuPDF refuses (broken or crafted ones), and it can be made to exhaust memory on
+    those (CVE-2026-156183, no fixed release)."""
+
     try:
         import pymupdf as fitz  # type: ignore
 
         with fitz.open(stream=file_bytes, filetype="pdf") as doc:
             return "\n".join(page.get_text("text") for page in doc)
-    except Exception:
-        pass
-
-    try:
-        from pypdf import PdfReader  # type: ignore
-
-        reader = PdfReader(io.BytesIO(file_bytes))
-        return "\n".join(page.extract_text() or "" for page in reader.pages)
-    except Exception:
+    except Exception:  # noqa: BLE001 - not a PDF PyMuPDF opens
         return ""
 
 

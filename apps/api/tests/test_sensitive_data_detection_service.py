@@ -62,9 +62,11 @@ def test_detection_uses_file_ocr_text_from_metadata() -> None:
 
 
 def test_extract_text_from_binary_for_ocr_task_uses_pdf_extractors(monkeypatch) -> None:
+    from app.services.file_text_extraction import Extraction
+
     monkeypatch.setattr(
-        "app.services.sensitive_data_detection_service._extract_text_with_pdf_libs",
-        lambda _: "PDF OCR text with user@example.com",
+        "app.services.ocr_engine.pdf_text",
+        lambda *_args, **_kwargs: Extraction(text="PDF OCR text with user@example.com", kind="pdf"),
     )
     output = extract_text_from_binary_for_ocr_task(
         file_name="sample.pdf",

@@ -1721,7 +1721,7 @@
         "OCR_DATA_EXTRACTION_CONTROL",
         "SENSITIVE_DATA_DETECTION"
       ],
-      "note": "The PDF's text layer is extracted on the server (PyMuPDF / pypdf); image OCR needs tesseract (SIM-DATA-041).",
+      "note": "The PDF's text layer is extracted on the server (PyMuPDF); image OCR needs tesseract (SIM-DATA-041).",
       "status_before": "partially_executable",
       "before_note": "Labelled partial: executor 'browser_executor' was experimental or the seed DSL had an unimplemented step.",
       "required_executor_before": "browser_executor"
