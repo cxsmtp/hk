@@ -14,6 +14,8 @@ Every release, newest first: the version shown bottom-left in the console (HK-xx
 - **Any risk tier can be chosen** in Policies → Governance & Approvals (before, only HIGH).
 - **New guide page**: Settings → Guide → Red teaming.
 
+**Security: Node.js 26.15.1.** The console, extension build and appliance images move from Node.js 26.15.0 to 26.15.1 (CVE-2026-143945, critical). Pillow has a new advisory in ImageMath (CVE-2026-137940) with no fixed release yet; Hawk AI does not use ImageMath, so the dependency check carries a temporary exception until a fix is published.
+
 ## HK-00.03.65 — 2026-12-20 03:04 UTC · [#103](https://github.com/cxsmtp/hk/pull/103)
 
 **Security: newer PostgreSQL and Redis images.** Nothing changes on screen.
