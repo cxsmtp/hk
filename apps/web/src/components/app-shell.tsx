@@ -72,7 +72,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {inSettings ? (
           // FTR's .set-wrap: the menu in a column of its own (188 px, 164 px up to 1360 px wide), above the page up to 900 px.
           <div className="set-wrap min-w-0 items-start min-[901px]:grid min-[901px]:grid-cols-[164px_minmax(0,1fr)] min-[1361px]:grid-cols-[188px_minmax(0,1fr)]">
-            <div className="ftr-settings set-side min-[901px]:sticky min-[901px]:top-0">
+            {/* Taller than a short screen: the menu scrolls on its own, so its last items are reachable without first
+                scrolling a long page (Compliance) to its end. */}
+            <div className="ftr-settings set-side min-[901px]:sticky min-[901px]:top-0 min-[901px]:max-h-screen min-[901px]:overflow-y-auto min-[901px]:overscroll-contain">
               <SettingsNav />
             </div>
             <div className="set-main hawk-page mx-auto w-full min-w-0 max-w-[1800px] px-4 pb-8 pt-4 sm:px-6 sm:pt-6">{page}</div>

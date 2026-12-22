@@ -226,13 +226,8 @@ test("The menus do not prefetch every page, so a click in Settings' menu opens t
   await page.waitForLoadState("networkidle");
   expect(prefetched, "pages fetched before any click").toEqual([]);
   for (const [label, path, heading] of [["Compliance", "/settings/compliance", "Compliance"], ["Network & proxy", "/settings/network", "Network & proxy"], ["People", "/settings/people", "People"]]) {
-    // Timed from the click itself: bringing the link into view (the page may be scrolled down) is the browser's, not
-    // the console's, and once took Playwright seconds of retries while the page was still settling.
-    const link = page.locator("nav.set-nav").getByRole("link", { name: label, exact: true });
-    await link.scrollIntoViewIfNeeded();
-    await expect(link).toBeInViewport();
     const started = Date.now();
-    await link.click();
+    await page.locator("nav.set-nav").getByRole("link", { name: label, exact: true }).click();
     await page.waitForURL(`**${path}`);
     expect(Date.now() - started, `${label} opened`).toBeLessThan(3000);
     await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
