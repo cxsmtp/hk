@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.66 — pending
+## HK-00.03.66 — 2026-12-22 10:48 UTC
 
 **Red team: every setting can now be changed from the console.** Until now some could be set only through the API.
 
