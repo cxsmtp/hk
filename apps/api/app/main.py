@@ -10,7 +10,8 @@ from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from starlette.requests import ClientDisconnect
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -28,6 +29,9 @@ from app.api.routers import extension_ai_sites
 from app.api.routers import value_reports
 from app.api.routers import notifications
 from app.api.routers import scim, sso
+from app.core.admission import AdmissionLimitMiddleware
+from app.core import primary_process
+from app.core.primary_process import run_in_one_process
 from app.core.access_gate import AccessRequired, access_required_response
 from app.services import extension_downloads
 from app.services.https_proxy import PERMISSIONS_POLICY
@@ -114,19 +118,25 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     https_runtime.start()
     # Updates (app/services/updates/companion.py): the updater waits for this after starting a new version; software
     # integrity (app/services/integrity/): the running files and their signature, checked a few seconds after start.
+    # The certificate, the integrity check and self-recovery's guard run in one API process of however many
+    # (API_WORKERS; app/core/primary_process.py).
+    duties = [("Let's Encrypt", https_runtime.start_certificates)]
     if is_postgres(settings.database_url):
         acknowledge_start(PACKAGE_VERSION)
-        integrity_service.start_in_background()
         # Self-recovery (app/services/self_recovery.py) runs here too when the worker or the scheduler stopped.
         from app.services import self_recovery
 
-        self_recovery.start_guard()
+        duties += [("The integrity check", integrity_service.start_in_background), ("Self-recovery's guard", self_recovery.start_guard)]
+    run_in_one_process(settings.database_url, duties)
     print(f"Hawk AI {APP_VERSION} running", flush=True)
     try:
         yield
     finally:
+        primary_process.mark_stopping()
         https_runtime.stop()
-        _last_words()
+        # One backup and one email at a stop, from the process that does the server's one-process work.
+        if primary_process.holds():
+            _last_words()
         instance_lock.release()
 
 
@@ -720,10 +730,15 @@ async def production_security_headers_and_size_middleware(request, call_next):
             return JSONResponse(status_code=413, content=too_large)
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         bounded_body = bytearray()
-        async for chunk in request.stream():
-            if len(bounded_body) + len(chunk) > maximum_bytes:
-                return JSONResponse(status_code=413, content=too_large)
-            bounded_body.extend(chunk)
+        try:
+            async for chunk in request.stream():
+                if len(bounded_body) + len(chunk) > maximum_bytes:
+                    return JSONResponse(status_code=413, content=too_large)
+                bounded_body.extend(chunk)
+        except ClientDisconnect:
+            # The caller gave up before sending its request (a browser that timed out): nobody reads an answer, and it
+            # is not a server error to log with a traceback. 499, as proxies record it.
+            return Response(status_code=499)
         request._body = bytes(bounded_body)
     if nul_refusal(
         method=request.method,
@@ -740,6 +755,10 @@ async def production_security_headers_and_size_middleware(request, call_next):
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = PERMISSIONS_POLICY
     return response
+
+
+# Added last, so it is the outermost layer: a request waiting for a place has started nothing yet.
+app.add_middleware(AdmissionLimitMiddleware)
 
 
 @app.get("/health/live")

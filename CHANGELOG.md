@@ -2,7 +2,17 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.66 — 2026-12-22 10:48 UTC
+## HK-00.03.67 — 2026-12-22 16:53 UTC
+
+**One server now carries 200 browsers.** Before this release, a 4-core server handled about 50 browsers well; past 100, prompt checks took over 30 seconds and some calls timed out. In a load test of 200 simulated browsers (a prompt every two minutes each, PostgreSQL, 4 CPU cores), every call was answered: prompt checks took 0.37 s typically and under 0.8 s for 95 in 100, and policy updates took 0.2 s. On screen, only the audit log check changes (below).
+
+- **Three API processes by default** (new setting `API_WORKERS`, in `.env`; Settings → Guide → Install). Three suit up to about 200 browsers on 4 CPU cores; use 5 or 6 for 300 or more, on 8 cores, with `HAWK_API_MEMORY` raised by about 750m for each process past 3. PostgreSQL now accepts 200 connections (was 100). Work the server needs done once (the Let's Encrypt certificate and its renewal, self-recovery's guard, the integrity check, the backup and email at a stop) runs in one of the processes, and another takes it over if that one stops. Let's Encrypt's checks are answered by any of the processes.
+- **The audit log no longer holds browsers up.** Each entry is chained to the one before it, so writes of one organisation's log used to wait for each other: with 200 browsers, that wait was most of each call. The browser extension's calls and their background work now write to one of several lanes of the organisation's chain, each numbered, linked and checked like the chain itself. Settings → Audit log → Check the log is intact checks the chain and every lane together, and names the lane of any problem; `python -m app.cli.audit_verify` lists each lane. People's actions stay on the organisation's chain.
+- **At most 32 requests are worked on at once in each process**; the others wait their turn and are answered as soon as there is room, instead of every request slowing down together. Health checks are always answered, and the console's live views (which stay open) do not keep a place.
+- **Fewer writes per event**: an AI app's record is written when something on it changes (a new person, device, model or tool) or a minute after it was last written, not on every event.
+- **Fixed:** a browser that disconnected while sending a request was logged as a server error (now recorded as 499); the first calls of a new organisation, arriving together, could fail once while its default policy profile was made; a lost database connection could leave no process doing the once-only work.
+
+## HK-00.03.66 — 2026-12-22 10:48 UTC · [#108](https://github.com/cxsmtp/hk/pull/108)
 
 **Red team: every setting can now be changed from the console.** Until now some could be set only through the API.
 

@@ -444,7 +444,8 @@ export const install: GuideTopic = {
           kind: "table",
           head: ["Setting", "Default", "What it does"],
           rows: [
-            ["`HAWK_API_MEMORY`", "`2g`", "The most memory the api may use. Each service has its own cap: `HAWK_WORKER_MEMORY` (`3g`), `HAWK_POSTGRES_MEMORY` (`2g`), `HAWK_MIGRATE_MEMORY` (`2g`), `HAWK_WEB_MEMORY` (`1g`), `HAWK_REDIS_MEMORY` (`1g`), `HAWK_PROXY_MEMORY` (`512m`), `HAWK_BEAT_MEMORY` (`512m`), `HAWK_UPDATER_MEMORY` (`256m`). Raise one if its service is stopped for lack of memory (`docker compose -f deploy/compose.yaml ps` shows it restarting)."],
+            ["`API_WORKERS`", "`3`", "The api's processes: `3` suits up to about 200 browsers on 4 CPU cores. Use `5` or `6` for 300 or more, on 8 cores, and raise `HAWK_API_MEMORY` by about `750m` for each process past 3."],
+            ["`HAWK_API_MEMORY`", "`3g`", "The most memory the api may use (all its processes together). Each service has its own cap: `HAWK_WORKER_MEMORY` (`3g`), `HAWK_POSTGRES_MEMORY` (`2g`), `HAWK_MIGRATE_MEMORY` (`2g`), `HAWK_WEB_MEMORY` (`1g`), `HAWK_REDIS_MEMORY` (`1g`), `HAWK_PROXY_MEMORY` (`512m`), `HAWK_BEAT_MEMORY` (`512m`), `HAWK_UPDATER_MEMORY` (`256m`). Raise one if its service is stopped for lack of memory (`docker compose -f deploy/compose.yaml ps` shows it restarting)."],
           ],
         },
       ],

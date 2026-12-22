@@ -866,3 +866,35 @@ def test_migration_0106_makes_the_row_an_upgrade_needs_and_keeps_one_already_the
     with sessionmaker(bind=engine)() as db:
         assert db.get(ActivationState, 1).state == {"seenAt": "2026-11-01T00:00:00.000Z"}
     engine.dispose()
+
+
+def test_the_licence_state_is_reused_briefly_and_read_again_when_it_changes(env, monkeypatch):
+    """One process reads the licence once per settings.licence_cache_seconds, not on every request (the licence gate,
+    module gate and licensed-user count each asked; a 100-user load test ran out of database connections on it), and a
+    licence imported in this process applies at once."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "licence_cache_seconds", 60)
+    activation_service.forget_cached_product()
+    headers = owner_headers(env)
+    reads = []
+    factory = activation_service.licence_session_factory
+
+    def counted():
+        reads.append(1)
+        return factory()
+
+    monkeypatch.setattr(activation_service, "licence_session_factory", counted)
+    assert activation_service.licence_active() is False
+    assert activation_service.licence_active() is False
+    assert activation_service.licensed_user_cap() is None
+    assert len(reads) == 1
+    # A given time is never answered from the reuse.
+    activation_service.read_product(activation_service.now_ms())
+    assert len(reads) == 2
+
+    import_licence(env, headers, expires="2027-06-01T00:00:00.000Z")
+    assert activation_service.licence_active() is True
+    product = activation_service.read_product()
+    product["active"] = False  # the caller's copy: the reused state is not changed by it
+    assert activation_service.licence_active() is True

@@ -57,7 +57,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -747,6 +747,7 @@ def load_store(db: Session, *, for_update: bool = False, commit: bool = False) -
             db.flush()
             if commit:
                 db.commit()
+            forget_cached_product()
         except Exception:
             db.rollback()
             raise
@@ -757,16 +758,49 @@ def load_store(db: Session, *, for_update: bool = False, commit: bool = False) -
 
 #: The last product licence this process read: used when the state cannot be read.
 _last_product: dict[str, Any] | None = None
+#: (when it was read, on the monotonic clock; the product) — reused for settings.licence_cache_seconds, so the licence
+#: gate, the module gate and the licensed-user count do not each read the database on every request.
+_cached_product: tuple[float, dict[str, Any]] | None = None
+
+
+def forget_cached_product() -> None:
+    """The licence state changed in this process (a licence imported, recorded or removed): read it again next time."""
+    global _cached_product
+    _cached_product = None
+
+
+@event.listens_for(Session, "after_flush")
+def _note_licence_change(session: Session, _flush_context: Any) -> None:
+    if any(isinstance(obj, ActivationState) for obj in (*session.new, *session.dirty, *session.deleted)):
+        session.info["hawk_licence_changed"] = True
+
+
+@event.listens_for(Session, "after_commit")
+def _forget_on_licence_commit(session: Session) -> None:
+    # A read made while the change was not yet committed (another session, the same request) may have been kept.
+    if session.info.pop("hawk_licence_changed", False):
+        forget_cached_product()
+
+
+@event.listens_for(Session, "after_rollback")
+def _drop_licence_change_note(session: Session) -> None:
+    session.info.pop("hawk_licence_changed", None)
 
 
 def read_product(now: float | None = None) -> dict[str, Any]:
     """The product licence as every process sees it. If the state cannot be read, the last one this process read
     still applies, up to its date; without one, Hawk AI is not active."""
-    global _last_product
+    global _last_product, _cached_product
+    ttl = float(settings.licence_cache_seconds or 0)
+    cached = _cached_product
+    if now is None and ttl > 0 and cached is not None and time.monotonic() - cached[0] < ttl:
+        return copy.deepcopy(cached[1])
     try:
         with licence_session_factory() as db:
             product = load_store(db, commit=True).product(now)
             _last_product = product
+            if now is None and ttl > 0:
+                _cached_product = (time.monotonic(), copy.deepcopy(product))
             return product
     except Exception:  # noqa: BLE001
         logger.debug("activation_state_unreadable", exc_info=True)

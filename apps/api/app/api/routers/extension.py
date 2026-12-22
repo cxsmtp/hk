@@ -1,16 +1,21 @@
 from __future__ import annotations
 
+import asyncio
+import functools
 import logging
+import threading
 from datetime import datetime
 from time import sleep
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core.admission import release_admission
 from app.core.auth import get_current_user
 from app.core.config import settings
 from app.core.licensed_person import browser_ai_use, extension_licence
@@ -29,6 +34,7 @@ from app.services.extension_health import (
     protection_inactive,
 )
 from app.services.browser_extension_service import (
+    run_deferred_runtime_analysis,
     DEFERRED_ENRICHMENT_KEY,
     build_extension_policy_sync,
     create_extension_removal_authorization,
@@ -57,7 +63,14 @@ SQLITE_LOCK_RETRY_ATTEMPTS = 8
 SQLITE_LOCK_RETRY_BACKOFF_SECONDS = 0.1
 
 
+# PostgreSQL gave up on the transaction only because another one held what it needed (deadlock detected,
+# could not serialize): run again, as for a locked SQLite database.
+_POSTGRES_RETRYABLE_SQLSTATES = frozenset({"40P01", "40001"})
+
+
 def _is_sqlite_transient_write_error(exc: Exception) -> bool:
+    if str(getattr(getattr(exc, "orig", None), "pgcode", "") or "") in _POSTGRES_RETRYABLE_SQLSTATES:
+        return True
     message = str(exc).lower()
     return (
         "database is locked" in message
@@ -1011,37 +1024,104 @@ def _extension_health_summary_for_tenant(db: Session, *, tenant_id: str) -> Exte
     )
 
 
+_TELEMETRY_WRITER: Any = None
+_TELEMETRY_ANALYSER: Any = None
+_TELEMETRY_WRITER_LOCK = threading.Lock()
+# Events waiting for the writer. Past the limit an event is refused with 503 and Retry-After: the extension keeps it in
+# its queue and sends it again, so a burst is spread out instead of every request waiting (load test, HK-00.03.66).
+TELEMETRY_BACKLOG_LIMIT = 150
+_telemetry_backlog = 0
+
+
+def _telemetry_writer() -> Any:
+    """The one thread that records browser telemetry, in arrival order.
+
+    Every event updates the same few rows (the finding of a repeated pattern, the app's and the shared service
+    account's last-seen time, the shadow-AI entity, the audit chain head). Recorded side by side, events queued on
+    each other's row locks and the server stopped answering at about 100 users (load test, HK-00.03.66); one writer
+    never waits on itself, and the request waits for it without holding a request thread."""
+
+    global _TELEMETRY_WRITER
+    if _TELEMETRY_WRITER is None:
+        with _TELEMETRY_WRITER_LOCK:
+            if _TELEMETRY_WRITER is None:
+                from concurrent.futures import ThreadPoolExecutor
+
+                _TELEMETRY_WRITER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hawk-telemetry-writer")
+    return _TELEMETRY_WRITER
+
+
+def _telemetry_analyser() -> Any:
+    """The one thread that analyses recorded telemetry after the response (shadow AI, findings, the graphs), in order,
+    beside the writer rather than in its queue."""
+
+    global _TELEMETRY_ANALYSER
+    if _TELEMETRY_ANALYSER is None:
+        with _TELEMETRY_WRITER_LOCK:
+            if _TELEMETRY_ANALYSER is None:
+                from concurrent.futures import ThreadPoolExecutor
+
+                _TELEMETRY_ANALYSER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hawk-telemetry-analysis")
+    return _TELEMETRY_ANALYSER
+
+
 @router.post("/telemetry/browser", response_model=BrowserTelemetryIngestResponse, dependencies=[Depends(browser_ai_use("browser"))])
-def ingest_browser_telemetry(
+async def ingest_browser_telemetry(
     request: Request,
     payload: BrowserTelemetryEventRequest,
+    background_tasks: BackgroundTasks,
     ctx: TenantContext = Depends(require_permission("deployments.view")),
     current_user: User = Depends(extension_actor),
     db: Session = Depends(get_db),
 ):
-    if payload.tenant_id and payload.tenant_id != ctx.tenant.id:
+    global _telemetry_backlog
+    # Read in a request thread: after a commit in a dependency these attributes reload from the database. The
+    # transaction the sign-in and permission checks opened ends here, so a request waiting for the writer holds no
+    # database connection: waiting requests used to hold them all and every other route timed out (load test).
+    def _ids_then_release() -> tuple[str, str]:
+        ids = (str(ctx.tenant.id), str(current_user.id))
+        db.commit()
+        return ids
+
+    tenant_id, actor_user_id = await run_in_threadpool(_ids_then_release)
+    # Holding no connection now, and only waiting for the writer: give the place to another request.
+    release_admission(request)
+    if _telemetry_backlog >= TELEMETRY_BACKLOG_LIMIT:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Busy recording browser telemetry. Retry in a few seconds.",
+            headers={"Retry-After": "5"},
+        )
+    if payload.tenant_id and payload.tenant_id != tenant_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="tenant_id mismatch")
     data = payload.model_dump(mode="json")
     if not data.get("correlation_id"):
         data["correlation_id"] = getattr(request.state, "correlation_id", None)
+    deferred_analysis: list[str] = []
+    _telemetry_backlog += 1
     try:
-        result = _run_extension_write_with_sqlite_retry(
-            db,
-            lambda: process_browser_telemetry_event(
+        result = await asyncio.get_running_loop().run_in_executor(
+            _telemetry_writer(),
+            functools.partial(
+                _run_extension_write_with_sqlite_retry,
                 db,
-                tenant_id=ctx.tenant.id,
-                actor_user_id=current_user.id,
-                payload=data,
+                lambda: process_browser_telemetry_event(
+                    db,
+                    tenant_id=tenant_id,
+                    actor_user_id=actor_user_id,
+                    payload=data,
+                    defer_runtime_analysis=deferred_analysis,
+                ),
+                busy_detail="Database busy while ingesting browser telemetry. Retry in a few seconds.",
             ),
-            busy_detail="Database busy while ingesting browser telemetry. Retry in a few seconds.",
         )
     except ValueError as exc:
-        db.rollback()
+        await run_in_threadpool(db.rollback)
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except Exception as exc:
         diagnostic = {
             "level": "error",
-            "tenant_id": ctx.tenant.id,
+            "tenant_id": tenant_id,
             "event_type": str(data.get("event_type") or ""),
             "error_type": type(exc).__name__,
             "payload_keys": sorted(str(key) for key in data),
@@ -1050,7 +1130,20 @@ def ingest_browser_telemetry(
         log_structured("browser_telemetry_ingest_failed", **diagnostic)
         error_logger.error("browser_telemetry_ingest_failed %s", diagnostic)
         raise
+    finally:
+        _telemetry_backlog -= 1
+    if deferred_analysis:
+        background_tasks.add_task(_analyse_browser_telemetry_later, list(deferred_analysis), bind=db.get_bind())
     return BrowserTelemetryIngestResponse.model_validate(result)
+
+
+async def _analyse_browser_telemetry_later(event_ids: list[str], *, bind: Any) -> None:
+    """After the response, on the analysis thread, in the order the events were recorded."""
+
+    await asyncio.get_running_loop().run_in_executor(
+        _telemetry_analyser(),
+        functools.partial(run_deferred_runtime_analysis, event_ids, bind=bind),
+    )
 
 
 @router.post("/extension/admin/removal-authorizations", response_model=ExtensionRemovalAuthorizationResponse)

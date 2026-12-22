@@ -136,6 +136,11 @@ def start() -> None:
                 flush=True,
             )
     m.watch()
+
+
+def start_certificates() -> None:
+    """Let's Encrypt (LETSENCRYPT_DOMAIN) and its renewal: in one API process only (app/core/primary_process.py)."""
+
     service = acme()
     domain = letsencrypt_domain()
     if domain:

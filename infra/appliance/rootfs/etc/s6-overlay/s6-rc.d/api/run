@@ -5,5 +5,6 @@ exec 2>&1
 . /run/hawk/appliance.env
 cd /workspace/apps/api
 export HOME=/home/appuser COMPONENT_TYPE=api FIRST_RUN_ACCESS=true
-exec /command/s6-setuidgid appuser uvicorn app.main:app --host 127.0.0.1 --port 8000 \
+# API_WORKERS: the API's processes (3 by default, for up to about 200 browsers on 4 CPU cores; 5 or 6 for 300 or more).
+exec /command/s6-setuidgid appuser uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers "${API_WORKERS:-3}" \
   --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-access-log

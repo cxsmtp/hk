@@ -36,6 +36,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models.account_identity import AIAccountObservation
@@ -165,15 +166,22 @@ def service_principal(db: Session, tenant_id: str) -> User:
     email = f"tenant-{tenant_id}@{SERVICE_EMAIL_DOMAIN}"
     user = db.scalar(select(User).where(User.email == email))
     if user is None:
-        user = User(
-            email=email,
-            full_name="Managed browser extension",
-            hashed_password="!service-" + secrets.token_hex(16),
-            is_active=True,
-            is_service_account=True,
-        )
-        db.add(user)
-        db.flush()
+        # Many devices of a new tenant call at the same moment (a rollout): the first makes it, the others use it.
+        try:
+            with db.begin_nested():
+                user = User(
+                    email=email,
+                    full_name="Managed browser extension",
+                    hashed_password="!service-" + secrets.token_hex(16),
+                    is_active=True,
+                    is_service_account=True,
+                )
+                db.add(user)
+                db.flush()
+        except IntegrityError:
+            user = db.scalar(select(User).where(User.email == email))
+            if user is None:
+                raise
     return user
 
 

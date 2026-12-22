@@ -45,7 +45,7 @@ from app.services.ai_iam_service import (
     evaluate_purpose_bound_permission,
 )
 from app.services.activity_audit_service import record_activity_event
-from app.services.audit_service import write_audit_log
+from app.services.audit_service import use_audit_lanes, write_audit_log
 from app.services.discovery_service import discovery_key_for_name, group_discovery_applications, tool_key_for_name
 from app.services.evidence_service import create_evidence_node
 from app.services.provider_catalog import (
@@ -549,7 +549,13 @@ def _coerce_intent_aware_action_control_policy(
 
 
 def normalize_domain(raw: str | None) -> str:
-    value = str(raw or "").strip().lower()
+    return _normalized_domain_text(str(raw or ""))
+
+
+# Pure, and called thousands of times for each event while the policy is built (load test, HK-00.03.66).
+@functools.lru_cache(maxsize=16384)
+def _normalized_domain_text(raw: str) -> str:
+    value = raw.strip().lower()
     if not value:
         return ""
 
@@ -899,13 +905,16 @@ def _expand_managed_domain_aliases(domains: set[str]) -> set[str]:
         return set()
 
     for domain in list(expanded):
-        for alias_group in MANAGED_DOMAIN_ALIAS_GROUPS:
-            aliases = {normalize_domain(alias) for alias in alias_group if normalize_domain(alias)}
-            if not aliases:
-                continue
+        for aliases in _normalized_alias_groups():
             if any(_domain_matches(domain, alias) or _domain_matches(alias, domain) for alias in aliases):
                 expanded.update(aliases)
     return {value for value in expanded if value}
+
+
+@functools.lru_cache(maxsize=1)
+def _normalized_alias_groups() -> tuple[frozenset[str], ...]:
+    groups = (frozenset(normalize_domain(alias) for alias in group if normalize_domain(alias)) for group in MANAGED_DOMAIN_ALIAS_GROUPS)
+    return tuple(group for group in groups if group)
 
 
 def _reconcile_domain_policy_sets(
@@ -1601,7 +1610,14 @@ def process_browser_telemetry_event(
     tenant_id: str,
     actor_user_id: str | None,
     payload: dict[str, Any],
+    defer_runtime_analysis: list[str] | None = None,
 ) -> dict[str, Any]:
+    """Record one browser telemetry event.
+
+    With ``defer_runtime_analysis`` (a list), the runtime event is recorded but not analysed: its id is added to the
+    list and the caller runs run_deferred_runtime_analysis after the response. The analysis (shadow-AI discovery,
+    correlation into findings, remediation proposals, the graphs) was most of an event's cost (load test,
+    HK-00.03.66); nothing in the response depends on it."""
     event_type = str(payload.get("event_type") or "").strip().lower()
     if not event_type:
         raise ValueError("event_type is required")
@@ -2481,7 +2497,10 @@ def process_browser_telemetry_event(
                     if isinstance(signal_payload.get("pre_action_governance_check"), dict)
                     else None
                 ),
+                analyze=defer_runtime_analysis is None,
             )
+        if defer_runtime_analysis is not None and runtime_row is not None:
+            defer_runtime_analysis.append(str(runtime_row.event_id))
         runtime_event_id = runtime_row.event_id if runtime_row is not None else None
         if runtime_row is not None and runtime_row.evidence_node_ids:
             runtime_evidence_node_ids = [str(node_id) for node_id in runtime_row.evidence_node_ids if str(node_id).strip()]
@@ -3667,24 +3686,6 @@ def _wait_for_prompt_checks(max_seconds: float = DEFERRED_ENRICHMENT_MAX_YIELD_S
             _PROMPT_CHECKS_IDLE.wait(remaining)
 
 
-def _lock_tenant_audit_chain(db: Session, tenant_id: str) -> None:
-    """Take the tenant's audit chain head first (PostgreSQL), as a prompt check does with its decision's audit entry.
-
-    A step that locked a finding or another row before its first audit entry, while a prompt check held the chain and
-    then wanted that row, deadlocked; taking the chain first keeps one order for both."""
-
-    if db.get_bind().dialect.name != "postgresql":
-        return
-    from app.services.audit_chain import GENESIS, chain_of
-
-    chain = chain_of(tenant_id)
-    db.execute(
-        sa_text("INSERT INTO audit_chain_heads (chain, seq, mac) VALUES (:chain, 0, :genesis) ON CONFLICT (chain) DO NOTHING"),
-        {"chain": chain, "genesis": GENESIS},
-    )
-    db.execute(sa_text("SELECT seq FROM audit_chain_heads WHERE chain = :chain FOR UPDATE"), {"chain": chain})
-
-
 def _enrichment_executor() -> Any:
     global _ENRICHMENT_EXECUTOR
     if _ENRICHMENT_EXECUTOR is None:
@@ -3735,7 +3736,7 @@ def run_deferred_interaction_enrichment(
                 if db.get_bind().dialect.name == "sqlite":
                     restore_busy_timeout = int(db.execute(sa_text("PRAGMA busy_timeout;")).scalar() or 0)
                     db.execute(sa_text(f"PRAGMA busy_timeout={DEFERRED_ENRICHMENT_SQLITE_BUSY_TIMEOUT_MS};"))
-                _lock_tenant_audit_chain(db, enrichment.tenant_id)
+                use_audit_lanes(db)
                 with active_profile(load_profile(db, enrichment.tenant_id)):
                     step(db, deferred=True)
                 db.commit()
@@ -4702,3 +4703,51 @@ def _evaluate_browser_interaction_and_record_impl(
         # With defer_enrichment: the work to run after the response (run_deferred_interaction_enrichment).
         **({DEFERRED_ENRICHMENT_KEY: deferred_enrichment} if deferred_enrichment is not None else {}),
     }
+
+
+def run_deferred_runtime_analysis(event_ids: list[str], *, bind: Any, attempts: int = DEFERRED_ENRICHMENT_STEP_ATTEMPTS) -> int:
+    """Analyse runtime events recorded by process_browser_telemetry_event(defer_runtime_analysis=...), after the
+    response, each in a transaction of its own. A failure is logged and never changes the recorded event. Returns
+    how many were analysed."""
+
+    from sqlalchemy.exc import DBAPIError, OperationalError, PendingRollbackError
+
+    from app.services.detection.profile import active_profile, load_profile
+    from app.db.models.runtime_intelligence import RuntimeEvent as RuntimeEventRow
+    from app.services.runtime_intelligence.runtime_event_normalizer import analyze_recorded_runtime_event
+
+    analysed = 0
+    for event_id in event_ids:
+        for attempt in range(1, max(1, attempts) + 1):
+            db = Session(bind=bind, autoflush=False)
+            try:
+                row = db.get(RuntimeEventRow, event_id)
+                if row is None:
+                    break
+                # Its audit entries go in at the commit: the organisation's chain is not held through the analysis.
+                use_audit_lanes(db)
+                with active_profile(load_profile(db, row.tenant_id)):
+                    analyze_recorded_runtime_event(db, event_id=event_id)
+                db.commit()
+                analysed += 1
+                break
+            except (OperationalError, DBAPIError, PendingRollbackError) as exc:
+                db.rollback()
+                if attempt >= attempts:
+                    error_logger.error("browser_runtime_analysis_failed event_id=%s error_type=%s", event_id, type(exc).__name__)
+                else:
+                    time.sleep(0.25 * attempt)
+            except Exception as exc:  # noqa: BLE001 - logged; the recorded event stands
+                db.rollback()
+                log_structured(
+                    "browser_runtime_analysis_failed",
+                    module="browser_extension_service",
+                    event_id=event_id,
+                    error_type=type(exc).__name__,
+                    error=str(exc)[:500],
+                )
+                error_logger.error("browser_runtime_analysis_failed event_id=%s error_type=%s", event_id, type(exc).__name__)
+                break
+            finally:
+                db.close()
+    return analysed

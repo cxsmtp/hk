@@ -2452,6 +2452,7 @@ def ingest_from_browser_signal(
     evidence_node_id: str | None,
     monitoring_signal_id: str | None,
     trusted_pre_action_governance_check: dict[str, Any] | None = None,
+    analyze: bool = True,
 ) -> RuntimeEventRow | None:
     domain = str(payload.get("domain") or "").strip() or None
     source_event_type = str(payload.get("event_type") or "browser_event").strip().lower()
@@ -2694,6 +2695,7 @@ def ingest_from_browser_signal(
     return ingest_runtime_event(
         db,
         payload=runtime_payload,
+        analyze=analyze,
         trusted_pre_action_governance_check=trusted_pre_action_governance_check,
         canonical_control_path=(
             ControlPathEvidence(
