@@ -8,6 +8,7 @@ Every release, newest first: the version shown bottom-left in the console (HK-xx
 
 - **Starlette 1.11.2** (from 1.10.0), the web framework under the API. It fixes four advisories: a multipart form's declared character set reaching Python's decoder (CVE-2026-155725, high), request paths with a trailing newline matching a route (CVE-2026-155940), routes with several parameters in one path segment (CVE-2026-156195) and CVE-2026-152758 (low).
 - **pypdf removed.** It read only the PDFs that PyMuPDF, the main PDF reader, refuses: broken or crafted files. pypdf can be made to use unbounded memory on such a file (CVE-2026-156183, high), and no fixed release exists. Those files are now reported as having no readable text, as a PDF without a text layer already was. Every PDF PyMuPDF opens is read and checked as before.
+- **es-toolkit 1.54.0** (from 1.50.0), a library the console's charts use: its `template` function could run code passed in its options (GHSA-mc5p-3gj7-h877, high). The console does not call it.
 
 ## HK-00.03.67 — 2026-12-22 16:53 UTC · [#110](https://github.com/cxsmtp/hk/pull/110)
 
