@@ -41,11 +41,25 @@ class AdmissionLimitMiddleware:
                 released = True
                 slots.release()
 
+        async def send_and_release_streams(message: dict) -> None:
+            # An event stream (the console's live views, a gateway's streamed reply) stays open for minutes: its place
+            # is given back once its answer starts, or a few open consoles would keep every place.
+            if message.get("type") == "http.response.start" and _is_event_stream(message.get("headers") or []):
+                release()
+            await send(message)
+
         scope.setdefault("state", {})["release_admission"] = release
         try:
-            await self.app(scope, receive, send)
+            await self.app(scope, receive, send_and_release_streams)
         finally:
             release()
+
+
+def _is_event_stream(headers: list) -> bool:
+    for name, value in headers:
+        if bytes(name).lower() == b"content-type":
+            return bytes(value).lower().startswith(b"text/event-stream")
+    return False
 
 
 def release_admission(request: Any) -> None:

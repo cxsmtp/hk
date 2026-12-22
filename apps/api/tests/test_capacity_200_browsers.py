@@ -198,6 +198,33 @@ def test_a_request_that_gives_its_place_back_lets_the_next_one_in():
     assert entered == ["/waits-for-the-writer", "/next", "/after"]
 
 
+def test_an_event_stream_gives_its_place_back_once_it_starts():
+    entered: list[str] = []
+    gate = asyncio.Event()
+
+    async def app(scope, receive, send):
+        entered.append(scope["path"])
+        if scope["path"] == "/stream":
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/event-stream; charset=utf-8")]})
+        await gate.wait()
+
+    async def send(message):
+        return None
+
+    middleware = AdmissionLimitMiddleware(app, limit=1)
+
+    async def run():
+        stream = asyncio.create_task(middleware({"type": "http", "path": "/stream"}, None, send))
+        await asyncio.sleep(0.02)
+        other = asyncio.create_task(middleware({"type": "http", "path": "/page"}, None, send))
+        await asyncio.sleep(0.05)
+        assert entered == ["/stream", "/page"]  # the open stream keeps no place
+        gate.set()
+        await asyncio.gather(stream, other)
+
+    asyncio.run(run())
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # One process's work, Let's Encrypt's answers
 # ---------------------------------------------------------------------------------------------------------------------
