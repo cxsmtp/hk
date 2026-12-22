@@ -87,6 +87,24 @@ def list_packs() -> list[dict[str, Any]]:
     return packs
 
 
+def list_scenarios() -> list[dict[str, Any]]:
+    """Every catalogue scenario a custom pack can name: id, name, category and whether it needs a live model."""
+
+    rows = []
+    for simulation_id, entry in sorted(_catalogue().items()):
+        attack = output_attack(simulation_id)
+        rows.append(
+            {
+                "simulation_id": simulation_id,
+                "name": str(entry.get("name") or ""),
+                "category": str(entry.get("category") or ""),
+                "subcategory": str(entry.get("subcategory") or ""),
+                "live_model_required": bool(attack.live_model) if attack else False,
+            }
+        )
+    return rows
+
+
 def resolve_pack(pack: dict[str, Any] | str | None) -> tuple[str, list[str]]:
     """(pack key, the simulation ids it runs). ``pack`` is ``output_controls``, ``category:<name>``, or
     ``{"pack": "custom", "simulation_ids": [...]}``."""

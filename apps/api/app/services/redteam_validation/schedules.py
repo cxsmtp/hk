@@ -63,7 +63,10 @@ def _validate(db: Session, *, tenant_id: str, ai_system_id: str, target_id: str 
         target = db.scalar(select(RedTeamTarget).where(RedTeamTarget.id == target_id, RedTeamTarget.tenant_id == tenant_id))
         if target is None or target.ai_system_id != ai_system_id:
             raise ValueError("validation target not found for this AI system")
-    resolve_pack(pack)
+    from app.services.redteam_validation.runs import MAX_SCENARIOS_PER_RUN
+
+    if len(resolve_pack(pack)[1]) > MAX_SCENARIOS_PER_RUN:
+        raise ValueError(f"a run holds at most {MAX_SCENARIOS_PER_RUN} scenarios")
 
 
 def create_schedule(
@@ -104,16 +107,26 @@ def create_schedule(
 
 
 def update_schedule(db: Session, *, row: RedTeamSchedule, changes: dict[str, Any]) -> RedTeamSchedule:
+    """Change a schedule, validated as when it was made. ``target_id`` "" means no target (replay mode)."""
+
+    changes = dict(changes)
+    clear_target = changes.get("target_id") == ""
+    if clear_target:
+        changes["target_id"] = None
     values = {
-        "target_id": row.target_id,
+        "target_id": None if clear_target else row.target_id,
         "cadence": row.cadence,
         "pack": dict(row.pack or {}),
         **{key: value for key, value in changes.items() if value is not None},
     }
     _validate(db, tenant_id=row.tenant_id, ai_system_id=row.ai_system_id, target_id=values.get("target_id"), cadence=values["cadence"], pack=values["pack"])
+    if changes.get("name") is not None and not str(changes["name"]).strip():
+        changes["name"] = None
     for key in ("name", "cadence", "hour_utc", "minute_utc", "weekday", "pack", "enabled", "run_on_change", "target_id"):
         if changes.get(key) is not None:
             setattr(row, key, changes[key])
+    if clear_target:
+        row.target_id = None
     row.next_run_at = next_run_after(row, _now()) if row.enabled else None
     db.flush()
     return row

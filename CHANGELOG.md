@@ -2,7 +2,19 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.65 — 2026-12-20 03:04 UTC
+## HK-00.03.66 — pending
+
+**Red team: every setting can now be changed from the console.** Until now some could be set only through the API.
+
+- **Test targets can be edited** (Policies → Red team & validation → Test targets → Edit). Every field of each kind is on the form, with the rarely used ones under Advanced: plain and secret headers, the status codes that mean blocked, the timeout, the passage and tool-call selectors and the model details for an application over HTTP; the model endpoint, acting user and where planted passages go for the Hawk gateway; the actor and tools for MCP. Secret headers and the capability token can be replaced or removed one at a time; their values are never shown.
+- **Schedules can be edited**, including the minute (UTC), the target (or replay) and the pack.
+- **Custom packs**: pick up to 120 catalogue scenarios to run now or on a schedule (new list of scenarios: GET /validation/scenarios).
+- **The tenant-wide expectation matrix** ("All AI systems (tenant default)") can be edited and approved.
+- **The simulation policy can be edited** (Policies → Simulations → Edit policy): on or off, categories allowed and blocked, surfaces, ways to run, environments, minimum severity, runs at the same time, and whether a failed or regressed run raises an alert.
+- **Any risk tier can be chosen** in Policies → Governance & Approvals (before, only HIGH).
+- **New guide page**: Settings → Guide → Red teaming.
+
+## HK-00.03.65 — 2026-12-20 03:04 UTC · [#103](https://github.com/cxsmtp/hk/pull/103)
 
 **Security: newer PostgreSQL and Redis images.** Nothing changes on screen.
 

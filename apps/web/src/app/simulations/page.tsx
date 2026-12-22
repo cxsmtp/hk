@@ -15,6 +15,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FilterInput, FilterLabel, FilterSelect, TableFilters } from "@/components/table-filters";
 import { RankedBarsCard, TrendSparkCard } from "@/components/visual-metrics";
+import { SimulationPolicyEditor } from "@/components/simulations/simulation-policy-editor";
+import { useMyPermissions } from "@/lib/settings-console";
 import { useSimulationStream } from "@/hooks/use-simulation-stream";
 import { api } from "@/lib/api";
 import type {
@@ -174,6 +176,8 @@ export default function SimulationsPage() {
   const [guidanceLoading, setGuidanceLoading] = useState(false);
   const [guidanceResult, setGuidanceResult] = useState<AIOrchestrationResult | null>(null);
   const [activePolicy, setActivePolicy] = useState<SimulationPolicy | null>(null);
+  const [editingPolicy, setEditingPolicy] = useState(false);
+  const canManageSimulations = Boolean(useMyPermissions()?.includes("simulations.manage"));
   const [executorRows, setExecutorRows] = useState<SimulationExecutor[]>([]);
   const [catalogCoverage, setCatalogCoverage] = useState<SimulationCatalogCoverage | null>(null);
   const [sourceStates, setSourceStates] = useState<Record<string, "loading" | "loaded" | "error">>({ definitions: "loading", runs: "loading", systems: "loading", packs: "loading", activePolicy: "loading", executors: "loading", catalogCoverage: "loading", traceability: "loading" });
@@ -998,6 +1002,17 @@ export default function SimulationsPage() {
               <p className="mt-1 text-xs text-slate-400">
                 Approval Rules: {sourceStates.activePolicy === "error" ? "Unavailable" : (activePolicy?.require_approval_for || []).join(", ") || "none"}
               </p>
+              <p className="mt-1 text-xs text-slate-400">
+                Categories: {sourceStates.activePolicy === "error" ? "Unavailable" : (activePolicy?.enabled_categories || []).join(", ") || "all"}
+                {activePolicy?.blocked_categories?.length ? ` · blocked: ${activePolicy.blocked_categories.join(", ")}` : ""}
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                Environments: {sourceStates.activePolicy === "error" ? "Unavailable" : (activePolicy?.environment_scope || []).join(", ") || "-"} · Alert on fail: {activePolicy ? (activePolicy.notify_on_fail ? "on" : "off") : "-"}
+              </p>
+              {activePolicy && canManageSimulations && !editingPolicy ? (
+                <Button className="mt-3" size="sm" variant="outline" onClick={() => setEditingPolicy(true)}>Edit policy</Button>
+              ) : null}
+              {activePolicy && !canManageSimulations ? <p className="mt-3 text-[11px] text-slate-500">Changing the policy needs the simulations.manage permission.</p> : null}
             </div>
 
             <div className="rounded-xl border border-[#1e2433] bg-[#0f1218] p-4">
@@ -1040,6 +1055,15 @@ export default function SimulationsPage() {
               <p className="mt-3 text-xs text-slate-400">Execution readiness: {sourceStates.catalogCoverage === "error" ? "Unavailable" : `${executionReadinessPercent}% executable now`}</p>
             </div>
           </div>
+          {activePolicy && canManageSimulations && editingPolicy ? (
+            <SimulationPolicyEditor
+              key={activePolicy.id + activePolicy.updated_at}
+              policy={activePolicy}
+              onSaved={(saved) => { setActivePolicy(saved); setEditingPolicy(false); }}
+              onCancel={() => setEditingPolicy(false)}
+            />
+          ) : null}
+
         </PageSection>
           </div>
         </details>

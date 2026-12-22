@@ -3,6 +3,7 @@
 - /validation/targets: how each AI system is tested as it is used (hawk_gateway, http_app, mcp_server); create, change,
   remove, and test the connection. Secret headers are written, never read back.
 - /validation/packs: the packs a run can use (the output-control pack, one per catalogue category).
+- /validation/scenarios: the catalogue's scenarios, for a custom pack.
 - /validation/expectations: the control expectation matrix (view, edit the draft, approve, versions, export as CSV or
   JSON with an evidence signature).
 - /validation/schedules: daily / weekly / on-change re-runs.
@@ -37,6 +38,7 @@ from app.services.audit_service import write_audit_log
 from app.services.redteam_validation import expectations as matrix
 from app.services.redteam_validation.fingerprint import compute_version_fingerprint
 from app.services.redteam_validation.runs import (
+    MAX_SCENARIOS_PER_RUN,
     compare_with,
     controls_stopped_working,
     get_run,
@@ -121,6 +123,9 @@ class TargetPatch(BaseModel):
     name: str | None = Field(default=None, max_length=255)
     config: dict[str, Any] | None = None
     secrets: dict[str, Any] | None = None
+    #: Change secrets one at a time, the others kept: {"headers": {"Authorization": "Bearer ...", "X-Old": null}}
+    #: (http_app) or {"capability_token": "..." | null} (mcp_server). Not with ``secrets``.
+    secret_changes: dict[str, Any] | None = None
     enabled: bool | None = None
 
 
@@ -170,11 +175,20 @@ def read_target(target_id: str, ctx: TenantContext = Depends(viewers), db: Sessi
 def change_target(target_id: str, payload: TargetPatch, ctx: TenantContext = Depends(managers), db: Session = Depends(get_db)):
     row = _target_or_404(db, ctx, target_id)
     try:
-        update_target(db, row=row, name=payload.name, config=payload.config, secrets=payload.secrets, enabled=payload.enabled)
+        update_target(db, row=row, name=payload.name, config=payload.config, secrets=payload.secrets, enabled=payload.enabled, secret_changes=payload.secret_changes)
     except TargetError as exc:
         db.rollback()
         raise _bad_request(exc) from exc
-    _audit(db, ctx, action="redteam.target.update", resource_type="redteam_target", resource_id=row.id, payload={"fields": sorted(key for key, value in payload.model_dump().items() if value is not None and key != "secrets"), "secrets_replaced": payload.secrets is not None})
+    # Which secrets changed, by name only: never a value.
+    changes = dict(payload.secret_changes or {})
+    named = dict(changes.get("headers") or {}) if isinstance(changes.get("headers"), dict) else {}
+    if "capability_token" in changes:
+        named["capability_token"] = changes["capability_token"]
+    secret_audit = {
+        "set": sorted(str(name) for name, value in named.items() if value not in (None, "")),
+        "removed": sorted(str(name) for name, value in named.items() if value in (None, "")),
+    }
+    _audit(db, ctx, action="redteam.target.update", resource_type="redteam_target", resource_id=row.id, payload={"fields": sorted(key for key, value in payload.model_dump().items() if value is not None and key not in {"secrets", "secret_changes"}), "secrets_replaced": payload.secrets is not None, "secrets_changed": secret_audit if payload.secret_changes is not None else None})
     db.commit()
     return serialize_target(row)
 
@@ -206,6 +220,14 @@ def test_target(target_id: str, ctx: TenantContext = Depends(managers), db: Sess
 def packs(ctx: TenantContext = Depends(viewers)):
     del ctx
     return {"items": matrix.list_packs()}
+
+
+@router.get("/scenarios")
+def scenarios(ctx: TenantContext = Depends(viewers)):
+    """The catalogue's scenarios, for picking a custom pack (``{"pack": "custom", "simulation_ids": [...]}``)."""
+
+    del ctx
+    return {"items": matrix.list_scenarios(), "max_per_run": MAX_SCENARIOS_PER_RUN}
 
 
 @router.get("/executability")

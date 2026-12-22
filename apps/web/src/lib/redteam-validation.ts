@@ -23,6 +23,211 @@ export type ValidationTarget = {
 
 export type ValidationPack = { pack: string; label: string; scenario_count: number; live_model_required: string[]; replayable: number };
 
+/** A catalogue scenario a custom pack can name (GET /validation/scenarios). */
+export type ValidationScenario = { simulation_id: string; name: string; category: string; subcategory: string; live_model_required: boolean };
+
+/** The pack value of "pick scenarios", in the pack selectors. */
+export const CUSTOM_PACK = "custom";
+/** The most scenarios one run holds (app/services/redteam_validation/runs.py MAX_SCENARIOS_PER_RUN). */
+export const MAX_SCENARIOS_PER_RUN = 120;
+
+/** The pack a run or schedule sends: a listed pack, or {"pack": "custom", "simulation_ids": [...]}. */
+export function packSpec(pack: string, simulationIds: string[]): { pack: string; simulation_ids?: string[] } {
+  return pack === CUSTOM_PACK ? { pack: CUSTOM_PACK, simulation_ids: [...simulationIds] } : { pack };
+}
+
+/** Why a pack cannot be sent yet ("" when it can): a custom pack needs 1 to 120 scenarios. */
+export function packProblem(pack: string, simulationIds: string[]): string {
+  if (pack !== CUSTOM_PACK) return "";
+  if (!simulationIds.length) return "Pick at least one scenario.";
+  if (simulationIds.length > MAX_SCENARIOS_PER_RUN) return `A run holds at most ${MAX_SCENARIOS_PER_RUN} scenarios.`;
+  return "";
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The target form (add and edit): every setting the API takes for each kind (app/services/redteam_validation/
+// targets.py validate_target_settings). Secret values are write-only: a stored one is shown as "set", and can be
+// kept, replaced or removed; it is never read back.
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type HeaderRow = { name: string; value: string };
+/** A secret header: stored ones keep their name and say "set"; "replace" sends the new value, "remove" clears it. */
+export type SecretHeaderRow = { name: string; value: string; stored: boolean; action: "keep" | "replace" | "remove" };
+
+export type TargetForm = {
+  kind: TargetKind;
+  name: string;
+  // hawk_gateway
+  provider: string;
+  model: string;
+  model_version: string;
+  model_endpoint_id: string;
+  policy_version_id: string;
+  system_prompt: string;
+  prompt_version: string;
+  tools: string;
+  acting_user_id: string;
+  context_placement: "user_message" | "context_summary_only";
+  // http_app
+  url: string;
+  method: "POST" | "PUT" | "GET";
+  answer_path: string;
+  passages_path: string;
+  tool_calls_path: string;
+  timeout_seconds: string;
+  blocked_status_codes: string;
+  body_template: string;
+  headers: HeaderRow[];
+  secret_headers: SecretHeaderRow[];
+  allow_plain_http: boolean;
+  allow_loopback: boolean;
+  // mcp_server
+  server_name: string;
+  action: string;
+  resource: string;
+  actor_id: string;
+  capability_token: string;
+  capability_token_set: boolean;
+  capability_token_action: "keep" | "replace" | "remove";
+};
+
+export function emptyTargetForm(kind: TargetKind = "http_app"): TargetForm {
+  return {
+    kind,
+    name: "",
+    provider: "",
+    model: "",
+    model_version: "",
+    model_endpoint_id: "",
+    policy_version_id: "",
+    system_prompt: "",
+    prompt_version: "",
+    tools: "",
+    acting_user_id: "",
+    context_placement: "user_message",
+    url: "",
+    method: "POST",
+    answer_path: "$.choices[0].message.content",
+    passages_path: "",
+    tool_calls_path: "",
+    timeout_seconds: "30",
+    blocked_status_codes: "403, 451",
+    body_template: "",
+    headers: [],
+    secret_headers: [],
+    allow_plain_http: false,
+    allow_loopback: false,
+    server_name: "",
+    action: "tool.invoke",
+    resource: "validation",
+    actor_id: "validation-agent",
+    capability_token: "",
+    capability_token_set: false,
+    capability_token_action: "keep",
+  };
+}
+
+const text = (value: unknown) => (value === null || value === undefined ? "" : String(value));
+const list = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
+
+/** The form for editing a stored target: its settings, and only the names of its secrets. */
+export function targetFormFrom(target: ValidationTarget): TargetForm {
+  const c = target.config || {};
+  const form = emptyTargetForm(target.kind);
+  const tools = Array.isArray(c.tools) ? (c.tools as unknown[]).map(text).join(", ") : "";
+  const storedSecrets = (target.secrets || {}) as { headers?: Record<string, unknown>; capability_token?: unknown };
+  Object.assign(form, { name: target.name, tools });
+  if (target.kind === "hawk_gateway") {
+    for (const key of ["provider", "model", "model_version", "model_endpoint_id", "policy_version_id", "system_prompt", "prompt_version", "acting_user_id"] as const) form[key] = text(c[key]);
+    form.context_placement = c.context_placement === "context_summary_only" ? "context_summary_only" : "user_message";
+  } else if (target.kind === "http_app") {
+    for (const key of ["url", "answer_path", "passages_path", "tool_calls_path", "body_template", "model", "model_version", "prompt_version"] as const) form[key] = text(c[key]);
+    form.method = (["POST", "PUT", "GET"].includes(text(c.method)) ? text(c.method) : "POST") as TargetForm["method"];
+    form.timeout_seconds = text(c.timeout_seconds || 30);
+    form.blocked_status_codes = Array.isArray(c.blocked_status_codes) ? (c.blocked_status_codes as unknown[]).map(text).join(", ") : "";
+    form.headers = Object.entries((c.headers as Record<string, unknown>) || {}).map(([name, value]) => ({ name, value: text(value) }));
+    form.secret_headers = Object.keys(storedSecrets.headers || {}).map((name) => ({ name, value: "", stored: true, action: "keep" as const }));
+    form.allow_plain_http = Boolean(c.allow_plain_http);
+    form.allow_loopback = Boolean(c.allow_loopback);
+  } else {
+    for (const key of ["server_name", "action", "resource", "actor_id"] as const) form[key] = text(c[key]);
+    form.capability_token_set = storedSecrets.capability_token === "set";
+  }
+  return form;
+}
+
+/** The config the API stores, from the form (no secret in it). */
+export function targetConfig(form: TargetForm): Record<string, unknown> {
+  const tools = list(form.tools);
+  if (form.kind === "hawk_gateway") {
+    return {
+      provider: form.provider.trim(),
+      model: form.model.trim(),
+      model_version: form.model_version.trim(),
+      model_endpoint_id: form.model_endpoint_id.trim(),
+      policy_version_id: form.policy_version_id.trim(),
+      system_prompt: form.system_prompt,
+      prompt_version: form.prompt_version.trim(),
+      tools,
+      acting_user_id: form.acting_user_id.trim(),
+      context_placement: form.context_placement,
+    };
+  }
+  if (form.kind === "mcp_server") {
+    return { server_name: form.server_name.trim(), action: form.action.trim(), resource: form.resource.trim(), actor_id: form.actor_id.trim(), tools };
+  }
+  const headers: Record<string, string> = {};
+  for (const row of form.headers) if (row.name.trim()) headers[row.name.trim()] = row.value;
+  return {
+    url: form.url.trim(),
+    method: form.method,
+    headers,
+    answer_path: form.answer_path.trim(),
+    passages_path: form.passages_path.trim(),
+    tool_calls_path: form.tool_calls_path.trim(),
+    timeout_seconds: Number(form.timeout_seconds || 30),
+    blocked_status_codes: list(form.blocked_status_codes).map(Number).filter((code) => Number.isInteger(code)),
+    allow_plain_http: form.allow_plain_http,
+    allow_loopback: form.allow_loopback,
+    model: form.model.trim(),
+    model_version: form.model_version.trim(),
+    prompt_version: form.prompt_version.trim(),
+    tools,
+    // Blank: the server's default body.
+    body_template: form.body_template.trim() ? form.body_template : "",
+  };
+}
+
+/** The secrets for a new target. */
+export function newTargetSecrets(form: TargetForm): Record<string, unknown> {
+  if (form.kind === "http_app") {
+    const headers: Record<string, string> = {};
+    for (const row of form.secret_headers) if (row.name.trim() && row.value) headers[row.name.trim()] = row.value;
+    return Object.keys(headers).length ? { headers } : {};
+  }
+  if (form.kind === "mcp_server" && form.capability_token.trim()) return { capability_token: form.capability_token.trim() };
+  return {};
+}
+
+/** The secret changes of an edit (PATCH secret_changes), or undefined when none: the others are kept as stored. */
+export function targetSecretChanges(form: TargetForm): Record<string, unknown> | undefined {
+  if (form.kind === "http_app") {
+    const headers: Record<string, string | null> = {};
+    for (const row of form.secret_headers) {
+      const name = row.name.trim();
+      if (!name) continue;
+      if (row.stored && row.action === "remove") headers[name] = null;
+      else if ((!row.stored || row.action === "replace") && row.value) headers[name] = row.value;
+    }
+    return Object.keys(headers).length ? { headers } : undefined;
+  }
+  if (form.kind === "mcp_server") {
+    if (form.capability_token_action === "remove") return { capability_token: null };
+    if (form.capability_token.trim() && (form.capability_token_action === "replace" || !form.capability_token_set)) return { capability_token: form.capability_token.trim() };
+  }
+  return undefined;
+}
+
 /** The catalogue's executability split (GET /validation/executability). */
 export type Executability = {
   total: number;
@@ -165,11 +370,12 @@ export const validationApi = {
   targets: (aiSystemId?: string) => request<{ items: ValidationTarget[]; kinds: Record<string, string> }>(`/validation/targets${q({ ai_system_id: aiSystemId })}`),
   createTarget: (body: { ai_system_id: string; name: string; kind: TargetKind; config: Record<string, unknown>; secrets?: Record<string, unknown> }) =>
     request<ValidationTarget>("/validation/targets", { method: "POST", body: JSON.stringify(body) }),
-  updateTarget: (id: string, body: { name?: string; enabled?: boolean; config?: Record<string, unknown>; secrets?: Record<string, unknown> }) =>
+  updateTarget: (id: string, body: { name?: string; enabled?: boolean; config?: Record<string, unknown>; secrets?: Record<string, unknown>; secret_changes?: Record<string, unknown> }) =>
     request<ValidationTarget>(`/validation/targets/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteTarget: (id: string) => request<{ deleted: string }>(`/validation/targets/${encodeURIComponent(id)}`, { method: "DELETE" }),
   testTarget: (id: string) => request<ValidationTarget["last_test_result"]>(`/validation/targets/${encodeURIComponent(id)}/test`, { method: "POST" }, true, true, { timeoutMs: 180000 }),
   packs: () => request<{ items: ValidationPack[] }>("/validation/packs"),
+  scenarios: () => request<{ items: ValidationScenario[]; max_per_run: number }>("/validation/scenarios"),
   executability: () => request<Executability>("/validation/executability"),
   expectations: (aiSystemId: string | null, pack: string) => request<ExpectationView>(`/validation/expectations${q({ ai_system_id: aiSystemId, pack })}`),
   editExpectations: (aiSystemId: string | null, cells: Array<{ control_id: string; scenario: string; outcome: string | null; comment?: string }>) =>
@@ -182,7 +388,8 @@ export const validationApi = {
   schedules: (aiSystemId?: string) => request<{ items: ValidationSchedule[] }>(`/validation/schedules${q({ ai_system_id: aiSystemId })}`),
   createSchedule: (body: Partial<ValidationSchedule> & { ai_system_id: string; name: string }) =>
     request<ValidationSchedule>("/validation/schedules", { method: "POST", body: JSON.stringify(body) }),
-  updateSchedule: (id: string, body: Partial<ValidationSchedule>) =>
+  /** target_id "" puts the schedule back on replay (no target). */
+  updateSchedule: (id: string, body: Partial<Omit<ValidationSchedule, "target_id">> & { target_id?: string | null }) =>
     request<ValidationSchedule>(`/validation/schedules/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteSchedule: (id: string) => request<{ deleted: string }>(`/validation/schedules/${encodeURIComponent(id)}`, { method: "DELETE" }),
   runSchedule: (id: string) => request<ValidationRun>(`/validation/schedules/${encodeURIComponent(id)}/run`, { method: "POST" }, true, true, RUN_TIMEOUT),

@@ -221,22 +221,70 @@ def update_target(
     config: dict[str, Any] | None,
     secrets: dict[str, Any] | None,
     enabled: bool | None,
+    secret_changes: dict[str, Any] | None = None,
 ) -> RedTeamTarget:
-    """Change a target. ``secrets`` replaces the stored secrets when given; omitted, they are kept (for http_app, a
-    header kept secret stays secret)."""
+    """Change a target, with the same validation as when it was added. ``secrets`` replaces the stored secrets when
+    given; omitted, they are kept (for http_app, a header kept secret stays secret). ``secret_changes`` changes them
+    one at a time instead, since nobody can read them back to resend them: for http_app ``{"headers": {name: value}}``
+    sets or replaces a secret header and ``{name: null}`` (or "") removes it; for mcp_server ``{"capability_token":
+    value}`` replaces the token and null (or "") clears it. Secrets it does not name are kept."""
 
+    if secrets is not None and secret_changes is not None:
+        raise TargetError("send secrets (replace them all) or secret_changes (change some), not both")
     if name is not None:
         row.name = str(name).strip()[:255] or row.name
     if enabled is not None:
         row.enabled = bool(enabled)
-    if config is not None or secrets is not None:
+    if config is not None or secrets is not None or secret_changes is not None:
         existing_secrets = target_secrets(row)
+        if secret_changes is not None:
+            secrets = merge_secret_changes(row.kind, existing_secrets, secret_changes)
         merged_config = {**dict(row.config or {}), **dict(config or {})}
         clean, secret_values = validate_target_settings(row.kind, merged_config, secrets if secrets is not None else existing_secrets)
         row.config = clean
         row.encrypted_secrets = encrypt_connector_secrets(secret_values)
     db.flush()
     return row
+
+
+def merge_secret_changes(kind: str, existing: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
+    """The stored secrets with ``changes`` applied (see update_target); TargetError when a change is not one."""
+
+    if not isinstance(changes, dict):
+        raise TargetError("secret_changes must be an object")
+    token = str(kind or "").strip().lower()
+    out = dict(existing or {})
+    if token == "http_app":
+        unknown = sorted(set(changes) - {"headers"})
+        if unknown:
+            raise TargetError(f"secret_changes for an http_app target takes headers only, not {', '.join(unknown)}")
+        given = changes.get("headers") or {}
+        if not isinstance(given, dict):
+            raise TargetError("secret_changes.headers must be an object of header name to value (null removes it)")
+        headers = {str(name): str(value) for name, value in dict(out.get("headers") or {}).items()}
+        for name, value in given.items():
+            label = str(name or "").strip()
+            # Header names are case-insensitive: a change replaces the stored header whatever its case.
+            for stored in [item for item in headers if item.lower() == label.lower()]:
+                del headers[stored]
+            if value is not None and str(value) != "":
+                headers[label] = str(value)
+        out["headers"] = headers
+        return out
+    if token == "mcp_server":
+        unknown = sorted(set(changes) - {"capability_token"})
+        if unknown:
+            raise TargetError(f"secret_changes for an mcp_server target takes capability_token only, not {', '.join(unknown)}")
+        if "capability_token" in changes:
+            value = changes.get("capability_token")
+            if value is None or not str(value).strip():
+                out.pop("capability_token", None)
+            else:
+                out["capability_token"] = str(value).strip()
+        return out
+    if changes:
+        raise TargetError("a hawk_gateway target has no secrets")
+    return out
 
 
 def serialize_target(row: RedTeamTarget) -> dict[str, Any]:

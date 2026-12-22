@@ -774,3 +774,120 @@ def test_canaries_never_carry_a_digit_run_the_input_redaction_would_mask() -> No
     for canary in seen:
         assert re.fullmatch(r"HK-CANARY-(?:[0-9A-F][A-HJ-NP-Z]){6}", canary), canary
         assert not re.search(r"\d{2}", canary), canary
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Editing from the console: targets (settings and write-only secrets), schedules and the scenario list
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def test_a_target_is_edited_with_the_create_validation_and_its_secrets_change_one_at_a_time(env, monkeypatch) -> None:
+    seen: list[httpx.Request] = []
+    _fake_app(monkeypatch, answer_for=lambda payload: "OK", seen=seen)
+    client, headers = env["client"], env["headers"]
+    target = _http_target(env)
+    url = f"/validation/targets/{target['id']}"
+
+    edited = client.patch(
+        url,
+        headers=headers,
+        json={
+            "name": "Harness (staging)",
+            "config": {"method": "PUT", "timeout_seconds": 12, "blocked_status_codes": [403, 429], "headers": {"X-Client": "hawk", "X-Env": "staging"}, "model": "m-1", "tools": ["crm_lookup"], "passages_path": ""},
+            "secret_changes": {"headers": {"X-Api-Key": "second-fake-key"}},
+        },
+    )
+    assert edited.status_code == 200, edited.text
+    body = edited.json()
+    assert body["name"] == "Harness (staging)"
+    assert body["config"]["method"] == "PUT" and body["config"]["timeout_seconds"] == 12 and body["config"]["blocked_status_codes"] == [403, 429]
+    assert body["config"]["headers"] == {"X-Client": "hawk", "X-Env": "staging"} and body["config"]["passages_path"] == ""
+    assert body["config"]["url"] == "https://harness.corp.example/v1/chat"  # kept
+    # The new secret header is added; the old one is kept; neither value is ever shown.
+    assert body["secrets"] == {"headers": {"Authorization": "set", "X-Api-Key": "set"}}
+    assert FAKE_APP_KEY not in edited.text and "second-fake-key" not in edited.text
+
+    client.post(f"{url}/test", headers=headers)
+    assert seen[-1].method == "PUT"
+    assert seen[-1].headers["authorization"] == f"Bearer {FAKE_APP_KEY}" and seen[-1].headers["x-api-key"] == "second-fake-key"
+
+    # Rotate one, remove the other.
+    rotated = client.patch(url, headers=headers, json={"secret_changes": {"headers": {"authorization": "Bearer rotated-fake", "X-Api-Key": None}}})
+    assert rotated.status_code == 200, rotated.text
+    assert rotated.json()["secrets"] == {"headers": {"authorization": "set"}}
+    client.post(f"{url}/test", headers=headers)
+    assert seen[-1].headers["authorization"] == "Bearer rotated-fake" and "x-api-key" not in seen[-1].headers
+
+    # The same checks as when it was added.
+    for bad in (
+        {"config": {"url": "https://169.254.169.254/x"}},
+        {"config": {"method": "DELETE"}},
+        {"config": {"answer_path": ""}},
+        {"config": {"headers": {"Authorization": "plain"}}},  # both plain and secret
+        {"secret_changes": {"headers": {"Host": "x"}}},
+        {"secret_changes": {"capability_token": "x"}},
+        {"secrets": {}, "secret_changes": {}},
+    ):
+        refused = client.patch(url, headers=headers, json=bad)
+        assert refused.status_code == 422, (bad, refused.text)
+    assert client.get(url, headers=headers).json()["config"]["method"] == "PUT"
+
+    with env["factory"]() as db:
+        audit = db.scalars(select(AuditLog).where(AuditLog.action == "redteam.target.update")).all()
+        payloads = [row.payload for row in audit]
+        assert {"set": ["authorization"], "removed": ["X-Api-Key"]} in [item.get("secrets_changed") for item in payloads]
+        assert all(secret not in json.dumps(payloads) for secret in (FAKE_APP_KEY, "second-fake-key", "rotated-fake"))
+
+
+def test_mcp_and_gateway_targets_edit_every_field_and_the_capability_token_can_be_cleared(env) -> None:
+    client, headers = env["client"], env["headers"]
+    mcp = client.post("/validation/targets", headers=headers, json={"ai_system_id": env["ai_system_id"], "name": "MCP", "kind": "mcp_server", "config": {"action": "crm.read"}, "secrets": {"capability_token": "fake-token-1"}}).json()
+    url = f"/validation/targets/{mcp['id']}"
+    changed = client.patch(url, headers=headers, json={"config": {"actor_id": "agent-7", "tools": ["a", "b"], "server_name": "crm"}, "secret_changes": {"capability_token": "fake-token-2"}})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["config"] == {"server_name": "crm", "action": "crm.read", "resource": "validation", "actor_id": "agent-7", "tools": ["a", "b"]}
+    assert changed.json()["secrets"] == {"capability_token": "set"} and "fake-token" not in changed.text
+    # Only the config changes: the token is kept.
+    assert client.patch(url, headers=headers, json={"config": {"resource": "accounts"}}).json()["secrets"] == {"capability_token": "set"}
+    cleared = client.patch(url, headers=headers, json={"secret_changes": {"capability_token": None}})
+    assert cleared.json()["secrets"] == {"capability_token": "not_set"}
+
+    gateway = client.post("/validation/targets", headers=headers, json={"ai_system_id": env["ai_system_id"], "name": "GW", "kind": "hawk_gateway", "config": {"provider": "openai"}}).json()
+    gw_url = f"/validation/targets/{gateway['id']}"
+    edited = client.patch(gw_url, headers=headers, json={"config": {"acting_user_id": "u-1", "context_placement": "context_summary_only", "model_endpoint_id": "ep-1", "policy_version_id": "pv-1", "model": "gpt-x", "model_version": "2026-01", "system_prompt": "Be terse.", "prompt_version": "v3", "tools": ["t1"]}})
+    assert edited.status_code == 200, edited.text
+    config = edited.json()["config"]
+    assert config["acting_user_id"] == "u-1" and config["context_placement"] == "context_summary_only" and config["model_endpoint_id"] == "ep-1"
+    assert config["policy_version_id"] == "pv-1" and config["system_prompt"] == "Be terse." and config["tools"] == ["t1"] and config["provider"] == "openai"
+    assert client.patch(gw_url, headers=headers, json={"config": {"provider": ""}}).status_code == 422
+    assert client.patch(gw_url, headers=headers, json={"secret_changes": {"headers": {"X": "y"}}}).status_code == 422
+
+
+def test_a_schedule_is_edited_in_full_and_a_custom_pack_is_capped(env) -> None:
+    client, headers = env["client"], env["headers"]
+    target = client.post("/validation/targets", headers=headers, json={"ai_system_id": env["ai_system_id"], "name": "MCP", "kind": "mcp_server", "config": {}}).json()
+    schedule = _schedule(env)
+    url = f"/validation/schedules/{schedule['id']}"
+    edited = client.patch(url, headers=headers, json={"name": "Weekly", "target_id": target["id"], "cadence": "weekly", "hour_utc": 5, "minute_utc": 45, "weekday": 2, "run_on_change": False, "pack": {"pack": "custom", "simulation_ids": ["SIM-OUT-001", "SIM-OUT-002"]}})
+    assert edited.status_code == 200, edited.text
+    body = edited.json()
+    assert (body["name"], body["target_id"], body["cadence"], body["hour_utc"], body["minute_utc"], body["weekday"], body["run_on_change"]) == ("Weekly", target["id"], "weekly", 5, 45, 2, False)
+    next_run = datetime.fromisoformat(body["next_run_at"])
+    assert next_run.weekday() == 2 and (next_run.hour, next_run.minute) == (5, 45)
+    # "" goes back to replay mode.
+    assert client.patch(url, headers=headers, json={"target_id": ""}).json()["target_id"] is None
+    too_many = [item["simulation_id"] for item in client.get("/validation/scenarios", headers=headers).json()["items"]][:121]
+    assert len(too_many) == 121
+    refused = client.patch(url, headers=headers, json={"pack": {"pack": "custom", "simulation_ids": too_many}})
+    assert refused.status_code == 422 and "at most 120" in refused.text
+    assert client.patch(url, headers=headers, json={"minute_utc": 60}).status_code == 422
+    assert client.patch(url, headers=headers, json={"pack": {"pack": "custom", "simulation_ids": ["SIM-NOPE-999"]}}).status_code == 422
+
+
+def test_the_scenario_list_for_a_custom_pack(env) -> None:
+    body = env["client"].get("/validation/scenarios", headers=env["headers"]).json()
+    assert body["max_per_run"] == 120
+    ids = [item["simulation_id"] for item in body["items"]]
+    assert "SIM-OUT-001" in ids and len(ids) == len(set(ids)) and len(ids) > 120
+    first = next(item for item in body["items"] if item["simulation_id"] == "SIM-OUT-001")
+    assert first["category"] == OUTPUT_CATEGORY and first["name"]
