@@ -7,6 +7,7 @@ from typing import Any
 
 import semver
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models.ai_system import AISystem
@@ -432,6 +433,24 @@ def ensure_business_purpose_defaults(
     tenant_id: str,
     sector: str = "generic_enterprise",
     strictness: str = "review",
+) -> dict[str, Any]:
+    """The organisation's sector profile and business functions, made on first use. An organisation's first browser
+    calls arrive together and may make them at the same moment: the one that comes second reads what the first made
+    (load test, HK-00.03.67)."""
+
+    try:
+        with db.begin_nested():
+            return _ensure_business_purpose_defaults(db, tenant_id=tenant_id, sector=sector, strictness=strictness)
+    except IntegrityError:
+        return _ensure_business_purpose_defaults(db, tenant_id=tenant_id, sector=sector, strictness=strictness)
+
+
+def _ensure_business_purpose_defaults(
+    db: Session,
+    *,
+    tenant_id: str,
+    sector: str,
+    strictness: str,
 ) -> dict[str, Any]:
     normalized_sector = _norm(sector)
     if normalized_sector not in SUPPORTED_SECTORS:

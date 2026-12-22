@@ -121,6 +121,22 @@ def _uniq_sorted_strings(values: list[Any]) -> list[str]:
     return sorted(out)
 
 
+# A repeated finding keeps the newest references only: the whole list is read and written again for every new
+# occurrence, so an uncapped list made each event dearer the longer a pattern went on (load test, HK-00.03.66).
+# The occurrence count still counts every one, and the evidence nodes themselves are kept.
+FINDING_REFERENCE_LIMIT = 500
+
+
+def _newest_unique_strings(values: list[Any], *, limit: int = FINDING_REFERENCE_LIMIT) -> list[str]:
+    newest: dict[str, None] = {}
+    for value in values:
+        token = str(value).strip()
+        if token:
+            newest.pop(token, None)
+            newest[token] = None
+    return list(newest)[-limit:]
+
+
 def _safe_text(value: Any, *, max_len: int = 255) -> str | None:
     token = str(value or "").strip()
     if not token:
@@ -478,8 +494,8 @@ def _upsert_finding(
         existing.occurrence_count = int(existing.occurrence_count or 1) + 1
         existing.last_seen_at = now
         existing.source_surface = normalized_source_surface
-        existing.evidence_node_ids = _uniq_sorted_strings([*(existing.evidence_node_ids or []), *evidence_ids])
-        existing.related_event_ids = _uniq_sorted_strings([*(existing.related_event_ids or []), *event_ids])
+        existing.evidence_node_ids = _newest_unique_strings([*(existing.evidence_node_ids or []), *evidence_ids])
+        existing.related_event_ids = _newest_unique_strings([*(existing.related_event_ids or []), *event_ids])
         existing.related_control_ids = normalize_control_ids([*(existing.related_control_ids or []), *control_ids])
         if not existing.policy_version_id and normalized_policy_version_id:
             existing.policy_version_id = normalized_policy_version_id

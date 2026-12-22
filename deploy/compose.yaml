@@ -324,6 +324,9 @@ services:
     environment:
       <<: *hawk-environment
       COMPONENT_TYPE: api
+      # The API's processes (uvicorn reads WEB_CONCURRENCY): 3 by default, for up to about 200 browsers on 4 CPU cores;
+      # 5 or 6 for 300 or more, on 8 cores. About 750 MB each (HAWK_API_MEMORY: 3g holds 3).
+      WEB_CONCURRENCY: ${API_WORKERS:-3}
       # First run (/settings/guide/install): on an empty database the first administrator is made and printed once.
       FIRST_RUN_ACCESS: "true"
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}                 # the first administrator's email (default admin@hawk.local)
@@ -362,7 +365,7 @@ services:
       HAWK_PROXY_DIR: /hawk-proxy
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-access-log"]
     networks: [hawk, hawk-internal]
-    mem_limit: ${HAWK_API_MEMORY:-2g}
+    mem_limit: ${HAWK_API_MEMORY:-3g}
     secrets: *hawk-secrets
     volumes:
       - hawk-data:/data
@@ -555,6 +558,9 @@ services:
       - log_min_duration_statement=5000
       - -c
       - log_min_error_statement=error
+      # The API's processes (API_WORKERS) each keep up to ~40 connections under load, with the worker's beside them.
+      - -c
+      - max_connections=200
     environment:
       POSTGRES_USER: hawk
       POSTGRES_DB: hawk

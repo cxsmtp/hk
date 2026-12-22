@@ -17,4 +17,5 @@ exec env -i PATH=/usr/lib/postgresql/16/bin:/usr/bin:/bin LANG=C.UTF-8 TZ="${TZ:
   -c log_statement=ddl \
   -c log_lock_waits=on \
   -c log_min_duration_statement=5000 \
-  -c log_min_error_statement=error
+  -c log_min_error_statement=error \
+  -c max_connections=200

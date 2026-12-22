@@ -332,6 +332,7 @@ export default function AuditLogPage() {
                       {verified.problems.map((p, i) => (
                         <li key={`${p.seq}-${i}`}>
                           Entry {p.seq ?? "?"}
+                          {p.chain ? ` of lane ${p.chain.split("/").pop()}` : ""}
                           {p.at ? ` (${dateTime(p.at)})` : ""}: {p.problem}
                         </li>
                       ))}

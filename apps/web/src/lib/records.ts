@@ -21,7 +21,13 @@ export type AuditEvent = {
   mac: string | null;
 };
 export type AuditPage = { events: AuditEvent[]; more: boolean; people: { name: string; email: string }[]; actions: string[] };
-export type AuditProblem = { seq: number | null; at: string | null; problem: string };
+export type AuditProblem = {
+  seq: number | null;
+  at: string | null;
+  problem: string;
+  /** The lane of the organisation's chain it is in ("<chain>/<n>"); none on the chain itself. */
+  chain?: string;
+};
 export type AuditVerify = {
   ok: boolean;
   entries: number;
@@ -30,6 +36,8 @@ export type AuditVerify = {
   last: string | null;
   problems: AuditProblem[];
   unchained: number;
+  /** Lanes of the chain checked with it (the browser extension's entries). */
+  lanes?: number;
   brokenAt: number | null;
   why: string;
 };

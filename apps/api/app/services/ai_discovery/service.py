@@ -30,6 +30,9 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+#: How finely an app's last-seen time is kept, in seconds.
+LAST_SEEN_RESOLUTION_SECONDS = 60
+
 def _to_utc(value: datetime | None) -> datetime:
     if value is None:
         return _utcnow()
@@ -204,7 +207,10 @@ def _touch_discovery_application(
         db.flush()
     else:
         row.tool_name = display_name
-        row.last_seen_at = max(_to_utc(row.last_seen_at), now)
+        # Every browser's every event names its app: written each time, the app's one row was a queue for the whole
+        # organisation (load test, HK-00.03.67). The time it was last seen moves on at most once a minute.
+        if (now - _to_utc(row.last_seen_at)).total_seconds() >= LAST_SEEN_RESOLUTION_SECONDS:
+            row.last_seen_at = now
         if not row.owner_user_id and resolved_owner_user_id:
             row.owner_user_id = resolved_owner_user_id
         if row.status not in {"approved", "blocked"}:
@@ -214,7 +220,8 @@ def _touch_discovery_application(
             if tier_rank.get(incoming_tier, 0) > tier_rank.get(existing_tier, 0):
                 row.provisional_risk_tier = incoming_tier
 
-    payload = dict(row.metadata_json or {})
+    before = dict(row.metadata_json or {})
+    payload = dict(before)
     source_counts = dict(payload.get("source_counts") or {})
     source_counts[source_surface] = int(source_counts.get(source_surface) or 0) + 1
     payload["source_counts"] = source_counts
@@ -246,7 +253,12 @@ def _touch_discovery_application(
     payload["agents"] = sorted(agents)[:200]
     payload["devices"] = sorted(devices)[:200]
     payload.update(catalog_metadata_for_key(row.tool_key))
-    row.metadata_json = payload
+    # The record changes when something on it does (a model, tool, person, agent or device not on it yet, or its
+    # app's catalogue details), and at most once a minute (with last_seen_at above) for the running tallies and the
+    # last event's details, which nothing decides on: between, the tallies count the events of the writes only.
+    listed = ("models", "tools", "users", "agents", "devices", *catalog_metadata_for_key(row.tool_key))
+    if created or row.last_seen_at == now or any(payload.get(field) != before.get(field) for field in listed):
+        row.metadata_json = payload
     if observed_host:
         add_observed_hosts(row, [observed_host])
     db.flush()

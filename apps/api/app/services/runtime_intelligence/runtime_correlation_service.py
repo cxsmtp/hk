@@ -148,24 +148,30 @@ def _cross_session_snapshot(
     pattern: RuntimePattern | None,
 ) -> dict[str, Any]:
     since = _long_window_start()
-    recommendation_rows = db.scalars(
-        select(RuntimeGovernanceRecommendation).where(
-            RuntimeGovernanceRecommendation.tenant_id == event.tenant_id,
-            RuntimeGovernanceRecommendation.reason_code == candidate.reason_code,
-            RuntimeGovernanceRecommendation.created_at >= since,
+    # Counted by the database rather than loading every recommendation of the reason in the window for each event:
+    # that cost grew the longer Hawk AI ran (load test, HK-00.03.66).
+    in_window = (
+        RuntimeGovernanceRecommendation.tenant_id == event.tenant_id,
+        RuntimeGovernanceRecommendation.reason_code == candidate.reason_code,
+        RuntimeGovernanceRecommendation.created_at >= since,
+    )
+    recent_count = int(db.scalar(select(func.count()).select_from(RuntimeGovernanceRecommendation).where(*in_window)) or 0)
+    if recent_count and event.ai_system_id:
+        scoped_count = int(
+            db.scalar(
+                select(func.count())
+                .select_from(RuntimeGovernanceRecommendation)
+                .where(*in_window, func.trim(RuntimeGovernanceRecommendation.ai_system_id) == str(event.ai_system_id))
+            )
+            or 0
         )
-    ).all()
-
-    filtered_rows = recommendation_rows
-    if event.ai_system_id:
-        scoped_rows = [row for row in recommendation_rows if str(row.ai_system_id or "").strip() == str(event.ai_system_id)]
-        if scoped_rows:
-            filtered_rows = scoped_rows
+        if scoped_count:
+            recent_count = scoped_count
 
     frequency = max(
         int(candidate.repeated_count or 1),
         int(pattern.frequency or 0) if pattern is not None else 0,
-        len(filtered_rows),
+        recent_count,
     )
     threshold = _repeat_threshold()
     escalation_level = 0
@@ -176,7 +182,7 @@ def _cross_session_snapshot(
 
     return {
         "lookback_days": max(7, int(getattr(settings, "runtime_recommendation_long_window_days", 30))),
-        "recent_recommendation_count": len(filtered_rows),
+        "recent_recommendation_count": recent_count,
         "pattern_frequency": frequency,
         "escalation_level": escalation_level,
         "is_long_term_pattern": frequency >= threshold * 2,
@@ -190,60 +196,41 @@ def _feedback_loop_metrics(
     candidate: CorrelatedFindingCandidate,
 ) -> dict[str, Any]:
     since = _long_window_start()
-    recommendation_rows = db.scalars(
-        select(RuntimeGovernanceRecommendation).where(
-            RuntimeGovernanceRecommendation.tenant_id == event.tenant_id,
-            RuntimeGovernanceRecommendation.reason_code == candidate.reason_code,
-            RuntimeGovernanceRecommendation.created_at >= since,
-        )
-    ).all()
-    recommendation_ids = [str(row.recommendation_id) for row in recommendation_rows if str(row.recommendation_id or "").strip()]
-    if not recommendation_ids:
-        return {
-            "sample_size": 0,
-            "applied_count": 0,
-            "failed_count": 0,
-            "rolled_back_count": 0,
-            "rejected_count": 0,
-            "false_positive_rate": 0.0,
-            "effectiveness_rate": 0.0,
-        }
-
-    remediation_rows = db.scalars(
-        select(RemediationAction).where(
-            RemediationAction.tenant_id == event.tenant_id,
-            RemediationAction.source_trigger_type == "runtime_pattern",
-            RemediationAction.source_trigger_id.in_(recommendation_ids),
-            RemediationAction.created_at >= since,
-        )
-    ).all()
-    total = len(remediation_rows)
-    if total == 0:
-        return {
-            "sample_size": 0,
-            "applied_count": 0,
-            "failed_count": 0,
-            "rolled_back_count": 0,
-            "rejected_count": 0,
-            "false_positive_rate": 0.0,
-            "effectiveness_rate": 0.0,
-        }
-
-    applied = sum(1 for row in remediation_rows if str(row.status or "").lower() == "applied")
-    failed = sum(1 for row in remediation_rows if str(row.status or "").lower() == "failed")
-    rolled_back = sum(1 for row in remediation_rows if str(row.status or "").lower() == "rolled_back")
-    rejected = sum(1 for row in remediation_rows if str(row.status or "").lower() == "rejected")
-
-    false_positive_rate = round((rolled_back + rejected) / total, 4) if total else 0.0
-    effectiveness_rate = round(applied / total, 4) if total else 0.0
+    # Counted by the database, as above: the recommendations and their remediations used to be loaded for each event.
+    recommendation_ids = select(RuntimeGovernanceRecommendation.recommendation_id).where(
+        RuntimeGovernanceRecommendation.tenant_id == event.tenant_id,
+        RuntimeGovernanceRecommendation.reason_code == candidate.reason_code,
+        RuntimeGovernanceRecommendation.created_at >= since,
+        RuntimeGovernanceRecommendation.recommendation_id.is_not(None),
+        func.trim(RuntimeGovernanceRecommendation.recommendation_id) != "",
+    )
+    status = func.lower(func.coalesce(RemediationAction.status, ""))
+    counts = {
+        str(key): int(count)
+        for key, count in db.execute(
+            select(status, func.count())
+            .where(
+                RemediationAction.tenant_id == event.tenant_id,
+                RemediationAction.source_trigger_type == "runtime_pattern",
+                RemediationAction.source_trigger_id.in_(recommendation_ids),
+                RemediationAction.created_at >= since,
+            )
+            .group_by(status)
+        ).all()
+    }
+    total = sum(counts.values())
+    applied = counts.get("applied", 0)
+    failed = counts.get("failed", 0)
+    rolled_back = counts.get("rolled_back", 0)
+    rejected = counts.get("rejected", 0)
     return {
         "sample_size": total,
         "applied_count": applied,
         "failed_count": failed,
         "rolled_back_count": rolled_back,
         "rejected_count": rejected,
-        "false_positive_rate": false_positive_rate,
-        "effectiveness_rate": effectiveness_rate,
+        "false_positive_rate": round((rolled_back + rejected) / total, 4) if total else 0.0,
+        "effectiveness_rate": round(applied / total, 4) if total else 0.0,
     }
 
 

@@ -173,7 +173,7 @@ def audit_log(
 def verify_audit_log(ctx: TenantContext = Depends(readers), db: Session = Depends(get_db)):
     """Walk this tenant's chain: any edited, removed or reordered entry is found, and named."""
 
-    result = audit_chain.verify(db, audit_chain.chain_of(ctx.tenant.id))
+    result = audit_chain.verify_all(db, audit_chain.chain_of(ctx.tenant.id))
     first = result["problems"][0] if result["problems"] else None
     write_audit_log(
         db,

@@ -213,6 +213,18 @@ class Settings(BaseSettings):
 
     database_url: str  # Supply DATABASE_URL through the deployment environment.
     redis_url: str = "redis://redis:6379/0"
+    # PostgreSQL connections per process (app/db/session.py). A request can need two at once (its own session and the
+    # licence check's), so pool + overflow stays above the 40 threads FastAPI runs sync code on: a burst then waits for
+    # a connection briefly instead of every thread holding one and waiting for another (load test, HK-00.03.66).
+    db_pool_size: int = 20
+    db_max_overflow: int = 30
+    db_pool_timeout_seconds: int = 10
+    # How long one process reuses the licence state it read (app/services/activation_service.py read_product) before
+    # reading it again. A licence imported or removed in this process applies at once; in another process within this.
+    licence_cache_seconds: float = 5.0
+    # Requests inside the application at once (app/core/admission.py): fewer than the request threads (40) and the
+    # database connections (db_pool_size + db_max_overflow), so a request inside never waits for either for long.
+    max_concurrent_requests: int = 32
     sqlite_lock_timeout_seconds: int = 8
     sqlite_busy_timeout_ms: int = 8000
     sqlite_dashboard_fast_timeout_ms: int = 500

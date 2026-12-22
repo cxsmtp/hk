@@ -49,6 +49,16 @@ def _email_like(value: Any) -> str:
     return text if "@" in text and len(text) <= 320 else ""
 
 
+def _who(ctx: TenantContext) -> tuple[bool, str, str | None, str]:
+    """Who the context's user is, read off the event loop: after the tenant context's commit the user and tenant are
+    reloaded from the database on first use, and that must not block every other request (load test, HK-00.03.66)."""
+    user = ctx.user
+    tenant_id = ctx.tenant.id
+    if licence_usage_service.is_person(user):
+        return True, user.email, user.id, tenant_id
+    return False, "", None, tenant_id
+
+
 def _count(db: Session, *, email: str, user_id: str | None, tenant_id: str, source: str) -> None:
     licence_usage_service.admit_or_refuse(db, email=email, user_id=user_id, tenant_id=tenant_id, source=source, on_refused=_refused)
     db.commit()
@@ -59,14 +69,12 @@ def browser_ai_use(source: str):
         body = await _body(request)
         if str(body.get("event_type") or "").strip().lower() in licence_usage_service.ROUTINE_EVENTS:
             return
-        user = ctx.user
-        if licence_usage_service.is_person(user):
-            email, user_id = user.email, user.id
-        else:
+        person, email, user_id, tenant_id = await run_in_threadpool(_who, ctx)
+        if not person:
             email, user_id = _email_like(body.get("user_email")), None
         if not email and not user_id:
             return
-        await run_in_threadpool(_count, db, email=email, user_id=user_id, tenant_id=ctx.tenant.id, source=source)
+        await run_in_threadpool(_count, db, email=email, user_id=user_id, tenant_id=tenant_id, source=source)
 
     return counted
 
@@ -74,10 +82,8 @@ def browser_ai_use(source: str):
 async def gateway_ai_use(request: Request, ctx: TenantContext = Depends(require_tenant), db: Session = Depends(get_db)) -> None:
     if request.method != "POST":
         return
-    user = ctx.user
-    if getattr(ctx, "app_key", None) is None and licence_usage_service.is_person(user):
-        email, user_id = user.email, user.id
-    else:
+    person, email, user_id, tenant_id = await run_in_threadpool(_who, ctx)
+    if getattr(ctx, "app_key", None) is not None or not person:
         body = await _body(request)
         metadata = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
         actor_type = str(body.get("actor_type") or metadata.get("actor_type") or "human").strip().lower()
@@ -100,7 +106,7 @@ async def gateway_ai_use(request: Request, ctx: TenantContext = Depends(require_
         user_id = None
         if not email:
             return
-    await run_in_threadpool(_count, db, email=email, user_id=user_id, tenant_id=ctx.tenant.id, source="gateway")
+    await run_in_threadpool(_count, db, email=email, user_id=user_id, tenant_id=tenant_id, source="gateway")
 
 
 def extension_licence(db: Session, user: Any) -> dict[str, Any]:

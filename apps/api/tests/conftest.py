@@ -18,9 +18,15 @@ def _licence_out_of_the_way(request, monkeypatch):
     injected clock instead.
     """
 
+    from app.core.config import settings
+    from app.services import activation_service
+
+    # Every licence read reaches the database in tests (an injected clock, a state changed by hand): no reuse between
+    # reads or tests. tests/test_activation_licence.py turns the reuse on where it tests it.
+    monkeypatch.setattr(settings, "licence_cache_seconds", 0)
+    activation_service.forget_cached_product()
     if request.node.get_closest_marker("real_licence"):
         return
-    from app.services import activation_service
 
     monkeypatch.setattr(activation_service, "licence_active", lambda now=None: True)
     # Every module on and no cap on licensed users (as with a v2 licence), unless a test says otherwise.

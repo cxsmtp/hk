@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from starlette.requests import Request
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
@@ -41,6 +42,12 @@ is_sqlite = database_url_obj.get_backend_name() == "sqlite"
 engine_kwargs: dict[str, object] = {
     "pool_pre_ping": True,
 }
+if not is_sqlite:
+    engine_kwargs.update(
+        pool_size=max(1, int(settings.db_pool_size)),
+        max_overflow=max(0, int(settings.db_max_overflow)),
+        pool_timeout=max(1, int(settings.db_pool_timeout_seconds)),
+    )
 if is_sqlite:
     # Improve reliability for concurrent background scan/sync jobs and interactive UI reads.
     sqlite_lock_timeout_seconds = max(1, int(settings.sqlite_lock_timeout_seconds or 8))
@@ -199,8 +206,27 @@ if is_sqlite:
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
-def get_db():
+#: The browser extension's calls, made by every browser every few seconds to minutes: their audit entries go to a lane
+#: of the organisation's chain that no other transaction holds (app/services/audit_service.py), from the session's
+#: start, so that the sign-in and licence checks before the route write to the same lane as the route itself.
+HIGH_VOLUME_PATHS = frozenset(
+    {
+        "/telemetry/browser",
+        "/telemetry/browser/interaction-eval",
+        "/telemetry/desktop/interaction-eval",
+        "/extension/status",
+        "/extension/policy-sync",
+        "/extension/heartbeat",
+    }
+)
+
+
+def get_db(request: Request = None):  # type: ignore[assignment] - FastAPI gives the request; direct callers do not
     db = SessionLocal()
+    if request is not None and request.url.path in HIGH_VOLUME_PATHS:
+        from app.services.audit_service import use_audit_lanes
+
+        use_audit_lanes(db)
     try:
         yield db
     except Exception:

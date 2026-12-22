@@ -121,6 +121,51 @@ def _problem(body: Any, status: int) -> HttpsError:
     return HttpsError(502, f"Let's Encrypt: {detail}{hints.get(kind, '')}", acmeType=kind)
 
 
+
+class SharedChallenges(dict):
+    """The challenge answers being served, shared by every API process through a folder of the data volume.
+
+    With several API processes (API_WORKERS), the CA's request reaches any of them, not the one that asked for the
+    certificate: each answer is also a file (named by its token, which _TOKEN limits to URL-safe characters), read
+    when this process does not hold it."""
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__()
+        self.folder = folder
+
+    def _file(self, token: str) -> Path | None:
+        return self.folder / token if _TOKEN.match(str(token or "")) else None
+
+    def __setitem__(self, token: str, value: str) -> None:
+        super().__setitem__(token, value)
+        file = self._file(token)
+        if file is not None:
+            try:
+                self.folder.mkdir(parents=True, exist_ok=True)
+                write_bytes_atomic(file, value.encode("utf-8"))
+            except OSError as error:
+                log.warning("! [https] The challenge answer could not be shared with the other API processes: %s", error)
+
+    def get(self, token: Any, default: Any = None) -> Any:
+        if dict.__contains__(self, token):
+            return dict.get(self, token)
+        file = self._file(token)
+        if file is not None:
+            try:
+                return file.read_text(encoding="utf-8")
+            except OSError:
+                pass
+        return default
+
+    def pop(self, token: Any, *default: Any) -> Any:
+        file = self._file(token)
+        if file is not None:
+            try:
+                file.unlink()
+            except OSError:
+                pass
+        return super().pop(token, *default)
+
 class AcmeClient:
     """A minimal ACME v2 client: account, order, HTTP-01, finalize, download."""
 
@@ -282,7 +327,7 @@ class AcmeService:
         self.http = http or httpx.Client(follow_redirects=False, timeout=httpx.Timeout(30.0, connect=10.0))
         self.directories = directories or dict(DIRECTORIES)
         self.poll_seconds = poll_seconds
-        self.challenges: dict[str, str] = {}
+        self.challenges: dict[str, str] = SharedChallenges(self.key_dir / "challenges")
         self._lock = threading.Lock()
         self._running: threading.Thread | None = None
         self._listeners: list[Callable[[dict[str, Any]], None]] = []
@@ -338,6 +383,10 @@ class AcmeService:
 
     def status(self, now: dt.datetime | None = None) -> dict[str, Any]:
         now = now or _now()
+        # Another API process may have got or renewed the certificate (API_WORKERS): the saved state, unless this one
+        # is getting it now.
+        if not self.running:
+            self.state = self._load()
         s = self.state
         valid_to = _parse_iso((s.get("issued") or {}).get("validTo"))
         return {
@@ -505,6 +554,8 @@ class AcmeService:
 
         def check() -> None:
             try:
+                if not self.running:
+                    self.state = self._load()
                 if self.renewal_due():
                     log.warning("[https] Renewing the Let's Encrypt certificate for %s.", ", ".join(self.state["names"]))
                     self.renew()

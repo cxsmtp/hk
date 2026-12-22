@@ -171,9 +171,7 @@ def chain_of(tenant_id: str | None) -> str:
     return str(tenant_id) if tenant_id else SYSTEM_CHAIN
 
 
-def chain_entry(connection: Any, target: Any) -> None:
-    """Give a new audit entry its place in its chain (the mapper's before_insert, app/db/models/audit.py)."""
-
+def _prepare(target: Any) -> None:
     if not target.id:
         target.id = str(uuid4())
     now = target.created_at if isinstance(target.created_at, dt.datetime) else dt.datetime.now(dt.timezone.utc)
@@ -183,7 +181,14 @@ def chain_entry(connection: Any, target: Any) -> None:
     target.created_at = now.astimezone(dt.timezone.utc)
     if target.payload is None:
         target.payload = {}
-    target.chain = chain_of(target.tenant_id)
+    # A lane of the organisation's chain (take_lane), or the chain itself.
+    target.chain = getattr(target, "_hawk_lane", None) or chain_of(target.tenant_id)
+
+
+def chain_entry(connection: Any, target: Any) -> None:
+    """Give a new audit entry its place in its chain (the mapper's before_insert, app/db/models/audit.py)."""
+
+    _prepare(target)
     key = load_key()
     # The head row is created once, then advanced: the UPDATE holds its lock until this transaction ends.
     connection.execute(
@@ -198,6 +203,54 @@ def chain_entry(connection: Any, target: Any) -> None:
     target.prev_mac = str(head[1] or GENESIS)
     target.mac = compute_mac(key, target.prev_mac, entry_body(target))
     connection.execute(text("UPDATE audit_chain_heads SET mac = :mac WHERE chain = :chain"), {"mac": target.mac, "chain": target.chain})
+
+
+# The lanes of a chain (app/services/audit_service.py: the browser extension's calls and background steps): each a
+# chain of its own, ``<chain>/<n>``, numbered, linked and checked like the chain itself (verify_all). A transaction
+# takes a lane no other one holds (SKIP LOCKED), and a new lane while every lane is held, up to MAX_LANES.
+MAX_LANES = 32
+
+
+def lane_of(chain: str, lane: int) -> str:
+    return f"{chain}/{lane}"
+
+
+def take_lane(connection: Any, chain: str) -> str:
+    """Lock and return a lane of ``chain`` that no other transaction holds (held until this one ends)."""
+
+    if connection.dialect.name != "postgresql":
+        return lane_of(chain, 0)  # one writer at a time: nothing to spread
+    names = [lane_of(chain, n) for n in range(MAX_LANES)]
+    free = "SELECT chain FROM audit_chain_heads WHERE chain = ANY(:names) ORDER BY random() LIMIT 1 FOR UPDATE SKIP LOCKED"
+    for _ in range(MAX_LANES):
+        row = connection.execute(text(free), {"names": names}).first()
+        if row is not None:
+            return str(row[0])
+        held = int(connection.execute(text("SELECT count(*) FROM audit_chain_heads WHERE chain = ANY(:names)"), {"names": names}).scalar() or 0)
+        if held >= MAX_LANES:
+            break
+        # Every lane is held: a new one, made and committed apart so that this transaction waits for no other (another
+        # process may make the same one first; then try again).
+        with connection.engine.connect() as apart:
+            apart.execute(
+                text("INSERT INTO audit_chain_heads (chain, seq, mac) VALUES (:chain, 0, :genesis) ON CONFLICT (chain) DO NOTHING"),
+                {"chain": lane_of(chain, held), "genesis": GENESIS},
+            )
+            apart.commit()
+    # All MAX_LANES held: wait for one, as an entry of the chain itself would.
+    name = names[secrets.randbelow(MAX_LANES)]
+    connection.execute(text("SELECT chain FROM audit_chain_heads WHERE chain = :chain FOR UPDATE"), {"chain": name})
+    return name
+
+
+def lanes_of(db: Session, chain: str) -> list[str]:
+    from app.db.models.audit import AuditChainHead
+
+    prefix = f"{chain}/"
+    return sorted(
+        (str(c) for c in db.scalars(select(AuditChainHead.chain).where(AuditChainHead.chain.startswith(prefix, autoescape=True))).all()),
+        key=lambda c: int(c.rsplit("/", 1)[1]) if c.rsplit("/", 1)[1].isdigit() else 0,
+    )
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -254,6 +307,29 @@ def verify(db: Session, chain: str, *, key: bytes | None = None, max_problems: i
     else:
         unchained = int(db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.chain.is_(None), AuditLog.tenant_id == chain)) or 0)
     return {"ok": not problems, "entries": count, "first": first, "last": last, "problems": problems, "unchained": unchained, "head": int(head.seq) if head else 0}
+
+
+def verify_all(db: Session, chain: str, *, key: bytes | None = None, max_problems: int = 50) -> dict[str, Any]:
+    """An organisation's chain and its lanes (MAX_LANES above), checked as one: the same answer as verify(), each problem
+    naming the lane it is in, and ``lanes`` the number of lanes checked."""
+
+    result = verify(db, chain, key=key, max_problems=max_problems)
+    names = lanes_of(db, chain)
+    firsts = [result["first"]] if result["first"] else []
+    lasts = [result["last"]] if result["last"] else []
+    for name in names:
+        part = verify(db, name, key=key, max_problems=max_problems)
+        result["entries"] += part["entries"]
+        result["head"] += part["head"]
+        result["problems"] += [{**problem, "chain": name} for problem in part["problems"]]
+        firsts += [part["first"]] if part["first"] else []
+        lasts += [part["last"]] if part["last"] else []
+    result["problems"] = result["problems"][: max_problems + 1]
+    result["ok"] = not result["problems"]
+    result["first"] = min(firsts) if firsts else None
+    result["last"] = max(lasts) if lasts else None
+    result["lanes"] = len(names)
+    return result
 
 
 def chains(db: Session) -> list[str]:

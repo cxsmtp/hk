@@ -766,7 +766,8 @@ def _upsert_user_registry(
         registry.status = "active" if bool(getattr(user_row, "is_active", True)) else "inactive"
     if role_row is not None:
         registry.role = str(getattr(role_row, "role", "") or registry.role or "")
-    registry.last_seen_at = timestamp
+    if _last_seen_is_stale(registry.last_seen_at, timestamp):
+        registry.last_seen_at = timestamp
     registry.risk_score = max(float(registry.risk_score or 0.0), max(0.0, min(1.0, float(risk_score))))
     surfaces = set(str(item).strip() for item in (registry.deployment_surfaces or []) if str(item).strip())
     if deployment_surface:
@@ -2195,3 +2196,20 @@ def search_activity_audit(
             "runtime_event_id": runtime_event_id,
         },
     }
+
+
+# A last-seen time moves on at most once a minute. Every event of a person (and every event of every device that
+# reports as the shared extension service account) updated the same row, so events queued on its lock (load test,
+# HK-00.03.66); a minute is finer than anything shown about it.
+LAST_SEEN_RESOLUTION_SECONDS = 60
+
+
+def _last_seen_is_stale(current: Any, incoming: Any) -> bool:
+    if current is None or incoming is None:
+        return True
+    try:
+        current_utc = current if current.tzinfo else current.replace(tzinfo=timezone.utc)
+        incoming_utc = incoming if incoming.tzinfo else incoming.replace(tzinfo=timezone.utc)
+        return (incoming_utc - current_utc).total_seconds() >= LAST_SEEN_RESOLUTION_SECONDS
+    except (AttributeError, TypeError):
+        return True
