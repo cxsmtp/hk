@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.67 — pending
+## HK-00.03.67 — 2026-12-22 16:53 UTC
 
 **One server now carries 200 browsers.** Before this release, a 4-core server handled about 50 browsers well; past 100, prompt checks took over 30 seconds and some calls timed out. In a load test of 200 simulated browsers (a prompt every two minutes each, PostgreSQL, 4 CPU cores), every call was answered: prompt checks took 0.37 s typically and under 0.8 s for 95 in 100, and policy updates took 0.2 s. On screen, only the audit log check changes (below).
 
