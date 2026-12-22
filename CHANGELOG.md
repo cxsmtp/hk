@@ -2,7 +2,15 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.67 — 2026-12-22 16:53 UTC
+## HK-00.03.68 — 2026-12-22 20:46 UTC
+
+**Security: two dependency advisories closed.**
+
+- **Starlette 1.11.2** (from 1.10.0), the web framework under the API. It fixes four advisories: a multipart form's declared character set reaching Python's decoder (CVE-2026-155725, high), request paths with a trailing newline matching a route (CVE-2026-155940), routes with several parameters in one path segment (CVE-2026-156195) and CVE-2026-152758 (low).
+- **pypdf removed.** It read only the PDFs that PyMuPDF, the main PDF reader, refuses: broken or crafted files. pypdf can be made to use unbounded memory on such a file (CVE-2026-156183, high), and no fixed release exists. Those files are now reported as having no readable text, as a PDF without a text layer already was. Every PDF PyMuPDF opens is read and checked as before.
+- **es-toolkit 1.54.0** (from 1.50.0), a library the console's charts use: its `template` function could run code passed in its options (GHSA-mc5p-3gj7-h877, high). The console does not call it.
+
+## HK-00.03.67 — 2026-12-22 16:53 UTC · [#110](https://github.com/cxsmtp/hk/pull/110)
 
 **One server now carries 200 browsers.** Before this release, a 4-core server handled about 50 browsers well; past 100, prompt checks took over 30 seconds and some calls timed out. In a load test of 200 simulated browsers (a prompt every two minutes each, PostgreSQL, 4 CPU cores), every call was answered: prompt checks took 0.37 s typically and under 0.8 s for 95 in 100, and policy updates took 0.2 s. On screen, only the audit log check changes (below).
 
@@ -10,7 +18,7 @@ Every release, newest first: the version shown bottom-left in the console (HK-xx
 - **The audit log no longer holds browsers up.** Each entry is chained to the one before it, so writes of one organisation's log used to wait for each other: with 200 browsers, that wait was most of each call. The browser extension's calls and their background work now write to one of several lanes of the organisation's chain, each numbered, linked and checked like the chain itself. Settings → Audit log → Check the log is intact checks the chain and every lane together, and names the lane of any problem; `python -m app.cli.audit_verify` lists each lane. People's actions stay on the organisation's chain.
 - **At most 32 requests are worked on at once in each process**; the others wait their turn and are answered as soon as there is room, instead of every request slowing down together. Health checks are always answered, and the console's live views (which stay open) do not keep a place.
 - **Fewer writes per event**: an AI app's record is written when something on it changes (a new person, device, model or tool) or a minute after it was last written, not on every event.
-- **Fixed:** a browser that disconnected while sending a request was logged as a server error (now recorded as 499); the first calls of a new organisation, arriving together, could fail once while its default policy profile was made; a lost database connection could leave no process doing the once-only work.
+- **Fixed:** a browser that disconnected while sending a request was logged as a server error (now recorded as 499); the first calls of a new organisation, arriving together, could fail once while its default policy profile was made; a lost database connection could leave no process doing the once-only work; on a screen less than about 800 px high, the last items of the Settings menu (Network & proxy, Backups & health, Updates…) could be reached only by scrolling a long page to its end; the menu now scrolls on its own.
 
 ## HK-00.03.66 — 2026-12-22 10:48 UTC · [#108](https://github.com/cxsmtp/hk/pull/108)
 

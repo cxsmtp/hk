@@ -195,20 +195,9 @@ def test_decode_file_bytes_never_reads_a_server_path_outside_the_simulation_evid
 def test_pdf_and_tesseract_extractors_with_fallbacks(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_fitz = types.ModuleType("fitz")
     fake_fitz.open = lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("fitz unavailable"))  # type: ignore[attr-defined]
-    fake_pypdf = types.ModuleType("pypdf")
-
-    class _FakePage:
-        def extract_text(self) -> str:
-            return "PDF text line"
-
-    class _FakeReader:
-        def __init__(self, _stream) -> None:
-            self.pages = [_FakePage()]
-
-    fake_pypdf.PdfReader = _FakeReader  # type: ignore[attr-defined]
+    # A PDF PyMuPDF cannot open gives no text: there is no second parser (pypdf was removed, CVE-2026-156183).
     monkeypatch.setitem(sys.modules, "pymupdf", fake_fitz)
-    monkeypatch.setitem(sys.modules, "pypdf", fake_pypdf)
-    assert "PDF text line" in sds._extract_text_with_pdf_libs(b"%PDF-1.4")
+    assert sds._extract_text_with_pdf_libs(b"%PDF-1.4") == ""
 
     # Images: the OCR engine (app/services/ocr_engine.py); "" when it finds nothing or cannot run.
     from app.services import ocr_engine
