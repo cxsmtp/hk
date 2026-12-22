@@ -18,7 +18,12 @@ import { api } from "@/lib/api";
 import type { AIOrchestrationResult, AISystem } from "@/lib/types";
 import type { PresentationState } from "@/lib/presentation-state";
 import { FilterInput, FilterLabel, FilterSelect, TableFilters } from "@/components/table-filters";
-import { errorBody } from "@/lib/api-error";
+import { errorBody, errorText } from "@/lib/api-error";
+import { useMyPermissions } from "@/lib/settings-console";
+
+/** The risk tiers the API ranks (app/api/routers/ai_systems.py RISK_RANK), lowest first. Lowering a tier is allowed
+ * only to the roles that approve the current tier (or settings.manage); raising one ends the system's approval. */
+const RISK_TIERS = ["LOW", "MEDIUM", "HIGH", "CRITICAL", "RESTRICTED", "PROHIBITED"] as const;
 
 export default function GovernancePage() {
   const [systems, setSystems] = useState<AISystem[]>([]);
@@ -32,6 +37,8 @@ export default function GovernancePage() {
   const [guidanceBySystem, setGuidanceBySystem] = useState<Record<string, AIOrchestrationResult>>({});
   const [presentationState, setPresentationState] = useState<PresentationState>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Changing an AI system (its risk tier included) needs discovery.operate, as PATCH /ai-systems/{id} does.
+  const canEdit = Boolean(useMyPermissions()?.includes("discovery.operate"));
 
   async function load() {
     setPresentationState(systems.length ? "stale" : "loading");
@@ -95,7 +102,7 @@ export default function GovernancePage() {
       toast.success("AI system updated");
       await load();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Update failed");
+      toast.error(errorText(err, "Update failed"));
     }
   }
 
@@ -197,13 +204,25 @@ export default function GovernancePage() {
             columns={["Name", "Risk Tier", "Status", "Description", "Actions"]}
             rows={filteredSystems.map((s) => [
               s.name,
-              s.risk_tier,
+              canEdit ? (
+                <select
+                  key={`tier-${s.id}`}
+                  aria-label={`Risk tier for ${s.name}`}
+                  className="rounded-md border border-[#2a3348] bg-[#0d131d] px-2 py-1 text-xs text-slate-100"
+                  value={String(s.risk_tier || "").toUpperCase()}
+                  onChange={(event) => {
+                    if (event.target.value && event.target.value !== String(s.risk_tier || "").toUpperCase()) void updateState(s.id, { risk_tier: event.target.value });
+                  }}
+                >
+                  {RISK_TIERS.includes(String(s.risk_tier || "").toUpperCase() as (typeof RISK_TIERS)[number]) ? null : <option value={String(s.risk_tier || "").toUpperCase()}>{s.risk_tier || "Not set"}</option>}
+                  {RISK_TIERS.map((tier) => <option key={tier} value={tier}>{tier}</option>)}
+                </select>
+              ) : s.risk_tier,
               s.status,
               s.description,
               <RowActions
                 key={`actions-${s.id}`}
                 actions={[
-                  { label: "Set HIGH", onClick: () => updateState(s.id, { risk_tier: "HIGH" }), variant: "outline" },
                   { label: "Ask for approval", onClick: () => askForApproval(s), variant: "default" },
                   {
                     label: connectSystemId === s.id ? "Hide model & keys" : "Model & keys",

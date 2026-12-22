@@ -71,7 +71,9 @@ jobs:
           python-version: "3.14"
       - run: python -m pip install pip-audit==2.10.1
       - name: API dependencies have no known vulnerability
-        run: pip-audit -r apps/api/requirements.lock --require-hashes --disable-pip --progress-spinner off
+        # GHSA-rr9w-vmjp-9cg9 (Pillow ImageMath, CVE-2026-137940): no fixed release yet (13.0.0 is the newest); Hawk AI
+        # never uses ImageMath. Remove the exception when a fixed Pillow is released.
+        run: pip-audit -r apps/api/requirements.lock --require-hashes --disable-pip --progress-spinner off --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
   javascript-dependencies:
     name: JavaScript dependencies (npm audit, shipped packages)
@@ -87,7 +89,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: "26.15.0"
+          node-version: "26.15.1"
       - name: Production dependencies have no high or critical vulnerability
         working-directory: ${{ matrix.dir }}
         run: npm audit --omit=dev --audit-level=high

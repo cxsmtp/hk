@@ -18,6 +18,7 @@ import { licence } from "./topics/licence";
 import { network } from "./topics/network";
 import { people } from "./topics/people";
 import { protectionModes } from "./topics/protection-modes";
+import { redTeaming } from "./topics/red-teaming";
 import { selfCheck } from "./topics/self-check";
 import { singleSignOn } from "./topics/single-sign-on";
 import { troubleshooting } from "./topics/troubleshooting";
@@ -49,6 +50,7 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
   licence,
   audit,
   approvals,
+  redTeaming,
   protectionModes,
   compliance,
   dataDetection,
