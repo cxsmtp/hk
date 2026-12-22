@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.68 — pending
+## HK-00.03.68 — 2026-12-22 20:46 UTC
 
 **Security: two dependency advisories closed.**
 
