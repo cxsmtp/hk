@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.70 — pending
+## HK-00.03.70 — 2026-12-23 22:35 UTC
 
 **The Knowledge center has moved out of the console, to Cyquake's Knowledge Center at [docs.cyquake.com](https://docs.cyquake.com).** The console no longer carries its own copy of the documentation, so the help you read is always current and the console is lighter. Each company's access is approved by Cyquake; ask your Cyquake contact if your colleagues cannot sign in.
 
