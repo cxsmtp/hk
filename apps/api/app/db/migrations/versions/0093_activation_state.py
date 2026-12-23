@@ -1,4 +1,4 @@
-"""Keep the accepted activation codes and the licence's clock (/settings/guide/licence).
+"""Keep the accepted activation codes and the licence's clock (https://docs.cyquake.com/t/licence).
 
 One row (id 1) holds the JSON state CxMissionZero keeps in DATA_DIR/activation.json:
 {tenants, product, seenAt, history}. Each code is kept as the signed code itself and checked again

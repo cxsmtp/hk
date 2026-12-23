@@ -1,4 +1,4 @@
-# Hawk AI's updater: the `updater` service of deploy/compose.yaml (apps/updater; /settings/guide/updates). It is the only
+# Hawk AI's updater: the `updater` service of deploy/compose.yaml (apps/updater; https://docs.cyquake.com/t/updates). It is the only
 # container with the container engine's socket, so it carries nothing but Python's standard library and its own
 # package, and runs no package manager. It updates and rolls back the whole stack on request from Settings → Updates.
 
@@ -15,7 +15,7 @@ COPY VERSION /app/VERSION
 # (podman/docker run --rm --entrypoint tar <image> -C /app -c deploy VERSION | tar -x).
 COPY deploy/compose.yaml deploy/install.sh deploy/postgres-hba.conf deploy/.env.example /app/deploy/
 
-# ---- The file list: every file the updater ships, with its SHA-256 (/settings/guide/updates) -------------------------------
+# ---- The file list: every file the updater ships, with its SHA-256 (https://docs.cyquake.com/t/updates) -------------------------------
 FROM --platform=$BUILDPLATFORM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS integrity
 ARG HAWK_COMMIT=""
 ARG HAWK_REPOSITORY=""

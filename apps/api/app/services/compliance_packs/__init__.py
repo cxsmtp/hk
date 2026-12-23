@@ -1,4 +1,4 @@
-"""Framework packs (Settings → Compliance, /settings/guide/compliance): for each framework a customer has to meet, its
+"""Framework packs (Settings → Compliance, https://docs.cyquake.com/t/compliance): for each framework a customer has to meet, its
 requirements, which Hawk AI controls (controls.py) support each one, their live status, and a signed evidence bundle
 (evidence.py).
 

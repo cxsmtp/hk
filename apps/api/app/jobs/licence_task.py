@@ -1,4 +1,4 @@
-"""Background tasks stop while Hawk AI is deactivated (/settings/guide/licence).
+"""Background tasks stop while Hawk AI is deactivated (https://docs.cyquake.com/t/licence).
 
 Every Celery task is a LicensedTask (app/jobs/celery_app.py). While the product licence is not active a task does
 not run: it logs once and returns, without a retry, so scheduled work simply stops until a licence is

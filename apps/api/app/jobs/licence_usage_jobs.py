@@ -1,4 +1,4 @@
-"""The licensed users' daily count (app/services/licence_usage_service.py, /settings/guide/licence): kept every day for
+"""The licensed users' daily count (app/services/licence_usage_service.py, https://docs.cyquake.com/t/licence): kept every day for
 the 90-day trend, and the grace period brought up to date (it resets once fewer people use AI, and admins are told
 when it ends). Runs only while the product is active (LicensedTask, the default).
 """

@@ -1,4 +1,4 @@
-"""Licensed users (/settings/guide/licence): Hawk AI is licensed per person.
+"""Licensed users (https://docs.cyquake.com/t/licence): Hawk AI is licensed per person.
 
 A licensed user is a distinct person seen using AI through Hawk AI in a rolling 30 days: the browser extension's AI
 activity (its telemetry and prompt checks) and the desktop guard's, and LLM gateway calls made for a person. Console

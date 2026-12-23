@@ -11,7 +11,6 @@ const appPanel = source("components/shadow-ai/app-protection-panel.tsx");
 const accountPanel = source("components/shadow-ai/account-identity-panel.tsx");
 const accountLib = source("lib/account-identity.ts");
 const discovery = source("app/discovery/applications/page.tsx");
-const guideTopic = source("lib/guide/topics/protection-modes.ts");
 
 test("the mode semantics are stated once and used by the console", () => {
   assert.match(lib, /id: "monitor"[\s\S]*?Record only/);
@@ -21,7 +20,6 @@ test("the mode semantics are stated once and used by the console", () => {
   // Monitor never blocks a file; Mask cannot mask one, so a blocked upload stays blocked.
   assert.match(lib, /id: "monitor"[\s\S]*?file uploads are not blocked/);
   assert.match(lib, /id: "mask"[\s\S]*?A file can't be masked, so a file upload a rule blocks is still blocked/);
-  assert.match(guideTopic, /\["Mask", [^\n]*A file can't be masked/);
   assert.match(lib, /\{ id: "company_only", label: "Company accounts only" \}/);
   assert.match(lib, /\{ id: "any", label: "Any account" \}/);
   assert.match(lib, /\{ id: "blocked", label: "Block entirely" \}/);
@@ -67,10 +65,4 @@ test("AI tools counts distinct users and creates a policy from traffic", () => {
   assert.match(discovery, /api\.createAppPolicyFromTraffic\(policyDraft\.suggestion\.app, \{ mode: policyDraft\.mode, access: policyDraft\.access \}\)/);
   assert.match(discovery, /Create policy from traffic/);
   assert.match(discovery, /policyDraft\.suggestion\.summary/);
-});
-
-test("the guide explains the modes, the migration and the per-app policies", () => {
-  for (const text of ["Monitor", "Mask", "Block entirely", "Company accounts only", "discovery mode is now in **Monitor**", "enforce mode is in **Block**", "Classified by site only"]) {
-    assert.ok(guideTopic.includes(text), text);
-  }
 });

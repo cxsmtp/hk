@@ -10,7 +10,7 @@ apply_test_settings()
 
 @pytest.fixture(autouse=True)
 def _licence_out_of_the_way(request, monkeypatch):
-    """Keep the product licence and the tenant caps (/settings/guide/licence) out of tests about other things.
+    """Keep the product licence and the tenant caps (https://docs.cyquake.com/t/licence) out of tests about other things.
 
     Without this, every request would be refused for want of a licence (there is no trial), and tests that register
     several owners (each with a tenant of their own) would be refused for want of a licence for several tenants. Tests

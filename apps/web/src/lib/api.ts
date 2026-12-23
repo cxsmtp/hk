@@ -285,7 +285,7 @@ let refreshTokenInFlight: Promise<boolean> | null = null;
 const inflightGetRequests = new Map<string, Promise<unknown>>();
 
 /**
- * The licence gate's answer (/settings/guide/licence): Hawk AI has been deactivated. Tells the page, which then
+ * The licence gate's answer (https://docs.cyquake.com/t/licence): Hawk AI has been deactivated. Tells the page, which then
  * shows the deactivation screen, and says whether it was that answer (so it is not retried).
  */
 function reportDeactivated(status: number, text: string): boolean {
@@ -616,7 +616,7 @@ async function requestBlob(path: string, init?: RequestInit, allowRefresh = true
 }
 
 /**
- * A .hawkai licence file to POST /licence/import (/settings/guide/licence). Refusals keep the API's own sentence
+ * A .hawkai licence file to POST /licence/import (https://docs.cyquake.com/t/licence). Refusals keep the API's own sentence
  * ({"error": ...}) as the error's message, for errorMessageFrom.
  */
 async function uploadLicence(file: File, allowRefresh = true): Promise<LicenceImported> {
@@ -691,13 +691,13 @@ export type CurrentUser = {
   licence?: AdminLicence | null;
   // The licence's modules in force (the menu greys a module not licensed).
   modules?: LicenceModules | null;
-  // A temporary password to change, and the terms of use, first (/settings/guide/install).
+  // A temporary password to change, and the terms of use, first (https://docs.cyquake.com/t/install).
   must_change_password?: boolean;
   // That password is the first administrator's, printed by the installer (not one an administrator set).
   password_from_installer?: boolean;
   terms?: TermsState | null;
   version?: string;
-  // Two-step sign-in for this person (/settings/guide/people-and-access).
+  // Two-step sign-in for this person (https://docs.cyquake.com/t/people-and-access).
   two_step?: TwoStepState | null;
 };
 
@@ -717,7 +717,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }, false),
-  // Sign-in (/settings/guide/people-and-access): the second step, "Forgot your password?", one's own two-step sign-in, and the
+  // Sign-in (https://docs.cyquake.com/t/people-and-access): the second step, "Forgot your password?", one's own two-step sign-in, and the
   // administrator's sign-in rules.
   signInOptions: () => request<{ passwordReset: boolean; ssoPasswordAdminsOnly: boolean; banner?: string }>("/auth/sign-in-options", undefined, false),
   twoStep: (ticket: string, code: string) =>
@@ -795,7 +795,7 @@ export const api = {
   me: () => request<CurrentUser>("/auth/me"),
   // Sign out: the API revokes this sign-in's refresh token and clears the session cookies.
   signOut: () => request<{ ok: boolean }>("/auth/refresh/sign-out", { method: "POST", body: "{}" }, false),
-  // First sign-in (/settings/guide/install): a new password, the terms of use, and the first administrator's setup code.
+  // First sign-in (https://docs.cyquake.com/t/install): a new password, the terms of use, and the first administrator's setup code.
   changePassword: (current: string, next: string) =>
     request<LoginResponse>("/auth/me/password", { method: "POST", body: JSON.stringify({ current, next }) }),
   // Before or after signing in: the session cookie, when there is one, says whose acceptance to show.
@@ -809,7 +809,7 @@ export const api = {
   setupStatus: () => request<{ setup: boolean }>("/setup", undefined, false),
   setup: (payload: { code: string; email: string; name: string; password: string }) =>
     request<LoginResponse | TwoStepChallenge>("/setup", { method: "POST", body: JSON.stringify(payload) }, false),
-  // The product licence (/settings/guide/licence): the installation ID and the .hawkai licence file (no trial).
+  // The product licence (https://docs.cyquake.com/t/licence): the installation ID and the .hawkai licence file (no trial).
   getLicence: () => request<LicenceStatus>("/licence", undefined, false),
   getLicenceStatus: () => request<LicenceView>("/licence/status"),
   downloadLicenceRequest: () => requestBlob("/licence/request"),
@@ -834,7 +834,7 @@ export const api = {
   chromePolicy: () => request<ChromePolicy>("/downloads/chrome-policy", undefined, false),
   // The MCP proxy's Claude Desktop / Cursor configuration (placeholders for the keys).
   mcpConfig: (params: McpConfigParams) => request<McpConfig>(`/downloads/mcp-config${mcpConfigQuery(params)}`, undefined, false),
-  // Settings → HTTPS (/settings/guide/https).
+  // Settings → HTTPS (https://docs.cyquake.com/t/https).
   getHttps: () => request<HttpsStatus>("/https"),
   setHttpsMode: (mode: HttpsMode, confirm = false) =>
     request<HttpsStatus>("/https/mode", { method: "POST", body: JSON.stringify({ mode, confirm }) }),
@@ -954,7 +954,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  // Settings → Compliance (apps/api/app/api/routers/compliance.py; /settings/guide/compliance).
+  // Settings → Compliance (apps/api/app/api/routers/compliance.py; https://docs.cyquake.com/t/compliance).
   getCompliance: () => request<ComplianceView>("/compliance"),
   saveCompliance: (patch: Partial<ComplianceSettings>) =>
     request<ComplianceView>("/compliance/settings", { method: "PUT", body: JSON.stringify(patch) }),

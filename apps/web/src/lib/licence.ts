@@ -1,5 +1,5 @@
 /**
- * The product licence in the console (/settings/guide/licence): nothing works until a `.hawkai` licence file made
+ * The product licence in the console (https://docs.cyquake.com/t/licence): nothing works until a `.hawkai` licence file made
  * for the installation's ID is uploaded; there is no trial (apps/api/app/services/activation_service.py).
  * Used by the deactivation page (components/licence-gate.tsx), the admins' banner (components/licence-banner.tsx)
  * and Settings → Licence (app/settings/activation/page.tsx).

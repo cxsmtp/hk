@@ -168,7 +168,7 @@ function Tokens({ view, reload }: { view: WorkspaceSso; reload: () => Promise<vo
       </form>
       <p className="muted small">
         Deactivating or deleting a person in the identity provider turns them off here and ends their console sessions and browser extension sign-ins; Hawk AI keeps their records. Setup for each identity provider is in the{" "}
-        <Link href="/settings/guide/single-sign-on">guide</Link>.
+        <a href="https://docs.cyquake.com/t/single-sign-on" target="_blank" rel="noopener noreferrer">Knowledge Center</a>.
       </p>
     </div>
   );

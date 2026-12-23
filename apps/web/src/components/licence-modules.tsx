@@ -8,7 +8,7 @@ import { LICENCE_CHANGED_EVENT, moduleLabel, moduleNotLicensedText } from "@/lib
 import type { AdminLicence, LicenceModuleId, LicenceModules } from "@/lib/licence";
 
 /**
- * The licence's modules in the console (/settings/guide/licence): read once per page load from /auth/me and shared
+ * The licence's modules in the console (https://docs.cyquake.com/t/licence): read once per page load from /auth/me and shared
  * by the menu (greyed items) and the page shell (the explanation in place of a page of a module not licensed). The
  * API refuses those routes anyway (403 module_not_licensed); this only says so plainly.
  */

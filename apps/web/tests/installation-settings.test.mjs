@@ -49,8 +49,3 @@ test("every page of a server-wide setting shows it read-only and hides or disabl
   assert.ok(source("components/self-check-box.tsx").includes("{readOnly ? null : ("));
   assert.ok(source("app/globals.css").includes("fieldset.ro-fieldset"));
 });
-
-test("the guide says who changes the settings of the whole server", () => {
-  const people = source("lib/guide/topics/people.ts");
-  assert.ok(people.includes('id: "server-settings"') && people.includes("Set by the server's administrators."));
-});

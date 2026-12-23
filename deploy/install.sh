@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hawk AI on one Linux machine, with one command (/settings/guide/install):
+# Hawk AI on one Linux machine, with one command (https://docs.cyquake.com/t/install):
 #
 #   sudo deploy/install.sh
 #
@@ -123,9 +123,9 @@ fi
 umask 077
 mkdir -p "$SECRETS" "$HAWK_DATA_DIR/certs"
 chmod 0700 "$HAWK_DATA_DIR" "$SECRETS" "$HAWK_DATA_DIR/certs"
-# Certificates given to the deployment (TLS_CERT_FILE…, /settings/guide/https): readable by the API (uid 1000) only.
+# Certificates given to the deployment (TLS_CERT_FILE…, https://docs.cyquake.com/t/https): readable by the API (uid 1000) only.
 chown -R 1000:1000 "$HAWK_DATA_DIR/certs"
-# Backups (/settings/guide/backups): BACKUP_DIR, else the data folder's backups/; written by the API and the worker.
+# Backups (https://docs.cyquake.com/t/backups): BACKUP_DIR, else the data folder's backups/; written by the API and the worker.
 BACKUP_DIR_HOST="$(sed -n 's/^BACKUP_DIR=//p' "$ENV_FILE" | tail -n 1)"
 BACKUP_DIR_HOST="${BACKUP_DIR_HOST:-$HAWK_DATA_DIR/backups}"
 case "$BACKUP_DIR_HOST" in
@@ -135,7 +135,7 @@ esac
 mkdir -p "$BACKUP_DIR_HOST"
 chown 1000:1000 "$BACKUP_DIR_HOST"
 chmod 0700 "$BACKUP_DIR_HOST"
-# Updates (/settings/guide/updates): the folder the API and the worker (uid 1000) share with the updater (root, no capabilities).
+# Updates (https://docs.cyquake.com/t/updates): the folder the API and the worker (uid 1000) share with the updater (root, no capabilities).
 mkdir -p "$HAWK_DATA_DIR/updater"
 chown 0:1000 "$HAWK_DATA_DIR/updater"
 chmod 0770 "$HAWK_DATA_DIR/updater"
@@ -195,7 +195,7 @@ fi
 
 # --- This machine against the CIS Linux benchmark (reported, never changed) -------------------------------------------
 # A few items an auditor asks about first. Written to ${HAWK_DATA_DIR}/updater/host-check.json, which the API reads:
-# Settings → Backups & health shows them under the self-check (/settings/guide/self-check-and-help).
+# Settings → Backups & health shows them under the self-check (https://docs.cyquake.com/t/self-check-and-help).
 host_checks=()
 host_check() { # id pass|warn "what" "detail"
   host_checks+=("$(printf '{"id": "%s", "status": "%s", "title": "%s", "detail": "%s"}' "$1" "$2" "$3" "$4")")
@@ -307,7 +307,7 @@ fi
 [ "${HAWK_BUILD:-}" = 1 ] && release=""
 
 if [ -n "$release" ]; then
-  # The published images (/settings/guide/updates): <UPDATE_IMAGE>-api, -web, -proxy and -updater at HAWK_RELEASE, and the
+  # The published images (https://docs.cyquake.com/t/updates): <UPDATE_IMAGE>-api, -web, -proxy and -updater at HAWK_RELEASE, and the
   # updater that updates and rolls back from Settings → Updates. After an update from that page the images it chose are
   # kept (the page's choice wins, as for HTTPS): delete ${HAWK_DATA_DIR}/updater/images.env to go back to HAWK_RELEASE.
   case "$release" in
@@ -381,7 +381,7 @@ else
 fi
 
 # --- 4. Wait for the API ------------------------------------------------------------------------------------------
-# Self-recovery while installing (/settings/guide/troubleshooting#not-ready): when the API is not ready in time, the
+# Self-recovery while installing (https://docs.cyquake.com/t/troubleshooting#not-ready): when the API is not ready in time, the
 # logs say why; one fix is tried for what they say, then it waits once more. What happened is kept in the updater
 # folder (install-status.json, install.log), which the API's self-recovery reads and the diagnostics bundle carries.
 INSTALL_NOTES="$HAWK_DATA_DIR/updater"
@@ -480,5 +480,5 @@ fi
 say ""
 if printf '%s\n' "$log" | grep -q 'Self-signed certificate'; then
   say "The browser warns once about the certificate (\"Your connection is not private\": Advanced, then continue)."
-  say "Your own certificate, or a free one from Let's Encrypt: Settings → HTTPS, or /settings/guide/https."
+  say "Your own certificate, or a free one from Let's Encrypt: Settings → HTTPS, or https://docs.cyquake.com/t/https."
 fi

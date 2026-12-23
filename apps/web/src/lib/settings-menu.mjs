@@ -76,7 +76,8 @@ export const SETTINGS_GROUPS = [
       { href: "/settings/hands-off", label: "Hands-off" },
       { href: "/settings/network", label: "Network & proxy" },
       { href: "/settings/help", label: "Get help" },
-      { href: "/settings/guide", label: "Knowledge center" },
+      // Cyquake's Knowledge Center, outside the console (lib/docs.mjs): opens in a new tab.
+      { href: "https://docs.cyquake.com", label: "Knowledge Center", external: true },
       { href: "/settings/about", label: "About" },
     ],
   },
@@ -118,8 +119,8 @@ export const SETTINGS_PERMISSIONS = {
   "/settings/hands-off": ["settings.manage"],
   "/settings/network": ["network.manage"],
   "/settings/help": ["support.manage"],
-  // Hawk's Knowledge center (lib/guide): for everyone signed in, as About; Jump to lists it for everyone.
-  "/settings/guide": null,
+  // The Knowledge Center (docs.cyquake.com): a link for everyone signed in, as About.
+  "https://docs.cyquake.com": null,
   "/settings/about": null,
 };
 
@@ -146,13 +147,14 @@ export function settingsNav(permissions) {
 
 /** Is this the page the menu item is for (or a page under it)? FTR: `here === href || here.startsWith(href + "/")`. */
 export function isSettingsItemActive(pathname, href) {
+  if (!href.startsWith("/")) return false;
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
 /** Jump to: every Settings page answers to "settings" and to its group's name, as well as to its own (FTR). */
 export function settingsJumpEntries(permissions) {
   return settingsNav(permissions).flatMap((group) =>
-    group.items.map((item) => ({ title: item.label, sub: `Settings · ${group.label}`, href: item.href })),
+    group.items.map((item) => ({ title: item.label, sub: item.external ? "docs.cyquake.com · help" : `Settings · ${group.label}`, href: item.href, ...(item.external ? { external: true } : {}) })),
   );
 }
 

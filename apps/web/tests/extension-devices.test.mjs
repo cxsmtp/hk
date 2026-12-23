@@ -120,7 +120,7 @@ test("tokenStateText and guidesByOs", () => {
 test("the pages: the token is shown once and never stored, and both pages are in the Deployments menu", () => {
   const rollout = source("app/deploy/silent-rollout/page.tsx");
   assert.ok(!/localStorage|sessionStorage/.test(rollout), "the token is never kept in the browser");
-  assert.match(rollout, /\/settings\/guide\/browser-extension-rollout/);
+  assert.match(rollout, /https:\/\/docs\.cyquake\.com\/t\/browser-extension-rollout" target="_blank" rel="noopener noreferrer"/);
   const nav = source("lib/navigation.ts");
   assert.ok(nav.includes('"/deploy/devices"') && nav.includes('"/deploy/silent-rollout"'));
 });

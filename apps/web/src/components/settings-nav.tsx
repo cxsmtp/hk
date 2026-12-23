@@ -39,6 +39,14 @@ export function SettingsNav() {
           <div className="set-group" key={group.label}>
             <span className="set-label">{group.label}</span>
             {group.items.map((item) => {
+              if (item.external) {
+                return (
+                  <a key={item.href} href={item.href} target="_blank" rel="noopener noreferrer">
+                    {item.label} <span aria-hidden="true">↗</span>
+                    <span className="sr-only"> (opens in a new tab)</span>
+                  </a>
+                );
+              }
               const on = isSettingsItemActive(pathname, item.href);
               return (
                 <Link key={item.href} href={item.href} className={on ? "on" : undefined} aria-current={on ? "page" : undefined}>

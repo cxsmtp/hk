@@ -17,10 +17,18 @@ test("the Settings menu has FTR's groups and items, in FTR's order, with Licensi
     ["Workflow", ["AI system approvals"]],
     ["Data protection", ["Exact data match"]],
     ["Alerts & reports", ["Alert destinations", "SIEM streaming", "Scheduled reports"]],
-    ["System", ["General", "Branding", "Email (SMTP)", "Single sign-on", "HTTPS", "Updates", "Backups & health", "Hands-off", "Network & proxy", "Get help", "Knowledge center", "About"]],
+    ["System", ["General", "Branding", "Email (SMTP)", "Single sign-on", "HTTPS", "Updates", "Backups & health", "Hands-off", "Network & proxy", "Get help", "Knowledge Center", "About"]],
   ]);
-  // Every item is a page.
-  for (const group of SETTINGS_GROUPS) for (const item of group.items) assert.ok(existsSync(new URL(`../src/app${item.href}/page.tsx`, import.meta.url)), item.href);
+  // Every item is a page, but the Knowledge Center: a link to docs.cyquake.com that opens in a new tab.
+  for (const group of SETTINGS_GROUPS) {
+    for (const item of group.items) {
+      if (item.external) assert.equal(item.href, "https://docs.cyquake.com");
+      else assert.ok(existsSync(new URL(`../src/app${item.href}/page.tsx`, import.meta.url)), item.href);
+    }
+  }
+  assert.deepEqual(SETTINGS_GROUPS.flatMap((g) => g.items).filter((i) => i.external).map((i) => i.label), ["Knowledge Center"]);
+  const nav = readFileSync(new URL("../src/components/settings-nav.tsx", import.meta.url), "utf8");
+  assert.match(nav, /if \(item\.external\)[\s\S]*?target="_blank" rel="noopener noreferrer"/);
   assert.equal(SETTINGS_ENTRY.href, "/settings/people");
 });
 
@@ -31,7 +39,7 @@ test("each person sees only what their role allows; the System group only with a
   // An Auditor: the records too.
   assert.deepEqual(labels(settingsNav(["dashboard.view", "audit.view"])), [["People", ["People", "Teams"]], ["Records", ["Audit log", "Connector API activity", "Compliance"]]]);
   // A support desk: Get help, and the Guide and About with it.
-  assert.deepEqual(labels(settingsNav(["support.manage"]))[1], ["System", ["Get help", "Knowledge center", "About"]]);
+  assert.deepEqual(labels(settingsNav(["support.manage"]))[1], ["System", ["Get help", "Knowledge Center", "About"]]);
   assert.ok(!mayOpen("/settings/email", ["dashboard.view"]) && mayOpen("/settings/email", ["settings.manage"]) && !mayOpen("/settings/nope", ALL));
   // AI system approvals: owners and admins set the policy; whoever sees the inventory reads it and decides what their
   // role may approve.

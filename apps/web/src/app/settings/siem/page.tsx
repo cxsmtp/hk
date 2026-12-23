@@ -2,7 +2,6 @@
 
 import "../ftr-settings.css";
 
-import Link from "@/components/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -182,7 +181,7 @@ function Streams({ view, reload }: { view: SiemView; reload: () => Promise<void>
       </div>
       <p className="muted small">
         The backlog is how many audit events this workspace has recorded that the stream has not yet had accepted. A stream that fails keeps its place and tries again with growing waits, so nothing is skipped; an event can arrive twice after a failure, never not at all. Use its id to drop repeats. People are sent as pseudonyms, not addresses. Setup for each target: the{" "}
-        <Link href="/settings/guide/alerts-and-siem#siem">guide</Link>.
+        <a href="https://docs.cyquake.com/t/alerts-and-siem#siem" target="_blank" rel="noopener noreferrer">Knowledge Center</a>.
       </p>
     </div>
   );

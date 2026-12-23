@@ -305,7 +305,7 @@ def _connector_response_payload(row: Connector) -> dict:
         "last_pull_warnings": [str(w) for w in (last_pull.get("warnings") or [])],
         "item_counts": {str(k): int(v) for k, v in dict(last_pull.get("item_counts") or {}).items()},
         "items_href": f"/integrations?connector={row.id}#fetched-items",
-        "setup_guide_href": PROVIDER_SETUP_GUIDES.get(provider_key, "/settings/guide/integrations"),
+        "setup_guide_href": PROVIDER_SETUP_GUIDES.get(provider_key, "https://docs.cyquake.com/t/integrations"),
         "id": row.id,
         "tenant_id": row.tenant_id,
         "name": row.name,

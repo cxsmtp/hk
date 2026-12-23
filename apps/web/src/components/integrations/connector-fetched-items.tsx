@@ -94,7 +94,7 @@ export function ConnectorFetchedItems({ connector }: { connector: Connector }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {connector.setup_guide_href ? (
-            <a href={connector.setup_guide_href} className="text-[11px] font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Setup steps</a>
+            <a href={connector.setup_guide_href} target="_blank" rel="noopener noreferrer" className="text-[11px] font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Setup steps</a>
           ) : null}
           <Button variant="outline" onClick={runTest} disabled={testing || !connector.enabled}>
             <PlugZap className={cn("mr-2 h-4 w-4", testing && "animate-pulse")} aria-hidden="true" />

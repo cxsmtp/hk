@@ -1,4 +1,4 @@
-"""Licence v3 (/settings/guide/licence): licensed users, the five modules, the grace period and the owner's generator.
+"""Licence v3 (https://docs.cyquake.com/t/licence): licensed users, the five modules, the grace period and the owner's generator.
 
 Real licences, module gate and licensed-user cap (the ``real_licence`` marker keeps conftest from patching them out),
 signed with a keypair made for each test and trusted through HAWK_ACTIVATION_TEST_KEY under pytest only. The

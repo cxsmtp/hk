@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { PHASE_PRODUCTION_BUILD } from "next/constants.js";
 
-import { guideAliasRedirects } from "./src/lib/guide/aliases.mjs";
+import { oldGuideRedirects } from "./src/lib/docs.mjs";
 import {
   DEMO_FALLBACK_OFF_PATH,
   DEMO_FALLBACK_OFF_RELATIVE,
@@ -37,9 +37,9 @@ export function hawkNextConfig(phase, _context, env = process.env) {
       // Inlined at compile time: outside the demo build every demo branch is dead code.
       NEXT_PUBLIC_HAWK_DEMO_BUILD: demoBuild ? "1" : "0",
     },
-    // Short names for guide topics (/settings/guide/people) open the topic instead of "page not found".
+    // The Knowledge center left the console for https://docs.cyquake.com: its old addresses (/settings/guide/…) go there.
     async redirects() {
-      return guideAliasRedirects();
+      return oldGuideRedirects();
     },
     // Turbopack (the default for next dev and next build): the demo data module is not compiled in at all.
     turbopack: demoBuild ? {} : { resolveAlias: { [DEMO_FALLBACK_SPECIFIER]: DEMO_FALLBACK_OFF_RELATIVE } },

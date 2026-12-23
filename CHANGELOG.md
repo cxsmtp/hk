@@ -2,6 +2,16 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.70 — pending
+
+**The Knowledge center has moved out of the console, to Cyquake's Knowledge Center at [docs.cyquake.com](https://docs.cyquake.com).** The console no longer carries its own copy of the documentation, so the help you read is always current and the console is lighter. Each company's access is approved by Cyquake; ask your Cyquake contact if your colleagues cannot sign in.
+
+- **Settings → Knowledge Center**, Jump to (Ctrl K) and the Get help pages now open docs.cyquake.com in a new tab. The links beside settings (single sign-on, alerts, SIEM, approvals, data match, compliance, the extension rollout pages, each connector's setup steps) open the same section on the site.
+- **Old addresses still work:** a bookmark or printed link to `/settings/guide` or `/settings/guide/<topic>` on your server now goes to the same topic on docs.cyquake.com, and short names such as `/settings/guide/sso` still find their topic.
+- Messages from the server (the restore tool, HTTPS and update errors, backup emails) now name the docs.cyquake.com page.
+- **Servers without internet access:** the console's links need a browser that can reach docs.cyquake.com. Open the Knowledge Center from a computer with internet access; nothing on the server changes.
+- The printable copy of the guide is no longer built with each release; print a page from the site instead.
+
 ## HK-00.03.69 — 2026-12-23 18:43 UTC
 
 **The Guide is now the Knowledge center**, for administrators and for the people Hawk AI protects. It is in the same place (Settings → Knowledge center; its addresses under `/settings/guide` are unchanged) and still needs no server call.

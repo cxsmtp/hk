@@ -625,15 +625,3 @@ def test_the_commands_keep_names_and_ports_and_never_paste_what_is_not_a_name():
     hours = {v["id"]: v for v in appliance_automation.host_automation("stable", env, hour=4)}
     assert "OnCalendar=*-*-* 04:15:00" in "\n".join(hours["linux-podman"]["lines"]) and "15 4 * * *" in "\n".join(hours["linux-docker"]["lines"])
     assert "Image=ghcr.io/cxsmtp/hk-appliance:stable" in "\n".join(hours["linux-podman"]["lines"])
-
-
-def test_the_guide_gives_the_same_commands_as_the_page():
-    """/settings/guide/install shows the commands for the default names (hawk-ai, ghcr.io/cxsmtp/hk-appliance, latest,
-    03:15): exactly what Settings → Updates gives an installation with those names."""
-
-    guide = (Path(__file__).resolve().parents[2] / "web/src/lib/guide/topics/install.ts").read_text(encoding="utf-8")
-    lines = [line for v in appliance.self_update_commands("latest", {}) for line in v["lines"]]
-    lines += [line for engine_lines in appliance.update_command_sets("latest", {}).values() for line in engine_lines]
-    lines += [line for v in appliance_automation.host_automation("latest", {}) for line in v["lines"]]
-    for line in lines:
-        assert json.dumps(line, ensure_ascii=False) in guide, line[:120]

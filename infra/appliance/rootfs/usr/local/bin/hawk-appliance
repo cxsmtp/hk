@@ -399,7 +399,7 @@ def init() -> int:
 
 
 def use_restored_keys() -> int:
-    """After a restore from a backup made with other application keys: they replace this server's (/settings/guide/backups)."""
+    """After a restore from a backup made with other application keys: they replace this server's (https://docs.cyquake.com/t/backups)."""
 
     folder = DATA / "hawk" / "restored-secrets"
     if not folder.is_dir():

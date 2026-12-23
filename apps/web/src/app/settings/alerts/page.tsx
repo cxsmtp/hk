@@ -2,7 +2,6 @@
 
 import "../ftr-settings.css";
 
-import Link from "@/components/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -69,7 +68,7 @@ export default function AlertDestinationsPage() {
           {secret ? (
             <div className="panel" data-ui="alert-signing-secret">
               <h2>Signing secret for {secret.name}</h2>
-              <p className="small">Copy it now: it is not shown again. Your receiver checks each request with it (see the <Link href="/settings/guide/alerts-and-siem#webhook">guide</Link>).</p>
+              <p className="small">Copy it now: it is not shown again. Your receiver checks each request with it (see the <a href="https://docs.cyquake.com/t/alerts-and-siem#webhook" target="_blank" rel="noopener noreferrer">Knowledge Center</a>).</p>
               <div className="secret">{secret.value}</div>
               <div className="flex">
                 <button type="button" className="sm" onClick={() => setSecret(null)}>
@@ -354,7 +353,7 @@ function AddDestination({ view, reload, onSecret }: { view: AlertsView; reload: 
           <input value={url} onChange={(e) => setUrl(e.target.value)} type="url" required autoComplete="off" placeholder="https://" />
         </label>
         <p className="muted small">
-          {ADDRESS_HELP[kind]} The address is kept encrypted and shown shortened. Step by step: the <Link href="/settings/guide/alerts-and-siem">guide</Link>.
+          {ADDRESS_HELP[kind]} The address is kept encrypted and shown shortened. Step by step: the <a href="https://docs.cyquake.com/t/alerts-and-siem" target="_blank" rel="noopener noreferrer">Knowledge Center</a>.
         </p>
         <EventPicker view={view} chosen={chosen} setChosen={setChosen} />
         <div className="flex">

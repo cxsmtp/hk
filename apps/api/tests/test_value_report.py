@@ -1,4 +1,4 @@
-"""The POV licence and the POV / value report (/settings/guide/value-report).
+"""The POV licence and the POV / value report (https://docs.cyquake.com/t/licence#pov-report).
 
 - the licence's kind: "pov" with its window, or "production" (a licence without the field, every older one);
 - the owner's generator: --type pov --pov-start;

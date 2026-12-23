@@ -10,7 +10,7 @@ import type { LicenceModules, LicenceUsage, LicenceUsageView, LicensedPerson } f
 import { errorBody } from "@/lib/api-error";
 
 /**
- * Settings → Licence, v3 (/settings/guide/licence): the modules the licence turns on, and the licensed users: people
+ * Settings → Licence, v3 (https://docs.cyquake.com/t/licence): the modules the licence turns on, and the licensed users: people
  * seen using AI through Hawk AI in the last 30 days against the licence's number, what is left to deploy, the grace
  * period when over it, the 90-day trend, people whose seats free up soon or have been released, the top teams and
  * the CSV export. Owners and admins (GET /licence/usage).

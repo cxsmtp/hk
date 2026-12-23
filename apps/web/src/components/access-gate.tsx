@@ -18,7 +18,7 @@ import { errorMessageFrom } from "@/lib/licence";
 import { errorBody } from "@/lib/api-error";
 
 /**
- * First sign-in (/settings/guide/install), ported from CxMissionZero's public/app/session.js: someone with a temporary
+ * First sign-in (https://docs.cyquake.com/t/install), ported from CxMissionZero's public/app/session.js: someone with a temporary
  * password chooses their own first, then the terms are accepted (every owner or admin accepts the licence agreement for
  * the organisation, with the company name, their name and email; everyone else the terms of use for users,
  * once that is done). Until then the API answers 403 (apps/api/app/core/access_gate.py) and this shows the page instead.

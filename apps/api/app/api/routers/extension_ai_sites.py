@@ -1,5 +1,5 @@
 """Deployments → AI sites: the AI sites the browser extension inspects, and the custom ones administrators add
-(app/services/extension_ai_sites_service.py, /deploy/ai-sites, /settings/guide/browser-extension-rollout#ai-sites).
+(app/services/extension_ai_sites_service.py, /deploy/ai-sites, https://docs.cyquake.com/t/browser-extension-rollout#ai-sites).
 
 Reading needs ``deployments.view``; every change needs ``deployments.manage`` (owners and admins), and a server-wide
 change (``scope: "server"``, every workspace on this server) also ``settings.manage``. Every change is audited.

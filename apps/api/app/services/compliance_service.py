@@ -1,4 +1,4 @@
-"""Settings → Compliance (/settings/guide/compliance): how this installation stands against the controls a Dubai
+"""Settings → Compliance (https://docs.cyquake.com/t/compliance): how this installation stands against the controls a Dubai
 government or semi-government entity applies under the Dubai Electronic Security Center's Information Security
 Regulation (DESC ISR v3), the UAE Information Assurance Standard, and India's CERT-In directions of 28 April 2022.
 

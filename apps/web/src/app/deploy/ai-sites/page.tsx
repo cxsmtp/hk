@@ -26,7 +26,7 @@ const textareaClass = "min-h-[72px] w-full rounded-md border border-[#1e2433] bg
  * server's signed catalogue), the custom sites administrators add here (host patterns, and selectors if they know them),
  * and turning a site off. Owners and admins change them (deployments.manage; server-wide also settings.manage); every
  * change is in the audit log. apps/api/app/services/extension_ai_sites_service.py;
- * /settings/guide/browser-extension-rollout#ai-sites.
+ * https://docs.cyquake.com/t/browser-extension-rollout#ai-sites.
  */
 export default function AiSitesPage() {
   const [view, setView] = useState<AiSitesView | null>(null);
@@ -127,7 +127,7 @@ export default function AiSitesPage() {
                 <Link href="/deploy/silent-rollout">Silent rollout</Link>
               </Button>
               <Button variant="outline" asChild>
-                <Link href="/settings/guide/browser-extension-rollout">Knowledge center</Link>
+                <a href="https://docs.cyquake.com/t/browser-extension-rollout" target="_blank" rel="noopener noreferrer">Knowledge Center</a>
               </Button>
             </>
           }

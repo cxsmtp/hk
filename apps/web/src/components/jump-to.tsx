@@ -4,17 +4,20 @@ import { Search } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { guideJumpEntries } from "@/lib/guide";
+import { DOCS_NAME, DOCS_URL } from "@/lib/docs.mjs";
 import { LIFECYCLE_NAV_ITEMS, SPECIALIST_WORKSPACES } from "@/lib/navigation";
 import { useMyPermissions } from "@/lib/settings-console";
 import { jumpMatches, settingsJumpEntries } from "@/lib/settings-menu";
 
-type Entry = { title: string; sub: string; href: string };
+type Entry = { title: string; sub: string; href: string; external?: boolean };
+
+/** The Knowledge Center (docs.cyquake.com), for everyone signed in: it opens in a new tab. */
+const DOCS_ENTRY: Entry = { title: DOCS_NAME, sub: "docs.cyquake.com · help", href: DOCS_URL, external: true };
 
 /**
  * Jump to (Ctrl K), as FTR Command Center's (public/js/shell.js `jumpTo()`): pages as you type, every word in any
- * order; arrows and Enter; Esc closes. Every Settings page answers to "settings" and to its group's name; the guide's
- * topics (lib/guide) are listed for everyone signed in.
+ * order; arrows and Enter; Esc closes. Every Settings page answers to "settings" and to its group's name; the
+ * Knowledge Center (docs.cyquake.com) is listed for everyone signed in and opens in a new tab.
  */
 export function JumpTo() {
   const router = useRouter();
@@ -30,7 +33,7 @@ export function JumpTo() {
     );
     const tools = SPECIALIST_WORKSPACES.flatMap((group) => group.items.map((item) => ({ title: item.label, sub: group.label, href: item.href })));
     const seen = new Set<string>();
-    return [...areas, ...settingsJumpEntries(permissions ?? []), ...guideJumpEntries(), ...tools].filter((entry) => (seen.has(`${entry.href}|${entry.title}`) ? false : (seen.add(`${entry.href}|${entry.title}`), true)));
+    return [...areas, ...settingsJumpEntries(permissions ?? []), DOCS_ENTRY, ...tools].filter((entry) => (seen.has(`${entry.href}|${entry.title}`) ? false : (seen.add(`${entry.href}|${entry.title}`), true)));
   }, [permissions]);
   const items = jumpMatches(pages, query);
 
@@ -43,7 +46,8 @@ export function JumpTo() {
     (entry: Entry | undefined) => {
       if (!entry) return;
       close();
-      router.push(entry.href);
+      if (entry.external) window.open(entry.href, "_blank", "noopener,noreferrer");
+      else router.push(entry.href);
     },
     [close, router],
   );

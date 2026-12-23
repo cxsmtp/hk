@@ -1,4 +1,4 @@
-"""Hawk AI in one container, updated by the machine that runs it (Settings → Updates, /settings/guide/install): what to
+"""Hawk AI in one container, updated by the machine that runs it (Settings → Updates, https://docs.cyquake.com/t/install): what to
 set up on the host when the container is not given the container engine's socket (self-update is opt-in), so that it
 is still updated by itself every night, without anyone typing the two commands.
 
