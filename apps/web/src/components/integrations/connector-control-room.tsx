@@ -1,5 +1,6 @@
 "use client";
 
+import { DefenderPermissionStatus } from "@/components/integrations/defender-permissions";
 import Link from "@/components/link";
 import {
   AlertTriangle,
@@ -37,6 +38,7 @@ import {
   deriveConnectorReadiness,
   normalizeConnectorCategory,
 } from "@/lib/connector-catalog";
+import { defenderStatusOf } from "@/lib/defender-status";
 import { cn } from "@/lib/utils";
 import { ConnectorFetchedItems } from "@/components/integrations/connector-fetched-items";
 import { ConnectorManage } from "@/components/integrations/connector-manage";
@@ -294,6 +296,7 @@ function ConnectorFleet({
                     {connector.last_pull_message}
                   </p>
                 ) : null}
+                {connector.provider_key === "microsoft_defender" ? <DefenderPermissionStatus status={defenderStatusOf(connector)} /> : null}
                 <div className="mt-3 flex flex-wrap gap-1.5 border-t border-[#273045] pt-3">
                   <span className={cn("border px-2 py-1 font-mono text-[9px] uppercase", capabilities?.discover ? "border-cyan-400/20 bg-cyan-400/[0.06] text-cyan-200" : "border-slate-600/30 text-slate-600")}>Discover</span>
                   <span className="border border-slate-600/30 px-2 py-1 font-mono text-[9px] uppercase text-slate-600" title="Provider collectors do not authorize pre-action requests">Authorize</span>

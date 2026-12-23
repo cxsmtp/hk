@@ -58,6 +58,17 @@ CROWDSTRIKE_MAX_OFFSET = 10000
 GRAPH_LOG_OVERLAP_SECONDS = 3600
 #: The most records of one timed read in one pull; the rest are read at the next pull, from where this one stopped.
 GRAPH_LOG_MAX_RECORDS = 10000
+#: Microsoft Defender's Graph alerts read (alerts and the AI risk signals share it): alerts updated in the window.
+DEFENDER_GRAPH_ALERTS_ENDPOINT = "/security/alerts_v2?$top=500&$filter=lastUpdateDateTime ge {{since_iso}} and lastUpdateDateTime le {{until_iso}}"
+DEFENDER_GRAPH_MAX_RECORDS = 5000
+#: A Defender alert is an AI risk signal when its title, description, category or threat names one of these (whole
+#: words): generative AI apps and agents, prompt attacks, local model runtimes.
+DEFENDER_AI_ALERT_WORDS: tuple[str, ...] = (
+    "generative ai", "genai", "gen ai", "llm", "llms", "large language model", "language model", "ai model",
+    "prompt injection", "jailbreak", "ai jailbreak", "ai agent", "ai agents", "ai app", "ai apps", "ai application",
+    "ai applications", "copilot", "openai", "azure openai", "chatgpt", "anthropic", "claude", "gemini", "perplexity",
+    "deepseek", "mistral ai", "hugging face", "huggingface", "ollama", "lm studio", "midjourney", "ai service",
+)
 #: Netskope's data-export iterator: up to 5 pages of 10,000 a read per pull; the iterator keeps the rest for the next.
 NETSKOPE_MAX_RECORDS = 50000
 #: Microsoft Graph sign-ins are not narrowed by app at the server: appDisplayName takes startswith() in $filter but
@@ -119,6 +130,8 @@ class SignalMapping:
     #: AI apps among sign-ins or service principals, Azure accounts of kind OpenAI/AIServices.
     match_any: tuple[str, ...] = ()
     match_fields: tuple[str, ...] = ()
+    #: match_any words match whole words only ("LLM" is not "LLMNR poisoning").
+    match_whole_words: bool = False
     #: Two-step reads (CrowdStrike): the first read answers ids; POST them here as {detail_body_key: [...]} for records.
     detail_endpoint: str = ""
     detail_body_key: str = "ids"
@@ -128,7 +141,9 @@ class SignalMapping:
     needs: str = ""
     #: The record's time field the read's cursor follows (see read_window): the next pull reads only what is newer.
     cursor_field: str = ""
-    #: The order the vendor answers in: "desc" (newest first: Graph, Slack, CloudTrail) or "asc" (oldest first).
+    #: The order the vendor answers in: "desc" (newest first: Graph sign-in logs, Slack, CloudTrail), "asc" (oldest
+    #: first) or "none" (no order promised and no $orderby: Graph alerts_v2 and incidents). A capped "none" read is
+    #: split in half and read again, earlier half first, until a piece fits (see advance_window).
     cursor_order: str = "desc"
     #: Seconds read again at each pull, for records the vendor makes visible late (they update in place).
     cursor_overlap: int = 900
@@ -877,10 +892,15 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.microsoft_defender.alerts",
                 drift_title="Microsoft Defender alert drift",
-                endpoint="/security/alerts_v2?$top=100",
+                # Incremental (HK-00.03.71): only alerts updated since the last pull. alerts_v2 has no $orderby, so a
+                # read that reaches the cap is split in half and read again (cursor_order "none").
+                endpoint=DEFENDER_GRAPH_ALERTS_ENDPOINT,
                 list_key="value",
                 permission="the Microsoft Graph application permission SecurityAlert.Read.All",
-                max_records=500,
+                max_records=DEFENDER_GRAPH_MAX_RECORDS,
+                cursor_field="lastUpdateDateTime",
+                cursor_order="none",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
             ),
             SignalMapping(
                 signal_key="incidents",
@@ -889,10 +909,13 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.microsoft_defender.incidents",
                 drift_title="Microsoft Defender incident drift",
-                endpoint="/security/incidents?$top=50",
+                endpoint="/security/incidents?$top=50&$filter=lastUpdateDateTime ge {{since_iso}} and lastUpdateDateTime le {{until_iso}}",
                 list_key="value",
                 permission="the Microsoft Graph application permission SecurityIncident.Read.All",
-                max_records=200,
+                max_records=DEFENDER_GRAPH_MAX_RECORDS,
+                cursor_field="lastUpdateDateTime",
+                cursor_order="none",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
             ),
             SignalMapping(
                 signal_key="ai_risk_signal",
@@ -901,10 +924,18 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.microsoft_defender.ai_risk_signal",
                 drift_title="Microsoft Defender AI risk signal",
-                endpoint="/security/alerts_v2?$top=100",
+                # The same read as "alerts" (asked once), keeping only the alerts about AI: before HK-00.03.71 every
+                # Defender alert was raised as an AI risk signal.
+                endpoint=DEFENDER_GRAPH_ALERTS_ENDPOINT,
                 list_key="value",
                 permission="the Microsoft Graph application permission SecurityAlert.Read.All",
-                max_records=500,
+                max_records=DEFENDER_GRAPH_MAX_RECORDS,
+                cursor_field="lastUpdateDateTime",
+                cursor_order="none",
+                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
+                match_any=DEFENDER_AI_ALERT_WORDS,
+                match_fields=("title", "description", "category", "threatDisplayName", "threatFamilyName"),
+                match_whole_words=True,
             ),
             SignalMapping(
                 signal_key="endpoint_ai_apps",
@@ -2543,6 +2574,11 @@ def list_provider_catalog() -> list[dict[str, Any]]:
         }
         if microsoft_meta is not None:
             row["microsoft_graph"] = microsoft_meta
+        if provider.key == "microsoft_defender":
+            # Every permission the connector uses, from one list (the console's setup text and status block).
+            from app.services.defender_endpoint_service import permission_catalog
+
+            row["permissions"] = permission_catalog()
         fields = provider_setup_fields(provider.key)
         if fields:
             row["setup_fields"] = fields
@@ -2820,8 +2856,19 @@ def provider_setup_fields(provider_key: str) -> list[dict[str, Any]]:
         ]
     fields = [dict(row) for row in _SETUP_FIELDS.get(provider_key, [])]
     if provider_key == "microsoft_defender":
-        from app.services.defender_endpoint_service import MDE_REGIONS, REGION_OFF
+        from app.services.defender_endpoint_service import CLOUDS, MDE_REGIONS, REGION_OFF
 
+        fields.append(
+            {
+                "key": "defender_cloud",
+                "label": "Microsoft cloud",
+                "kind": "select",
+                "target": "config",
+                "required": False,
+                "options": [{"value": key, "label": row["label"]} for key, row in CLOUDS.items()],
+                "help": "Where the tenant lives. GCC signs in and reads Microsoft Graph in the commercial cloud and Defender for Endpoint at api-gcc.securitycenter.microsoft.us; GCC High and DoD sign in at login.microsoftonline.us and read their own Graph and api-gov.securitycenter.microsoft.us (the API region below then does not apply).",
+            }
+        )
         fields.append(
             {
                 "key": "defender_endpoint_region",
@@ -3419,6 +3466,17 @@ def provider_base_url(provider: ProviderDefinition, connector_config: dict[str, 
         explicit = "https://aiplatform.googleapis.com/v1" if region == "global" else f"https://{region}-aiplatform.googleapis.com/v1"
     if provider.key in {"chatgpt_enterprise", "github_copilot", "sentinel"}:
         explicit = ""  # vendor-owned API hosts only: never a configured address for these credentials
+    if provider.key == "microsoft_defender" and str(connector_config.get("defender_cloud") or "").strip():
+        # A US Government cloud has its own Microsoft Graph (GCC High: graph.microsoft.us, DoD: dod-graph.microsoft.us;
+        # GCC uses the commercial one). A commercial Graph address saved before the cloud was chosen follows the cloud.
+        from app.services.defender_endpoint_service import graph_base_for
+
+        try:
+            cloud_graph = graph_base_for(connector_config)
+        except ValueError:
+            cloud_graph = ""
+        if cloud_graph and (not explicit or canonical_origin(explicit) in {"https://graph.microsoft.com", "https://graph.microsoft.us", "https://dod-graph.microsoft.us"}):
+            explicit = cloud_graph
     value = _resolve_endpoint(explicit or str(provider.base_url or ""), connector_config).rstrip("/")
     if provider.key == "cyberark" and value.lower().endswith("/passwordvault"):
         value = value[: -len("/passwordvault")]
@@ -3444,6 +3502,11 @@ def build_monitoring_destination_policy() -> OutboundDestinationPolicy:
 
     # Microsoft Defender for Endpoint: vendor-owned API hosts (global, regional, and the legacy securitycenter host).
     allowed.setdefault(_monitoring_destination_source("microsoft_defender"), []).extend(defender_endpoint_origins())
+    # And the US Government clouds' sign-in (login.microsoftonline.us) and Microsoft Graph (graph.microsoft.us,
+    # dod-graph.microsoft.us), for a Defender connector in GCC High or DoD.
+    from app.services.defender_endpoint_service import sovereign_origins
+
+    allowed.setdefault(_monitoring_destination_source("microsoft_defender"), []).extend(sovereign_origins())
     from app.services.checkmarx_one_service import CHECKMARX_REGIONS
 
     allowed["checkmarx"] = [
@@ -3452,6 +3515,32 @@ def build_monitoring_destination_policy() -> OutboundDestinationPolicy:
         for origin in (region["api_url"], region["iam_url"])
     ]
     return build_outbound_destination_policy(allowed, allowed_host_suffixes=suffixes)
+
+
+def microsoft_token_url(provider_key: str, connector_config: dict[str, Any], tenant_id: str) -> str:
+    """The app registration's token endpoint: the connector's token_url, else its cloud's sign-in (Defender in GCC High
+    or DoD signs in at login.microsoftonline.us), else the commercial one."""
+
+    configured = str(connector_config.get("token_url") or "").strip()
+    if configured:
+        return configured
+    if provider_key == "microsoft_defender":
+        from app.services.defender_endpoint_service import login_url_for
+
+        try:
+            return login_url_for(connector_config, tenant_id)
+        except ValueError:
+            pass
+    return f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
+
+
+def microsoft_graph_scope(base_url: str) -> str:
+    """The Graph token's scope: the Graph the connector reads (national clouds have their own audience)."""
+
+    origin = canonical_origin(base_url) if base_url.lower().startswith("https://") else ""
+    if origin in {"https://graph.microsoft.us", "https://dod-graph.microsoft.us"}:
+        return f"{origin}/.default"
+    return "https://graph.microsoft.com/.default"
 
 
 def validate_monitoring_connector_destination(
@@ -3490,13 +3579,7 @@ def validate_monitoring_connector_destination(
         policy.validate(cyberark_identity_url(connector_config), source=source)
     if is_microsoft_graph_provider(provider_key):
         tenant_id = str(connector_config.get("tenant_id") or "common").strip()
-        token_url = _resolve_endpoint(
-            str(
-                connector_config.get("token_url")
-                or f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
-            ),
-            connector_config,
-        ).strip()
+        token_url = _resolve_endpoint(microsoft_token_url(provider_key, connector_config, tenant_id), connector_config).strip()
         if "{{" in token_url or "}}" in token_url:
             raise ValueError("Unresolved token_url template.")
         policy.validate(token_url, source=source)
@@ -3578,7 +3661,7 @@ def _explain_token_refusal(response: Any, *, token_url: str, client_id: str) -> 
     description = str(body.get("error_description") or "").strip()
     error = str(body.get("error") or "").strip()
     host = canonical_origin(token_url) if token_url.lower().startswith("https://") else token_url
-    if "login.microsoftonline.com" in token_url:
+    if "login.microsoftonline.com" in token_url or "login.microsoftonline.us" in token_url:
         codes = re.findall(r"AADSTS\d+", description)
         for code in codes:
             if code in _AADSTS_HINTS:
@@ -3838,8 +3921,9 @@ def _credentials_problem(provider: ProviderDefinition, connector_config: dict[st
             return ""
         tenant = _filled(secrets, "tenant_id") or _filled(connector_config, "tenant_id")
         client = _filled(secrets, "client_id") or _filled(connector_config, "client_id")
-        if not tenant or not client or not _filled(secrets, "client_secret", "client_assertion", "client_certificate_assertion"):
-            return f"{provider.display_name}: enter the Directory (tenant) ID, the Application (client) ID and a client secret of your app registration."
+        certificate = _filled(secrets, "certificate_pem") and _filled(secrets, "private_key_pem")
+        if not tenant or not client or not (certificate or _filled(secrets, "client_secret", "client_assertion", "client_certificate_assertion")):
+            return f"{provider.display_name}: enter the Directory (tenant) ID, the Application (client) ID and a client secret (or a certificate and its private key) of your app registration."
         return ""
     if mode == "aws_sdk":
         if not _filled(secrets, "access_key_id", "aws_access_key_id") or not _filled(secrets, "secret_access_key", "aws_secret_access_key"):
@@ -3977,7 +4061,7 @@ def _load_rsa_key(raw: str) -> Any:
 
         return RSAAlgorithm.from_jwk(_json.loads(text))
     if "PRIVATE KEY" not in text:
-        raise ConnectorSignInError("the private key must be the PEM file (-----BEGIN PRIVATE KEY-----) or the JWK the vendor gave.")
+        raise ConnectorSignInError("the private key must be the PEM file (the text that starts with BEGIN PRIVATE KEY) or the JWK the vendor gave.")
     from cryptography.hazmat.primitives import serialization
 
     return serialization.load_pem_private_key(text.encode(), password=None)
@@ -4244,18 +4328,26 @@ def _authenticate_http(
             secrets,
             ["client_assertion_type"],
         ) or "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
-        if not tenant_id or not client_id or (not client_secret and not client_assertion):
-            return "", {}, "Missing Microsoft Graph credentials. Provide access_token or tenant_id + client_id + (client_secret or client_assertion)."
+        certificate_pem = _first_non_empty(secrets, ["certificate_pem"])
+        private_key_pem = _first_non_empty(secrets, ["private_key_pem"])
+        if not tenant_id or not client_id or (not client_secret and not client_assertion and not (certificate_pem and private_key_pem)):
+            return "", {}, "Missing Microsoft Graph credentials. Provide access_token or tenant_id + client_id + (client_secret, or certificate_pem + private_key_pem)."
 
-        token_url = _resolve_endpoint(
-            str(
-                connector_config.get("token_url")
-                or f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
-            ),
-            connector_config,
-        ).strip()
+        token_url = _resolve_endpoint(microsoft_token_url(provider.key, connector_config, tenant_id), connector_config).strip()
         if not token_url.lower().startswith("https://"):
             return "", {}, "Transport security violation: token_url must use HTTPS/TLS."
+        if not client_secret and certificate_pem and private_key_pem:
+            # Certificate credentials: a fresh assertion (ten minutes) for this token request, signed with the key.
+            from app.services.m365_graph_client import GraphCredentials, build_client_assertion
+
+            try:
+                client_assertion = build_client_assertion(
+                    GraphCredentials(directory_tenant_id=tenant_id, client_id=client_id, certificate_pem=certificate_pem, private_key_pem=private_key_pem),
+                    audience=token_url,
+                )
+            except Exception as exc:  # noqa: BLE001 - never echo the key
+                return "", {}, f"{provider.display_name}: the certificate could not be read ({type(exc).__name__}). Paste the PEM certificate and its PEM private key."
+            client_assertion_type = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 
         token = _oauth_client_credentials_token(
             token_url=token_url,
@@ -4263,7 +4355,7 @@ def _authenticate_http(
             client_secret=client_secret,
             client_assertion=client_assertion,
             client_assertion_type=client_assertion_type,
-            scope="https://graph.microsoft.com/.default",
+            scope=microsoft_graph_scope(base_url),
             destination_policy=destination_policy,
             destination_source=destination_source,
         )
@@ -4911,9 +5003,11 @@ def _normalize_record(record: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _matches(record: dict[str, Any], words: tuple[str, ...], fields: tuple[str, ...]) -> bool:
+def _matches(record: dict[str, Any], words: tuple[str, ...], fields: tuple[str, ...], *, whole_words: bool = False) -> bool:
     values = [record.get(f) for f in fields] if fields else list(record.values())
     text = " ".join(str(v) for v in values if isinstance(v, (str, int))).lower()
+    if whole_words:
+        return any(re.search(r"(?<![a-z0-9])" + re.escape(word.lower()) + r"(?![a-z0-9])", text) for word in words)
     return any(word.lower() in text for word in words)
 
 
@@ -5047,7 +5141,7 @@ def _fetch_records(
 
     records = _fetch_raw(provider, mapping, url=url, headers=headers, destination_policy=destination_policy, outcome=outcome, base_url=base_url, max_pages=max_pages)
     if mapping.match_any:
-        records = [row for row in records if _matches(row, mapping.match_any, mapping.match_fields)]
+        records = [row for row in records if _matches(row, mapping.match_any, mapping.match_fields, whole_words=mapping.match_whole_words)]
     return records
 
 
@@ -5142,6 +5236,8 @@ def _origin(url: str) -> str:
 CURSOR_FIRST_LOOKBACK_DAYS = 7
 CURSOR_MAX_AGE_DAYS = 30
 MAX_PAGES_PER_READ = 200
+#: A capped unordered read is halved until its window is this short.
+UNORDERED_MIN_WINDOW = timedelta(minutes=1)
 
 
 @dataclass
@@ -5150,6 +5246,8 @@ class ReadWindow:
     until: datetime
     hwm: datetime | None = None
     started: bool = False
+    #: A piece of a capped unordered read (cursor_order "none"): when it is done, the read goes on from its end.
+    split: bool = False
 
 
 def _parse_time(value: Any) -> datetime | None:
@@ -5204,7 +5302,7 @@ def read_window(entry: Any, *, now: datetime, lookback_days: int, max_age_second
     until = _parse_time(entry.get("until"))
     if until is None or until <= since or until > now:
         until = now
-    return ReadWindow(since=since, until=until, hwm=_parse_time(entry.get("hwm")), started=bool(entry.get("started")))
+    return ReadWindow(since=since, until=until, hwm=_parse_time(entry.get("hwm")), started=bool(entry.get("started")), split=bool(entry.get("split")) and until < now)
 
 
 def window_fields(window: ReadWindow) -> dict[str, str]:
@@ -5232,6 +5330,19 @@ def advance_window(mapping: SignalMapping, window: ReadWindow, outcome: dict[str
     overlap = timedelta(seconds=max(0, int(mapping.cursor_overlap)))
     floor = now - (timedelta(seconds=mapping.cursor_max_age_seconds) if mapping.cursor_max_age_seconds else timedelta(days=CURSOR_MAX_AGE_DAYS))
     newest, oldest = outcome.get("newest"), outcome.get("oldest")
+    if mapping.cursor_order == "none":
+        # No order: a capped read says nothing about which records of the window were read (HK-00.03.71: Graph
+        # alerts_v2 used to be read as newest first and lost the rest of a busy window).
+        if outcome.get("complete", True):
+            if window.split:
+                return {"since": _iso(window.until)}
+            return {"since": _iso(max(min(window.until, now) - overlap, floor))}
+        span = window.until - window.since
+        if span > UNORDERED_MIN_WINDOW:
+            return {"since": _iso(window.since), "until": _iso(window.since + span / 2), "split": True}
+        # A window of a minute holds more than the cap: its first records are kept and the read goes on.
+        logger.warning("Connector read capped within one minute", extra={"reason_code": "cursor_window_full", "endpoint": mapping.endpoint.split("?")[0]})
+        return {"since": _iso(window.until)}
     if outcome.get("complete", True):
         top = window.hwm or window.until
         return {"since": _iso(max(min(top, now) - overlap, floor))}
@@ -5565,7 +5676,7 @@ def _pull_http_signals(
         if raw_records is None:
             by_signal[mapping.signal_key] = None
             continue
-        records = [row for row in raw_records if _matches(row, mapping.match_any, mapping.match_fields)] if mapping.match_any else raw_records
+        records = [row for row in raw_records if _matches(row, mapping.match_any, mapping.match_fields, whole_words=mapping.match_whole_words)] if mapping.match_any else raw_records
         by_signal[mapping.signal_key] = records
         if not records:
             continue
@@ -5762,6 +5873,81 @@ def _pull_defender_endpoint(
             state=dict(state or {}),
         )
     return collect(client, connector_config=connector_config, state=state, graph_headers=graph_headers)
+
+
+def _drop_duplicate_endpoint_alerts(graph_items: list[dict[str, Any]], collection: Any) -> None:
+    """A Defender for Endpoint alert is also in Microsoft Graph alerts_v2 (serviceSource
+    microsoftDefenderForEndpoint, its id or providerAlertId the endpoint alert's id): it is kept once, as the Graph
+    alert, and the endpoint read's copy is dropped (counted in the alerts summary)."""
+
+    known: set[str] = set()
+    for item in graph_items:
+        if item.get("item_type") != "alerts":
+            continue
+        known.add(str(item.get("external_id") or ""))
+        provider_id = str((item.get("details") or {}).get("providerAlertId") or "")
+        if provider_id:
+            known.add(provider_id)
+    known.discard("")
+    if not known:
+        return
+    kept = [item for item in collection.items if not (item.get("item_type") == "endpoint_alert" and str(item.get("external_id") or "") in known)]
+    dropped = len(collection.items) - len(kept)
+    if dropped:
+        collection.items[:] = kept
+        summary = collection.summaries.setdefault("alerts", {})
+        summary["also_in_graph"] = dropped
+        summary["updated_alerts"] = max(0, int(summary.get("updated_alerts") or 0) - dropped)
+        counts = collection.state.get("last_counts")
+        if isinstance(counts, dict) and "endpoint_alert" in counts:
+            counts["endpoint_alert"] = max(0, int(counts["endpoint_alert"]) - dropped)
+            if not counts["endpoint_alert"]:
+                counts.pop("endpoint_alert")
+
+
+def defender_status(
+    connector_config: dict[str, Any],
+    secrets: dict[str, Any],
+    *,
+    graph_headers: dict[str, str] | None,
+    endpoint_collection: Any,
+    errors: list[str],
+) -> dict[str, Any]:
+    """What the console's Defender status block shows: each permission, granted or not (from the tokens' roles), what
+    the last pull made of the part it serves, the cloud, and the admin consent address of the app registration."""
+
+    from app.services.defender_endpoint_service import admin_consent_url_for, cloud_for, cloud_key, permission_status, token_roles
+
+    graph_roles = token_roles(str((graph_headers or {}).get("Authorization") or "").removeprefix("Bearer ")) if graph_headers else None
+    joined = " ".join(errors)
+    parts: dict[str, str] = {
+        "graph_alerts": "failed" if "/security/alerts_v2" in joined else "ok",
+        "graph_incidents": "failed" if "/security/incidents" in joined else "ok",
+    }
+    if endpoint_collection is not None:
+        parts.update(dict(endpoint_collection.parts))
+        for part in getattr(endpoint_collection, "truncated", []) or []:
+            if parts.get(part) == "ok":
+                parts[part] = "partial"
+    try:
+        key = cloud_key(connector_config)
+        cloud = cloud_for(connector_config)
+    except ValueError:
+        key, cloud = "commercial", cloud_for({})
+    tenant = str(secrets.get("tenant_id") or connector_config.get("tenant_id") or "").strip()
+    client = str(secrets.get("client_id") or connector_config.get("client_id") or "").strip()
+    return {
+        "cloud": key,
+        "cloud_label": cloud["label"],
+        "portal": cloud["portal"],
+        "endpoint_api": "off" if endpoint_collection is None else "on",
+        "admin_consent_url": admin_consent_url_for(connector_config, tenant_id=tenant, client_id=client) if tenant and client else "",
+        "permissions": permission_status(
+            graph_roles=graph_roles,
+            mde_roles=getattr(endpoint_collection, "mde_roles", None) if endpoint_collection is not None else None,
+            parts=parts,
+        ),
+    }
 
 
 def _defender_endpoint_signals(collection: Any) -> list[PullSignal]:
@@ -6083,12 +6269,15 @@ def run_provider_pull(
                         connector_config, secrets, destination_policy=policy, state=state, graph_headers=headers
                     )
                     if endpoint_collection is not None:
+                        _drop_duplicate_endpoint_alerts(items, endpoint_collection)
                         items.extend(endpoint_collection.items)
                         pulled.extend(_defender_endpoint_signals(endpoint_collection))
                         endpoint_worked = any(value == "ok" for value in endpoint_collection.parts.values())
                         read_errors.extend(endpoint_collection.warnings)
                         if graph_failed and endpoint_worked:
                             graph_failed = False
+                if provider.key == "microsoft_defender":
+                    new_state["defender"] = defender_status(connector_config, secrets, graph_headers=headers, endpoint_collection=endpoint_collection, errors=read_errors)
                 if read_errors and graph_failed:
                     error_text = " ".join(dict.fromkeys(read_errors))
                     logger.warning("Connector pull failed: %s: %s", provider_key, error_text, extra={"provider_key": provider_key, "reason_code": "pull_error"})

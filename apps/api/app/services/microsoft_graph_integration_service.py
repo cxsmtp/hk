@@ -119,6 +119,9 @@ _DEFENDER_METADATA_KEYS = {
     "mitreTechniques",
     "threatDisplayName",
     "tenantId",
+    # The alert's id in the product that raised it (Defender for Endpoint's own alert id): how an endpoint alert read
+    # from both Graph and the Defender for Endpoint API is recognised as one (HK-00.03.71).
+    "providerAlertId",
 }
 
 _METADATA_ALLOWED_KEYS = {

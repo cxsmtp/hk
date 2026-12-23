@@ -84,13 +84,19 @@ class MicrosoftConnectorBootstrapRequest(BaseModel):
     create_connector: bool = True
     enabled: bool = True
     polling_interval_minutes: int = 15
-    credential_mode: str = "client_secret"  # client_secret | client_assertion
+    credential_mode: str = "client_secret"  # client_secret | certificate | client_assertion
     client_secret: str | None = None
+    #: credential_mode "certificate": the app registration's certificate and its private key (PEM). Hawk AI signs a
+    #: fresh client assertion with them for every token request (Microsoft identity platform certificate credentials).
+    certificate_pem: str | None = Field(default=None, max_length=20000)
+    private_key_pem: str | None = Field(default=None, max_length=20000)
     client_assertion: str | None = None
     client_assertion_type: str | None = None
     state: str | None = None
     #: Microsoft Defender only: the Defender for Endpoint API server (global, us, eu, uk, au, swa, ina, aea) or off.
     defender_endpoint_region: str | None = Field(default=None, max_length=16)
+    #: Microsoft Defender only: the Microsoft cloud (commercial, gcc, gcc_high, dod).
+    defender_cloud: str | None = Field(default=None, max_length=16)
 
 
 class MicrosoftScopeResolveRequest(BaseModel):
@@ -186,6 +192,9 @@ class ConnectorResponse(BaseModel):
     item_counts: dict[str, int] = {}
     items_href: str = ""
     setup_guide_href: str = ""
+    #: Microsoft Defender: each permission granted or not and what the last pull made of it, the cloud and the admin
+    #: consent address (pull_state["defender"], integration_connector_service.defender_status).
+    defender_status: dict | None = None
 
 
 class ConnectorUpdate(BaseModel):
@@ -306,6 +315,7 @@ def _connector_response_payload(row: Connector) -> dict:
         "item_counts": {str(k): int(v) for k, v in dict(last_pull.get("item_counts") or {}).items()},
         "items_href": f"/integrations?connector={row.id}#fetched-items",
         "setup_guide_href": PROVIDER_SETUP_GUIDES.get(provider_key, "https://docs.cyquake.com/t/integrations"),
+        "defender_status": (((row.metadata_json or {}).get("pull_state") or {}).get("defender") if provider_key == "microsoft_defender" else None) or None,
         "id": row.id,
         "tenant_id": row.tenant_id,
         "name": row.name,
@@ -725,7 +735,23 @@ def bootstrap_microsoft_connector(
             "client_id": payload.client_id,
         }
         credential_mode = str(payload.credential_mode or "client_secret").strip().lower()
-        if credential_mode == "client_assertion":
+        if credential_mode == "certificate":
+            certificate_pem = str(payload.certificate_pem or "").strip()
+            private_key_pem = str(payload.private_key_pem or "").strip()
+            if not certificate_pem or not private_key_pem:
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="certificate_pem and private_key_pem are required when credential_mode=certificate")
+            from app.services.m365_graph_client import GraphCredentials, build_client_assertion
+
+            try:
+                build_client_assertion(GraphCredentials(directory_tenant_id=payload.tenant_id, client_id=payload.client_id, certificate_pem=certificate_pem, private_key_pem=private_key_pem))
+            except Exception:  # noqa: BLE001 - never echo the key
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="The certificate or its private key could not be read: paste the PEM certificate (-----BEGIN CERTIFICATE-----) and its unencrypted PEM private key (the text that starts with BEGIN PRIVATE KEY).",
+                ) from None
+            secrets["certificate_pem"] = certificate_pem
+            secrets["private_key_pem"] = private_key_pem
+        elif credential_mode == "client_assertion":
             if not str(payload.client_assertion or "").strip():
                 raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="client_assertion is required when credential_mode=client_assertion")
             secrets["client_assertion"] = str(payload.client_assertion or "").strip()
@@ -761,6 +787,23 @@ def bootstrap_microsoft_connector(
                 existing = db.scalar(select(Connector).where(Connector.tenant_id == ctx.tenant.id, Connector.id == payload.connector_id))
                 region = str(((existing.config or {}) if existing is not None else {}).get("defender_endpoint_region") or "")
             connector_config["defender_endpoint_region"] = region or "global"
+            from app.services.defender_endpoint_service import CLOUDS, clear_token_cache, cloud_key, graph_base_for
+
+            cloud = str(payload.defender_cloud or "").strip().lower()
+            if not cloud and payload.connector_id:
+                existing = db.scalar(select(Connector).where(Connector.tenant_id == ctx.tenant.id, Connector.id == payload.connector_id))
+                cloud = str(((existing.config or {}) if existing is not None else {}).get("defender_cloud") or "")
+            try:
+                cloud = cloud_key({"defender_cloud": cloud})
+            except ValueError:
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"defender_cloud must be one of {', '.join(CLOUDS)}") from None
+            connector_config["defender_cloud"] = cloud
+            connector_config["base_url"] = graph_base_for(connector_config)
+            login = CLOUDS[cloud]["login"]
+            if consent_url.startswith("https://login.microsoftonline.com/") and login != "https://login.microsoftonline.com":
+                consent_url = login + consent_url[len("https://login.microsoftonline.com") :]
+            # New credentials or a new cloud: no token signed in with the old ones is used again.
+            clear_token_cache()
         if payload.connector_id:
             row = db.scalar(
                 select(Connector).where(
@@ -998,6 +1041,16 @@ def update_connector(
         if problems:
             db.rollback()
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=" ".join(problems))
+        if (row.provider_key or row.connector_type) == "microsoft_defender":
+            from app.services.defender_endpoint_service import CLOUDS, clear_token_cache, cloud_key
+
+            try:
+                cloud_key(dict(row.config or {}))
+            except ValueError:
+                db.rollback()
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"defender_cloud must be one of {', '.join(CLOUDS)}") from None
+            # New credentials or a new cloud: no token signed in with the old ones is used again.
+            clear_token_cache()
     if row.status == "revoked" and changed:
         row.status = "active"
     write_audit_log(

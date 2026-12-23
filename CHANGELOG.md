@@ -2,6 +2,21 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.71 — 2026-12-23 23:11 UTC
+
+**Microsoft Defender: correct, complete and ready for US Government clouds.** The Defender connector now reads only what changed, never loses records on a busy day, signs in with a certificate, works in GCC, GCC High and DoD, and shows which permissions are missing.
+
+- **AI risk signals are only the alerts about AI.** Before, every Defender alert was also raised as an AI risk signal. Now an alert counts only when its title, description, category or threat names generative AI, an AI app or agent, a prompt attack or a local model runtime (Copilot, ChatGPT, OpenAI, Claude, Gemini, Ollama and others). Whole words only, so "LLMNR poisoning" is not an AI alert. Every alert still arrives as an alert.
+- **Alerts and incidents from Microsoft Graph are read incrementally**: each pull asks only for those updated since the last one (with an hour of overlap), up to 5,000 a pull. Before, each pull read the same first 500 alerts and 200 incidents.
+- **Nothing is lost on a busy day.** Microsoft does not sort these lists, so when a pull reaches its limit, the next pulls read the same time in halves until each half fits. This applies to Graph alerts and incidents and to Defender for Endpoint alerts. Before, endpoint alerts past the limit were skipped. The card now says when a read was cut short and that the rest follows.
+- **Certificate sign-in**: choose *Sign in with → Certificate* and paste the app registration's certificate and its private key (PEM). Hawk AI signs a new ten-minute assertion for every sign-in, for Microsoft Graph and Defender for Endpoint. The key is stored encrypted and never shown again. A certificate or key that cannot be read is refused when you save. This works for every Microsoft connector.
+- **US Government clouds**: the new *Microsoft cloud* setting offers Commercial, GCC, GCC High and DoD. GCC signs in and reads Graph in the commercial cloud, and reads Defender for Endpoint at api-gcc.securitycenter.microsoft.us. GCC High and DoD sign in at login.microsoftonline.us, read their own Graph (graph.microsoft.us, dod-graph.microsoft.us) and read api-gov.securitycenter.microsoft.us. The admin-consent link and the Defender portal follow the cloud. Only those Microsoft addresses are allowed, on port 443.
+- **Permissions in one place, and their status on the card.** The setup form lists every permission from the server's own list, including the optional *ThreatHunting.Read.All*, which the old text left out. After each pull, the Defender card shows each permission as granted or missing. It also shows what the last read made of it (read, read in part, failed, off) and a *Grant admin consent* link for the right cloud.
+- **An endpoint alert is kept once.** An alert that Microsoft Graph also returns is now stored once, as the Graph alert, instead of twice.
+- **Sign-in recovers by itself.** A Defender for Endpoint token that Microsoft revokes early is replaced once, without failing the pull. *Test connection* always signs in again, so a permission consented a minute ago is seen at once. Saving new credentials or a new cloud discards the old token.
+- **More reliable reads.** Defender for Endpoint requests now share the connectors' common HTTP layer, which retries 429, 502, 503 and 504 answers and dropped connections, honours Retry-After and rate-limit headers, and reuses connections. A next page on another Defender for Endpoint server is followed. A next page anywhere else is not: the token is never sent there, and the card says so.
+- **Lower memory use.** The software inventory export, which can run to millions of rows, is now read page by page, keeping only the AI applications.
+
 ## HK-00.03.70 — 2026-12-23 22:35 UTC
 
 **The Knowledge center has moved out of the console, to Cyquake's Knowledge Center at [docs.cyquake.com](https://docs.cyquake.com).** The console no longer carries its own copy of the documentation, so the help you read is always current and the console is lighter. Each company's access is approved by Cyquake; ask your Cyquake contact if your colleagues cannot sign in.

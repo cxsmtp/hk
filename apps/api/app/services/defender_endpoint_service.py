@@ -40,16 +40,15 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from email.utils import parsedate_to_datetime
 from typing import Any, Callable
 from urllib.parse import quote
 
 import httpx
 
+from app.services.connector_http import ConnectorHttp
 from app.services.outbound_destination_policy import (
     OutboundDestinationPolicy,
     canonical_origin,
-    request_with_redirect_validation,
 )
 
 logger = logging.getLogger(__name__)
@@ -71,6 +70,124 @@ MDE_REGIONS: dict[str, dict[str, str]] = {
     "aea": {"label": "UAE (aea.api.security.microsoft.com)", "api_url": "https://aea.api.security.microsoft.com"},
 }
 REGION_OFF = "off"
+
+#: Microsoft's clouds (learn.microsoft.com/defender-endpoint/gov and /graph/deployments, checked December 2026): where
+#: the app registration signs in, the Defender for Endpoint API and its token audience, and Microsoft Graph. GCC signs
+#: in and reads Graph in the commercial cloud but has its own Defender for Endpoint API; GCC High and DoD sign in at
+#: login.microsoftonline.us and have their own Graph. The regional servers (MDE_REGIONS) are commercial only.
+CLOUD_COMMERCIAL = "commercial"
+CLOUDS: dict[str, dict[str, str]] = {
+    CLOUD_COMMERCIAL: {
+        "label": "Commercial (worldwide)",
+        "login": "https://login.microsoftonline.com",
+        "mde_api": "",
+        "mde_scope": TOKEN_SCOPE,
+        "graph": "https://graph.microsoft.com",
+        "portal": "https://security.microsoft.com",
+    },
+    "gcc": {
+        "label": "US Government GCC",
+        "login": "https://login.microsoftonline.com",
+        "mde_api": "https://api-gcc.securitycenter.microsoft.us",
+        "mde_scope": "https://api-gcc.securitycenter.microsoft.us/.default",
+        "graph": "https://graph.microsoft.com",
+        "portal": "https://security.microsoft.com",
+    },
+    "gcc_high": {
+        "label": "US Government GCC High",
+        "login": "https://login.microsoftonline.us",
+        "mde_api": "https://api-gov.securitycenter.microsoft.us",
+        "mde_scope": "https://api-gov.securitycenter.microsoft.us/.default",
+        "graph": "https://graph.microsoft.us",
+        "portal": "https://security.microsoft.us",
+    },
+    "dod": {
+        "label": "US Government DoD",
+        "login": "https://login.microsoftonline.us",
+        "mde_api": "https://api-gov.securitycenter.microsoft.us",
+        "mde_scope": "https://api-gov.securitycenter.microsoft.us/.default",
+        "graph": "https://dod-graph.microsoft.us",
+        "portal": "https://security.apps.mil",
+    },
+}
+
+
+def cloud_key(connector_config: dict[str, Any]) -> str:
+    raw = str((connector_config or {}).get("defender_cloud") or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in {"", "default", "global", "worldwide", "public"}:
+        return CLOUD_COMMERCIAL
+    if raw not in CLOUDS:
+        raise ValueError(f"Unknown Microsoft cloud '{raw}'. Choose one of: {', '.join(CLOUDS)}.")
+    return raw
+
+
+def cloud_for(connector_config: dict[str, Any]) -> dict[str, str]:
+    return CLOUDS[cloud_key(connector_config)]
+
+
+def login_url_for(connector_config: dict[str, Any], tenant_id: str) -> str:
+    return f"{cloud_for(connector_config)['login']}/{tenant_id}/oauth2/v2.0/token"
+
+
+def graph_base_for(connector_config: dict[str, Any]) -> str:
+    """Microsoft Graph v1.0 of the connector's cloud."""
+
+    return f"{cloud_for(connector_config)['graph']}/v1.0"
+
+
+def graph_scope_for(connector_config: dict[str, Any]) -> str:
+    return f"{cloud_for(connector_config)['graph']}/.default"
+
+
+def admin_consent_url_for(connector_config: dict[str, Any], *, tenant_id: str, client_id: str) -> str:
+    """Where a Global Administrator grants every permission the app registration lists (Microsoft identity platform:
+    admin consent for an app's configured permissions, in the connector's cloud)."""
+
+    from urllib.parse import quote as _q
+
+    return f"{cloud_for(connector_config)['login']}/{_q(tenant_id, safe='')}/adminconsent?client_id={_q(client_id, safe='')}"
+
+
+#: Every permission the connector uses, in one place: the console's setup text, the status block and Test connection
+#: are all made from it (HK-00.03.71: the console's text had drifted and left out ThreatHunting.Read.All).
+PERMISSION_CATALOG: tuple[dict[str, Any], ...] = (
+    {"part": "graph_alerts", "label": "Defender XDR alerts", "api": "Microsoft Graph", "permission": "SecurityAlert.Read.All", "also": ("SecurityAlert.ReadWrite.All",), "required": True},
+    {"part": "graph_incidents", "label": "Defender XDR incidents", "api": "Microsoft Graph", "permission": "SecurityIncident.Read.All", "also": ("SecurityIncident.ReadWrite.All",), "required": True},
+    {"part": "devices", "label": "Devices", "api": "WindowsDefenderATP", "permission": "Machine.Read.All", "also": ("Machine.ReadWrite.All",), "required": True},
+    {"part": "software", "label": "AI apps and browser extensions on endpoints", "api": "WindowsDefenderATP", "permission": "Software.Read.All", "also": (), "required": True},
+    {"part": "vulnerabilities", "label": "Vulnerabilities in AI apps", "api": "WindowsDefenderATP", "permission": "Vulnerability.Read.All", "also": (), "required": True},
+    {"part": "alerts", "label": "Endpoint alerts", "api": "WindowsDefenderATP", "permission": "Alert.Read.All", "also": ("Alert.ReadWrite.All",), "required": True},
+    {"part": "hunting", "label": "AI traffic from endpoints (advanced hunting)", "api": "Microsoft Graph", "permission": "ThreatHunting.Read.All", "also": ("ThreatHunting.ReadWrite.All",), "required": False},
+    {"part": "hunting", "label": "AI traffic from endpoints (advanced hunting)", "api": "WindowsDefenderATP", "permission": "AdvancedQuery.Read.All", "also": (), "required": False},
+)
+
+
+def permission_catalog() -> list[dict[str, Any]]:
+    """The permission list for the console (JSON-ready)."""
+
+    return [{**row, "also": list(row["also"])} for row in PERMISSION_CATALOG]
+
+
+def permission_status(*, graph_roles: set[str] | None, mde_roles: set[str] | None, parts: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """Each permission: granted (True/False, or None when the token could not be read or was not asked for) and what
+    the last pull made of the part it serves."""
+
+    rows: list[dict[str, Any]] = []
+    for row in PERMISSION_CATALOG:
+        roles = graph_roles if row["api"] == "Microsoft Graph" else mde_roles
+        granted = None if roles is None else any(role in roles for role in (row["permission"], *row["also"]))
+        rows.append(
+            {
+                "part": row["part"],
+                "label": row["label"],
+                "api": row["api"],
+                "permission": row["permission"],
+                "required": row["required"],
+                "granted": granted,
+                "status": str((parts or {}).get(row["part"]) or ""),
+            }
+        )
+    return rows
 
 #: Each part, the permissions that let it read (any one of them), and the one to ask for.
 PERMISSIONS: dict[str, tuple[str, ...]] = {
@@ -95,6 +212,8 @@ DEFAULT_INVENTORY_INTERVAL_MINUTES = 360
 DEFAULT_HUNTING_INTERVAL_MINUTES = 60
 FIRST_ALERTS_LOOKBACK_DAYS = 30
 ALERTS_OVERLAP = timedelta(hours=1)
+#: A capped alerts read is split in half until its window is this short (then the first records of it are kept).
+ALERTS_MIN_WINDOW = timedelta(minutes=1)
 MAX_RETRY_WAIT_SECONDS = 30.0
 MAX_RETRIES = 3
 MAX_HUNTING_DOMAINS = 300
@@ -120,6 +239,10 @@ def endpoint_api_enabled(connector_config: dict[str, Any]) -> bool:
 
 
 def api_url_for(connector_config: dict[str, Any]) -> str:
+    cloud = cloud_for(connector_config)
+    if cloud["mde_api"]:
+        # A US Government cloud has one Defender for Endpoint API; the commercial regional servers do not apply.
+        return cloud["mde_api"]
     key = region_key(connector_config)
     region = MDE_REGIONS.get(key)
     if region is None:
@@ -130,9 +253,16 @@ def api_url_for(connector_config: dict[str, Any]) -> str:
 
 
 def allowed_origins() -> list[str]:
-    """Vendor-owned addresses the connector may send its Defender for Endpoint token to (on 443)."""
+    """Vendor-owned addresses the connector may send its Defender for Endpoint token to (on 443): the commercial
+    global and regional servers, the legacy securitycenter host and the US Government clouds' servers."""
 
-    return [*(row["api_url"] for row in MDE_REGIONS.values()), LEGACY_API_ORIGIN]
+    return list(dict.fromkeys([*(row["api_url"] for row in MDE_REGIONS.values()), LEGACY_API_ORIGIN, *(row["mde_api"] for row in CLOUDS.values() if row["mde_api"])]))
+
+
+def sovereign_origins() -> list[str]:
+    """The sign-in and Microsoft Graph addresses of the US Government clouds (the commercial ones are the provider's)."""
+
+    return list(dict.fromkeys(origin for row in CLOUDS.values() for origin in (row["login"], row["graph"]) if origin))
 
 
 def missing_permission_text(part: str) -> str:
@@ -310,22 +440,6 @@ def licence_message() -> str:
     )
 
 
-def _retry_after_seconds(response: Any, attempt: int) -> float:
-    raw = str(getattr(response, "headers", {}).get("Retry-After") or "").strip()
-    wait: float | None = None
-    if raw:
-        try:
-            wait = float(raw)
-        except ValueError:
-            try:
-                wait = (parsedate_to_datetime(raw) - datetime.now(timezone.utc)).total_seconds()
-            except Exception:  # noqa: BLE001
-                wait = None
-    if wait is None:
-        wait = 2.0 * (2**attempt)
-    return max(0.0, min(wait, MAX_RETRY_WAIT_SECONDS))
-
-
 class DefenderEndpointClient:
     def __init__(
         self,
@@ -337,22 +451,79 @@ class DefenderEndpointClient:
         destination_policy: OutboundDestinationPolicy,
         client_assertion: str | None = None,
         token_url: str | None = None,
+        certificate_pem: str | None = None,
+        private_key_pem: str | None = None,
+        scope: str = TOKEN_SCOPE,
+        graph_url: str = "https://graph.microsoft.com",
     ) -> None:
         self.tenant_id = tenant_id
         self.client_id = client_id
         self.client_secret = client_secret
         self.client_assertion = client_assertion
+        self.certificate_pem = certificate_pem
+        self.private_key_pem = private_key_pem
         self.api_url = api_url.rstrip("/")
         self.policy = destination_policy
         self.token_url = token_url or f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
+        self.scope = scope
+        self.graph_url = graph_url.rstrip("/")
         self._token: str | None = None
+        self._http: ConnectorHttp | None = None
         self.calls = 0
+        #: Set by paged(): the last read stopped before its end (a cap, or a next page at an address not followed).
+        self.last_truncated = False
+        self.last_note = ""
+
+    # The shared HTTP layer (connector_http.py): retries 429/502/503/504 and connection errors after the vendor's
+    # Retry-After or RateLimit-Reset, waits out a spent budget, one pooled client per destination.
+
+    def http(self) -> ConnectorHttp:
+        if self._http is None:
+            self._http = ConnectorHttp(policy=self.policy, source=DESTINATION_SOURCE, sleep=lambda seconds: _sleep(seconds), max_tries=MAX_RETRIES + 1)
+        return self._http
+
+    def close(self) -> None:
+        if self._http is not None:
+            self._http.close()
+            self._http = None
+
+    def _send(self, method: str, url: str, *, part: str, timeout: float, **kwargs: Any) -> Any:
+        before = self.http().calls
+        try:
+            return self.http().request(method, url, timeout=timeout, **kwargs)
+        except httpx.HTTPError as exc:
+            label = PART_LABELS.get(part, "Defender for Endpoint") if part else "Defender for Endpoint sign-in"
+            raise DefenderEndpointError(f"{label}: could not reach {canonical_origin(url)} ({type(exc).__name__}); the next pull tries again.") from exc
+        finally:
+            self.calls += self.http().calls - before if self._http is not None else 0
 
     # Sign-in -------------------------------------------------------------------------------------------------------
 
     def _cache_key(self) -> str:
-        secret = self.client_secret or self.client_assertion or ""
-        return hashlib.sha256(f"{self.token_url}|{self.client_id}|{secret}".encode()).hexdigest()
+        secret = self.client_secret or (hashlib.sha256((self.certificate_pem or "").encode()).hexdigest() if self.certificate_pem else "") or self.client_assertion or ""
+        return hashlib.sha256(f"{self.token_url}|{self.client_id}|{self.scope}|{secret}".encode()).hexdigest()
+
+    def forget_token(self) -> None:
+        """Drop this credential's token, here and in the cache: the next request signs in again (after admin consent
+        the new token carries the new permissions; Test connection always starts from a fresh one)."""
+
+        self._token = None
+        _TOKEN_CACHE.pop(self._cache_key(), None)
+
+    def _assertion(self) -> str | None:
+        if self.certificate_pem and self.private_key_pem:
+            from app.services.m365_graph_client import GraphCredentials, GraphError, build_client_assertion
+
+            try:
+                return build_client_assertion(
+                    GraphCredentials(directory_tenant_id=self.tenant_id, client_id=self.client_id, certificate_pem=self.certificate_pem, private_key_pem=self.private_key_pem),
+                    audience=self.token_url,
+                )
+            except GraphError as exc:
+                raise DefenderEndpointError(f"Defender for Endpoint sign-in: {exc}") from None
+            except Exception as exc:  # noqa: BLE001 - never echo the key
+                raise DefenderEndpointError(f"Defender for Endpoint sign-in: the certificate could not be read ({type(exc).__name__}). Paste the PEM certificate and its PEM private key.") from None
+        return self.client_assertion
 
     def token(self) -> str:
         if self._token:
@@ -364,23 +535,17 @@ class DefenderEndpointClient:
             return self._token
         from app.services.integration_connector_service import ConnectorSignInError, _explain_token_refusal
 
-        form = {"grant_type": "client_credentials", "client_id": self.client_id, "scope": TOKEN_SCOPE}
+        form = {"grant_type": "client_credentials", "client_id": self.client_id, "scope": self.scope}
         if self.client_secret:
             form["client_secret"] = self.client_secret
-        elif self.client_assertion:
-            form["client_assertion"] = self.client_assertion
-            form["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
         else:
-            raise DefenderEndpointError("Missing the client secret of the app registration.")
-        response = request_with_redirect_validation(
-            "POST",
-            self.token_url,
-            source=DESTINATION_SOURCE,
-            policy=self.policy,
-            timeout=20.0,
-            client_factory=httpx.Client,
-            data=form,
-        )
+            # A certificate signs a fresh assertion for every token request (an assertion lives ten minutes).
+            assertion = self._assertion()
+            if not assertion:
+                raise DefenderEndpointError("Missing the client secret or certificate of the app registration.")
+            form["client_assertion"] = assertion
+            form["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+        response = self._send("POST", self.token_url, part="", timeout=20.0, data=form)
         if response.status_code >= 400:
             description = ""
             try:
@@ -388,7 +553,7 @@ class DefenderEndpointClient:
             except Exception:  # noqa: BLE001
                 description = ""
             if "AADSTS500011" in description or "AADSTS650057" in description:
-                # The resource principal api.securitycenter.microsoft.com is not in the tenant: no Defender for Endpoint.
+                # The resource principal (the WindowsDefenderATP API) is not in the tenant: no Defender for Endpoint.
                 raise DefenderEndpointError(licence_message(), status=response.status_code, licence=True)
             raise DefenderEndpointError(
                 "Defender for Endpoint sign-in: " + str(ConnectorSignInError(_explain_token_refusal(response, token_url=self.token_url, client_id=self.client_id))),
@@ -411,23 +576,19 @@ class DefenderEndpointClient:
 
     # Requests ------------------------------------------------------------------------------------------------------
 
-    def _request(self, method: str, url: str, *, part: str, json_body: Any = None, timeout: float = 60.0) -> Any:
-        headers = {"Authorization": f"Bearer {self.token()}", "Accept": "application/json"}
-        attempt = 0
+    def _request(self, method: str, url: str, *, part: str, json_body: Any = None, timeout: float = 60.0, headers: dict[str, str] | None = None) -> Any:
+        refreshed = False
         while True:
-            self.calls += 1
-            kwargs: dict[str, Any] = {"headers": headers}
+            sent = dict(headers) if headers else {"Authorization": f"Bearer {self.token()}", "Accept": "application/json"}
+            kwargs: dict[str, Any] = {"headers": sent}
             if json_body is not None:
                 kwargs["json"] = json_body
-            response = request_with_redirect_validation(
-                method, url, source=DESTINATION_SOURCE, policy=self.policy, timeout=timeout, client_factory=httpx.Client, **kwargs
-            )
+            response = self._send(method, url, part=part, timeout=timeout, **kwargs)
             status = int(response.status_code)
-            if status in {429, 503} and attempt < MAX_RETRIES:
-                wait = _retry_after_seconds(response, attempt)
-                attempt += 1
-                logger.info("Defender for Endpoint answered %s; retrying in %.1fs", status, wait)
-                _sleep(wait)
+            if status == 401 and not refreshed and not headers:
+                # The cached token was revoked or expired early: sign in again once before saying so.
+                refreshed = True
+                self.forget_token()
                 continue
             if status >= 400:
                 raise self._error(response, part=part)
@@ -475,68 +636,93 @@ class DefenderEndpointClient:
         url = path_or_url if path_or_url.startswith("https://") else f"{self.api_url}{path_or_url}"
         return self._request("GET", url, part=part)
 
-    def paged(self, path: str, *, part: str, max_records: int, max_pages: int = 50, page_size: int | None = None, top_param: str = "$top") -> list[dict[str, Any]]:
-        """Every page, following @odata.nextLink (same address only); where a page comes back full without a next link,
-        the next one is asked with $skip."""
+    def paged(
+        self,
+        path: str,
+        *,
+        part: str,
+        max_records: int,
+        max_pages: int = 50,
+        page_size: int | None = None,
+        top_param: str = "$top",
+        on_page: Callable[[list[dict[str, Any]]], None] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Every page, following @odata.nextLink to any Defender for Endpoint address (the regional servers answer
+        with a nextLink on the global one, and the other way round); where a page comes back full without a next
+        link, the next one is asked with $skip. With ``on_page`` each page is handed over as it arrives and nothing is
+        kept (the software exports run to millions of rows). ``last_truncated``/``last_note`` say whether the read
+        stopped before its end, and why."""
 
         records: list[dict[str, Any]] = []
         url: str | None = f"{self.api_url}{path}"
         pages = 0
         skip = 0
-        while url and len(records) < max_records and pages < max_pages:
+        seen = 0
+        allowed = {canonical_origin(origin) for origin in allowed_origins()} | {canonical_origin(self.api_url)}
+        self.last_truncated = False
+        self.last_note = ""
+        while url and seen < max_records and pages < max_pages:
             pages += 1
             payload = self.get(url, part=part)
             rows = payload.get("value") if isinstance(payload, dict) else payload
             rows = [row for row in (rows or []) if isinstance(row, dict)]
-            records.extend(rows)
+            room = max_records - seen
+            if len(rows) > room:
+                rows = rows[:room]
+                self.last_truncated = True
+            seen += len(rows)
+            if on_page is not None:
+                on_page(rows)
+            else:
+                records.extend(rows)
             link = payload.get("@odata.nextLink") if isinstance(payload, dict) else None
-            if isinstance(link, str) and link.startswith("https://") and canonical_origin(link) == canonical_origin(self.api_url):
-                url = link
+            if isinstance(link, str) and link:
+                if link.startswith("https://") and canonical_origin(link) in allowed:
+                    url = link
+                else:
+                    # Never send the token to an address that is not Defender for Endpoint's.
+                    self.last_truncated = True
+                    self.last_note = f"the next page was at an address that is not Defender for Endpoint's ({canonical_origin(link) if link.startswith('http') else 'not an https address'}) and was not read"
+                    url = None
             elif page_size and top_param == "$top" and len(rows) >= page_size:
                 skip += len(rows)
                 sep = "&" if "?" in path else "?"
                 url = f"{self.api_url}{path}{sep}$skip={skip}"
             else:
                 url = None
-        return records[:max_records]
+        if url and not self.last_note:
+            self.last_truncated = True
+            self.last_note = f"stopped at {seen} records (the most read per pull); the rest follow on later pulls" if seen >= max_records else f"stopped after {pages} pages (the most read per pull)"
+        elif self.last_truncated and not self.last_note:
+            self.last_note = f"stopped at {seen} records (the most read per pull)"
+        return records
 
     def run_hunting(self, query: str, *, graph_headers: dict[str, str] | None) -> list[dict[str, Any]]:
-        """Microsoft Graph runHuntingQuery when the Graph token carries ThreatHunting.Read.All, else the Defender for
-        Endpoint advanced hunting API."""
+        """Microsoft Graph runHuntingQuery (in the connector's cloud) when the Graph token carries
+        ThreatHunting.Read.All, else the Defender for Endpoint advanced hunting API."""
 
         if graph_headers:
             self._hunting_graph = True
             try:
-                attempt = 0
-                while True:
-                    self.calls += 1
-                    response = request_with_redirect_validation(
-                        "POST",
-                        "https://graph.microsoft.com/v1.0/security/runHuntingQuery",
-                        source=DESTINATION_SOURCE,
-                        policy=self.policy,
-                        timeout=220.0,
-                        client_factory=httpx.Client,
-                        headers={**graph_headers, "Content-Type": "application/json"},
-                        json={"Query": query, "Timespan": "P1D"},
-                    )
-                    if response.status_code in {429, 503} and attempt < MAX_RETRIES:
-                        _sleep(_retry_after_seconds(response, attempt))
-                        attempt += 1
-                        continue
-                    if response.status_code >= 400:
-                        raise self._error(response, part="hunting")
-                    body = response.json()
-                    return [row for row in (body.get("results") or body.get("Results") or []) if isinstance(row, dict)]
+                body = self._request(
+                    "POST",
+                    f"{self.graph_url}/v1.0/security/runHuntingQuery",
+                    part="hunting",
+                    json_body={"Query": query, "Timespan": "P1D"},
+                    timeout=220.0,
+                    headers={**graph_headers, "Content-Type": "application/json"},
+                )
+                return [row for row in (body.get("results") or body.get("Results") or []) if isinstance(row, dict)]
             finally:
                 self._hunting_graph = False
         body = self._request("POST", f"{self.api_url}/api/advancedqueries/run", part="hunting", json_body={"Query": query}, timeout=220.0)
         return [row for row in (body.get("Results") or body.get("results") or []) if isinstance(row, dict)]
 
 
-def client_from_connector(
-    connector_config: dict[str, Any], secrets: dict[str, Any], *, destination_policy: OutboundDestinationPolicy
-) -> DefenderEndpointClient:
+def credentials_from(connector_config: dict[str, Any], secrets: dict[str, Any]) -> dict[str, Any]:
+    """The app registration's sign-in, from the saved secrets: a client secret, a certificate (PEM certificate and PEM
+    private key; a fresh assertion is signed for every token) or, for older connectors, a static client assertion."""
+
     def first(*keys: str) -> str:
         for source in (secrets, connector_config):
             for key in keys:
@@ -545,21 +731,41 @@ def client_from_connector(
                     return value
         return ""
 
-    tenant_id = first("tenant_id")
-    client_id = first("client_id")
-    client_secret = str(secrets.get("client_secret") or "").strip() or None
-    client_assertion = str(secrets.get("client_assertion") or "").strip() or None
-    if not tenant_id or not client_id or not (client_secret or client_assertion):
-        raise DefenderEndpointError("Defender for Endpoint needs the tenant ID, client ID and client secret of the app registration.")
+    return {
+        "tenant_id": first("tenant_id"),
+        "client_id": first("client_id"),
+        "client_secret": str(secrets.get("client_secret") or "").strip() or None,
+        "certificate_pem": str(secrets.get("certificate_pem") or "").strip() or None,
+        "private_key_pem": str(secrets.get("private_key_pem") or "").strip() or None,
+        "client_assertion": str(secrets.get("client_assertion") or secrets.get("client_certificate_assertion") or "").strip() or None,
+    }
+
+
+def client_from_connector(
+    connector_config: dict[str, Any], secrets: dict[str, Any], *, destination_policy: OutboundDestinationPolicy
+) -> DefenderEndpointClient:
+    creds = credentials_from(connector_config, secrets)
+    certificate = bool(creds["certificate_pem"] and creds["private_key_pem"])
+    if not creds["tenant_id"] or not creds["client_id"] or not (creds["client_secret"] or certificate or creds["client_assertion"]):
+        raise DefenderEndpointError("Defender for Endpoint needs the tenant ID, client ID and the client secret (or the certificate and its private key) of the app registration.")
+    try:
+        cloud = cloud_for(connector_config)
+    except ValueError as exc:
+        raise DefenderEndpointError(str(exc)) from None
     api_url = api_url_for(connector_config)
     destination_policy.validate(api_url, source=DESTINATION_SOURCE)
     return DefenderEndpointClient(
-        tenant_id=tenant_id,
-        client_id=client_id,
-        client_secret=client_secret,
-        client_assertion=client_assertion,
+        tenant_id=creds["tenant_id"],
+        client_id=creds["client_id"],
+        client_secret=creds["client_secret"],
+        client_assertion=None if certificate else creds["client_assertion"],
+        certificate_pem=creds["certificate_pem"] if certificate else None,
+        private_key_pem=creds["private_key_pem"] if certificate else None,
         api_url=api_url,
         destination_policy=destination_policy,
+        token_url=login_url_for(connector_config, creds["tenant_id"]),
+        scope=cloud["mde_scope"],
+        graph_url=cloud["graph"],
     )
 
 
@@ -582,6 +788,10 @@ class EndpointCollection:
     summaries: dict[str, dict[str, Any]] = field(default_factory=dict)
     signed_in: bool = False
     licence_missing: bool = False
+    #: Parts whose read stopped before its end this pull (said in the warnings).
+    truncated: list[str] = field(default_factory=list)
+    #: The WindowsDefenderATP permissions in the token (None: not readable), for the permission status block.
+    mde_roles: set[str] | None = None
 
 
 def _parse_time(value: Any) -> datetime | None:
@@ -786,6 +996,7 @@ def collect(
         out.licence_missing = exc.licence
         for part in PART_LABELS:
             out.parts[part] = "failed"
+        client.close()
         return out
     except Exception as exc:  # noqa: BLE001
         from app.services.integration_connector_service import PROVIDERS, explain_connector_error
@@ -793,6 +1004,7 @@ def collect(
         out.warnings.append("Defender for Endpoint: " + explain_connector_error(PROVIDERS.get("microsoft_defender"), exc))
         for part in PART_LABELS:
             out.parts[part] = "failed"
+        client.close()
         return out
 
     def granted(part: str) -> bool:
@@ -802,6 +1014,12 @@ def collect(
     inventory_minutes = int(connector_config.get("inventory_interval_minutes") or DEFAULT_INVENTORY_INTERVAL_MINUTES)
     hunting_minutes = int(connector_config.get("hunting_interval_minutes") or DEFAULT_HUNTING_INTERVAL_MINUTES)
     inventory_due = _due(state, "inventory_at", inventory_minutes, now)
+
+    def note_truncated(part: str) -> None:
+        # A read that stopped before its end is said on the card (HK-00.03.71: it used to stop silently).
+        if client.last_truncated:
+            out.truncated.append(part)
+            out.warnings.append(f"{PART_LABELS.get(part, part)}: {client.last_note or 'not every record was read'}.")
 
     def fail(part: str, exc: DefenderEndpointError) -> None:
         out.parts[part] = "failed"
@@ -824,6 +1042,7 @@ def collect(
     else:
         try:
             machines = client.paged("/api/machines?$top=10000", part="devices", max_records=int(connector_config.get("max_devices") or 50000), page_size=10000)
+            note_truncated("devices")
             items = [_device_item(row) for row in machines if row.get("id")]
             out.items.extend(items)
             counts["device"] = len(items)
@@ -863,9 +1082,18 @@ def collect(
             ("/api/Machines/BrowserExtensionsInventoryByMachine?pageSize=50000", "browser_extension"),
         ):
             try:
-                rows = client.paged(path, part="software", max_records=int(connector_config.get("max_software_rows") or 2_000_000), max_pages=40, top_param="pageSize")
+                # Page by page: only the AI applications are kept, not the whole export.
+                client.paged(
+                    path,
+                    part="software",
+                    max_records=int(connector_config.get("max_software_rows") or 2_000_000),
+                    max_pages=int(connector_config.get("max_software_pages") or 200),
+                    top_param="pageSize",
+                    on_page=lambda rows, source=source: _software_rows_to_ai(rows, source, found, products),
+                )
                 read_any = True
-                _software_rows_to_ai(rows, source, found, products)
+                if client.last_truncated and "software" not in out.truncated:
+                    note_truncated("software")
             except DefenderEndpointError as exc:
                 errors.append(exc)
         if read_any:
@@ -902,6 +1130,8 @@ def collect(
             for vendor, name in list(products)[:25]:
                 odata = quote(f"productVendor eq {_odata_text(vendor)} and productName eq {_odata_text(name)}", safe="'")
                 rows = client.paged(f"/api/vulnerabilities/machinesVulnerabilities?$filter={odata}", part="vulnerabilities", max_records=20000, page_size=10000)
+                if client.last_truncated and "vulnerabilities" not in out.truncated:
+                    note_truncated("vulnerabilities")
                 for row in rows:
                     cve = str(row.get("cveId") or "")
                     if not cve:
@@ -951,19 +1181,53 @@ def collect(
         missing.append(PERMISSIONS["alerts"][0])
     else:
         since = _parse_time(state.get("alerts_since")) or (now - timedelta(days=FIRST_ALERTS_LOOKBACK_DAYS))
+        # A window left by a pull that hit the cap: read it first, in a smaller piece (alerts come in no set order,
+        # so a capped read says nothing about which part of the window was covered).
+        until = _parse_time(state.get("alerts_until"))
+        if until is not None and until <= since:
+            until = None
+        upper = until or now
+        cap = int(connector_config.get("max_alerts") or 5000)
         try:
-            rows = client.paged(f"/api/alerts?$filter=lastUpdateTime+ge+{_iso(since)}&$top=1000", part="alerts", max_records=int(connector_config.get("max_alerts") or 5000), page_size=1000)
+            rows = client.paged(
+                f"/api/alerts?$filter=lastUpdateTime+ge+{_iso(since)}+and+lastUpdateTime+lt+{_iso(upper)}&$top=1000",
+                part="alerts",
+                max_records=cap,
+                page_size=1000,
+            )
+            capped = client.last_truncated
             alert_items = [_alert_item(row) for row in rows if row.get("id")]
             out.items.extend(alert_items)
             counts["endpoint_alert"] = len(alert_items)
             out.parts["alerts"] = "ok"
-            # The next pull asks from an hour before this one (alerts updated late are not missed; repeats update in
-            # place), never from earlier than this one asked.
-            out.state["alerts_since"] = _iso(max(since, now - ALERTS_OVERLAP))
+            span = upper - since
+            if capped and span > ALERTS_MIN_WINDOW:
+                # Not all of [since, upper) was read: the next pull reads its first half, then the rest.
+                out.state["alerts_since"] = _iso(since)
+                out.state["alerts_until"] = _iso(since + span / 2)
+                out.truncated.append("alerts")
+                out.warnings.append(
+                    f"Endpoint alerts: more than {cap} alerts were updated between {_iso(since)} and {_iso(upper)}; "
+                    "the next pulls read that time in smaller windows, so none is missed."
+                )
+            else:
+                if capped:
+                    out.truncated.append("alerts")
+                    out.warnings.append(f"Endpoint alerts: more than {cap} alerts were updated within one minute ({_iso(since)}); the first {cap} were read.")
+                out.state.pop("alerts_until", None)
+                if until is not None:
+                    # That window is done; the next pull goes on from its end up to the time of that pull.
+                    out.state["alerts_since"] = _iso(upper)
+                else:
+                    # The next pull asks from an hour before this one (alerts updated late are not missed; repeats
+                    # update in place), never from earlier than this one asked.
+                    out.state["alerts_since"] = _iso(max(since, now - ALERTS_OVERLAP))
             out.summaries["alerts"] = {
                 "since": _iso(since),
+                "until": _iso(upper),
                 "updated_alerts": len(alert_items),
                 "high": sum(1 for item in alert_items if item["severity"] == "high"),
+                "complete": not capped,
             }
         except DefenderEndpointError as exc:
             fail("alerts", exc)
@@ -1010,6 +1274,8 @@ def collect(
                 out.carried_counts[kind] = int(last_counts[kind])
     out.state["last_counts"] = {**{k: v for k, v in last_counts.items() if k != "endpoint_alert"}, **counts}
     out.state["calls"] = client.calls
+    out.mde_roles = roles
+    client.close()
     return out
 
 
@@ -1063,13 +1329,23 @@ def _hunting_items(rows: list[dict[str, Any]], now: datetime) -> list[tuple[dict
 
 
 def test_steps(client: DefenderEndpointClient, *, graph_headers: dict[str, str] | None) -> list[dict[str, Any]]:
-    """Test connection: one step per permission, each passed, failed or skipped with the reason. Small reads only."""
+    """Test connection: one step per permission, each passed, failed or skipped with the reason. Small reads only.
+    It signs in afresh (a permission consented a minute ago is in the new token), and the pulls after it use that
+    token."""
 
+    try:
+        return _test_steps(client, graph_headers=graph_headers)
+    finally:
+        client.close()
+
+
+def _test_steps(client: DefenderEndpointClient, *, graph_headers: dict[str, str] | None) -> list[dict[str, Any]]:
     steps: list[dict[str, Any]] = []
+    client.forget_token()
     try:
         roles = client.roles()
         granted_text = ", ".join(sorted(roles)) if roles else ("none" if roles is not None else "not readable from the token")
-        steps.append({"step": "Defender for Endpoint sign-in", "ok": True, "message": f"Signed in at {client.api_url} (scope {TOKEN_SCOPE}). Permissions in the token: {granted_text}."})
+        steps.append({"step": "Defender for Endpoint sign-in", "ok": True, "message": f"Signed in at {client.api_url} (scope {client.scope}). Permissions in the token: {granted_text}."})
     except DefenderEndpointError as exc:
         return [{"step": "Defender for Endpoint sign-in", "ok": False, "message": exc.message}]
     except Exception as exc:  # noqa: BLE001

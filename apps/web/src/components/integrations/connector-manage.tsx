@@ -14,6 +14,8 @@ const MICROSOFT_EDIT_FIELDS: ConnectorSetupField[] = [
   { key: "tenant_id", label: "Directory (tenant) ID", kind: "text", target: "config", required: true, pattern: MICROSOFT_GUID.source, pattern_message: "a GUID from the app registration's Overview page" },
   { key: "client_id", label: "Application (client) ID", kind: "text", target: "config", required: true, pattern: MICROSOFT_GUID.source, pattern_message: "a GUID from the app registration's Overview page" },
   { key: "client_secret", label: "Client secret value", kind: "secret", target: "secrets", required: false, help: "Certificates & secrets → New client secret: copy its Value, not its ID." },
+  { key: "certificate_pem", label: "Certificate (PEM), instead of a client secret", kind: "secret_multiline", target: "secrets", required: false, help: "The certificate uploaded under Certificates & secrets → Certificates (-----BEGIN CERTIFICATE-----)." },
+  { key: "private_key_pem", label: "Its private key (PEM, unencrypted)", kind: "secret_multiline", target: "secrets", required: false, help: "-----BEGIN PRIVATE KEY-----. Stored encrypted; Hawk AI signs a fresh assertion with it for every sign-in." },
 ];
 
 export function ConnectorManage({
@@ -35,7 +37,7 @@ export function ConnectorManage({
 
   const fields = useMemo(
     () => (MICROSOFT_GRAPH_PROVIDERS.has(connector.provider_key)
-      ? [...MICROSOFT_EDIT_FIELDS, ...(provider?.setup_fields ?? []).filter((field) => field.key === "defender_endpoint_region")]
+      ? [...MICROSOFT_EDIT_FIELDS, ...(provider?.setup_fields ?? []).filter((field) => field.key === "defender_cloud" || field.key === "defender_endpoint_region")]
       : provider?.setup_fields ?? []),
     [connector.provider_key, provider],
   );
