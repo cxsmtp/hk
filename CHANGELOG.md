@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.69 — pending
+## HK-00.03.69 — 2026-12-23 18:43 UTC
 
 **The Guide is now the Knowledge center**, for administrators and for the people Hawk AI protects. It is in the same place (Settings → Knowledge center; its addresses under `/settings/guide` are unchanged) and still needs no server call.
 
