@@ -8,7 +8,10 @@ test.beforeEach(async ({ page }) => {
   await signIn(page, ADMIN.email, ADMIN.password);
 });
 
-const ITEMS = SETTINGS_GROUPS.flatMap((group: { items: Array<{ href: string; label: string }> }) => group.items);
+type Item = { href: string; label: string; external?: boolean };
+const ALL_ITEMS: Item[] = SETTINGS_GROUPS.flatMap((group: { items: Item[] }) => group.items);
+// The console's own pages; the Knowledge Center is a link out to docs.cyquake.com (checked below).
+const ITEMS = ALL_ITEMS.filter((item) => !item.external);
 
 test("every Settings page opens with its heading, no console errors and no API errors", async ({ page }) => {
   // Every page of settings-menu.mjs, in the menu's order, each opened from the address bar.
@@ -26,6 +29,15 @@ test("every Settings page opens with its heading, no console errors and no API e
       await page.waitForLoadState("networkidle");
     });
   }
+});
+
+test("the Knowledge Center entry links out to docs.cyquake.com in a new tab", async ({ page }) => {
+  await page.goto("/settings/about");
+  const nav = page.getByRole("navigation", { name: "Settings" });
+  await expect(nav).toHaveAttribute("aria-busy", "false");
+  const link = nav.getByRole("link", { name: /Knowledge Center/ });
+  await expect(link).toHaveAttribute("href", "https://docs.cyquake.com");
+  await expect(link).toHaveAttribute("target", "_blank");
 });
 
 test("People: add a person and see them in the list", async ({ page }) => {
