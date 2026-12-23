@@ -1,9 +1,9 @@
 /**
- * The administrator's guide as one self-contained, printable HTML file (no script, no external file), from the same
+ * The Knowledge center as one self-contained, printable HTML file (no script, no external file), from the same
  * data as the console pages. Written by scripts/build-guide-html.mjs; links between topics become links inside the file,
  * links to console pages become their names.
  */
-import { GUIDE_HREF, GUIDE_INTRO, GUIDE_TOPICS } from "./index";
+import { GUIDE_CATEGORIES, GUIDE_HREF, GUIDE_INTRO, GUIDE_NAME, GUIDE_TOPICS, guideCategoryOf, guideCategoryTopics } from "./index";
 import { inlineParts } from "./inline";
 import type { GuideBlock, GuideTopic } from "./types";
 
@@ -73,7 +73,8 @@ function topicHtml(topic: GuideTopic, n: number): string {
           .join("")}</section>`,
     )
     .join("");
-  return `<article id="${htmlAnchor(topic.slug)}"><h2><span class="n">${n}.</span> ${escape(topic.title)}</h2><p class="summary">${inlineHtml(topic.summary)}</p>${sections}</article>`;
+  const category = guideCategoryOf(topic.slug);
+  return `<article id="${htmlAnchor(topic.slug)}">${category ? `<p class="cat">${escape(category.title)}</p>` : ""}<h2><span class="n">${n}.</span> ${escape(topic.title)}</h2><p class="summary">${inlineHtml(topic.summary)}</p>${sections}</article>`;
 }
 
 const CSS = `
@@ -104,6 +105,8 @@ nav.toc { margin: 24px 0 8px; padding: 14px 18px; border: 1px solid var(--line);
 nav.toc ol { margin: 6px 0 0; padding-left: 22px; }
 nav.toc li { margin: 3px 0; }
 nav.toc ul { margin: 2px 0 6px; padding-left: 18px; color: var(--muted); font-size: 13.5px; }
+nav.toc .cat, article .cat { margin: 14px 0 2px; color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+article .cat { margin: 0; }
 article { border-top: 2px solid var(--text); margin-top: 40px; padding-top: 12px; }
 footer { margin-top: 48px; color: var(--muted); font-size: 13px; }
 @media print {
@@ -115,31 +118,37 @@ footer { margin-top: 48px; color: var(--muted); font-size: 13px; }
 }
 `;
 
-/** The whole guide as one HTML document. */
+/** The whole Knowledge center as one HTML document, category by category. */
 export function guideHtml(options: { version?: string; generatedAt?: string } = {}): string {
   const version = options.version ? `Hawk AI ${options.version}` : "Hawk AI";
-  const toc = GUIDE_TOPICS.map(
-    (topic) =>
-      `<li><a href="#${htmlAnchor(topic.slug)}">${escape(topic.title)}</a><ul>${topic.sections
-        .map((section) => `<li><a href="#${htmlAnchor(topic.slug, section.id)}">${escape(section.title)}</a></li>`)
-        .join("")}</ul></li>`,
+  const number = (slug: string) => GUIDE_TOPICS.findIndex((t) => t.slug === slug) + 1;
+  const toc = GUIDE_CATEGORIES.map(
+    (category) =>
+      `<p class="cat" id="cat-${category.id}">${escape(category.title)}</p><ol start="${number(category.slugs[0])}">${guideCategoryTopics(category)
+        .map(
+          (topic) =>
+            `<li><a href="#${htmlAnchor(topic.slug)}">${escape(topic.title)}</a><ul>${topic.sections
+              .map((section) => `<li><a href="#${htmlAnchor(topic.slug, section.id)}">${escape(section.title)}</a></li>`)
+              .join("")}</ul></li>`,
+        )
+        .join("")}</ol>`,
   ).join("");
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hawk AI administrator's guide</title>
+<title>Hawk AI ${GUIDE_NAME.toLowerCase()}</title>
 <style>${CSS}</style>
 </head>
 <body>
 <main>
-<h1>Hawk AI administrator's guide</h1>
-<p class="lead">${escape(version)}${options.generatedAt ? ` · ${escape(options.generatedAt)}` : ""} · the same guide as Settings → Guide in the console</p>
+<h1>Hawk AI ${GUIDE_NAME.toLowerCase()}</h1>
+<p class="lead">${escape(version)}${options.generatedAt ? ` · ${escape(options.generatedAt)}` : ""} · the same pages as Settings → ${GUIDE_NAME} in the console</p>
 ${GUIDE_INTRO.map((line) => `<p>${inlineHtml(line)}</p>`).join("\n")}
-<nav class="toc" aria-label="Contents"><b>Contents</b><ol>${toc}</ol></nav>
+<nav class="toc" aria-label="Contents"><b>Contents</b>${toc}</nav>
 ${GUIDE_TOPICS.map((topic, i) => topicHtml(topic, i + 1)).join("\n")}
-<footer>${escape(version)} administrator's guide.</footer>
+<footer>${escape(version)} ${GUIDE_NAME.toLowerCase()}.</footer>
 </main>
 </body>
 </html>

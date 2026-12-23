@@ -13,7 +13,7 @@ export function generateStaticParams() {
 
 export const dynamicParams = false;
 
-/** Settings → Guide → one topic (lib/guide/topics), with the contents on the left. */
+/** Settings → Knowledge center → one topic (lib/guide/topics), with the contents on the left. */
 export default async function GuideTopicPage({ params }: { params: Promise<{ topic: string }> }) {
   const { topic: slug } = await params;
   const topic = guideTopic(slug);

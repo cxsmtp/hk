@@ -127,7 +127,7 @@ export default function SilentRolloutPage() {
                 <Link href="/deploy/devices">Browser devices</Link>
               </Button>
               <Button variant="outline" asChild>
-                <Link href="/settings/guide/browser-extension-rollout">Guide</Link>
+                <Link href="/settings/guide/browser-extension-rollout">Knowledge center</Link>
               </Button>
             </>
           }

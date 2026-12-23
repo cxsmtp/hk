@@ -1,5 +1,5 @@
 /**
- * The administrator's guide (Settings → Guide), as typed data: one topic per page, each in sections with a left table of
+ * The Knowledge center (Settings → Knowledge center), as typed data: one topic per page, each in sections with a left table of
  * contents. The same data renders the console pages (components/guide/guide-view.tsx) and the printable HTML file
  * (lib/guide/html.ts, scripts/build-guide-html.mjs). Every fact is taken from the code: tests/guide.test.mjs checks that
  * each setting, command and page it names exists.
@@ -37,4 +37,12 @@ export type GuideTopic = {
   /** One line under the title, and on the guide's first page. */
   summary: string;
   sections: GuideSection[];
+};
+
+/** A group of topics on the Knowledge center's first page and in its contents: its anchor, name, one line, topics. */
+export type GuideCategory = {
+  id: string;
+  title: string;
+  summary: string;
+  slugs: string[];
 };

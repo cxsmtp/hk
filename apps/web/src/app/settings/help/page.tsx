@@ -61,7 +61,7 @@ export default function GetHelpSettingsPage() {
             <span className="crumbs">for this organisation · Owners and admins only</span>
           </div>
           <Link className="btn ghost" href={GUIDE_HREF} data-guide-link>
-            Administrator&apos;s guide
+            Knowledge center
           </Link>
         </div>
         <div id="tab">

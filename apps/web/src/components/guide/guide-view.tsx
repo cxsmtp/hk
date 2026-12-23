@@ -3,11 +3,12 @@ import { Fragment } from "react";
 
 import { CommandTabs } from "@/components/command-tabs";
 import { CopyButton } from "@/components/copy-button";
-import { GUIDE_HREF, GUIDE_INTRO, GUIDE_TOPICS, guideNeighbours, guideTopic, guideTopicHref, inlineParts, plainText } from "@/lib/guide";
+import { GuideSearch } from "@/components/guide/guide-search";
+import { GUIDE_CATEGORIES, GUIDE_HREF, GUIDE_INTRO, GUIDE_NAME, guideCategoryOf, guideCategoryTopics, guideNeighbours, guideTopic, guideTopicHref, inlineParts, plainText } from "@/lib/guide";
 import type { GuideBlock, GuideTopic } from "@/lib/guide";
 
 /**
- * Settings → Guide: the administrator's guide (lib/guide), in FTR Command Center's Settings look (ftr-settings.css):
+ * Settings → Knowledge center (lib/guide), in FTR Command Center's Settings look (ftr-settings.css):
  * the head and crumbs of every Settings page, a table of contents on the left (above the page on a phone), and one
  * panel per section, its h2 with who may do it. Static: no data is fetched.
  */
@@ -113,32 +114,37 @@ export function GuideBlockView({ block }: { block: GuideBlock }) {
   }
 }
 
-/** The table of contents: every topic, and the sections of the one open. */
+/** The table of contents: every topic under its category, and the sections of the one open. */
 export function GuideToc({ current }: { current?: string }) {
   return (
-    <nav className="guide-toc" aria-label="Guide contents">
+    <nav className="guide-toc" aria-label={`${GUIDE_NAME} contents`}>
       <span className="set-label">Contents</span>
-      <ol>
-        {GUIDE_TOPICS.map((topic) => {
-          const on = topic.slug === current;
-          return (
-            <li key={topic.slug}>
-              <Link href={guideTopicHref(topic.slug)} className={on ? "on" : undefined} aria-current={on ? "page" : undefined}>
-                {topic.title}
-              </Link>
-              {on ? (
-                <ul>
-                  {topic.sections.map((section) => (
-                    <li key={section.id}>
-                      <a href={`#${section.id}`}>{section.title}</a>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </li>
-          );
-        })}
-      </ol>
+      {GUIDE_CATEGORIES.map((category) => (
+        <div className="guide-toc-group" key={category.id}>
+          <span className="guide-toc-cat">{category.title}</span>
+          <ol>
+            {guideCategoryTopics(category).map((topic) => {
+              const on = topic.slug === current;
+              return (
+                <li key={topic.slug}>
+                  <Link href={guideTopicHref(topic.slug)} className={on ? "on" : undefined} aria-current={on ? "page" : undefined}>
+                    {topic.title}
+                  </Link>
+                  {on ? (
+                    <ul>
+                      {topic.sections.map((section) => (
+                        <li key={section.id}>
+                          <a href={`#${section.id}`}>{section.title}</a>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      ))}
     </nav>
   );
 }
@@ -171,7 +177,7 @@ export function GuideArticle({ topic }: { topic: GuideTopic }) {
           </Link>
         ) : (
           <Link className="btn ghost" href={GUIDE_HREF}>
-            ← Guide
+            ← {GUIDE_NAME}
           </Link>
         )}
         {next ? (
@@ -184,44 +190,57 @@ export function GuideArticle({ topic }: { topic: GuideTopic }) {
   );
 }
 
-/** The guide's first page: for whom it is, and every topic with its summary. */
+/** The Knowledge center's first page: for whom it is, the search, and the categories with their topics. */
 export function GuideIndex() {
   return (
     <div className="guide-article">
       <div className="panel guide-intro">
-        <h2>Administrator&apos;s guide</h2>
         {GUIDE_INTRO.map((line, i) => (
           <p key={i} className={i ? undefined : "muted"}>
             <GuideText text={line} />
           </p>
         ))}
       </div>
-      <ol className="guide-topics mt">
-        {GUIDE_TOPICS.map((topic) => (
-          <li key={topic.slug} className="panel">
-            <Link href={guideTopicHref(topic.slug)}>
-              <b>{topic.title}</b>
-            </Link>
-            <span className="muted small">
-              <GuideText text={topic.summary} />
-            </span>
-          </li>
-        ))}
-      </ol>
+      <div className="panel mt">
+        <GuideSearch>
+          <div className="guide-cats mt">
+            {GUIDE_CATEGORIES.map((category) => (
+              <section className="guide-cat" id={category.id} key={category.id} aria-labelledby={`${category.id}-title`}>
+                <h2 id={`${category.id}-title`}>{category.title}</h2>
+                <p className="muted small">{category.summary}</p>
+                <ol className="guide-topics">
+                  {guideCategoryTopics(category).map((topic) => (
+                    <li key={topic.slug}>
+                      <Link href={guideTopicHref(topic.slug)}>
+                        <b>{topic.title}</b>
+                      </Link>
+                      <span className="muted small">
+                        <GuideText text={topic.summary} />
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            ))}
+          </div>
+        </GuideSearch>
+      </div>
     </div>
   );
 }
 
-/** A Settings page of the guide: the head (the topic's name as the page's one h1, "Guide" on the first page), the
- * contents beside the page, the page. */
+/** A Settings page of the Knowledge center: the head (the topic's name as the page's one h1, "Knowledge center" on
+ * the first page), the contents beside the page, the page. */
 export function GuidePage({ current, children }: { current?: string; children: React.ReactNode }) {
   const topic = current ? guideTopic(current) : undefined;
   return (
     <div className="ftr-settings" data-ui="settings-guide">
       <div className="head compact">
         <div className="ht">
-          <h1 className="serif" id="guide-title">{topic ? topic.title : "Guide"}</h1>
-          <span className="crumbs">{topic ? "Guide · " : ""}for administrators · everyone signed in can read it</span>
+          <h1 className="serif" id="guide-title">{topic ? topic.title : GUIDE_NAME}</h1>
+          <span className="crumbs">
+            {topic ? `${GUIDE_NAME} · ${guideCategoryOf(topic.slug)?.title ?? ""} · ` : ""}for administrators and employees · everyone signed in can read it
+          </span>
         </div>
       </div>
       <div className="guide-wrap">
