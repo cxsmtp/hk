@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.72 — pending
+## HK-00.03.72 — 2026-12-23 23:49 UTC
 
 **Microsoft Defender: Hawk AI's decisions are enforced on every device, and you can see which devices Hawk AI is missing.** Defender for Endpoint can now block the AI apps you block in Hawk AI, in every browser and app. The Defender connector also lists the devices that Defender sees but Hawk AI does not protect yet.
 
