@@ -803,7 +803,7 @@ def test_every_provider_has_a_setup_guide_and_the_form_fields_it_needs(env, vend
     by_key = {row["provider_key"]: row for row in catalog}
     for key in ("google_workspace", "openai", "anthropic", "azure_openai", "aws", "slack", "jira", "crowdstrike", "netskope", "zscaler"):
         assert by_key[key]["setup_fields"], key
-        assert by_key[key]["setup_guide_href"].startswith("/settings/guide/integrations#"), key
+        assert by_key[key]["setup_guide_href"].startswith("https://docs.cyquake.com/t/integrations#"), key
     assert [f["key"] for f in by_key["google_workspace"]["setup_fields"]] == ["admin_email", "service_account_json"]
     assert by_key["google_workspace"]["setup_fields"][1]["kind"] == "secret_multiline"
     assert by_key["entra_id"]["setup_guide_href"].endswith("#microsoft-365")

@@ -1,4 +1,4 @@
-"""The product licence (/settings/guide/licence): nothing works without a ``.hawkai`` licence file. There is no trial.
+"""The product licence (https://docs.cyquake.com/t/licence): nothing works without a ``.hawkai`` licence file. There is no trial.
 
 Every installation gets a random installation ID the first time it starts (kept in the activation_state row with
 when it first started). Until an owner or admin of the installation imports a ``.hawkai`` licence file made for this

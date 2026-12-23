@@ -1,5 +1,5 @@
 """Controls for the Dubai Electronic Security Center's Information Security Regulation (DESC ISR), the UAE IA
-Standard and India's CERT-In directions (Settings → Compliance, /settings/guide/compliance).
+Standard and India's CERT-In directions (Settings → Compliance, https://docs.cyquake.com/t/compliance).
 
 - sign_in_policy: the password rule (shortest length, kinds of character, how many earlier passwords may not come
   back, how many days a password lasts), the idle sign-out when set here instead of SESSION_IDLE_MINUTES, and the

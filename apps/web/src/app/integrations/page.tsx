@@ -923,7 +923,7 @@ export default function IntegrationsPage() {
           {formProblems.length ? <FormProblems problems={formProblems} /> : null}
           {provider?.setup_guide_href ? (
             <div className="border-t border-cyan-400/15 px-4 py-3">
-              <a href={provider.setup_guide_href} className="text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Setup steps for {providerLabel(provider.provider_key, provider.display_name)}</a>
+              <a href={provider.setup_guide_href} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Setup steps for {providerLabel(provider.provider_key, provider.display_name)}</a>
             </div>
           ) : null}
         </section>
@@ -989,7 +989,7 @@ export default function IntegrationsPage() {
             <Button onClick={createConnector} disabled={setupWorking || loadState !== "loaded" || !connectorName.trim() || !selectedProvider || !provider || provider.is_stub || !provider.supports_live_pull}>Create connector and pull</Button>
             {setupRepairTarget ? <Button variant="outline" onClick={updateSelectedConnector} disabled={setupWorking}>Update “{setupRepairTarget.name}” and pull</Button> : null}
             {provider ? <p className="text-xs text-slate-500">{provider.supports_live_pull && !provider.is_stub ? "Live pull supported" : `Unavailable for setup: ${provider.stub_reason || "provider catalog does not support writes"}`}</p> : <p className="text-xs text-amber-200">Integration provider catalog unavailable.</p>}
-            {provider?.setup_guide_href ? <a href={provider.setup_guide_href} className="text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Setup steps for {providerLabel(provider.provider_key, provider.display_name)}</a> : null}
+            {provider?.setup_guide_href ? <a href={provider.setup_guide_href} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Setup steps for {providerLabel(provider.provider_key, provider.display_name)}</a> : null}
           </div>
         </>
       )}

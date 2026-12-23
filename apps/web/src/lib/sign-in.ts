@@ -1,5 +1,5 @@
 /**
- * Sign-in in the console (/settings/guide/people-and-access), ported from CxMissionZero's public/app/session.js: two-step sign-in after
+ * Sign-in in the console (https://docs.cyquake.com/t/people-and-access), ported from CxMissionZero's public/app/session.js: two-step sign-in after
  * the password, "Forgot your password?" and its emailed link, and the sentences single sign-on comes back with.
  */
 
@@ -107,7 +107,7 @@ export type SignInSettings = {
   sessionIdleMinutes: number;
   sessionIdleSet?: number | null;
   sessionIdleDefault?: number;
-  /** The password rule (apps/api/app/services/password_policy.py; /settings/guide/compliance). */
+  /** The password rule (apps/api/app/services/password_policy.py; https://docs.cyquake.com/t/compliance). */
   passwordRule?: PasswordRule & { text: string };
   /** The notice shown on the sign-in page. */
   banner?: string;

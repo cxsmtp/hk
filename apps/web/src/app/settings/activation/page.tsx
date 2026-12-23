@@ -27,7 +27,7 @@ import { SET_BY_SERVER } from "@/lib/settings-console";
 import { errorBody } from "@/lib/api-error";
 
 /**
- * Settings → Licence (/settings/guide/licence): this installation's ID, the licence in force (or that there is none: nothing
+ * Settings → Licence (https://docs.cyquake.com/t/licence): this installation's ID, the licence in force (or that there is none: nothing
  * works without one, there is no trial) and how long is left, the licence request to send to the owner of Hawk AI, the upload of the .hawkai licence they make
  * for this installation, and what was imported or refused; the modules the licence turns on, and the licensed users
  * (people using AI through Hawk AI in 30 days) against its number; the licence's type (production, or a POV with its

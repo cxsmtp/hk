@@ -23,7 +23,7 @@ import type { Criterion, ValueReport, ValueReportExportFormat, ValueReportSettin
 import { errorBody } from "@/lib/api-error";
 
 /**
- * Reports → POV / value report (/settings/guide/licence#pov-report): the answer first, then what Hawk AI observed,
+ * Reports → POV / value report (https://docs.cyquake.com/t/licence#pov-report): the answer first, then what Hawk AI observed,
  * detected and did, what it is worth (a range, from assumptions an admin can change, each with its source), the
  * success criteria, adoption and admin activity, what is proven and what comes next. Live for any period, or a frozen
  * snapshot (the final one at the POV's end, daily interim ones, or one an admin makes); exported as a printable report,

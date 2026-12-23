@@ -334,7 +334,7 @@ function ServicePanel({ view }: { view: WorkspaceSso }) {
       </dl>
       <div className="callout mt">
         In the identity provider, add Hawk AI as a SAML application with the ACS URL and entity id above, sign the assertion with SHA-256, and send the email, name and groups attributes. Step-by-step for Okta, Microsoft Entra ID, Google Workspace and JumpCloud is in the{" "}
-        <Link href="/settings/guide/single-sign-on">guide</Link>. People and groups can also be provisioned with{" "}
+        <a href="https://docs.cyquake.com/t/single-sign-on" target="_blank" rel="noopener noreferrer">Knowledge Center</a>. People and groups can also be provisioned with{" "}
         <Link href="/settings/provisioning">SCIM</Link>.
       </div>
     </div>

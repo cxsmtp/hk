@@ -1,4 +1,4 @@
-"""Requests from data subjects (Settings → Compliance → Data requests, /settings/guide/compliance; migration 0106).
+"""Requests from data subjects (Settings → Compliance → Data requests, https://docs.cyquake.com/t/compliance; migration 0106).
 
 A person asks the organisation running Hawk AI to see the personal data it holds about them, to correct or erase it,
 raises a grievance, or nominates someone to act for them: India's DPDP Act 2023 (s.11 access, s.12 correction and

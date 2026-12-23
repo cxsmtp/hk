@@ -55,7 +55,7 @@ def get_current_user(
     # An application key's service principal has no sign-in: a token naming one is refused like an unknown user.
     if not user or user.is_service_account:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
-    # Signed out everywhere (a password reset, /settings/guide/people-and-access): tokens issued before that moment no longer work.
+    # Signed out everywhere (a password reset, https://docs.cyquake.com/t/people-and-access): tokens issued before that moment no longer work.
     signed_out = user.signed_out_at
     if signed_out is not None:
         if signed_out.tzinfo is None:

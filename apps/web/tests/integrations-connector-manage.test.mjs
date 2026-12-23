@@ -8,7 +8,8 @@ const page = read("app/integrations/page.tsx");
 const controlRoom = read("components/integrations/connector-control-room.tsx");
 const manage = read("components/integrations/connector-manage.tsx");
 const api = read("lib/api.ts");
-const guide = read("lib/guide/topics/integrations.ts");
+// Each provider's setup steps are a section of the Knowledge Center (docs.cyquake.com), linked by the API.
+const guides = readFileSync(new URL("../../api/app/services/integration_connector_service.py", import.meta.url), "utf8");
 
 async function loadPrefill() {
   const result = ts.transpileModule(read("lib/connector-setup-prefill.ts"), {
@@ -98,11 +99,12 @@ test("D-010: tenant and client IDs are checked as GUIDs before anything is sent,
   assert.match(controlRoom, /\{showEvaluationError \? \(/);
 });
 
-test("D-011: every provider has its own guide section, and every Graph form links to it", () => {
+test("D-011: every provider links to its own Knowledge Center section, and every Graph form links to it", () => {
   for (const anchor of ["checkmarx-one", "microsoft-defender", "microsoft-365", "google-workspace", "openai", "anthropic", "azure-ai", "aws", "slack", "jira", "crowdstrike", "netskope", "zscaler", "okta", "chatgpt-enterprise", "github-copilot", "sentinel-and-splunk", "vertex-ai", "gemini", "fortinet", "cyberark", "sailpoint", "akamai"]) {
-    assert.match(guide, new RegExp(`id: "${anchor}",`), anchor);
+    assert.ok(guides.includes(`"https://docs.cyquake.com/t/integrations#${anchor}"`), anchor);
   }
-  assert.doesNotMatch(guide, /other-connectors/);
+  assert.doesNotMatch(guides, /other-connectors/);
+  assert.match(page, /href=\{provider\.setup_guide_href\} target="_blank" rel="noopener noreferrer"/);
   // The Graph section's link is not limited to Microsoft Defender.
   assert.doesNotMatch(page, /Step-by-step setup for Microsoft Defender/);
   assert.match(page, /Setup steps for \{providerLabel\(provider\.provider_key, provider\.display_name\)\}/);

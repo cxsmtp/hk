@@ -99,11 +99,3 @@ test("the page tells the story in the deck's order, with its exports, assumption
   // A page always open whatever modules the licence includes.
   assert.ok(!/"\/reports/.test(source("lib/licence.ts").split("CONSOLE_MODULE_ROUTES")[1].split("];")[0]));
 });
-
-test("the guide explains the POV licence and its report", async () => {
-  const { licence } = await load("lib/guide/topics/licence.ts");
-  const ids = licence.sections.map((s) => s.id);
-  assert.ok(ids.includes("pov") && ids.includes("pov-report"));
-  const text = JSON.stringify(licence.sections.find((s) => s.id === "pov-report"));
-  for (const word of ["estimate", "IBM Cost of a Data Breach", "Save a snapshot", "Deck (.pptx)", "Datasheets (CSV)", "data retention"]) assert.ok(text.includes(word), word);
-});

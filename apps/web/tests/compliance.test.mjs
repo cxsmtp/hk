@@ -144,8 +144,6 @@ test("the Data requests tab: list, record, detail with its trail, export, erasur
   assert.ok(component.includes('<div className="tw mt">') && !component.includes("data-table="));
   const api = source("lib/api.ts");
   for (const needle of ["/compliance/data-requests", "/compliance/data-requests/settings", "/erase`", "/export`", 'method: "PATCH"']) assert.ok(api.includes(needle), needle);
-  const guide = source("lib/guide/topics/compliance.ts");
-  assert.ok(guide.includes('id: "data-requests"') && guide.includes("pseudonymisation"));
 });
 
 test("on a phone the Compliance views are one row of three segments, and an opened request scrolls into view below the top bar", () => {

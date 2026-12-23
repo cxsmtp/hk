@@ -35,7 +35,7 @@ export const COPIED_MS = 2000;
 /**
  * A Copy button for one command or value: once copied it reads "Copied" for two seconds (said to a screen reader too),
  * or says beside it how to copy by hand. The installation ID (licence-tools.tsx), the commands of Settings → Updates
- * and the guide's command blocks use it.
+ * use it.
  */
 export function CopyButton({ text, label = "Copy", className = "sm", what = "" }: { text: string; label?: string; className?: string; what?: string }) {
   const [said, setSaid] = useState("");

@@ -62,7 +62,7 @@ const noticeChanged = (encryption: BackupEncryption) => window.dispatchEvent(new
 /**
  * Settings → Backups & health, laid out and worded as FTR Command Center's (public/js/settings.js `backups()`): the
  * backups (now, each to download, a restore) and the health of the data, then "Ready for production?". What happens
- * behind it is CxMissionZero's (/settings/guide/audit-and-evidence), and so is the backup key box, which stands where FTR's
+ * behind it is CxMissionZero's (https://docs.cyquake.com/t/audit-and-evidence), and so is the backup key box, which stands where FTR's
  * passphrase form stands. Owners and admins only.
  */
 export default function BackupsSettingsPage() {

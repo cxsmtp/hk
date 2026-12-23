@@ -30,7 +30,7 @@ function save(blob: Blob, name: string) {
 }
 
 /**
- * Settings → Compliance (/settings/guide/compliance), for owners, admins and auditors: each control of Dubai's
+ * Settings → Compliance (https://docs.cyquake.com/t/compliance), for owners, admins and auditors: each control of Dubai's
  * Information Security Regulation (DESC ISR v3), the UAE IA Standard and India's CERT-In directions that Hawk AI takes
  * part in, with its status now and a link to where it is set or shown; the clock and encryption at rest; how long
  * activity is kept, the data location and the incident contact (owners and admins change them); and the incident
@@ -132,7 +132,7 @@ export default function CompliancePage() {
           <div>
             <h1 className="serif">Compliance</h1>
             <p>
-              Framework packs for the laws and standards you work to (India&apos;s DPDP, the UAE PDPL, DESC ISR, ISO 27001 and 42001, PCI DSS, CIS, NIST, Saudi NCA and SAMA, Australia&apos;s, OWASP, MITRE ATLAS and the EU AI Act): each requirement, the Hawk AI controls behind it, their status now worked out from the settings in force, and signed evidence. The DESC / UAE IA / CERT-In view keeps the clock, retention, residency and the incident report. Packs support compliance: they do not by themselves make you compliant or certified. See <Link href="/settings/guide/compliance">Guide → Compliance</Link>.
+              Framework packs for the laws and standards you work to (India&apos;s DPDP, the UAE PDPL, DESC ISR, ISO 27001 and 42001, PCI DSS, CIS, NIST, Saudi NCA and SAMA, Australia&apos;s, OWASP, MITRE ATLAS and the EU AI Act): each requirement, the Hawk AI controls behind it, their status now worked out from the settings in force, and signed evidence. The DESC / UAE IA / CERT-In view keeps the clock, retention, residency and the incident report. Packs support compliance: they do not by themselves make you compliant or certified. See <a href="https://docs.cyquake.com/t/compliance" target="_blank" rel="noopener noreferrer">Knowledge Center → Compliance</a>.
             </p>
           </div>
           {view?.mayChange && tab === "desc" ? (

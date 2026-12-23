@@ -556,7 +556,7 @@ def test_checkmarx_connect_pull_and_see_findings_through_the_console_routes(env,
     # The form asks for what the sign-in needs: region, tenant, API key or OAuth client.
     assert [f["key"] for f in checkmarx["setup_fields"]] == ["region", "tenant_name", "api_key", "client_id", "client_secret"]
     assert {o["value"] for o in checkmarx["setup_fields"][0]["options"]} >= {"eu", "eu2", "deu", "singapore"}
-    assert checkmarx["setup_guide_href"] == "/settings/guide/integrations#checkmarx-one"
+    assert checkmarx["setup_guide_href"] == "https://docs.cyquake.com/t/integrations#checkmarx-one"
 
     connector_id = _create(env, "checkmarx", {"region": "eu", "tenant_name": "acme"}, {"api_key": CX_KEY_EU}, name="Checkmarx One EU")
     card = _pull(env, connector_id)

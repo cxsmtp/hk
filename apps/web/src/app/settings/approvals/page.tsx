@@ -2,7 +2,6 @@
 
 import "../ftr-settings.css";
 
-import Link from "@/components/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -294,7 +293,7 @@ export default function AiSystemApprovalsPage() {
                 <p className="muted small">
                   Setting an AI system to approved goes through this policy: someone asks, and the number of different people below approve. With two or more, the person who asked
                   is never one of them. {view.not_approvable_tiers.join(", ")} systems are never approved; a tier not listed here is treated as{" "}
-                  {TIER_LABELS[view.unknown_tier_reads_as]}. <Link href="/settings/guide/ai-system-approvals">How approvals work</Link>
+                  {TIER_LABELS[view.unknown_tier_reads_as]}. <a href="https://docs.cyquake.com/t/ai-system-approvals" target="_blank" rel="noopener noreferrer">How approvals work</a>
                 </p>
                 <form className="form" onSubmit={(event) => event.preventDefault()}>
                   {TIER_ORDER.map((tier) => {

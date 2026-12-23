@@ -1,4 +1,4 @@
-"""The installation's licence: a 3-day trial per installation, then a .hawkai licence (/settings/guide/licence).
+"""The installation's licence: a 3-day trial per installation, then a .hawkai licence (https://docs.cyquake.com/t/licence).
 
 The activation_state row (id 1) now also holds the installation ID and when its trial started
 (app/services/activation_service.py). This makes sure the row exists on every database that is upgraded, so an

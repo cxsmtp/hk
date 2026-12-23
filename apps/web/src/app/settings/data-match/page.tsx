@@ -2,7 +2,6 @@
 
 import "../ftr-settings.css";
 
-import Link from "@/components/link";
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -147,7 +146,7 @@ function Datasets({ view, manage, reload }: { view: EdmView; manage: boolean; re
       <div className="err">{error}</div>
       <p className="muted small">
         A match is reported as an exact data match and is handled by the policies like any other sensitive data. The types Hawk AI finds without a dataset (national IDs, tax and health numbers by region) are listed in the{" "}
-        <Link href="/settings/guide/data-detection">guide</Link>.
+        <a href="https://docs.cyquake.com/t/data-detection" target="_blank" rel="noopener noreferrer">Knowledge Center</a>.
       </p>
     </div>
   );

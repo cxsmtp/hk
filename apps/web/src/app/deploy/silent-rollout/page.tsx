@@ -40,7 +40,7 @@ function save(script: RolloutScript) {
  * The administrator makes an enrolment token (shown once), downloads the script for their tool — Intune, Group Policy,
  * Configuration Manager, Jamf, Kandji, Linux or the Google Admin console — with the token already in it, and the
  * extension enrols by itself and reports its machine and person to Browser devices.
- * apps/api/app/services/extension_rollout_scripts.py; /settings/guide/browser-extension-rollout.
+ * apps/api/app/services/extension_rollout_scripts.py; https://docs.cyquake.com/t/browser-extension-rollout.
  */
 export default function SilentRolloutPage() {
   const [info, setInfo] = useState<RolloutInfo | null>(null);
@@ -127,7 +127,7 @@ export default function SilentRolloutPage() {
                 <Link href="/deploy/devices">Browser devices</Link>
               </Button>
               <Button variant="outline" asChild>
-                <Link href="/settings/guide/browser-extension-rollout">Knowledge center</Link>
+                <a href="https://docs.cyquake.com/t/browser-extension-rollout" target="_blank" rel="noopener noreferrer">Knowledge Center</a>
               </Button>
             </>
           }

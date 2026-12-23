@@ -219,7 +219,7 @@ def _export(ctx: TenantContext, db: Session, fmt: str, filters: dict[str, str]) 
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
     if fmt == "cef":
         # ArcSight Common Event Format, one line per entry, for a SIEM (QRadar, ArcSight, Sentinel, Splunk): Settings →
-        # Compliance, /settings/guide/compliance.
+        # Compliance, https://docs.cyquake.com/t/compliance.
         from app.services import compliance_service
         from app.version import APP_VERSION
 

@@ -10,7 +10,7 @@ With --yes it restores. The database as it is now and every file of the data fol
 replaced-<time>/ in the data folder first, never deleted. A running api, worker or beat would keep writing over
 what is restored, so the restore takes Hawk AI's instance lock alone first and refuses while any of them runs (they
 each hold a share of it, app/services/pg_tools.py); PostgreSQL itself stays up. Stop them, restore from a one-off
-container of the same image, and start again (/settings/guide/backups):
+container of the same image, and start again (https://docs.cyquake.com/t/backups):
 
     docker compose -f deploy/compose.yaml stop api worker beat
     docker compose -f deploy/compose.yaml run --rm --no-deps api python -m app.cli.restore /backups/<file>.hkbackup --yes
@@ -100,7 +100,7 @@ def main(
     print(f"  database: {'yes (' + str(round(info['databaseBytes'] / 1024)) + ' KB)' if info['hasDatabase'] else 'no'}; data folder files: {info['dataFiles']}; application keys: {'yes' if info['hasSecrets'] else 'no'}")
     print(f"  target data folder: {cfg.data_dir}")
     if "--yes" not in flags:
-        print(f"\nNothing written. Stop Hawk AI ({STOP}), then run again with --yes to restore (/settings/guide/backups).")
+        print(f"\nNothing written. Stop Hawk AI ({STOP}), then run again with --yes to restore (https://docs.cyquake.com/t/backups).")
         return 0
 
     lock = None

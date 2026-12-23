@@ -1,12 +1,10 @@
 import { readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
-import { GUIDE_TOPICS } from "@/lib/guide";
-
 /**
  * Every page of the console (src/app/**\/page.tsx, as tests/platform-ux-route-ledger.test.mjs counts them), with a
  * value in place of each [param] so the page can be opened: a made-up id (the page shows its "not found" or empty
- * state, which must fit the window too) or, for Settings → Guide, the first topic.
+ * state, which must fit the window too).
  */
 
 const appDir = join(__dirname, "..", "..", "src", "app");
@@ -29,7 +27,7 @@ function pageRoutes(directory: string): string[] {
 }
 
 export function openable(route: string): string {
-  return route.replace(/\[topic\]/, GUIDE_TOPICS[0].slug).replace(/\[[^\]]+\]/g, "e2e-sample");
+  return route.replace(/\[[^\]]+\]/g, "e2e-sample");
 }
 
 /** Every page route, as registered (with its [params]). */

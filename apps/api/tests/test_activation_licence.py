@@ -1,4 +1,4 @@
-"""The product licence (/settings/guide/licence): nothing works without a .hawkai licence file (there is no trial).
+"""The product licence (https://docs.cyquake.com/t/licence): nothing works without a .hawkai licence file (there is no trial).
 
 These tests run the real licences, caps and licence gate (the ``real_licence`` marker keeps conftest from
 patching them out), with the clock injected through activation_service.now_ms. Licences are signed with a keypair

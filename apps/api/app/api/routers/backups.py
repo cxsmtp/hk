@@ -39,9 +39,9 @@ admin_only = require_permission("backup.manage")
 #: Writes change the whole server: only its administrators (app/core/installation.py).
 installation_admin = require_installation_admin("backup.manage")
 
-#: A backup uploaded on the page: 200 MB at most (a larger one is restored on the server, /settings/guide/install).
+#: A backup uploaded on the page: 200 MB at most (a larger one is restored on the server, https://docs.cyquake.com/t/install).
 MAX_RESTORE_UPLOAD_BYTES = 200 * 1024 * 1024
-TOO_LARGE = "That backup is too large to upload here (200 MB at most). Restore it on the server itself with python -m app.cli.restore (/settings/guide/backups)."
+TOO_LARGE = "That backup is too large to upload here (200 MB at most). Restore it on the server itself with python -m app.cli.restore (https://docs.cyquake.com/t/backups)."
 NO_KEY = "This server has no backup key: backup encryption has not been turned on."
 READINESS_FILE = "readiness.json"
 

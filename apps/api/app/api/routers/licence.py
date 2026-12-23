@@ -1,4 +1,4 @@
-"""The product licence (app/services/activation_service.py, /settings/guide/licence).
+"""The product licence (app/services/activation_service.py, https://docs.cyquake.com/t/licence).
 
 - GET /licence: whether Hawk AI works, until when, and this installation's ID. Open to everyone (the licence gate
   lets it through): the deactivation page asks it before anyone signs in.

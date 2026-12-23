@@ -1,4 +1,4 @@
-# Hawk AI in one container: ghcr.io/cxsmtp/hk-appliance (/settings/guide/install). The whole install is
+# Hawk AI in one container: ghcr.io/cxsmtp/hk-appliance (https://docs.cyquake.com/t/install). The whole install is
 #
 #   docker run -d --name hawk-ai --restart unless-stopped -p 443:8443 -p 80:8080 -v hawk-ai:/data \
 #     -e HAWK_HOST=hawk.example.com ghcr.io/cxsmtp/hk-appliance:latest
@@ -129,7 +129,7 @@ RUN groupadd --system --gid 999 postgres && useradd --system --uid 999 --gid 999
   && chmod 0755 /usr/local/bin/hawk /usr/local/bin/hawk-appliance /usr/local/lib/hawk-appliance/migrate /etc/s6-overlay/s6-rc.d/*/run \
   && mkdir -p /data && chmod 0755 /data
 
-# ---- The file list: the appliance's own files, with their SHA-256 (/settings/guide/updates) ---------------------------
+# ---- The file list: the appliance's own files, with their SHA-256 (https://docs.cyquake.com/t/updates) ---------------------------
 # The api and web parts keep their own lists (/workspace/integrity.json, /web/workspace/integrity.json), byte for byte
 # the ones the release workflow signed for those images; this one covers what the appliance adds. The same on amd64 and
 # arm64 (no platform's binary in it). Signed by the release workflow.

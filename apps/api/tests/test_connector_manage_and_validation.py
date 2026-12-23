@@ -1,10 +1,7 @@
 """Integrations: a connector is checked before it is saved (D-005, D-010), can be edited, disabled and deleted by an
-admin (D-004), and each provider's setup link leads to its own guide section (D-011)."""
+admin (D-004), and each provider's setup link leads to its own Knowledge Center section (D-011)."""
 
 from __future__ import annotations
-
-import re
-from pathlib import Path
 
 import pytest
 from sqlalchemy import select
@@ -17,7 +14,13 @@ from app.services.connector_secret_service import decrypt_connector_secrets, enc
 from app.services.integration_connector_service import PROVIDERS, _explain_token_refusal, connector_setup_problems
 from tests.test_connector_vendor_e2e import env  # noqa: F401
 
-GUIDE = Path(__file__).resolve().parents[2] / "web" / "src" / "lib" / "guide" / "topics" / "integrations.ts"
+#: The sections of the Knowledge Center's Integrations topic (https://docs.cyquake.com/t/integrations), whose
+#: anchors the docs site keeps stable: one per provider's setup, shared where one setup serves several.
+INTEGRATIONS_SECTIONS = frozenset({
+    "akamai", "anthropic", "aws", "azure-ai", "chatgpt-enterprise", "checkmarx-one", "crowdstrike", "cyberark", "fortinet",
+    "gemini", "github-copilot", "google-workspace", "jira", "microsoft-365", "microsoft-defender", "netskope", "okta",
+    "openai", "sailpoint", "sentinel-and-splunk", "slack", "vertex-ai", "zscaler",
+})
 TENANT = "11111111-2222-4333-8444-555555555555"
 CLIENT = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 
@@ -176,16 +179,16 @@ def test_microsoft_refusal_is_said_once_without_trace_ids() -> None:
 # ── D-011: one guide section per provider ────────────────────────────────────────────────────────────────────
 
 
-def test_each_providers_setup_link_names_a_section_of_the_guide(env) -> None:
-    sections = set(re.findall(r'^      id: "([a-z0-9-]+)",$', GUIDE.read_text(encoding="utf-8"), flags=re.MULTILINE))
+def test_each_providers_setup_link_names_a_section_of_the_knowledge_center(env) -> None:
     catalog = env["client"].get("/monitoring/connectors/providers", headers=env["headers"], params={"page_size": 200}).json()["items"]
     assert len(catalog) == len(PROVIDERS)
     # Shared only where one setup serves several providers (one app registration, one service account, one Azure app).
     shared = {"microsoft-365", "google-workspace", "azure-ai", "sentinel-and-splunk"}
     seen: dict[str, str] = {}
     for row in catalog:
+        assert row["setup_guide_href"].startswith("https://docs.cyquake.com/t/integrations#"), row["provider_key"]
         anchor = row["setup_guide_href"].split("#", 1)[1]
-        assert anchor in sections, row["provider_key"]
+        assert anchor in INTEGRATIONS_SECTIONS, row["provider_key"]
         if anchor not in shared:
             assert anchor not in seen, (row["provider_key"], seen.get(anchor))
             seen[anchor] = row["provider_key"]

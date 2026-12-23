@@ -29,7 +29,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [hasSession, setHasSession] = useState(false);
   const [sessionReady, setSessionReady] = useState(false);
   useDevRouteWarmup();
-  // A page of a module the licence leaves out says so in its place (/settings/guide/licence).
+  // A page of a module the licence leaves out says so in its place (https://docs.cyquake.com/t/licence).
   const modules = useLicensedModules();
   const pageModule = moduleForConsolePath(pathname);
   const page = pageModule && !moduleLicensed(modules, pageModule) ? <ModuleNotLicensed module={pageModule} /> : children;

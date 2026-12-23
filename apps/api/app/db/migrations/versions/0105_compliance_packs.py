@@ -1,4 +1,4 @@
-"""Framework packs on Settings → Compliance (app/services/compliance_packs, /settings/guide/compliance).
+"""Framework packs on Settings → Compliance (app/services/compliance_packs, https://docs.cyquake.com/t/compliance).
 
 - compliance_attestations: what a tenant's owner or admin recorded about one requirement of a pack: in place (the
   organisation's own process, with where its evidence is) or not applicable (with the reason), until it is due for

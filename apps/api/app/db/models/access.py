@@ -110,7 +110,7 @@ class FirstRunState(Base):
 
 
 class CompliancePolicy(Base):
-    """Settings → Compliance (/settings/guide/compliance, migration 0104): one row, id 1.
+    """Settings → Compliance (https://docs.cyquake.com/t/compliance, migration 0104): one row, id 1.
 
     How long the user activity and connector API activity are kept (never under 180 days: CERT-In's directions of
     28 April 2022; the audit log itself is never deleted), the data location statement shown in About and in the
@@ -157,7 +157,7 @@ class SignInPolicy(Base):
 
     CxMissionZero keeps them in iam.json (policy.passwordReset, policy.twoStepRequired, policy.twoStepResetFor,
     policy.sso). Hawk's identity provider itself (issuer, client id and secret) stays in its OIDC_* configuration;
-    who may sign in through it is kept here (/settings/guide/people-and-access).
+    who may sign in through it is kept here (https://docs.cyquake.com/t/people-and-access).
     """
 
     __tablename__ = "sign_in_policy"

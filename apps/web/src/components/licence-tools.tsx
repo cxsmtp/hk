@@ -9,7 +9,7 @@ import type { LicenceImported } from "@/lib/licence";
 import { errorBody } from "@/lib/api-error";
 
 /**
- * What Settings → Licence and the deactivation page share (/settings/guide/licence): the installation ID with a copy
+ * What Settings → Licence and the deactivation page share (https://docs.cyquake.com/t/licence): the installation ID with a copy
  * button, the licence request to download and send to the owner of Hawk AI, and the upload of the .hawkai licence.
  */
 

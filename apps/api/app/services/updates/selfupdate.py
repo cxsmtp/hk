@@ -1,6 +1,6 @@
 """Self-update of Hawk AI in one container (infra/Dockerfile.appliance): Update now and auto-update, as the updater
 (apps/updater) does them for the multi-container install, when the container was started with the container engine's
-socket at /run/hawk/engine.sock (opt-in: `--self-update` in the install commands, /settings/guide/install).
+socket at /run/hawk/engine.sock (opt-in: `--self-update` in the install commands, https://docs.cyquake.com/t/install).
 
 The API never touches the socket. It checks the version as for any update (the registry's digest, the release
 workflow's signature) and writes request.json in /data/updater, as it does for the updater; the rest is done by root,

@@ -48,5 +48,5 @@ test("the page is under Deployments, admin-only for changes, and calls the API i
   assert.ok(page.includes("view?.canManage") && page.includes("Manage deployments permission"));
   for (const call of ["api.aiSites()", "api.addAiSite(", "api.updateAiSite(", "api.removeAiSite("]) assert.ok(page.includes(call), call);
   for (const route of ['"/extension/ai-sites"', "`/extension/ai-sites/${encodeURIComponent(appId)}`"]) assert.ok(api.includes(route), route);
-  assert.ok(page.includes("/settings/guide/browser-extension-rollout"));
+  assert.ok(page.includes("https://docs.cyquake.com/t/browser-extension-rollout"));
 });

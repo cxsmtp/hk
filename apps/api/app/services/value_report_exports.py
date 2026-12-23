@@ -1,4 +1,4 @@
-"""The POV / value report's exports (app/services/pov_report_service.py, /settings/guide/value-report): made from the
+"""The POV / value report's exports (app/services/pov_report_service.py, https://docs.cyquake.com/t/licence#pov-report): made from the
 report's JSON (live or a frozen snapshot), so an export of a snapshot always shows what was frozen.
 
 - datasheets(): a zip of CSV datasheets, one per section, plus the assumptions;

@@ -10,7 +10,7 @@ export type CommandVariant = { id?: string; label: string; lines: string[]; note
 /**
  * Commands to type on the machine that runs Hawk AI, in one tab per engine or system (Podman first, Docker second),
  * each line with its own Copy button. Every tab is in the page (the ones not chosen hidden), so the printed guide and
- * a page without JavaScript still hold all of them. Settings → Updates and the guide (lib/guide, kind "commands").
+ * a page without JavaScript still hold all of them. Settings → Updates.
  */
 export function CommandTabs({ variants, caption, ui }: { variants: CommandVariant[]; caption?: React.ReactNode; ui?: string }) {
   const [chosen, setChosen] = useState(0);

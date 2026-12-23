@@ -22,7 +22,7 @@ RUN --mount=type=secret,id=ca,required=false \
 
 # ---- The browser extension (extension/), offered on the sign-in page's Downloads (app/services/extension_downloads.py) -----
 # Built once, on the machine that builds (BUILDPLATFORM): the amd64 and arm64 images get the same files, as their file
-# lists must be (/settings/guide/updates). Output: /extension-release/{release.json, package/, hawk-ai-extension.crx}.
+# lists must be (https://docs.cyquake.com/t/updates). Output: /extension-release/{release.json, package/, hawk-ai-extension.crx}.
 # Signing (.github/workflows/release.yml, publish only): the RSA key in the EXTENSION_SIGNING_KEY Actions secret is
 # mounted as the build secret "extension_signing_key", read by extension/scripts/package-release.mjs and never written
 # to a layer; HAWK_EXTENSION_ID is the ID that key must give (it also keys the build cache to the key). Without the
@@ -66,7 +66,7 @@ WORKDIR /workspace/apps/api
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
-# pg_dump and pg_restore, for backups and restores (app/services/pg_tools.py; /settings/guide/backups). PostgreSQL 17's
+# pg_dump and pg_restore, for backups and restores (app/services/pg_tools.py; https://docs.cyquake.com/t/backups). PostgreSQL 17's
 # client (Debian 13's), which dumps and restores the PostgreSQL 16 of deploy/compose.yaml; pinned to the version tested,
 # as the base image is pinned by its digest and the Python packages by their hashes.
 # TODO(owner): pin through snapshot.debian.org, so the build still finds this exact version after a security update.
@@ -110,7 +110,7 @@ COPY simulation_catalog /workspace/simulation_catalog
 COPY --from=extension /extension-release /workspace/extension-release
 # The MCP proxy bundle (stage "mcp-proxy"): HAWK_MCP_PROXY_RELEASE_DIR, read by app/services/mcp_proxy_downloads.py.
 COPY --from=mcp-proxy /mcp-proxy-release /workspace/mcp-proxy-release
-# The version shown in the console and on /health, the terms of use people accept (/settings/guide/install), the licence and
+# The version shown in the console and on /health, the terms of use people accept (https://docs.cyquake.com/t/install), the licence and
 # the version log.
 COPY VERSION TERMS.md LICENSE CHANGELOG.md /workspace/
 
@@ -131,7 +131,7 @@ USER root
 RUN mkdir -p /test-results && chown 1000:1000 /test-results
 USER 1000
 
-# ---- The file list: every file the image ships, with its SHA-256 (/settings/guide/updates) ----------------------------------
+# ---- The file list: every file the image ships, with its SHA-256 (https://docs.cyquake.com/t/updates) ----------------------------------
 # The release workflow signs this exact file (a GitHub build attestation, logged by Sigstore), and the API checks its own
 # files and that signature (Settings → Updates → Software integrity), as CxMissionZero's Dockerfile integrity stage.
 FROM api-base AS integrity

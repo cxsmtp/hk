@@ -15,7 +15,7 @@ import type { LoginResponse } from "@/lib/types";
 import { errorBody } from "@/lib/api-error";
 
 /**
- * The licence page (/settings/guide/licence): until a licence is uploaded (there is no trial), and once it has
+ * The licence page (https://docs.cyquake.com/t/licence): until a licence is uploaded (there is no trial), and once it has
  * expired, every page shows this instead of any feature: that Hawk AI needs a licence (or has been deactivated), with
  * this installation's ID. Anyone can sign in, but nothing else opens; an owner
  * or admin of the server signs in here (the API lets sign-in and the licence routes through) to download the

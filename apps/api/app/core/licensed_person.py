@@ -1,5 +1,5 @@
 """Counting the people who use AI through Hawk AI, and refusing them when the licence is full
-(app/services/licence_usage_service.py, /settings/guide/licence).
+(app/services/licence_usage_service.py, https://docs.cyquake.com/t/licence).
 
 Dependencies for the routes where a person uses AI:
 

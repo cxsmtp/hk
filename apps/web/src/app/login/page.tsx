@@ -24,7 +24,7 @@ import type { LoginResponse } from "@/lib/types";
 import { SignInFrame } from "@/components/sign-in-frame";
 import { errorBody } from "@/lib/api-error";
 
-/** What the sign-in page shows (/settings/guide/people-and-access, CxMissionZero's public/app/session.js). */
+/** What the sign-in page shows (https://docs.cyquake.com/t/people-and-access, CxMissionZero's public/app/session.js). */
 type Box = "signin" | "forgot" | "twostep" | "recovery";
 type Status = { text: string; kind: "ok" | "error" | "" };
 
@@ -40,7 +40,7 @@ export default function LoginPage() {
   // Several workspaces with single sign-on: the email's domain finds the right one (POST /auth/oidc/discover).
   const [ssoByEmail, setSsoByEmail] = useState(false);
   const [ssoStatus, setSsoStatus] = useState("");
-  // First start with FIRST_ADMIN=setup-code (/settings/guide/install): nobody has access yet.
+  // First start with FIRST_ADMIN=setup-code (https://docs.cyquake.com/t/install): nobody has access yet.
   const [setup, setSetup] = useState(false);
   const [setupCode, setSetupCode] = useState("");
   const [setupName, setSetupName] = useState("");

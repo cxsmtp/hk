@@ -16,7 +16,7 @@ import { errorBody } from "@/lib/api-error";
 import { askConfirm } from "@/components/confirm-dialog";
 
 /**
- * Settings → Sign-in, for owners and admins (/settings/guide/people-and-access). The page is FTR Command Center's People → Sign-in
+ * Settings → Sign-in, for owners and admins (https://docs.cyquake.com/t/people-and-access). The page is FTR Command Center's People → Sign-in
  * (ftr-cc-dashboard public/js/people.js `signInTab`): "Forgotten passwords" and "How people sign in", in FTR's
  * panels, wording and autosave. Two panels FTR does not have come from CxMissionZero's People & roles → Sign-in, in
  * the same look: "Two-step sign-in" (require it for everyone) and the people whose two-step sign-in or single sign-on
@@ -178,7 +178,7 @@ export default function SignInSettingsPage() {
                 <div className="panel wide-panel" data-ui="signin-password-rule">
                   <h2>Password rule, idle sign-out and notice</h2>
                   <p className="muted small">
-                    What Dubai&apos;s Information Security Regulation (DESC ISR), the UAE IA Standard and most security policies ask of passwords and sessions; Settings → Compliance applies the recommended baseline in one step (<Link href="/settings/guide/compliance">Guide → Compliance</Link>). A new rule applies to the next password someone chooses; a password older than the days allowed is changed at the next sign-in. Single sign-on accounts follow the identity provider&apos;s rules.
+                    What Dubai&apos;s Information Security Regulation (DESC ISR), the UAE IA Standard and most security policies ask of passwords and sessions; Settings → Compliance applies the recommended baseline in one step (<a href="https://docs.cyquake.com/t/compliance" target="_blank" rel="noopener noreferrer">Knowledge Center → Compliance</a>). A new rule applies to the next password someone chooses; a password older than the days allowed is changed at the next sign-in. Single sign-on accounts follow the identity provider&apos;s rules.
                   </p>
                   <div className="grid g2">
                     <label className="f">

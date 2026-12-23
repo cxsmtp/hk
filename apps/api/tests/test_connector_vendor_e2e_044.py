@@ -853,7 +853,7 @@ def test_new_connectors_are_in_the_catalogue_with_their_forms_and_guide(env, ven
     for key, anchor in expected.items():
         row = by_key[key]
         assert row["supports_live_pull"] is True and not row["is_stub"], key
-        assert row["setup_guide_href"] == f"/settings/guide/integrations{anchor}", key
+        assert row["setup_guide_href"] == f"https://docs.cyquake.com/t/integrations{anchor}", key
         assert row["setup_fields"] and all(field["help"] for field in row["setup_fields"]), key
         assert all(field["target"] == "secrets" for field in row["setup_fields"] if field["kind"].startswith("secret")), key
         assert all(sig["modules"] for sig in row["signals"]), key

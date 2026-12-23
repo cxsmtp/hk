@@ -1,4 +1,4 @@
-"""The POV / value report (app/services/pov_report_service.py, Reports → POV report, /settings/guide/value-report).
+"""The POV / value report (app/services/pov_report_service.py, Reports → POV report, https://docs.cyquake.com/t/licence#pov-report).
 
 Owners and admins of the tenant only (``activation.manage``), scoped to the tenant. Open after the licence has ended
 (app/core/licence_gate.py REPORT_OPEN_PREFIXES), so a POV's report can still be read, frozen and handed over.

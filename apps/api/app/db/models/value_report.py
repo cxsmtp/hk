@@ -1,4 +1,4 @@
-"""The POV / value report (app/services/pov_report_service.py, migration 0128_value_reports, /settings/guide/value-report).
+"""The POV / value report (app/services/pov_report_service.py, migration 0128_value_reports, https://docs.cyquake.com/t/licence#pov-report).
 
 - value_report_snapshots: a report frozen as it was generated (the whole report as JSON), for a tenant and a period:
   the final one made when a POV licence reaches its end, the daily interim ones during a POV, and those an

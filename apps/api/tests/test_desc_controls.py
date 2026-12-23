@@ -1,4 +1,4 @@
-"""DESC ISR / UAE IA / CERT-In controls (/settings/guide/compliance; migration 0104): the password rule (length,
+"""DESC ISR / UAE IA / CERT-In controls (https://docs.cyquake.com/t/compliance; migration 0104): the password rule (length,
 kinds of character, history, expiry), the idle sign-out set from Settings → Sign-in, the sign-in notice, activity
 kept at least 180 days, the clock in /health, the data location in About, the CEF export, the incident report and
 Settings → Compliance."""

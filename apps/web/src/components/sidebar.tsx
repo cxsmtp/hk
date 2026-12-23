@@ -54,7 +54,7 @@ export function Sidebar() {
   // Settings → Branding: the name, the line under it and the logo (FTR brandHtml()).
   const brand = useBranding();
   const inSettings = pathname.startsWith("/settings/");
-  // Menu items of a module the licence leaves out are greyed, with "Not licensed" (/settings/guide/licence).
+  // Menu items of a module the licence leaves out are greyed, with "Not licensed" (https://docs.cyquake.com/t/licence).
   const modules = useLicensedModules();
 
   useEffect(() => {

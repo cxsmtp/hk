@@ -1,4 +1,4 @@
-"""Licensed users (app/services/licence_usage_service.py, /settings/guide/licence).
+"""Licensed users (app/services/licence_usage_service.py, https://docs.cyquake.com/t/licence).
 
 - licence_users: each person seen using AI through Hawk AI (browser extension, desktop guard, gateway calls made for
   a person), once for the whole installation, with when they were first and last seen. A licensed user is one seen

@@ -1,4 +1,4 @@
-"""Settings → Compliance (/settings/guide/compliance; app/services/compliance_service.py).
+"""Settings → Compliance (https://docs.cyquake.com/t/compliance; app/services/compliance_service.py).
 
 - GET /compliance: the controls the software takes part in under DESC ISR v3, the UAE IA Standard and CERT-In's
   directions, each with its status and where its evidence is; the clock; encryption at rest; the settings below.

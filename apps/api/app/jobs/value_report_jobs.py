@@ -1,4 +1,4 @@
-"""The POV report's scheduled snapshots (app/services/pov_report_service.py run_scheduled, /settings/guide/value-report).
+"""The POV report's scheduled snapshots (app/services/pov_report_service.py run_scheduled, https://docs.cyquake.com/t/licence#pov-report).
 
 Every hour: while a POV licence runs, one interim snapshot a day for each active tenant; once the POV licence has
 ended, its final snapshot, once. This task keeps running while Hawk AI is deactivated (a plain Celery task, not a

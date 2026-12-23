@@ -1,4 +1,4 @@
-"""The POV / value report (Reports → POV report, /settings/guide/value-report).
+"""The POV / value report (Reports → POV report, https://docs.cyquake.com/t/licence#pov-report).
 
 What Hawk AI observed, detected and did over a period, and what that is worth, told as a story for decision makers:
 

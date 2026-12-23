@@ -132,7 +132,7 @@ def start() -> None:
         if described["selfSigned"]:
             print(
                 "! [https] Self-signed: traffic is encrypted, but browsers warn. For production upload your certificate under Settings → HTTPS "
-                "(or give TLS_CERT_FILE and TLS_KEY_FILE), or set LETSENCRYPT_DOMAIN. See /settings/guide/https.",
+                "(or give TLS_CERT_FILE and TLS_KEY_FILE), or set LETSENCRYPT_DOMAIN. See https://docs.cyquake.com/t/https.",
                 flush=True,
             )
     m.watch()

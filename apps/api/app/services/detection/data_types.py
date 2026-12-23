@@ -3,7 +3,7 @@ the POV report category it counts under and the extension's redaction placeholde
 
 One table, read by the compliance controls (app/services/compliance_packs/controls.py), the POV report
 (app/services/pov_report_service.py), the output guardrail's high-risk set, GET /detection/coverage and the guide's list
-of supported data types (apps/web/src/lib/guide/topics/data-detection.ts, kept in step by tests).
+of supported data types (https://docs.cyquake.com/t/data-detection).
 """
 
 from __future__ import annotations

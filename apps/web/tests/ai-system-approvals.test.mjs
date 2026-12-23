@@ -76,7 +76,7 @@ test("the page is in the Settings menu under Workflow and calls the approval API
   assert.ok(mayOpen("/settings/approvals", ["settings.manage"]) && mayOpen("/settings/approvals", ["discovery.view"]) && !mayOpen("/settings/approvals", ["dashboard.view"]));
   assert.deepEqual(settingsNav(["discovery.view"]).map((g) => g.label), ["People", "Workflow"]);
   const page = source("app/settings/approvals/page.tsx");
-  for (const text of ['data-ui="settings-approvals"', 'import "../ftr-settings.css"', "Waiting for a decision", "Standing approvals", "Approval policy by risk tier", "Use the defaults", "/settings/guide/ai-system-approvals"]) assert.ok(page.includes(text), text);
+  for (const text of ['data-ui="settings-approvals"', 'import "../ftr-settings.css"', "Waiting for a decision", "Standing approvals", "Approval policy by risk tier", "Use the defaults", "https://docs.cyquake.com/t/ai-system-approvals"]) assert.ok(page.includes(text), text);
   const api = source("lib/api.ts");
   const router = repo("apps/api/app/api/routers/ai_system_approvals.py");
   for (const path of ["/settings/ai-system-approvals", "/ai-system-approvals/{request_id}/decision", "/ai-system-approvals/grants", "/ai-system-approvals/grants/{grant_id}/revoke"]) assert.ok(router.includes(`"${path}"`), path);
@@ -84,7 +84,7 @@ test("the page is in the Settings menu under Workflow and calls the approval API
   assert.match(repo("apps/api/app/api/routers/ai_systems.py"), /@router\.post\("\/\{ai_system_id\}\/approval-requests"\)/);
 });
 
-test("the guide's defaults are the API's", () => {
+test("the approval defaults the Knowledge Center documents hold in the API", () => {
   const service = repo("apps/api/app/services/ai_system_approval_service.py");
   const block = service.slice(service.indexOf("DEFAULT_TIER_RULES"), service.indexOf("class ApprovalWorkflowError"));
   const tiers = {};
@@ -101,23 +101,12 @@ test("the guide's defaults are the API's", () => {
     };
   }
   assert.deepEqual(Object.keys(tiers), ["LOW", "MEDIUM", "HIGH", "CRITICAL", "RESTRICTED"]);
-  const topic = source("lib/guide/topics/approvals.ts");
-  const days = (h) => (h === 8760 ? "1 year" : `${h / 24} days`);
-  const label = { blanket: "Blanket", one_time: "One-time", time_bound: "Time-bound" };
-  const name = { LOW: "Low", MEDIUM: "Medium", HIGH: "High", CRITICAL: "Critical", RESTRICTED: "Restricted" };
+  // No tier lets someone approve their own request by default (https://docs.cyquake.com/t/ai-system-approvals says so).
   for (const [tier, r] of Object.entries(tiers)) {
-    const row = new RegExp(`\\["${name[tier]}", "([^"]+)", "([^"]+)", "([^"]+)", "([^"]+)"\\]`).exec(topic);
-    assert.ok(row, tier);
-    assert.ok(row[1].startsWith(String(r.approvers)), `${tier} approvers`);
     assert.equal(r.self, false, `${tier}: no self-approval by default`);
-    assert.deepEqual(row[2].split(", ").map((s) => s.toLowerCase()), r.roles, `${tier} roles`);
-    const scopes = r.scopes.length === 1 ? `${label[r.scopes[0]]} only` : r.scopes.map((s, i) => (i === 0 ? label[s] : label[s].toLowerCase())).join(", ");
-    assert.equal(row[3], scopes, `${tier} scopes`);
-    assert.ok(row[4].startsWith(label[r.def]), `${tier} default scope`);
-    if (r.scopes.includes("time_bound") && r.def === "time_bound") assert.ok(row[4].includes(days(r.hours)) && row[4].includes(days(r.max)), `${tier} hours`);
+    assert.ok(r.approvers >= 1 && r.scopes.includes(r.def) && r.hours <= r.max, tier);
   }
-  // The schedule the guide promises.
+  // The schedule the Knowledge Center promises.
   assert.match(repo("apps/api/app/jobs/celery_app.py"), /"ai-system-approval-expiry-every-minute": \{\s*"task": "app\.jobs\.enforcement_jobs\.expire_ai_system_approvals",\s*"schedule": 60\.0/);
   assert.match(service, /DEFAULT_REQUEST_TTL_HOURS = 168/);
-  assert.match(topic, /expires after a week/);
 });

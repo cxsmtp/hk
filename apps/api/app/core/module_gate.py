@@ -1,4 +1,4 @@
-"""The module gate (app/services/activation_service.py MODULES, /settings/guide/licence).
+"""The module gate (app/services/activation_service.py MODULES, https://docs.cyquake.com/t/licence).
 
 A v3 licence turns each of Hawk AI's five modules on or off. A request to a route of a module the licence does not
 include is refused here with 403 ``{"module_not_licensed": "<module>", "detail": "..."}``, before any route runs.

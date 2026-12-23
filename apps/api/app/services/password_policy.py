@@ -1,5 +1,5 @@
 """The password rule an administrator sets for the whole installation (Settings → Sign-in → Password rule;
-/settings/guide/compliance), on top of the fixed one in app/services/passwords.py.
+https://docs.cyquake.com/t/compliance), on top of the fixed one in app/services/passwords.py.
 
 What Dubai's Information Security Regulation (DESC ISR, access control), the UAE IA Standard (T5) and most
 customers' own policies ask of passwords, each set in sign_in_policy (migration 0104):

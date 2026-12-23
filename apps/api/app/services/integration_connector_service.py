@@ -2546,39 +2546,39 @@ def list_provider_catalog() -> list[dict[str, Any]]:
         fields = provider_setup_fields(provider.key)
         if fields:
             row["setup_fields"] = fields
-        row["setup_guide_href"] = PROVIDER_SETUP_GUIDES.get(provider.key, "/settings/guide/integrations")
+        row["setup_guide_href"] = PROVIDER_SETUP_GUIDES.get(provider.key, "https://docs.cyquake.com/t/integrations")
         catalog.append(row)
     return catalog
 
 
-#: The guide's section for a provider (apps/web/src/lib/guide/topics/integrations.ts).
+#: The Knowledge Center section for a provider (https://docs.cyquake.com/t/integrations).
 PROVIDER_SETUP_GUIDES: dict[str, str] = {
-    "checkmarx": "/settings/guide/integrations#checkmarx-one",
-    "microsoft_defender": "/settings/guide/integrations#microsoft-defender",
-    **{key: "/settings/guide/integrations#microsoft-365" for key in ("entra_id", "microsoft_365", "outlook", "teams", "onedrive_sharepoint", "office_apps", "power_platform")},
-    "google_workspace": "/settings/guide/integrations#google-workspace",
-    "gmail": "/settings/guide/integrations#google-workspace",
-    "openai": "/settings/guide/integrations#openai",
-    "anthropic": "/settings/guide/integrations#anthropic",
-    "azure_openai": "/settings/guide/integrations#azure-ai",
-    "microsoft_foundry": "/settings/guide/integrations#azure-ai",
-    "aws": "/settings/guide/integrations#aws",
-    "slack": "/settings/guide/integrations#slack",
-    "jira": "/settings/guide/integrations#jira",
-    "crowdstrike": "/settings/guide/integrations#crowdstrike",
-    "netskope": "/settings/guide/integrations#netskope",
-    "zscaler": "/settings/guide/integrations#zscaler",
-    "gemini": "/settings/guide/integrations#gemini",
-    "fortinet": "/settings/guide/integrations#fortinet",
-    "cyberark": "/settings/guide/integrations#cyberark",
-    "sailpoint": "/settings/guide/integrations#sailpoint",
-    "akamai": "/settings/guide/integrations#akamai",
-    "okta": "/settings/guide/integrations#okta",
-    "chatgpt_enterprise": "/settings/guide/integrations#chatgpt-enterprise",
-    "github_copilot": "/settings/guide/integrations#github-copilot",
-    "sentinel": "/settings/guide/integrations#sentinel-and-splunk",
-    "splunk": "/settings/guide/integrations#sentinel-and-splunk",
-    "vertex_ai": "/settings/guide/integrations#vertex-ai",
+    "checkmarx": "https://docs.cyquake.com/t/integrations#checkmarx-one",
+    "microsoft_defender": "https://docs.cyquake.com/t/integrations#microsoft-defender",
+    **{key: "https://docs.cyquake.com/t/integrations#microsoft-365" for key in ("entra_id", "microsoft_365", "outlook", "teams", "onedrive_sharepoint", "office_apps", "power_platform")},
+    "google_workspace": "https://docs.cyquake.com/t/integrations#google-workspace",
+    "gmail": "https://docs.cyquake.com/t/integrations#google-workspace",
+    "openai": "https://docs.cyquake.com/t/integrations#openai",
+    "anthropic": "https://docs.cyquake.com/t/integrations#anthropic",
+    "azure_openai": "https://docs.cyquake.com/t/integrations#azure-ai",
+    "microsoft_foundry": "https://docs.cyquake.com/t/integrations#azure-ai",
+    "aws": "https://docs.cyquake.com/t/integrations#aws",
+    "slack": "https://docs.cyquake.com/t/integrations#slack",
+    "jira": "https://docs.cyquake.com/t/integrations#jira",
+    "crowdstrike": "https://docs.cyquake.com/t/integrations#crowdstrike",
+    "netskope": "https://docs.cyquake.com/t/integrations#netskope",
+    "zscaler": "https://docs.cyquake.com/t/integrations#zscaler",
+    "gemini": "https://docs.cyquake.com/t/integrations#gemini",
+    "fortinet": "https://docs.cyquake.com/t/integrations#fortinet",
+    "cyberark": "https://docs.cyquake.com/t/integrations#cyberark",
+    "sailpoint": "https://docs.cyquake.com/t/integrations#sailpoint",
+    "akamai": "https://docs.cyquake.com/t/integrations#akamai",
+    "okta": "https://docs.cyquake.com/t/integrations#okta",
+    "chatgpt_enterprise": "https://docs.cyquake.com/t/integrations#chatgpt-enterprise",
+    "github_copilot": "https://docs.cyquake.com/t/integrations#github-copilot",
+    "sentinel": "https://docs.cyquake.com/t/integrations#sentinel-and-splunk",
+    "splunk": "https://docs.cyquake.com/t/integrations#sentinel-and-splunk",
+    "vertex_ai": "https://docs.cyquake.com/t/integrations#vertex-ai",
 }
 
 

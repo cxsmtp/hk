@@ -1,4 +1,4 @@
-"""The licence gate (app/services/activation_service.py, /settings/guide/licence).
+"""The licence gate (app/services/activation_service.py, https://docs.cyquake.com/t/licence).
 
 Until a ``.hawkai`` licence for this installation has been imported (there is no trial), and once it has expired,
 Hawk AI does nothing: every request is refused (503, ``deactivated: true``, with ``reason`` "no_licence" or

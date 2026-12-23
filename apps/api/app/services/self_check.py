@@ -278,7 +278,7 @@ class SelfCheck:
 
     @staticmethod
     def mail_ready(db: Session) -> bool:
-        """Email goes out only once the email server is set up and tested (/settings/guide/people-and-access)."""
+        """Email goes out only once the email server is set up and tested (https://docs.cyquake.com/t/people-and-access)."""
 
         from app.services import account_security
 

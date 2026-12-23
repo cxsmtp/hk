@@ -1,5 +1,5 @@
 /**
- * Settings → Compliance (/settings/guide/compliance; apps/api/app/api/routers/compliance.py): how this installation
+ * Settings → Compliance (https://docs.cyquake.com/t/compliance; apps/api/app/api/routers/compliance.py): how this installation
  * stands against the controls of Dubai's Information Security Regulation (DESC ISR v3), the UAE IA Standard and
  * India's CERT-In directions, the clock, encryption at rest, how long activity is kept, and the incident report.
  */
