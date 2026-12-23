@@ -17,7 +17,7 @@ test("the Settings menu has FTR's groups and items, in FTR's order, with Licensi
     ["Workflow", ["AI system approvals"]],
     ["Data protection", ["Exact data match"]],
     ["Alerts & reports", ["Alert destinations", "SIEM streaming", "Scheduled reports"]],
-    ["System", ["General", "Branding", "Email (SMTP)", "Single sign-on", "HTTPS", "Updates", "Backups & health", "Hands-off", "Network & proxy", "Get help", "Guide", "About"]],
+    ["System", ["General", "Branding", "Email (SMTP)", "Single sign-on", "HTTPS", "Updates", "Backups & health", "Hands-off", "Network & proxy", "Get help", "Knowledge center", "About"]],
   ]);
   // Every item is a page.
   for (const group of SETTINGS_GROUPS) for (const item of group.items) assert.ok(existsSync(new URL(`../src/app${item.href}/page.tsx`, import.meta.url)), item.href);
@@ -31,7 +31,7 @@ test("each person sees only what their role allows; the System group only with a
   // An Auditor: the records too.
   assert.deepEqual(labels(settingsNav(["dashboard.view", "audit.view"])), [["People", ["People", "Teams"]], ["Records", ["Audit log", "Connector API activity", "Compliance"]]]);
   // A support desk: Get help, and the Guide and About with it.
-  assert.deepEqual(labels(settingsNav(["support.manage"]))[1], ["System", ["Get help", "Guide", "About"]]);
+  assert.deepEqual(labels(settingsNav(["support.manage"]))[1], ["System", ["Get help", "Knowledge center", "About"]]);
   assert.ok(!mayOpen("/settings/email", ["dashboard.view"]) && mayOpen("/settings/email", ["settings.manage"]) && !mayOpen("/settings/nope", ALL));
   // AI system approvals: owners and admins set the policy; whoever sees the inventory reads it and decides what their
   // role may approve.

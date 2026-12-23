@@ -5,7 +5,7 @@ import test from "node:test";
 import { registerProductionAliases } from "./fixtures/ts-alias-hooks.mjs";
 import { mayOpen, settingsJumpEntries, settingsNav, SETTINGS_PERMISSIONS } from "../src/lib/settings-menu.mjs";
 
-// The administrator's guide (Settings → Guide): its data (src/lib/guide), the page component, the printable file, and
+// The Knowledge center (Settings → Knowledge center, once the Guide): its data (src/lib/guide), the page component, the printable file, and
 // that every setting, command, page and address it names exists in the code it describes.
 registerProductionAliases();
 const { createElement } = await import("react");
@@ -14,7 +14,8 @@ const guide = await import("../src/lib/guide/index.ts");
 const { guideHtml, htmlAnchor } = await import("../src/lib/guide/html.ts");
 const view = await import("../src/components/guide/guide-view.tsx");
 
-const { GUIDE_TOPICS, GUIDE_INTRO, GUIDE_HREF, guideTopic, guideJumpEntries, inlineParts } = guide;
+const { GUIDE_TOPICS, GUIDE_INTRO, GUIDE_HREF, GUIDE_NAME, GUIDE_CATEGORIES, guideTopic, guideJumpEntries, guideCategoryOf, inlineParts } = guide;
+const { searchGuide, searchWords } = await import("../src/lib/guide/search.ts");
 const repo = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 const exists = (path) => existsSync(new URL(`../../../${path}`, import.meta.url));
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
@@ -56,10 +57,10 @@ const links = () =>
     .out.flatMap((text) => inlineParts(text))
     .filter((part) => part.kind === "link");
 
-test("thirteen topics, each with a title, a summary and sections; slugs and anchors unique and safe", () => {
+test("the topics, category by category, each with a title, a summary and sections; slugs and anchors unique and safe", () => {
   assert.deepEqual(
     GUIDE_TOPICS.map((t) => t.slug),
-    ["install", "first-sign-in", "people-and-access", "single-sign-on", "https", "email", "backups", "updates", "licence", "audit-and-evidence", "ai-system-approvals", "red-teaming", "protection-modes", "compliance", "data-detection", "network", "integrations", "alerts-and-siem", "browser-extension-rollout", "self-check-and-help", "troubleshooting"],
+    ["install", "first-sign-in", "licence", "self-check-and-help", "faq", "people-and-access", "single-sign-on", "protection-modes", "data-detection", "ai-system-approvals", "red-teaming", "compliance", "browser-extension-rollout", "network", "https", "email", "integrations", "alerts-and-siem", "backups", "updates", "audit-and-evidence", "sizing", "troubleshooting", "for-employees"],
   );
   const slug = /^[a-z0-9]+(-[a-z0-9]+)*$/;
   for (const topic of GUIDE_TOPICS) {
@@ -118,16 +119,19 @@ test("the page component is one page per topic, made at build time, in FTR's Set
   for (const rule of [".ftr-settings .guide-wrap", ".ftr-settings .guide-toc", "@media (max-width: 1100px)", "@media (max-width: 600px)"]) assert.ok(css.includes(rule), rule);
 });
 
-test("Guide is in the Settings menu under System, by Get help and About, for everyone; Jump to and Get help lead to it", () => {
+test("the Knowledge center is in the Settings menu under System, by Get help and About, for everyone; Jump to and Get help lead to it", () => {
   const ALL = ["settings.manage", "support.manage"];
   const system = settingsNav(ALL).find((g) => g.label === "System").items.map((i) => i.label);
-  assert.deepEqual(system.slice(-3), ["Get help", "Guide", "About"]);
+  assert.equal(GUIDE_NAME, "Knowledge center");
+  assert.deepEqual(system.slice(-3), ["Get help", GUIDE_NAME, "About"]);
   assert.equal(SETTINGS_PERMISSIONS["/settings/guide"], null);
   assert.ok(mayOpen("/settings/guide", []) && mayOpen("/settings/guide", ["dashboard.view"]));
   assert.ok(settingsJumpEntries(ALL).some((e) => e.href === "/settings/guide" && e.sub === "Settings · System"));
   // Jump to (Ctrl K) lists the guide and each topic for everyone, whatever their role.
   const entries = guideJumpEntries();
   assert.equal(entries[0].href, GUIDE_HREF);
+  assert.equal(entries[0].title, GUIDE_NAME);
+  for (const entry of entries.slice(1)) assert.match(entry.title, /^Knowledge center: /);
   for (const topic of GUIDE_TOPICS) assert.ok(entries.some((e) => e.href === `${GUIDE_HREF}/${topic.slug}`), topic.slug);
   assert.match(source("components/jump-to.tsx"), /\.\.\.guideJumpEntries\(\)/);
   for (const page of ["app/help/page.tsx", "app/settings/help/page.tsx"]) assert.match(source(page), /href=\{GUIDE_HREF\} data-guide-link/, page);
@@ -381,14 +385,14 @@ test("Copy buttons read Copied for two seconds once they have copied", () => {
   assert.match(button, /setTimeout\(\(\) => setSaid\(""\), COPIED_MS\)/);
 });
 
-test("each guide page has one h1: the topic's name, or Guide on the first page", () => {
+test("each page has one h1: the topic's name, or Knowledge center on the first page", () => {
   for (const topic of GUIDE_TOPICS) {
     const html = renderToStaticMarkup(createElement(view.GuidePage, { current: topic.slug }, createElement(view.GuideArticle, { topic })));
     const h1 = [...html.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map((m) => m[1]);
     assert.deepEqual(h1, [topic.title.replace(/&/g, "&amp;").replace(/'/g, "&#x27;")], topic.slug);
   }
   const first = renderToStaticMarkup(createElement(view.GuidePage, null, createElement(view.GuideIndex)));
-  assert.deepEqual([...first.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map((m) => m[1]), ["Guide"]);
+  assert.deepEqual([...first.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map((m) => m[1]), ["Knowledge center"]);
 });
 
 test("the install guide's ports are the ones the running container uses, and Settings → Updates fills in its own", () => {
@@ -439,4 +443,107 @@ test("short names for a topic (/settings/guide/people) redirect to the topic ins
     destination: "/settings/guide/people-and-access",
     permanent: false,
   });
+});
+
+test("every topic is in exactly one category, and the categories order the topics, the contents and the first page", () => {
+  assert.deepEqual(
+    GUIDE_CATEGORIES.map((c) => c.title),
+    ["Get started", "Users & access", "Protect", "Roll out", "Integrate", "Operate", "For your employees"],
+  );
+  const listed = GUIDE_CATEGORIES.flatMap((c) => c.slugs);
+  assert.deepEqual(listed, GUIDE_TOPICS.map((t) => t.slug));
+  assert.equal(new Set(listed).size, listed.length);
+  for (const topic of GUIDE_TOPICS) assert.ok(guideCategoryOf(topic.slug), topic.slug);
+  assert.equal(guideCategoryOf("for-employees").id, "for-your-employees");
+  // The first page: a card per category with its topics; the search box above them.
+  const first = renderToStaticMarkup(createElement(view.GuidePage, null, createElement(view.GuideIndex)));
+  for (const category of GUIDE_CATEGORIES) assert.ok(first.includes(`id="${category.id}"`) && first.includes(category.title.replace(/&/g, "&amp;")), category.id);
+  assert.match(first, /<input[^>]*type="search"[^>]*data-guide-search/);
+  // The contents name every category.
+  const page = renderToStaticMarkup(createElement(view.GuidePage, { current: "sizing" }, createElement(view.GuideArticle, { topic: guideTopic("sizing") })));
+  for (const category of GUIDE_CATEGORIES) assert.ok(page.includes(`<span class="guide-toc-cat">${category.title.replace(/&/g, "&amp;")}</span>`), category.id);
+  assert.match(page, /Knowledge center · Operate · /);
+  // Category ids never take a topic's or a section's anchor.
+  for (const category of GUIDE_CATEGORIES) assert.equal(guideTopic(category.id), undefined);
+  // The printed file is grouped the same way, under its new name.
+  const html = guideHtml();
+  assert.match(html, /<title>Hawk AI knowledge center<\/title>/);
+  for (const category of GUIDE_CATEGORIES) assert.ok(html.includes(`id="cat-${category.id}"`), category.id);
+});
+
+test("search finds sections by every word typed, titles first, and links to the section", () => {
+  assert.deepEqual(searchWords(""), []);
+  assert.deepEqual(searchWords("  a "), []);
+  assert.deepEqual(searchWords("Backup KEY backup"), ["backup", "key"]);
+  const key = searchGuide("backup key");
+  assert.ok(key.length > 0);
+  assert.equal(key[0].href, `${GUIDE_HREF}/backups#backup-key`);
+  for (const result of key) assert.match(result.href, new RegExp(`^${GUIDE_HREF}/[a-z0-9-]+(#[a-z0-9-]+)?$`));
+  // Every word must be found; nothing matches nonsense.
+  assert.deepEqual(searchGuide("zzqxv"), []);
+  assert.deepEqual(searchGuide("saml zzqxv"), []);
+  // Text inside tables and commands is found, and the snippet shows it without marks.
+  const workers = searchGuide("API_WORKERS");
+  assert.ok(workers.some((r) => r.href === `${GUIDE_HREF}/sizing#api-workers`));
+  const trial = searchGuide("free trial");
+  assert.ok(trial.some((r) => r.href === `${GUIDE_HREF}/faq#licence`));
+  for (const result of [...key, ...trial]) assert.ok(!/\*\*|\]\(/.test(result.snippet), result.snippet);
+  // Accents and case do not matter; at most 20 results.
+  assert.ok(searchGuide("LICENCE").length > 0);
+  assert.ok(searchGuide("the").length <= 20);
+  assert.match(source("components/guide/guide-search.tsx"), /^"use client";/);
+});
+
+test("the new topics: sizing without prices, the employees' page quoting the extension, and the FAQ linking to full topics", () => {
+  const all = (slug) => {
+    const topic = guideTopic(slug);
+    return [topic.summary, ...topic.sections.flatMap((s) => [s.title, ...s.blocks.flatMap((b) => (b.kind === "p" || b.kind === "note" ? [b.text] : b.kind === "table" ? [...b.head, ...b.rows.flat()] : b.kind === "list" || b.kind === "steps" ? b.items : []))])].join("\n");
+  };
+  const sizing = all("sizing");
+  assert.doesNotMatch(sizing, /US\$|\$\d|€|£|per month|cost/i);
+  for (const row of ["Up to 20", "Up to 50", "Up to 100", "Up to 200", "Up to 500", "Up to 1,000", "Over 1,000"]) assert.ok(sizing.includes(row), row);
+  assert.match(sizing, /99\.96%/);
+  assert.match(repo("deploy/.env.example"), /3 by default, for up to about 200 browsers on 4 CPU cores\. 5 or 6 for 300 or more, on 8 cores/);
+  assert.match(repo("infra/appliance/rootfs/etc/s6-overlay/s6-rc.d/api/run"), /--workers "\$\{API_WORKERS:-3\}"/);
+  assert.match(repo("infra/appliance/rootfs/etc/s6-overlay/s6-rc.d/postgres/run"), /max_connections=200/);
+  assert.match(repo("apps/api/app/core/config.py"), /db_pool_size: int = 20\n\s+db_max_overflow: int = 30/);
+  assert.match(sizing, /up to 50 database connections/);
+  assert.match(sizing, /built-in database allows 200/);
+  // The container does not keep API_WORKERS between creations (not among the settings it remembers).
+  assert.doesNotMatch(repo("infra/appliance/rootfs/usr/local/bin/hawk-appliance").split("REMEMBER = (")[1].split(")")[0], /API_WORKERS/);
+  // Every message the employees' page quotes is the extension's own wording.
+  const employees = all("for-employees");
+  const ui = ["extension/src/ui/banner.ts", "extension/src/ui/account-banner.ts", "extension/src/ui/interstitial.ts", "extension/src/ui/blocked-page-view.ts"].map(repo).join("\n");
+  for (const quoted of [
+    "Security warning for ",
+    "Action blocked for ",
+    "Justification required",
+    "Request review",
+    "Submit & Continue",
+    "Request blocked by enterprise policy",
+    "This AI site is blocked",
+    "Approved AI tools you can use instead",
+    "You are using a personal ",
+    "Hawk AI redacted sensitive data before sending",
+    "Hawk AI protection is not active",
+    "Hawk AI licence is full",
+    "Monitoring mode on ",
+    "Cancel",
+    "Continue",
+    "Sign in",
+  ]) {
+    assert.ok(ui.includes(quoted), `the extension does not say: ${quoted}`);
+    assert.ok(employees.includes(quoted.trim()), `the page does not quote: ${quoted}`);
+  }
+  assert.match(repo("extension/src/content-redaction.ts"), /maxChars = 400/);
+  assert.match(employees, /at most 400 characters/);
+  assert.match(repo("extension/src/content-script.ts"), /Monitor never shows a warning or asks for a justification/);
+  assert.match(repo("extension/src/content-script.ts"), /A file's justification that could not be recorded does not let the file through\./);
+  assert.match(employees, /Gmail, Outlook and Slack/);
+  // The FAQ: every answer links to the topic with the whole answer.
+  for (const section of guideTopic("faq").sections)
+    for (const block of section.blocks.filter((b) => b.kind === "table"))
+      for (const [question, answer] of block.rows) assert.ok(inlineParts(answer).some((p) => p.kind === "link" && p.href.startsWith(`${GUIDE_HREF}/`)), question);
+  const questions = guideTopic("faq").sections.flatMap((s) => s.blocks.flatMap((b) => (b.kind === "table" ? b.rows : [])));
+  assert.ok(questions.length >= 10 && questions.length <= 15, `${questions.length} questions`);
 });

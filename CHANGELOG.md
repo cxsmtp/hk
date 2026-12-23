@@ -2,7 +2,18 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.68 — 2026-12-22 20:46 UTC
+## HK-00.03.69 — pending
+
+**The Guide is now the Knowledge center**, for administrators and for the people Hawk AI protects. It is in the same place (Settings → Knowledge center; its addresses under `/settings/guide` are unchanged) and still needs no server call.
+
+- **Categories**: its first page groups every topic under Get started, Users & access, Protect, Roll out, Integrate, Operate and For your employees, as cards. The contents on the left and the printable file follow the same order.
+- **Search** on the first page: type a few words and the matching sections of every topic are listed, with a line of text around the first match. Each result opens the topic at its section. Every word must be found; titles count most, and the words together as typed count more than apart.
+- **Sizing and capacity** (new topic): the server size for up to 20, 50, 100, 200, 500 and 1,000 people and beyond. Each size says whether it was measured (50 to 200, on 0.3.67) or projected. The topic also gives the load-test results, when to raise `API_WORKERS`, and the database connections each API process can hold.
+- **For your employees** (new topic): a plain-language page to share with staff. It says what the extension does in the browser and on which sites, and what each mode looks like to them. It explains every message they can see, in the extension's own words, with what to do. It covers what is recorded and who can see it, and what to do when something is stopped by mistake.
+- **Frequently asked questions** (new topic): 15 short answers on the licence, data, rollout and running the server, each linking to the full topic.
+- Jump to (Ctrl K), the Get help pages and the Deployments pages now say Knowledge center.
+
+## HK-00.03.68 — 2026-12-22 20:46 UTC · [#111](https://github.com/cxsmtp/hk/pull/111)
 
 **Security: two dependency advisories closed.**
 

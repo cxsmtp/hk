@@ -428,7 +428,7 @@
 .ftr-settings [hidden] { display: none !important; }
 .ftr-settings .img-prev.small svg { color: var(--brand); }
 
-/* ---- Settings → Guide (Hawk's own: the administrator's guide, lib/guide): FTR's head, panels, chips, callouts and
+/* ---- Settings → Knowledge center (Hawk's own, lib/guide; it was the Guide): FTR's head, panels, chips, callouts and
    .set-nav's look for its contents; the contents beside the page from 1101 px, above it below that ------------------ */
 .ftr-settings .guide-wrap { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 18px; align-items: start; margin-top: 12px; }
 .ftr-settings .guide-main { min-width: 0; max-width: 920px; }
@@ -460,9 +460,24 @@
 .ftr-settings .guide-topics { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .ftr-settings .guide-topics li { display: grid; gap: 4px; align-content: start; }
 .ftr-settings .guide-pager { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+/* Categories in the contents and on the first page; the search over every topic (components/guide/guide-search.tsx). */
+.ftr-settings .guide-toc { max-height: calc(100vh - 24px); overflow-y: auto; overscroll-behavior: contain; }
+.ftr-settings .guide-toc-group { display: grid; gap: 2px; margin-top: 6px; }
+.ftr-settings .guide-toc-cat { padding: 4px 10px 0; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.ftr-settings .guide-search { display: grid; gap: 6px; }
+.ftr-settings .guide-search input { width: 100%; font-size: 15px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); }
+.ftr-settings .guide-search input:focus { outline: 2px solid color-mix(in srgb, var(--brand) 45%, transparent); outline-offset: 1px; }
+.ftr-settings .guide-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.ftr-settings .guide-cat { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: color-mix(in srgb, var(--brand) 3%, var(--panel)); scroll-margin-top: 16px; }
+.ftr-settings .guide-cat h2 { margin: 0 0 2px; font-size: 16px; }
+.ftr-settings .guide-cat > p { margin: 0 0 10px; }
+.ftr-settings .guide-cat .guide-topics { grid-template-columns: 1fr; gap: 8px; }
+.ftr-settings .guide-results ol { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; }
+.ftr-settings .guide-results li { display: grid; gap: 3px; padding: 10px 14px; }
+.ftr-settings .guide-results li > span.crumbs { display: inline; }
 @media (max-width: 1100px) {
   .ftr-settings .guide-wrap { grid-template-columns: 1fr; }
-  .ftr-settings .guide-toc { position: static; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+  .ftr-settings .guide-toc { position: static; max-height: none; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
   .ftr-settings .guide-toc ol { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
   .ftr-settings .guide-toc ol > li:has(ul) { grid-column: 1 / -1; }
 }

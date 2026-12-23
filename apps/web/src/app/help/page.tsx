@@ -234,7 +234,7 @@ export default function GetHelpPage() {
             <span className="crumbs">{helpCrumbs(d?.channel)}</span>
           </div>
           <Link className="btn ghost" href={GUIDE_HREF} data-guide-link>
-            Administrator&apos;s guide
+            Knowledge center
           </Link>
         </div>
         {loadError ? (

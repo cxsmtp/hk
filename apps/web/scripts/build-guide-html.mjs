@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The administrator's guide (Settings → Guide, src/lib/guide) as one self-contained, printable HTML file, from the same
+// The Knowledge center (Settings → Knowledge center, src/lib/guide) as one self-contained, printable HTML file, from the same
 // data as the console pages. The file is not part of the repository: give where to write it.
 //
 //   node scripts/build-guide-html.mjs <output.html>
