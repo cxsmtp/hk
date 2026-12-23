@@ -2334,6 +2334,8 @@ export type Connector = {
   item_counts?: Record<string, number>;
   items_href?: string;
   setup_guide_href?: string;
+  /** Microsoft Defender: the permissions and parts found by the last pull (see src/lib/defender-status.ts). */
+  defender_status?: import("./defender-status").DefenderStatus | null;
 };
 
 /** PATCH /monitoring/connectors/{id}: what changes (an empty value removes a setting or a secret). */
@@ -4455,6 +4457,8 @@ export type ConnectorProviderCatalogItem = {
   }>;
   setup_fields?: ConnectorSetupField[];
   setup_guide_href?: string;
+  /** Microsoft Defender: every permission the connector uses (Graph and WindowsDefenderATP), required or optional. */
+  permissions?: Array<{ part: string; label: string; api: string; permission: string; also?: string[]; required: boolean }>;
 };
 
 export type MaturityRow = {

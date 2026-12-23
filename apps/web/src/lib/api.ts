@@ -2752,13 +2752,18 @@ export const api = {
     create_connector?: boolean;
     enabled?: boolean;
     polling_interval_minutes?: number;
-    credential_mode?: "client_secret" | "client_assertion";
+    credential_mode?: "client_secret" | "certificate" | "client_assertion";
     client_secret?: string;
+    /** credential_mode "certificate": the app registration's certificate and its private key (PEM). */
+    certificate_pem?: string;
+    private_key_pem?: string;
     client_assertion?: string;
     client_assertion_type?: string;
     state?: string;
     /** Microsoft Defender only: the Defender for Endpoint API server (global, us, eu, uk, au, swa, ina, aea) or off. */
     defender_endpoint_region?: string;
+    /** Microsoft Defender only: the Microsoft cloud (commercial, gcc, gcc_high, dod). */
+    defender_cloud?: string;
   }) => request<ConnectorBootstrapResponse>("/monitoring/connectors/bootstrap/microsoft", {
     method: "POST",
     body: JSON.stringify(payload),

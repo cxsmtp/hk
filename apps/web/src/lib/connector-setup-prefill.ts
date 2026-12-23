@@ -123,7 +123,17 @@ export const MICROSOFT_GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-
 
 /** The Microsoft Graph form, checked before anything is sent (Microsoft answers a malformed ID with AADSTS90013). The
  * API checks the same (build_microsoft_admin_consent_url). */
-export function microsoftGraphFormProblems(values: { tenantId: string; clientId: string; redirectUri: string; clientSecret?: string; needSecret?: boolean }): string[] {
+export function microsoftGraphFormProblems(values: {
+  tenantId: string;
+  clientId: string;
+  redirectUri: string;
+  clientSecret?: string;
+  needSecret?: boolean;
+  /** Certificate sign-in (HK-00.03.71): the PEM certificate and its PEM private key instead of a client secret. */
+  credentialMode?: "client_secret" | "certificate";
+  certificatePem?: string;
+  privateKeyPem?: string;
+}): string[] {
   const problems: string[] = [];
   const tenant = values.tenantId.trim();
   const client = values.clientId.trim();
@@ -134,7 +144,14 @@ export function microsoftGraphFormProblems(values: { tenantId: string; clientId:
   else if (!MICROSOFT_GUID.test(client)) problems.push("Application client ID: a GUID such as 00000000-0000-0000-0000-000000000000, from the app registration's Overview page");
   if (!redirect) problems.push("Registered redirect URI: required");
   else if (!/^https:\/\//i.test(redirect) && !/^http:\/\/(localhost|127\.0\.0\.1)([:/]|$)/i.test(redirect)) problems.push("Registered redirect URI: must start with https://");
-  if (values.needSecret && !String(values.clientSecret ?? "").trim()) problems.push("Client secret: required");
+  if (values.needSecret && values.credentialMode === "certificate") {
+    const certificate = String(values.certificatePem ?? "").trim();
+    const key = String(values.privateKeyPem ?? "").trim();
+    if (!certificate) problems.push("Certificate: required (PEM, -----BEGIN CERTIFICATE-----)");
+    else if (!certificate.includes("-----BEGIN CERTIFICATE-----")) problems.push("Certificate: paste the PEM certificate (-----BEGIN CERTIFICATE-----), not the .cer file's bytes or its thumbprint");
+    if (!key) problems.push("Private key: required (the PEM text that starts with BEGIN PRIVATE KEY)");
+    else if (!/-----BEGIN (RSA |EC )?PRIVATE KEY-----/.test(key)) problems.push("Private key: paste the unencrypted PEM private key (the text that starts with BEGIN PRIVATE KEY)");
+  } else if (values.needSecret && !String(values.clientSecret ?? "").trim()) problems.push("Client secret: required");
   return problems;
 }
 

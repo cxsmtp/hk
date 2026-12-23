@@ -82,9 +82,11 @@ def certificate_thumbprint(certificate_pem: str, *, algorithm: str = "sha1") -> 
     return hashlib.new(algorithm, der).hexdigest().upper()
 
 
-def build_client_assertion(credentials: GraphCredentials, *, now: float | None = None) -> str:
+def build_client_assertion(credentials: GraphCredentials, *, now: float | None = None, audience: str | None = None) -> str:
     """A signed JWT client assertion for the certificate credential (Microsoft identity platform: certificate
-    credentials). Header carries ``x5t#S256`` and ``x5t`` (base64url thumbprints); signed RS256 with the private key."""
+    credentials). Header carries ``x5t#S256`` and ``x5t`` (base64url thumbprints); signed RS256 with the private key.
+    ``audience`` is the token endpoint the assertion is sent to (login.microsoftonline.us for US Government clouds);
+    by default the commercial one."""
 
     import jwt  # PyJWT, already a dependency
 
@@ -99,7 +101,7 @@ def build_client_assertion(credentials: GraphCredentials, *, now: float | None =
     x5t256 = base64.urlsafe_b64encode(hashlib.sha256(der).digest()).decode("ascii").rstrip("=")
     issued = int(now if now is not None else time.time())
     claims = {
-        "aud": f"{LOGIN_BASE}/{credentials.directory_tenant_id}/oauth2/v2.0/token",
+        "aud": audience or f"{LOGIN_BASE}/{credentials.directory_tenant_id}/oauth2/v2.0/token",
         "iss": credentials.client_id,
         "sub": credentials.client_id,
         "jti": str(uuid.uuid4()),

@@ -98,6 +98,11 @@ class Vendors:
             _mde_alert("da-mde-2", now - timedelta(hours=3), "Medium"),
         ]
         self.hunting_queries: list[str] = []
+        # HK-00.03.71: more Graph alerts on the first page, certificate sign-in, a token revoked early, paging.
+        self.extra_graph_alerts: list[dict[str, Any]] = []
+        self.ms_assertions: list[str] = []  # client assertions received (certificate sign-in)
+        self.mde_revoke_once = False  # the next Defender for Endpoint read answers 401 to the token it was sent
+        self.mde_machines_next: str | None = None  # where /api/machines' first page says the next page is
 
 
 VENDORS: Vendors
@@ -153,26 +158,38 @@ def _handler_factory(vendors: Vendors):
                 if form.get("grant_type") != "client_credentials" or grant is None:
                     return self._send(401, {"error": "unauthorized_client", "error_description": "Invalid client or Invalid client credentials"})
                 return self._send(200, {"access_token": f"cx-{grant}", "expires_in": 1800, "token_type": "Bearer"})
-            if host == "login.microsoftonline.com":
+            if host in {"login.microsoftonline.com", "login.microsoftonline.us"}:
                 tenant = parts.path.strip("/").split("/")[0]
                 if tenant != vendors.ms_tenant:
                     return self._send(400, {"error": "invalid_request", "error_description": f"AADSTS90002: Tenant '{tenant}' not found."})
                 scope = form.get("scope")
-                if scope not in {"https://graph.microsoft.com/.default", "https://api.securitycenter.microsoft.com/.default"}:
+                # Each cloud signs in for its own resources only.
+                scopes = (
+                    {"https://graph.microsoft.us/.default", "https://dod-graph.microsoft.us/.default", "https://api-gov.securitycenter.microsoft.us/.default"}
+                    if host == "login.microsoftonline.us"
+                    else {"https://graph.microsoft.com/.default", "https://api.securitycenter.microsoft.com/.default", "https://api-gcc.securitycenter.microsoft.us/.default"}
+                )
+                if scope not in scopes:
                     return self._send(400, {"error": "invalid_scope", "error_description": "AADSTS70011: invalid scope"})
-                if form.get("client_secret") != vendors.ms_secret:
+                if form.get("client_assertion"):
+                    assertion = form["client_assertion"]
+                    claims = _claims("Bearer " + assertion)
+                    if form.get("client_assertion_type") != "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" or claims.get("aud") != f"https://{host}/{tenant}/oauth2/v2.0/token" or claims.get("sub") != form.get("client_id"):
+                        return self._send(401, {"error": "invalid_client", "error_description": "AADSTS700027: Client assertion failed signature validation.\r\nTrace ID: x"})
+                    vendors.ms_assertions.append(assertion)
+                elif form.get("client_secret") != vendors.ms_secret:
                     return self._send(401, {"error": "invalid_client", "error_description": "AADSTS7000215: Invalid client secret provided. Ensure the secret being sent in the request is the client secret value, not the client secret ID.\r\nTrace ID: x"})
-                if scope == "https://api.securitycenter.microsoft.com/.default":
+                if "securitycenter" in str(scope):
                     vendors.mde_token_requests += 1
                     if not vendors.mde_enabled:
                         return self._send(400, {"error": "invalid_resource", "error_description": "AADSTS500011: The resource principal named https://api.securitycenter.microsoft.com was not found in the tenant named Contoso.\r\nTrace ID: x"})
                     if vendors.mde_opaque_token:
                         return self._send(200, {"access_token": "opaque-mde", "expires_in": 3599, "token_type": "Bearer"})
-                    token = _jwt({"aud": "https://api.securitycenter.microsoft.com", "roles": sorted(vendors.mde_roles)})
+                    token = _jwt({"aud": str(scope).removesuffix("/.default"), "roles": sorted(vendors.mde_roles), "n": vendors.mde_token_requests})
                     return self._send(200, {"access_token": token, "expires_in": 3599, "token_type": "Bearer"})
-                token = _jwt({"aud": "https://graph.microsoft.com", "roles": sorted(vendors.ms_roles)})
+                token = _jwt({"aud": str(scope).removesuffix("/.default"), "roles": sorted(vendors.ms_roles)})
                 return self._send(200, {"access_token": token, "expires_in": 3599, "token_type": "Bearer"})
-            if host == "graph.microsoft.com" and parts.path == "/v1.0/security/runHuntingQuery":
+            if host in GRAPH_HOSTS and parts.path == "/v1.0/security/runHuntingQuery":
                 roles = _roles(str(self.headers.get("Authorization") or ""))
                 if "ThreatHunting.Read.All" not in roles:
                     return self._send(403, {"error": {"code": "Forbidden", "message": "Missing application roles. API required roles: ThreatHunting.Read.All."}})
@@ -237,10 +254,12 @@ def _handler_factory(vendors: Vendors):
                 return self._send(404, {"message": "not found"})
             if _is_mde(host):
                 return self._mde_get(host, parts, query, auth)
-            if host == "graph.microsoft.com":
+            if host in GRAPH_HOSTS:
                 roles = _roles(auth)
                 if not auth.startswith("Bearer ey"):
                     return self._send(401, {"error": {"code": "InvalidAuthenticationToken", "message": "Access token is empty."}})
+                if _claims(auth).get("aud") != f"https://{host}":
+                    return self._send(401, {"error": {"code": "InvalidAuthenticationToken", "message": "Invalid audience."}})
                 if parts.path == "/v1.0/security/alerts_v2":
                     if "SecurityAlert.Read.All" not in roles:
                         return self._send(403, {"error": {"code": "Forbidden", "message": "Missing application roles. API required roles: SecurityAlert.Read.All, SecurityAlert.ReadWrite.All."}})
@@ -249,9 +268,9 @@ def _handler_factory(vendors: Vendors):
                     return self._send(
                         200,
                         {
-                            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#security/alerts_v2",
-                            "@odata.nextLink": "https://graph.microsoft.com/v1.0/security/alerts_v2?$top=100&$skiptoken=page2",
-                            "value": [_alert(1), _alert(2)],
+                            "@odata.context": f"https://{host}/v1.0/$metadata#security/alerts_v2",
+                            "@odata.nextLink": f"https://{host}/v1.0/security/alerts_v2?$top=100&$skiptoken=page2",
+                            "value": [_alert(1), _alert(2), *vendors.extra_graph_alerts],
                         },
                     )
                 if parts.path == "/v1.0/security/incidents":
@@ -267,8 +286,14 @@ def _handler_factory(vendors: Vendors):
             if not (auth.startswith("Bearer ey") or auth == "Bearer opaque-mde"):
                 return self._send(401, {"error": {"code": "Unauthorized", "message": "Unauthorized"}})
             claims = _claims(auth)
-            if auth.startswith("Bearer ey") and claims.get("aud") != "https://api.securitycenter.microsoft.com":
+            expected_aud = f"https://{host}" if host.endswith(".securitycenter.microsoft.us") else "https://api.securitycenter.microsoft.com"
+            if auth.startswith("Bearer ey") and claims.get("aud") != expected_aud:
                 return self._send(403, {"error": {"code": "Forbidden", "message": "The token audience is not valid for this API."}})
+            if vendors.mde_revoke_once:
+                vendors.mde_revoke_once = False
+                vendors.mde_revoked = auth
+            if auth == getattr(vendors, "mde_revoked", None):
+                return self._send(401, {"error": {"code": "Unauthorized", "message": "The access token has been revoked."}})
             roles = _roles(auth, mde=vendors)
             path = parts.path
             throttle = vendors.mde_throttle.get(path)
@@ -287,7 +312,8 @@ def _handler_factory(vendors: Vendors):
                     return self._send(404, {"error": {"code": "NotFound", "message": "No machines found"}})
                 if query.get("$skiptoken") == "m2":
                     return self._send(200, {"value": [_machine(3)]})
-                return self._send(200, {"@odata.context": f"{base}/api/$metadata#Machines", "@odata.nextLink": f"{base}/api/machines?$top=10000&$skiptoken=m2", "value": [_machine(1), _machine(2)][: int(query.get("$top", 10000))]})
+                next_link = vendors.mde_machines_next or f"{base}/api/machines?$top=10000&$skiptoken=m2"
+                return self._send(200, {"@odata.context": f"{base}/api/$metadata#Machines", "@odata.nextLink": next_link, "value": [_machine(1), _machine(2)][: int(query.get("$top", 10000))]})
             if path in {"/api/machines/SoftwareInventoryByMachine", "/api/machines/SoftwareInventoryNoProductCodeByMachine", "/api/Machines/BrowserExtensionsInventoryByMachine"}:
                 if "Software.Read.All" not in roles:
                     return forbidden("Software.Read.All")
@@ -310,19 +336,28 @@ def _handler_factory(vendors: Vendors):
             if path == "/api/alerts":
                 if not roles & {"Alert.Read.All", "Alert.ReadWrite.All"}:
                     return forbidden("Alert.Read.All")
-                since = None
-                found = re.match(r"lastUpdateTime ge (\S+)$", query.get("$filter", ""))
+                since = until = None
+                found = re.match(r"lastUpdateTime ge (\S+)(?: and lastUpdateTime lt (\S+))?$", query.get("$filter", ""))
                 if found:
                     since = datetime.fromisoformat(found.group(1).replace("Z", "+00:00"))
-                rows = [row for row in vendors.mde_alerts if since is None or datetime.fromisoformat(row["lastUpdateTime"].replace("Z", "+00:00")) >= since]
-                return self._send(200, {"value": rows[: int(query.get("$top", 10000))]})
+                    until = datetime.fromisoformat(found.group(2).replace("Z", "+00:00")) if found.group(2) else None
+
+                def updated(row: dict[str, Any]) -> datetime:
+                    return datetime.fromisoformat(row["lastUpdateTime"].replace("Z", "+00:00"))
+
+                rows = [row for row in vendors.mde_alerts if (since is None or updated(row) >= since) and (until is None or updated(row) < until)]
+                skip = int(query.get("$skip", 0))
+                return self._send(200, {"value": rows[skip : skip + int(query.get("$top", 10000))]})
             return self._send(404, {"error": {"code": "NotFound", "message": "Resource not found"}})
 
     return Handler
 
 
+GRAPH_HOSTS = {"graph.microsoft.com", "graph.microsoft.us", "dod-graph.microsoft.us"}
+
+
 def _is_mde(host: str) -> bool:
-    return host in {"api.security.microsoft.com", "api.securitycenter.microsoft.com"} or host.endswith(".api.security.microsoft.com")
+    return host in {"api.security.microsoft.com", "api.securitycenter.microsoft.com", "api-gcc.securitycenter.microsoft.us", "api-gov.securitycenter.microsoft.us"} or host.endswith(".api.security.microsoft.com")
 
 
 def _claims(auth: str) -> dict[str, Any]:
@@ -1062,6 +1097,237 @@ def test_defender_endpoint_hosts_are_allowed_on_443_only() -> None:
         policy.validate("https://api.security.microsoft.com:8443/api/machines", source="monitoring:microsoft_defender")
     with pytest.raises(OutboundDestinationPolicyError):
         policy.validate("https://evil.example.com/api/machines", source="monitoring:microsoft_defender")
+
+
+# ── HK-00.03.71: Microsoft Defender correct, complete and government-cloud ready ────────────────────────────────
+
+
+def _graph_alert_paths(vendors: Vendors) -> list[str]:
+    from urllib.parse import unquote
+
+    return [unquote(p) for _, h, p in vendors.requests if h in GRAPH_HOSTS and p.startswith("/v1.0/security/alerts_v2")]
+
+
+def _set_config(env: dict, connector_id: str, **values: Any) -> None:
+    with env["SessionLocal"]() as db:
+        row = db.get(Connector, connector_id)
+        row.config = {**row.config, **values}
+        db.commit()
+
+
+def _pull_state(env: dict, connector_id: str) -> dict:
+    with env["SessionLocal"]() as db:
+        return dict((db.get(Connector, connector_id).metadata_json or {}).get("pull_state") or {})
+
+
+def test_defender_ai_risk_signals_are_only_the_alerts_about_ai(env, vendors) -> None:
+    vendors.extra_graph_alerts = [
+        {**_alert(5), "id": "da-5", "providerAlertId": "pa-5", "title": "Possible prompt injection against Microsoft 365 Copilot"},
+        {**_alert(6), "id": "da-6", "providerAlertId": "pa-6", "title": "LLMNR/NBT-NS poisoning detected", "category": "CredentialAccess"},
+        {**_alert(7), "id": "da-7", "providerAlertId": "pa-7", "title": "Suspicious process", "threatDisplayName": "Ollama runtime started by a script"},
+    ]
+    connector_id = _bootstrap_defender(env, vendors, region="off")
+    card = _pull(env, connector_id)
+    assert card["last_pull_status"] == "success", card["last_pull_message"]
+    # Every alert is an alert; only those about AI are AI risk signals ("LLM" is not "LLMNR").
+    assert card["item_counts"]["alerts"] == 7
+    risk = _items(env, connector_id, item_type="ai_risk_signal")["items"]
+    assert sorted(row["external_id"] for row in risk) == ["da-5", "da-7"]
+    # The alerts read is asked once for both, and only for alerts updated since the last pull.
+    first = _graph_alert_paths(vendors)
+    assert len(first) == 2 and "lastUpdateDateTime ge " in first[0] and "lastUpdateDateTime le " in first[0]
+    _pull(env, connector_id)
+    second = _graph_alert_paths(vendors)[len(first)]
+    since = datetime.fromisoformat(re.search(r"lastUpdateDateTime ge (\S+?Z)", second).group(1).replace("Z", "+00:00"))
+    assert datetime.now(timezone.utc) - since < timedelta(hours=1, minutes=5)
+    incidents = [p for _, h, p in vendors.requests if p.startswith("/v1.0/security/incidents")]
+    assert all("lastUpdateDateTime" in p for p in incidents)
+
+
+def test_unordered_graph_reads_are_split_when_capped_and_nothing_is_skipped() -> None:
+    from app.services.integration_connector_service import PROVIDERS, ReadWindow, advance_window, read_window
+
+    alerts = next(m for m in PROVIDERS["microsoft_defender"].signal_mappings if m.signal_key == "alerts")
+    assert alerts.cursor_order == "none" and alerts.cursor_field == "lastUpdateDateTime"
+    now = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+    start = now - timedelta(days=4)
+    # Capped: the first half of the window is read next, then the rest.
+    state = advance_window(alerts, ReadWindow(since=start, until=now), {"complete": False}, now=now)
+    assert state == {"since": "2026-12-19T12:00:00Z", "until": "2026-12-21T12:00:00Z", "split": True}
+    window = read_window(state, now=now, lookback_days=7)
+    assert window.split and window.until == now - timedelta(days=2)
+    state = advance_window(alerts, window, {"complete": True}, now=now)
+    assert state == {"since": "2026-12-21T12:00:00Z"}  # on from the end of the piece read, up to now
+    window = read_window(state, now=now, lookback_days=7)
+    assert window.until == now and not window.split
+    state = advance_window(alerts, window, {"complete": True}, now=now)
+    assert state == {"since": "2026-12-23T11:00:00Z"}  # done: an hour of overlap
+    # A minute that holds more than the cap: its first records are kept and the read goes on.
+    tiny = ReadWindow(since=now - timedelta(seconds=50), until=now - timedelta(seconds=10), split=True)
+    assert advance_window(alerts, tiny, {"complete": False}, now=now) == {"since": "2026-12-23T11:59:50Z"}
+
+
+def test_defender_endpoint_alerts_capped_read_is_split_and_none_is_lost(env, vendors) -> None:
+    now = datetime.now(timezone.utc)
+    vendors.mde_alerts = [_mde_alert("da-mde-old", now - timedelta(days=20), "High"), _mde_alert("da-mde-new", now - timedelta(hours=3), "Low")]
+    connector_id = _bootstrap_defender(env, vendors)
+    _set_config(env, connector_id, max_alerts=1)
+    card = _pull(env, connector_id)
+    assert card["last_pull_status"] == "partial"
+    assert "more than 1 alerts were updated between" in card["last_pull_message"] and "smaller windows" in card["last_pull_message"]
+    state = _pull_state(env, connector_id)
+    assert state["alerts_until"] and state["alerts_since"] < state["alerts_until"]
+    # The first half, then the rest: both alerts arrive, each read below the cap.
+    _pull(env, connector_id)
+    card = _pull(env, connector_id)
+    assert card["last_pull_status"] == "success", card["last_pull_message"]
+    assert {row["external_id"] for row in _items(env, connector_id, item_type="endpoint_alert")["items"]} == {"da-mde-old", "da-mde-new"}
+    state = _pull_state(env, connector_id)
+    assert "alerts_until" not in state
+    assert datetime.now(timezone.utc) - datetime.fromisoformat(state["alerts_since"].replace("Z", "+00:00")) < timedelta(hours=1, minutes=5)
+    reads = _mde_requests(vendors, "/api/alerts?")
+    assert all("lastUpdateTime+lt+" in path for path in reads)
+
+
+def test_defender_endpoint_alert_also_in_graph_is_kept_once(env, vendors) -> None:
+    vendors.extra_graph_alerts = [{**_alert(5), "id": "da-mde-2", "providerAlertId": "da-mde-2", "serviceSource": "microsoftDefenderForEndpoint"}]
+    connector_id = _bootstrap_defender(env, vendors)
+    card = _pull(env, connector_id)
+    assert card["last_pull_status"] == "success", card["last_pull_message"]
+    assert card["item_counts"]["alerts"] == 5 and card["item_counts"]["endpoint_alert"] == 1
+    assert {row["external_id"] for row in _items(env, connector_id, item_type="endpoint_alert")["items"]} == {"da-mde-1"}
+    first = next(row for row in _items(env, connector_id, item_type="alerts")["items"] if row["external_id"] == "da-1")
+    assert first["details"]["providerAlertId"] == "pa-1"
+
+
+def test_defender_us_government_cloud_signs_in_and_reads_there(env, vendors) -> None:
+    catalog = env["client"].get("/monitoring/connectors/providers", headers=env["headers"]).json()["items"]
+    defender = next(row for row in catalog if row["provider_key"] == "microsoft_defender")
+    cloud = next(field for field in defender["setup_fields"] if field["key"] == "defender_cloud")
+    assert [o["value"] for o in cloud["options"]] == ["commercial", "gcc", "gcc_high", "dod"]
+
+    vendors.ms_roles = {"SecurityAlert.Read.All", "SecurityIncident.Read.All", "ThreatHunting.Read.All"}
+    response = env["client"].post(
+        "/monitoring/connectors/bootstrap/microsoft",
+        headers=env["headers"],
+        json={"name": "Defender (GCC High)", "provider_key": "microsoft_defender", "tenant_id": vendors.ms_tenant, "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "redirect_uri": "https://hawk.localhost:3443/integrations", "client_secret": vendors.ms_secret, "defender_cloud": "gcc_high"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    connector_id = body["connector_id"]
+    assert body["consent_url"].startswith(f"https://login.microsoftonline.us/{vendors.ms_tenant}/adminconsent")
+    card = _pull(env, connector_id)
+    assert card["last_pull_status"] == "success", card["last_pull_message"]
+    assert card["item_counts"] == {"alerts": 4, "incidents": 1, **MDE_COUNTS}
+    hosts = {host for _, host, _ in vendors.requests}
+    assert hosts == {"login.microsoftonline.us", "graph.microsoft.us", "api-gov.securitycenter.microsoft.us"}
+    assert vendors.hunting_queries and vendors.hunting_queries[0].startswith("graph:")
+    status = _pull_state(env, connector_id)["defender"]
+    assert status["cloud"] == "gcc_high" and status["portal"] == "https://security.microsoft.us"
+    assert status["admin_consent_url"] == f"https://login.microsoftonline.us/{vendors.ms_tenant}/adminconsent?client_id=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    test = env["client"].post(f"/monitoring/connectors/{connector_id}/test", headers=env["headers"]).json()
+    assert test["ok"] is True, test
+    sign_in = next(step for step in test["steps"] if step["step"] == "Defender for Endpoint sign-in")
+    assert "api-gov.securitycenter.microsoft.us/.default" in sign_in["message"]
+
+    # GCC: commercial sign-in and Graph, its own Defender for Endpoint API; a cloud that does not exist is refused.
+    vendors.requests.clear()
+    gcc = env["client"].post(
+        "/monitoring/connectors/bootstrap/microsoft",
+        headers=env["headers"],
+        json={"name": "Defender (GCC)", "provider_key": "microsoft_defender", "tenant_id": vendors.ms_tenant, "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "redirect_uri": "https://x/y", "client_secret": vendors.ms_secret, "defender_cloud": "gcc"},
+    ).json()["connector_id"]
+    assert _pull(env, gcc)["last_pull_status"] == "success"
+    assert {host for _, host, _ in vendors.requests} == {"login.microsoftonline.com", "graph.microsoft.com", "api-gcc.securitycenter.microsoft.us"}
+    bad = env["client"].post(
+        "/monitoring/connectors/bootstrap/microsoft",
+        headers=env["headers"],
+        json={"name": "D", "provider_key": "microsoft_defender", "tenant_id": vendors.ms_tenant, "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "redirect_uri": "https://x/y", "client_secret": "s", "defender_cloud": "moon"},
+    )
+    assert bad.status_code == 422 and "defender_cloud" in bad.text
+
+
+def _certificate() -> tuple[str, str]:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "hawk-ai-defender")])
+    now = datetime.now(timezone.utc)
+    cert = x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(1).not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=30)).sign(key, hashes.SHA256())
+    return (
+        cert.public_bytes(serialization.Encoding.PEM).decode(),
+        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode(),
+    )
+
+
+def test_defender_certificate_sign_in_signs_a_fresh_assertion_per_token(env, vendors) -> None:
+    certificate_pem, private_key_pem = _certificate()
+    base = {"name": "Defender (certificate)", "provider_key": "microsoft_defender", "tenant_id": vendors.ms_tenant, "client_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "redirect_uri": "https://x/y", "credential_mode": "certificate"}
+    refused = env["client"].post("/monitoring/connectors/bootstrap/microsoft", headers=env["headers"], json={**base, "certificate_pem": certificate_pem, "private_key_pem": "not a key"})
+    assert refused.status_code == 422 and "could not be read" in refused.text and "not a key" not in refused.text
+    response = env["client"].post("/monitoring/connectors/bootstrap/microsoft", headers=env["headers"], json={**base, "certificate_pem": certificate_pem, "private_key_pem": private_key_pem})
+    assert response.status_code == 200, response.text
+    connector_id = response.json()["connector_id"]
+    card = _pull(env, connector_id)
+    assert card["last_pull_status"] == "success", card["last_pull_message"]
+    assert card["item_counts"] == {"alerts": 4, "incidents": 1, **MDE_COUNTS}
+    # One assertion for the Graph token and one for the Defender for Endpoint token, each signed afresh.
+    assert len(vendors.ms_assertions) == 2 and len(set(vendors.ms_assertions)) == 2
+    assert {_claims("Bearer " + a)["jti"] for a in vendors.ms_assertions}.__len__() == 2
+
+
+def test_defender_endpoint_token_revoked_early_is_replaced_once(env, vendors) -> None:
+    connector_id = _bootstrap_defender(env, vendors)
+    vendors.mde_revoke_once = True
+    card = _pull(env, connector_id)
+    assert card["last_pull_status"] == "success", card["last_pull_message"]
+    assert vendors.mde_token_requests == 2 and card["item_counts"]["device"] == 3
+    # Test connection signs in afresh (a permission consented a minute ago is in the new token).
+    env["client"].post(f"/monitoring/connectors/{connector_id}/test", headers=env["headers"])
+    assert vendors.mde_token_requests == 3
+
+
+def test_defender_endpoint_next_pages_on_another_defender_host_are_followed_others_refused(env, vendors) -> None:
+    vendors.mde_machines_next = "https://api.security.microsoft.com/api/machines?$top=10000&$skiptoken=m2"
+    connector_id = _bootstrap_defender(env, vendors, region="eu")
+    card = _pull(env, connector_id)
+    assert card["last_pull_status"] == "success", card["last_pull_message"]
+    assert card["item_counts"]["device"] == 3
+    assert ("GET", "api.security.microsoft.com", "/api/machines?$top=10000&$skiptoken=m2") in vendors.requests
+
+    vendors.mde_machines_next = "https://evil.example.com/api/machines?$skiptoken=m2"
+    with env["SessionLocal"]() as db:
+        row = db.get(Connector, connector_id)
+        row.metadata_json = {**row.metadata_json, "pull_state": {}}
+        db.commit()
+    card = _pull(env, connector_id)
+    assert card["last_pull_status"] == "partial"
+    assert "Devices: the next page was at an address that is not Defender for Endpoint's (https://evil.example.com)" in card["last_pull_message"]
+    assert not [h for _, h, _ in vendors.requests if h == "evil.example.com"]
+    assert card["item_counts"]["device"] == 2
+
+
+def test_defender_permissions_are_listed_once_and_their_status_is_kept(env, vendors) -> None:
+    catalog = env["client"].get("/monitoring/connectors/providers", headers=env["headers"]).json()["items"]
+    defender = next(row for row in catalog if row["provider_key"] == "microsoft_defender")
+    listed = [(row["api"], row["permission"], row["required"]) for row in defender["permissions"]]
+    assert ("Microsoft Graph", "ThreatHunting.Read.All", False) in listed and ("WindowsDefenderATP", "AdvancedQuery.Read.All", False) in listed
+    assert {p for _, p, required in listed if required} == {"SecurityAlert.Read.All", "SecurityIncident.Read.All", "Machine.Read.All", "Software.Read.All", "Vulnerability.Read.All", "Alert.Read.All"}
+
+    vendors.mde_roles = {"Software.Read.All", "Alert.Read.All"}
+    connector_id = _bootstrap_defender(env, vendors)
+    card = _pull(env, connector_id)
+    status = _pull_state(env, connector_id)["defender"]
+    assert card["defender_status"] == status  # on the card, for the console's status block
+    by_permission = {row["permission"]: row for row in status["permissions"]}
+    assert by_permission["SecurityAlert.Read.All"]["granted"] is True and by_permission["SecurityAlert.Read.All"]["status"] == "ok"
+    assert by_permission["Machine.Read.All"]["granted"] is False and by_permission["Machine.Read.All"]["status"] == "failed"
+    assert by_permission["Software.Read.All"]["granted"] is True and by_permission["Software.Read.All"]["status"] == "ok"
+    assert by_permission["ThreatHunting.Read.All"]["granted"] is False
+    assert status["cloud"] == "commercial" and status["admin_consent_url"].startswith("https://login.microsoftonline.com/")
 
 
 # ── Shared: a connector that cannot start does not break the others ─────────────────────────────────────────────

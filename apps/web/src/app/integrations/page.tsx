@@ -7,6 +7,8 @@ import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";
 import { ConnectorControlRoom } from "@/components/integrations/connector-control-room";
+import { DefenderPermissionList, DefenderPermissionStatus } from "@/components/integrations/defender-permissions";
+import { defenderStatusOf } from "@/lib/defender-status";
 import { DriveAgentAccessSection } from "@/components/integrations/drive-agent-access";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -241,6 +243,12 @@ export default function IntegrationsPage() {
   const [microsoftWorking, setMicrosoftWorking] = useState(false);
   // Microsoft Defender: the Defender for Endpoint API region (catalog setup_fields "defender_endpoint_region").
   const [defenderRegion, setDefenderRegion] = useState("");
+  // Microsoft Defender: the Microsoft cloud (catalog setup_fields "defender_cloud": commercial, GCC, GCC High, DoD).
+  const [defenderCloud, setDefenderCloud] = useState("");
+  // Sign-in with a client secret, or with a certificate and its private key (Hawk AI signs each assertion).
+  const [microsoftCredentialMode, setMicrosoftCredentialMode] = useState<"client_secret" | "certificate">("client_secret");
+  const [microsoftCertificatePem, setMicrosoftCertificatePem] = useState("");
+  const [microsoftPrivateKeyPem, setMicrosoftPrivateKeyPem] = useState("");
   // What the form lacks, said under it (as well as in a toast) until it is fixed.
   const [formProblems, setFormProblems] = useState<string[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "loaded" | "error">("loading");
@@ -394,6 +402,10 @@ export default function IntegrationsPage() {
   }, [chooseProvider, providers]);
 
   const setupFields = useMemo(() => (isMicrosoftProvider ? [] : provider?.setup_fields ?? []), [isMicrosoftProvider, provider]);
+  const defenderCloudField = useMemo(
+    () => (selectedProvider === "microsoft_defender" ? provider?.setup_fields?.find((field) => field.key === "defender_cloud") ?? null : null),
+    [provider, selectedProvider],
+  );
   const defenderRegionField = useMemo(
     () => (selectedProvider === "microsoft_defender" ? provider?.setup_fields?.find((field) => field.key === "defender_endpoint_region") ?? null : null),
     [provider, selectedProvider],
@@ -515,15 +527,29 @@ export default function IntegrationsPage() {
       create_connector: createConnector,
       enabled: true,
       polling_interval_minutes: 15,
-      ...(createConnector ? { client_secret: microsoftClientSecret } : {}),
+      ...(createConnector
+        ? microsoftCredentialMode === "certificate"
+          ? { credential_mode: "certificate" as const, certificate_pem: microsoftCertificatePem, private_key_pem: microsoftPrivateKeyPem }
+          : { client_secret: microsoftClientSecret }
+        : {}),
       ...(selectedProvider === "microsoft_defender" && defenderRegion ? { defender_endpoint_region: defenderRegion } : {}),
+      ...(selectedProvider === "microsoft_defender" && defenderCloud ? { defender_cloud: defenderCloud } : {}),
       state: crypto.randomUUID(),
     };
   }
 
   /** The Graph form's own check, before anything is sent to Microsoft: said under the form and in a toast. */
   function microsoftFormReady(needSecret: boolean): boolean {
-    const problems = microsoftGraphFormProblems({ tenantId: microsoftTenantId, clientId: microsoftClientId, redirectUri: microsoftRedirectUri, clientSecret: microsoftClientSecret, needSecret });
+    const problems = microsoftGraphFormProblems({
+      tenantId: microsoftTenantId,
+      clientId: microsoftClientId,
+      redirectUri: microsoftRedirectUri,
+      clientSecret: microsoftClientSecret,
+      needSecret,
+      credentialMode: microsoftCredentialMode,
+      certificatePem: microsoftCertificatePem,
+      privateKeyPem: microsoftPrivateKeyPem,
+    });
     setFormProblems(problems);
     if (problems.length) toast.error(`Check the form: ${problems.join("; ")}`);
     return !problems.length;
@@ -560,12 +586,14 @@ export default function IntegrationsPage() {
         create_connector: true,
       });
       setMicrosoftClientSecret("");
+      setMicrosoftPrivateKeyPem("");
       if (!saved.connector_id) throw new Error("Microsoft connector was not saved");
       setSelectedConnectorId(saved.connector_id);
       selectedConnectorRef.current = saved.connector_id;
       await pullAndReport(saved.connector_id);
     } catch (error) {
       setMicrosoftClientSecret("");
+      setMicrosoftPrivateKeyPem("");
       const message = error instanceof Error ? error.message : "Microsoft connector verification failed";
       setFormProblems([message]);
       toast.error(message);
@@ -894,7 +922,36 @@ export default function IntegrationsPage() {
             <div><label htmlFor="microsoft-permission-mode" className="text-xs font-medium text-slate-400">Permission profile</label><select id="microsoft-permission-mode" value={microsoftPermissionMode} onChange={(event) => setMicrosoftPermissionMode(event.target.value)} className="mt-1 h-10 w-full rounded-md border border-[#303a50] bg-[#0b1018] px-3 text-sm text-slate-200"><option value="poc_safe">PoC safe</option><option value="standard">Standard</option><option value="full_enterprise">Full enterprise</option></select></div>
           </div>
           <div className="grid gap-3 border-t border-white/[0.06] p-4 lg:grid-cols-[1fr_auto] lg:items-end">
-            <div><label htmlFor="microsoft-client-secret" className="flex items-center gap-2 text-xs font-medium text-slate-400"><KeyRound className="h-3.5 w-3.5" /> Client secret</label><Input id="microsoft-client-secret" className="mt-1" value={microsoftClientSecret} onChange={(event) => setMicrosoftClientSecret(event.target.value)} type="password" autoComplete="new-password" placeholder="Used only for encrypted connector storage" /></div>
+            <div className="grid gap-3" data-ui="microsoft-credential">
+              <div className="max-w-xs">
+                <label htmlFor="microsoft-credential-mode" className="text-xs font-medium text-slate-400">Sign in with</label>
+                <select
+                  id="microsoft-credential-mode"
+                  value={microsoftCredentialMode}
+                  onChange={(event) => setMicrosoftCredentialMode(event.target.value === "certificate" ? "certificate" : "client_secret")}
+                  className="mt-1 h-10 w-full rounded-md border border-[#303a50] bg-[#0b1018] px-3 text-sm text-slate-200"
+                >
+                  <option value="client_secret">Client secret</option>
+                  <option value="certificate">Certificate (recommended for production)</option>
+                </select>
+              </div>
+              {microsoftCredentialMode === "certificate" ? (
+                <div className="grid gap-3 md:grid-cols-2" data-ui="microsoft-certificate">
+                  <div>
+                    <label htmlFor="microsoft-certificate-pem" className="flex items-center gap-2 text-xs font-medium text-slate-400"><KeyRound className="h-3.5 w-3.5" /> Certificate (PEM)</label>
+                    <textarea id="microsoft-certificate-pem" className="mt-1 h-28 w-full rounded-md border border-[#303a50] bg-[#0b1018] p-2 font-mono text-[10px] text-slate-200" value={microsoftCertificatePem} onChange={(event) => setMicrosoftCertificatePem(event.target.value)} placeholder="-----BEGIN CERTIFICATE-----" spellCheck={false} autoComplete="off" />
+                    <p className="mt-1 text-[10px] leading-4 text-slate-500">The certificate uploaded under Certificates &amp; secrets → Certificates.</p>
+                  </div>
+                  <div>
+                    <label htmlFor="microsoft-private-key-pem" className="flex items-center gap-2 text-xs font-medium text-slate-400"><KeyRound className="h-3.5 w-3.5" /> Private key (PEM, unencrypted)</label>
+                    <textarea id="microsoft-private-key-pem" className="mt-1 h-28 w-full rounded-md border border-[#303a50] bg-[#0b1018] p-2 font-mono text-[10px] text-slate-200" value={microsoftPrivateKeyPem} onChange={(event) => setMicrosoftPrivateKeyPem(event.target.value)} placeholder="-----BEGIN PRIVATE KEY-----" spellCheck={false} autoComplete="off" />
+                    <p className="mt-1 text-[10px] leading-4 text-slate-500">Stored encrypted; Hawk AI signs a fresh ten-minute assertion with it for every sign-in and never shows it again.</p>
+                  </div>
+                </div>
+              ) : (
+                <div><label htmlFor="microsoft-client-secret" className="flex items-center gap-2 text-xs font-medium text-slate-400"><KeyRound className="h-3.5 w-3.5" /> Client secret</label><Input id="microsoft-client-secret" className="mt-1" value={microsoftClientSecret} onChange={(event) => setMicrosoftClientSecret(event.target.value)} type="password" autoComplete="new-password" placeholder="Used only for encrypted connector storage" /></div>
+              )}
+            </div>
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={prepareMicrosoftConsent} disabled={microsoftWorking}>Prepare admin consent</Button>
               <Button onClick={saveAndVerifyMicrosoftConnector} disabled={microsoftWorking || loadState !== "loaded" || !provider || provider.is_stub}>Save credentials and verify</Button>
@@ -903,6 +960,20 @@ export default function IntegrationsPage() {
           {microsoftConsentUrl ? <div className="border-t border-cyan-400/15 bg-cyan-400/[0.035] p-4"><a href={microsoftConsentUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-xs font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">Open Microsoft admin consent <ExternalLink className="h-3.5 w-3.5" /></a><p className="mt-2 text-[11px] leading-5 text-slate-400">Microsoft must confirm consent. Returning to Hawk does not itself prove that the permissions were granted; only a successful live pull changes connector evidence.</p>{microsoftScopes.length ? <p className="mt-2 font-mono text-[9px] leading-4 text-slate-500">Requested: {microsoftScopes.join(" · ")}</p> : null}</div> : null}
           {selectedProvider === "microsoft_defender" ? (
             <div className="border-t border-cyan-400/15 p-4 text-[11px] leading-5 text-slate-400" data-ui="defender-permissions">
+              {defenderCloudField ? (
+                <div className="mb-3 max-w-xl" data-ui="defender-cloud">
+                  <label htmlFor="defender-cloud" className="text-xs font-medium text-slate-400">{defenderCloudField.label}</label>
+                  <select
+                    id="defender-cloud"
+                    className="mt-1 h-10 w-full rounded-md border border-[#303a50] bg-[#0b1018] px-3 text-sm text-slate-200"
+                    value={defenderCloud || String(microsoftRepairTarget?.config?.defender_cloud || "") || defenderCloudField.options?.[0]?.value || "commercial"}
+                    onChange={(event) => setDefenderCloud(event.target.value)}
+                  >
+                    {(defenderCloudField.options ?? []).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                  </select>
+                  {defenderCloudField.help ? <p className="mt-1 text-[10px] leading-4 text-slate-500">{defenderCloudField.help}</p> : null}
+                </div>
+              ) : null}
               {defenderRegionField ? (
                 <div className="mb-3 max-w-xl" data-ui="defender-endpoint-region">
                   <label htmlFor="defender-endpoint-region" className="text-xs font-medium text-slate-400">{defenderRegionField.label} (optional)</label>
@@ -917,7 +988,9 @@ export default function IntegrationsPage() {
                   {defenderRegionField.help ? <p className="mt-1 text-[10px] leading-4 text-slate-500">{defenderRegionField.help}</p> : null}
                 </div>
               ) : null}
-              <p><span className="font-semibold text-slate-200">Microsoft Defender reads alerts and incidents through Microsoft Graph,</span> and devices, AI apps installed on them, their vulnerabilities and endpoint alerts through the Defender for Endpoint API, with the same app registration. Add the Microsoft Graph <span className="font-semibold text-slate-200">application</span> permissions <span className="font-mono text-cyan-100">SecurityAlert.Read.All</span> and <span className="font-mono text-cyan-100">SecurityIncident.Read.All</span>, and under APIs my organization uses → <span className="font-mono text-cyan-100">WindowsDefenderATP</span> the application permissions <span className="font-mono text-cyan-100">Machine.Read.All</span>, <span className="font-mono text-cyan-100">Software.Read.All</span>, <span className="font-mono text-cyan-100">Vulnerability.Read.All</span>, <span className="font-mono text-cyan-100">Alert.Read.All</span> and optionally <span className="font-mono text-cyan-100">AdvancedQuery.Read.All</span>; then <span className="font-semibold text-slate-200">Grant admin consent</span>. The permission profile above does not change what Defender asks for.</p>
+              <p><span className="font-semibold text-slate-200">Microsoft Defender reads alerts and incidents through Microsoft Graph,</span> and devices, AI apps installed on them, their vulnerabilities and endpoint alerts through the Defender for Endpoint API, with the same app registration. Add these <span className="font-semibold text-slate-200">application</span> permissions, then <span className="font-semibold text-slate-200">Grant admin consent</span>. The permission profile above does not change what Defender asks for.</p>
+              <DefenderPermissionList permissions={provider?.permissions} />
+              <DefenderPermissionStatus status={defenderStatusOf(microsoftRepairTarget)} />
             </div>
           ) : null}
           {formProblems.length ? <FormProblems problems={formProblems} /> : null}
