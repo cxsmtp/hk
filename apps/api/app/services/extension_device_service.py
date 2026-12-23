@@ -400,7 +400,18 @@ def normalize_facts(payload: dict[str, Any]) -> dict[str, Any]:
         "hardware_source": hardware_source,
         "policy_version": _text(payload.get("policy_version"), 128),
         "device_type": (_text(payload.get("device_type"), 32) or "").lower() or None,
+        # HK-00.03.72: the Microsoft Entra device id (the managed policy's EntraDeviceId, or the endpoint agent's
+        # dsregcmd DeviceId), so the Defender coverage view can match this device to Defender's aadDeviceId exactly.
+        "entra_device_id": _entra_device_id(payload.get("entra_device_id") or payload.get("aad_device_id")),
     }
+
+
+_GUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _entra_device_id(value: Any) -> str | None:
+    text = str(value or "").strip().strip("{}").lower()
+    return text if _GUID_RE.match(text) and text != "00000000-0000-0000-0000-000000000000" else None
 
 
 def map_person(db: Session, *, tenant_id: str, email: str | None) -> str | None:
@@ -448,6 +459,8 @@ def _apply_facts(db: Session, endpoint: DeploymentEndpoint, facts: dict[str, Any
     metadata = dict(endpoint.metadata_json or {})
     metadata["browser_profile"] = facts.get("browser_profile") or metadata.get("browser_profile") or "default"
     metadata.setdefault("source_surface", "browser_extension")
+    if facts.get("entra_device_id"):
+        metadata["entra_device_id"] = facts["entra_device_id"]
     endpoint.metadata_json = metadata
 
 

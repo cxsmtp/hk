@@ -5929,6 +5929,10 @@ def defender_status(
         for part in getattr(endpoint_collection, "truncated", []) or []:
             if parts.get(part) == "ok":
                 parts[part] = "partial"
+    # Sending Hawk AI's blocks to Defender is opt-in (app/services/defender_indicator_service.py): "off" until it is on.
+    from app.services.defender_indicator_service import indicator_settings
+
+    parts["indicators"] = "on" if indicator_settings(connector_config)["enabled"] else "off"
     try:
         key = cloud_key(connector_config)
         cloud = cloud_for(connector_config)

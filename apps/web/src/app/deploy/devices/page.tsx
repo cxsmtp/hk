@@ -30,6 +30,7 @@ import {
   type DeviceListing,
   type ExtensionDevice,
 } from "@/lib/extension-devices";
+import type { DefenderCoverage } from "@/lib/defender-console";
 import { resolvePresentationState } from "@/lib/presentation-state";
 import { askConfirm } from "@/components/confirm-dialog";
 
@@ -39,6 +40,35 @@ const TONE_CLASS: Record<string, string> = {
   critical: "border-rose-500/30 bg-rose-500/10 text-rose-300",
   default: "border-slate-500/30 bg-slate-500/10 text-slate-300",
 };
+
+/** HK-00.03.72: how much of what Microsoft Defender sees has Hawk AI, with the list on the Defender connector. */
+function DefenderCoverageLine() {
+  const [coverage, setCoverage] = useState<DefenderCoverage | null>(null);
+  useEffect(() => {
+    let live = true;
+    api
+      .defenderRolloutCoverage()
+      .then((body) => live && setCoverage(body.coverage))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!coverage || !coverage.active) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#0a0f16] px-4 py-3 text-xs text-slate-300" data-ui="defender-rollout-coverage">
+      <span>
+        <span className="font-semibold text-slate-100">Microsoft Defender:</span> {coverage.summary}
+        {coverage.missing ? ` ${coverage.missing} without Hawk AI.` : ""}
+      </span>
+      {coverage.connector_id ? (
+        <Link href={`/integrations?connector=${encodeURIComponent(coverage.connector_id)}`} className="font-semibold text-cyan-200 underline decoration-cyan-300/40 underline-offset-4">
+          See the devices
+        </Link>
+      ) : null}
+    </div>
+  );
+}
 
 function StatusChip({ device }: { device: ExtensionDevice }) {
   const tone = STATUS_TONES[device.status] || "default";
@@ -148,6 +178,8 @@ export default function BrowserDevicesPage() {
             { label: "Person identified", value: dash ?? `${summary?.identified ?? 0} · ${health?.identifiedPercent ?? 0}%`, tone: "default" },
           ]}
         />
+
+        <DefenderCoverageLine />
 
         <TableFilters actions={<Button variant="outline" onClick={() => setFilters(EMPTY_FILTERS)}>Clear filters</Button>}>
           <FilterLabel label="Search">
