@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.76 — pending
+## HK-00.03.76 — 2026-12-24 05:28 UTC
 
 **Microsoft Defender closes the loop; CrowdStrike at parity.** Defender response actions can now be run from Hawk AI findings, after approval. Hawk AI reads the AI apps Defender for Cloud Apps discovers. CrowdStrike gets coverage, AI alerts and custom IOCs, like Defender.
 
