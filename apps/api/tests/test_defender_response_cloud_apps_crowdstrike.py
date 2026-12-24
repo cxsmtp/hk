@@ -127,8 +127,19 @@ def test_an_action_waits_for_a_second_administrator_then_runs_through_the_seam(e
     assert same.status_code == 403 and "Another administrator" in same.json()["detail"]
     assert not mde.posts
 
-    # With self-approval allowed (one-person tenants), the approval runs it.
+    # Turning self-approval on afterwards does not open the request made while it was off (fixed at request time).
     env["client"].put(f"/monitoring/connectors/{connector_id}/defender/response/settings", headers=env["headers"], json={"allow_self_approval": True})
+    still = env["client"].post(f"/monitoring/connectors/{connector_id}/defender/response/actions/{action['id']}/approve", headers=env["headers"])
+    assert still.status_code == 403 and "was off when it was asked for" in still.json()["detail"]
+    assert not mde.posts
+    rejected = env["client"].post(f"/monitoring/connectors/{connector_id}/defender/response/actions/{action['id']}/reject", headers=env["headers"], json={"reason": "ask again"})
+    assert rejected.status_code == 200 and rejected.json()["state"] == "rejected"
+
+    # A request made with self-approval allowed (one-person tenants): the requester's approval runs it.
+    created = _request(env, connector_id, action="isolate", device_id=MACHINE_A, isolation_type="Selective")
+    assert created.status_code == 201, created.text
+    action = created.json()
+    assert action["allow_self_approval"] is True
     approved = env["client"].post(f"/monitoring/connectors/{connector_id}/defender/response/actions/{action['id']}/approve", headers=env["headers"])
     assert approved.status_code == 200, approved.text
     body = approved.json()
@@ -144,7 +155,7 @@ def test_an_action_waits_for_a_second_administrator_then_runs_through_the_seam(e
     with env["SessionLocal"]() as db:
         audits = [a.action for a in db.scalars(select(AuditLog).where(AuditLog.resource_id == action["id"])).all()]
         assert audits == ["defender.response.requested", "defender.response.approved", "defender.response.succeeded"]
-        nodes = [n.signal_type for n in db.scalars(select(EvidenceNode).where(EvidenceNode.node_type == "defender_response_action")).all()]
+        nodes = [n.signal_type for n in db.scalars(select(EvidenceNode).where(EvidenceNode.node_type == "defender_response_action")).all() if n.payload.get("action_id") == action["id"]]
         assert sorted(nodes) == sorted(["connector.microsoft_defender.response.requested", "connector.microsoft_defender.response.approved", "connector.microsoft_defender.response.succeeded"])
 
 
@@ -155,6 +166,7 @@ def test_a_second_administrator_can_approve(env, mde) -> None:
             tenant_id=env["tenant_id"], connector_id=connector_id, machine_id=MACHINE_B, device_name="desk-2", action="antivirus_scan",
             params={"scan_type": "Full"}, comment="Scan it", requested_by="someone-else", requested_at=NOW, state="pending_approval",
         )
+        row.parameter_hash = drs.parameter_hash(row)
         db.add(row)
         db.commit()
         action_id = row.id
@@ -178,13 +190,40 @@ def test_the_device_comes_only_from_hawk_ais_own_records(env, mde) -> None:
         assert db.scalars(select(DefenderResponseAction)).all() == []
 
 
-def test_a_finding_names_its_device_by_host_name(env, mde) -> None:
-    connector_id = _defender(env, allow_self_approval=True)
+ENTRA_A = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+
+
+def _finding(env: dict, machine_id: str, key: str = "f1") -> str:
     with env["SessionLocal"]() as db:
-        finding = Finding(tenant_id=env["tenant_id"], source_surface="endpoint", ai_tool="ollama", severity="high", finding_type="local_llm", risk_category="shadow_ai", dedupe_key="f1", machine_id="laptop-7")
+        finding = Finding(tenant_id=env["tenant_id"], source_surface="endpoint", ai_tool="ollama", severity="high", finding_type="local_llm", risk_category="shadow_ai", dedupe_key=key, machine_id=machine_id)
         db.add(finding)
         db.commit()
-        finding_id = finding.finding_id
+        return finding.finding_id
+
+
+def test_a_finding_never_picks_a_device_by_the_host_name_it_reports(env, mde) -> None:
+    connector_id = _defender(env, allow_self_approval=True)
+    # A device can call itself anything: "laptop-7" (or the CEO's laptop's name) does not choose the Defender device.
+    for reported in ("laptop-7", "LAPTOP-7.contoso.com"):
+        refused = _request(env, connector_id, action="isolate", finding_id=_finding(env, reported, key=reported))
+        assert refused.status_code == 409, refused.text
+        assert "name the Defender device" in refused.json()["detail"]
+    # The full DNS name is offered as a hint only, never chosen.
+    assert "LAPTOP-7.contoso.com" in refused.json()["detail"]
+    with env["SessionLocal"]() as db:
+        assert db.scalars(select(DefenderResponseAction)).all() == []
+
+
+def test_a_finding_names_its_device_by_the_enrolled_entra_device_id(env, mde) -> None:
+    connector_id = _connector(env, "microsoft_defender", {"defender_response": {"enabled": True, "allow_self_approval": True}})
+    _item(env, connector_id, "device", MACHINE_A, "laptop-7.contoso.com", {"id": MACHINE_A, "computerDnsName": "laptop-7.contoso.com", "aadDeviceId": ENTRA_A})
+    # Another Defender device that claims the same host name does not matter: the Entra device id decides.
+    _item(env, connector_id, "device", MACHINE_B, "laptop-7", {"id": MACHINE_B, "computerDnsName": "laptop-7", "aadDeviceId": "9" * 8 + "-1111-2222-3333-" + "4" * 12})
+    with env["SessionLocal"]() as db:
+        db.add(DeploymentEndpoint(endpoint_id="ep-agent-1", tenant_id=env["tenant_id"], hostname="laptop-7", metadata_json={"entra_device_id": "{" + ENTRA_A.upper() + "}"}))
+        db.add(DeploymentEndpoint(endpoint_id="ep-revoked", tenant_id=env["tenant_id"], hostname="laptop-7", status="revoked", metadata_json={"entra_device_id": ENTRA_A}))
+        db.commit()
+    finding_id = _finding(env, "ep-agent-1")
     created = _request(env, connector_id, action="restrict_app_execution", finding_id=finding_id)
     assert created.status_code == 201, created.text
     assert created.json()["machine_id"] == MACHINE_A and created.json()["finding_id"] == finding_id
@@ -192,6 +231,8 @@ def test_a_finding_names_its_device_by_host_name(env, mde) -> None:
     assert _request(env, connector_id, action="restrict_app_execution", finding_id=finding_id).status_code == 409
     # Naming both, or neither, is refused.
     assert _request(env, connector_id, action="antivirus_scan", finding_id=finding_id, device_id=MACHINE_B).status_code == 400
+    # A revoked enrolment is not a binding.
+    assert _request(env, connector_id, action="antivirus_scan", finding_id=_finding(env, "ep-revoked", key="f2")).status_code == 409
 
 
 def test_a_missing_permission_is_named_and_the_action_fails(env, monkeypatch) -> None:
@@ -326,9 +367,14 @@ def test_a_graph_refusal_is_kept_in_words(env, monkeypatch) -> None:
 
 
 class FakeFalcon:
-    def __init__(self, refuse: set[str] | None = None) -> None:
+    """POST answers the created indicators; PATCH the updated ones (by id); DELETE the ids it deleted. ``keep`` ids are
+    not deleted (answered as an error, as Falcon does for a partial batch); ``fail_patch`` raises on the update."""
+
+    def __init__(self, refuse: set[str] | None = None, keep: set[str] | None = None, fail_patch: Exception | None = None) -> None:
         self.calls: list[tuple[str, str, Any]] = []
         self.refuse = refuse or set()
+        self.keep = keep or set()
+        self.fail_patch = fail_patch
         self.n = 0
 
     def request(self, method: str, path: str, *, json_body: Any = None, what: str) -> dict:
@@ -338,8 +384,18 @@ class FakeFalcon:
             for ioc in json_body["indicators"]:
                 self.n += 1
                 out.append({"value": ioc["value"], "message": "refused"} if ioc["value"] in self.refuse else {"id": f"ioc-{self.n}", "value": ioc["value"], "action": ioc["action"]})
-            return {"resources": out}
-        return {"resources": []}
+            return {"resources": out, "errors": []}
+        if method == "PATCH":
+            if self.fail_patch:
+                raise self.fail_patch
+            return {"resources": [{"id": i["id"], "action": i["action"]} for i in json_body["indicators"]], "errors": []}
+        if method == "DELETE":
+            ids = [part.split("=", 1)[1] for part in path.split("?", 1)[1].split("&")]
+            return {
+                "resources": [i for i in ids if i not in self.keep],
+                "errors": [{"code": 500, "message": f"Failed to delete indicator {i}"} for i in ids if i in self.keep],
+            }
+        return {"resources": [], "errors": []}
 
     def close(self) -> None:
         pass

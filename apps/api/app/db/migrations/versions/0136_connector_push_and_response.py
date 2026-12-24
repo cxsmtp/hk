@@ -3,7 +3,7 @@
 - connector_push_items: one row per connector, kind and value (Defender for Cloud Apps app tags, CrowdStrike IOCs);
   Hawk AI only changes or removes its own.
 - defender_response_actions: Defender for Endpoint machine actions requested from Hawk AI findings, with who asked,
-  who approved and Defender's status.
+  who approved and Defender's status; one open request per connector, device and action (a partial unique index).
 
 Idempotent: tables and indexes are made only when missing.
 """
@@ -18,6 +18,8 @@ revision = "0136_connector_push_and_response"
 down_revision = "0135_prompt_text_privacy"
 branch_labels = None
 depends_on = None
+
+OPEN_STATES_SQL = "state IN ('pending_approval', 'approving', 'submitted', 'in_progress')"
 
 
 def upgrade() -> None:
@@ -62,6 +64,8 @@ def upgrade() -> None:
             sa.Column("finding_id", sa.String(length=64), nullable=True),
             sa.Column("requested_by", sa.String(length=36), nullable=True),
             sa.Column("requested_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+            sa.Column("allow_self_approval", sa.Boolean(), nullable=False, server_default=sa.false()),
+            sa.Column("parameter_hash", sa.String(length=128), nullable=False, server_default=""),
             sa.Column("approved_by", sa.String(length=36), nullable=True),
             sa.Column("approved_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("state", sa.String(length=24), nullable=False, server_default="pending_approval"),
@@ -78,6 +82,17 @@ def upgrade() -> None:
         op.create_index("idx_defender_response_actions_tenant", "defender_response_actions", ["tenant_id", "connector_id", "state"])
     if "idx_defender_response_actions_machine" not in existing:
         op.create_index("idx_defender_response_actions_machine", "defender_response_actions", ["tenant_id", "machine_id"])
+    if "uq_defender_response_open" not in existing:
+        # One open request per connector, device and action (a partial unique index, on PostgreSQL and SQLite).
+        open_states = sa.text(OPEN_STATES_SQL)
+        op.create_index(
+            "uq_defender_response_open",
+            "defender_response_actions",
+            ["connector_id", "machine_id", "action"],
+            unique=True,
+            postgresql_where=open_states,
+            sqlite_where=open_states,
+        )
 
 
 def downgrade() -> None:

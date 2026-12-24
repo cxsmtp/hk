@@ -608,6 +608,26 @@ def microsoft_app_registration_template(
     return MicrosoftAppRegistrationTemplateResponse.model_validate(microsoft_graph_app_registration_template())
 
 
+#: Connector settings that send decisions to a security tool or act on devices. Each has its own route that checks the
+#: values and audits them before and after; the general connector create and update refuse them.
+GUARDED_CONFIG_KEYS = {
+    "defender_indicators": "PUT /monitoring/connectors/{id}/defender/indicators/settings",
+    "defender_response": "PUT /monitoring/connectors/{id}/defender/response/settings",
+    "defender_cloud_apps": "PUT /monitoring/connectors/{id}/defender/cloud-apps/settings",
+    "crowdstrike_iocs": "PUT /monitoring/connectors/{id}/crowdstrike/iocs/settings",
+}
+
+
+def _refuse_guarded_config(config: dict | None) -> None:
+    guarded = sorted(str(key) for key in (config or {}) if str(key) in GUARDED_CONFIG_KEYS)
+    if guarded:
+        routes = "; ".join(f"{key}: {GUARDED_CONFIG_KEYS[key]}" for key in guarded)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"These settings are changed on their own page (Integrations → the connector), not here: {routes}.",
+        )
+
+
 @router.post("/connectors", response_model=ConnectorResponse)
 def create_connector(
     payload: ConnectorCreate,
@@ -616,6 +636,7 @@ def create_connector(
 ):
     if not (payload.name or "").strip():
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Enter a name for the connector.")
+    _refuse_guarded_config(payload.config)
     # A connector that cannot sign in is refused here, in plain words, not saved to fail at its first pull.
     problems = connector_setup_problems(
         (payload.provider_key or payload.connector_type or "").strip(),
@@ -1568,6 +1589,7 @@ def update_connector(
     row = db.scalar(select(Connector).where(Connector.id == connector_id, Connector.tenant_id == ctx.tenant.id))
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+    _refuse_guarded_config(payload.config)
     changed: list[str] = []
     if payload.name is not None and payload.name.strip():
         row.name = payload.name.strip()

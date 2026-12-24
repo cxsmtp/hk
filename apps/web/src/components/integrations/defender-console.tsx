@@ -509,7 +509,7 @@ function ResponseTab({ connectorId }: { connectorId: string }) {
         </label>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={view.settings.allow_self_approval} disabled={busy} onChange={(event) => void run(() => api.saveDefenderResponseSettings(connectorId, { allow_self_approval: event.target.checked }))} />
-          Allow the requester to approve
+          Allow the requester to approve <span className="text-slate-500">(for requests made from now on)</span>
         </label>
       </div>
       {view.settings.enabled ? (

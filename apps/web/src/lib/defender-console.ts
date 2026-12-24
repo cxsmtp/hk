@@ -211,6 +211,7 @@ export type ResponseAction = {
   mde_status: string;
   error: string;
   requested_by: string | null;
+  allow_self_approval?: boolean;
   requested_at: string | null;
   approved_by: string | null;
   approved_at: string | null;

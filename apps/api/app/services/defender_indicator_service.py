@@ -73,8 +73,29 @@ TOO_BROAD = frozenset(
         "amazon.com", "amazonaws.com", "azure.com", "windows.net", "cloud.microsoft", "googleapis.com", "gstatic.com",
         "facebook.com", "meta.com", "x.com", "twitter.com", "linkedin.com", "youtube.com", "yahoo.com", "slack.com",
         "zoom.us", "salesforce.com", "cloudflare.com", "akamaihd.net", "sharepoint.com", "office365.com",
+        # Sign-in and security services: a Block or Warn on any host under these would stop sign-in or the security
+        # tools themselves.
+        "microsoftonline.com", "microsoftonline-p.com", "msauth.net", "msftauth.net", "windows.com", "office.net",
+        "azureedge.net", "msecnd.net", "googleusercontent.com", "icloud.com", "okta.com", "oktapreview.com",
+        "okta-emea.com", "oktacdn.com", "crowdstrike.com", "crowdstrike.mil", "cloudsink.net",
     }
 )
+
+
+def _known_exact_hosts() -> frozenset[str]:
+    from app.services.app_protection_service import KNOWN_AI_APPS
+
+    return frozenset(str(d).strip().lower().removeprefix("*.").strip(".") for spec in KNOWN_AI_APPS.values() for d in spec.get("domains") or [])
+
+
+def too_broad(host: str, tenant_domains: frozenset[str] | set[str] = frozenset()) -> bool:
+    """A site under one of the wide domains above (the domain itself or any host below it), or under the tenant's own
+    domains, unless it is exactly a site Hawk AI knows as an AI app (gemini.google.com, copilot.microsoft.com)."""
+
+    host = str(host or "").strip().lower().strip(".")
+    if not host or host in _known_exact_hosts():
+        return False
+    return any(host == root or host.endswith(f".{root}") for root in TOO_BROAD | set(tenant_domains))
 
 
 class IndicatorSyncError(Exception):
@@ -175,7 +196,7 @@ class Desired:
     reason: str
 
 
-def _indicator_for(raw: str) -> tuple[str, str] | None:
+def _indicator_for(raw: str, tenant_domains: frozenset[str] | set[str] = frozenset()) -> tuple[str, str] | None:
     """(indicatorType, value) for a site Hawk AI decided on, or None when it is not one Defender should get."""
 
     text = str(raw or "").strip().lower()
@@ -186,11 +207,23 @@ def _indicator_for(raw: str) -> tuple[str, str] | None:
     host = host.split(":", 1)[0].strip(".")
     if host.startswith("*."):
         host = host[2:]
-    if not _DOMAIN_RE.match(host) or host in TOO_BROAD:
+    if not _DOMAIN_RE.match(host) or too_broad(host, tenant_domains):
         return None
     if path.strip("/"):
         return "Url", f"https://{host}/{path.strip('/')}"
     return "DomainName", host
+
+
+def _tenant_domains(db: Session, tenant_id: str) -> frozenset[str]:
+    """The tenant's own mail domains (Settings → Account policy → Company domains): never blocked as an AI app."""
+
+    try:
+        from app.services.account_identity_service import get_account_policy
+
+        domains = get_account_policy(db, tenant_id=tenant_id).get("corporate_domains") or []
+    except Exception:  # noqa: BLE001 - no policy yet: only the fixed list applies
+        return frozenset()
+    return frozenset(str(d).strip().lower().removeprefix("@").strip(".") for d in domains if str(d).strip())
 
 
 def desired_indicators(db: Session, *, tenant_id: str, settings: dict[str, Any]) -> tuple[list[Desired], list[str]]:
@@ -202,12 +235,14 @@ def desired_indicators(db: Session, *, tenant_id: str, settings: dict[str, Any])
 
     notes: list[str] = []
     chosen: dict[tuple[str, str], Desired] = {}
+    tenant_domains = _tenant_domains(db, tenant_id)
 
     def offer(site: str, action: str, app_key: str, label: str, reason: str) -> None:
-        found = _indicator_for(site)
+        found = _indicator_for(site, tenant_domains)
         if found is None:
             clean = str(site or "").strip().lower()
-            if clean and clean.split("/", 1)[0] in TOO_BROAD:
+            host = re.sub(r"^[a-z][a-z0-9+.-]*://", "", clean).split("/", 1)[0].split(":", 1)[0].removeprefix("*.")
+            if host and too_broad(host, tenant_domains):
                 notes.append(f"{clean} ({label}) is not sent: a {action} there would reach far more than this AI app.")
             return
         key = found
@@ -325,7 +360,9 @@ def _row(d: Desired, action: str | None = None) -> dict[str, Any]:
 def _needs_approval(connector: Connector, plan: Plan, settings: dict[str, Any]) -> bool:
     meta = connector.metadata_json or {}
     first = not (meta.get("indicator_sync") or {}).get("synced_once")
-    return first or plan.changes > settings["preview_threshold"]
+    # An AI app found only by discovery (not decided by an administrator) is never pushed without one seeing it.
+    discovered = any(d.reason == "unapproved_ai" for d in plan.add) or any(d.reason == "unapproved_ai" and row.action != d.action for row, d in plan.change)
+    return first or discovered or plan.changes > settings["preview_threshold"]
 
 
 def preview(db: Session, *, connector: Connector, now: datetime | None = None) -> dict[str, Any]:

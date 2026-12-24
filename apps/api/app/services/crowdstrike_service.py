@@ -10,9 +10,12 @@
   matched by host name with Hawk AI's own devices, like defender_coverage_service.
 - Custom IOCs: opt in ("Send Hawk AI blocks to CrowdStrike"). Hawk AI's decisions (blocked apps; AI apps not approved)
   become domain IOCs (POST /iocs/entities/indicators/v1; scope "IOC Management: Write"), each one in a ledger
-  (connector_push_items, kind "crowdstrike_ioc"); Hawk AI only changes or removes its own (DELETE
-  /iocs/entities/indicators/v1?ids=...). The first sync, and any that changes more than the preview threshold, waits
-  for an administrator's approval of the previewed plan. Expiring IOCs are renewed half way.
+  (connector_push_items, kind "crowdstrike_ioc"); Hawk AI only changes or removes its own: a changed or renewed IOC
+  is updated in place by its id (PATCH /iocs/entities/indicators/v1), so there is never a moment without it, and one
+  is removed (DELETE /iocs/entities/indicators/v1?ids=...) only from the ledger once CrowdStrike confirms that id.
+  An answer with "errors" is never read as a success. The first sync, any that changes more than the preview
+  threshold, and any that adds an AI app found only by discovery wait for an administrator's approval of the previewed
+  plan. Syncs of one connector run one at a time. Expiring IOCs are renewed half way.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -124,6 +128,9 @@ class FalconClient:
         return token
 
     def request(self, method: str, path: str, *, json_body: Any = None, what: str) -> dict[str, Any]:
+        """The answer's body. Refused (an error) when CrowdStrike answers 4xx/5xx with nothing done; an answer that
+        did part of it keeps its "errors" for the caller, which never reads them as success."""
+
         kwargs: dict[str, Any] = {"headers": {"Authorization": f"Bearer {self.token()}", "Accept": "application/json"}, "timeout": 60.0}
         if json_body is not None:
             kwargs["json"] = json_body
@@ -136,10 +143,16 @@ class FalconClient:
         body = body if isinstance(body, dict) else {}
         if status == 403:
             raise CrowdStrikeError(f"{what}: the API client lacks the scope {IOC_SCOPE} (Falcon console → Support and resources → API clients and keys).", status=status)
+        errors = [e for e in (body.get("errors") or []) if isinstance(e, dict)]
         if status >= 400 and not body.get("resources"):
-            said = "; ".join(str(e.get("message") or "")[:200] for e in (body.get("errors") or []) if isinstance(e, dict))
+            said = "; ".join(str(e.get("message") or "")[:200] for e in errors)
             raise CrowdStrikeError(f"{what}: CrowdStrike answered {status}" + (f" ({said})" if said else "") + ".", status=status)
+        body["errors"] = errors
         return body
+
+
+def _error_text(errors: list[dict[str, Any]]) -> str:
+    return "; ".join(str(e.get("message") or "")[:200] for e in errors if str(e.get("message") or "").strip())[:500]
 
 
 def client_from_connector(connector: Connector, secrets: dict[str, Any], *, destination_policy: Any) -> FalconClient:
@@ -377,7 +390,9 @@ def _plan_for(db: Session, connector: Connector, *, now: datetime) -> tuple[Plan
 
 def _needs_approval(connector: Connector, plan: Plan, settings: dict[str, Any]) -> bool:
     first = not ((connector.metadata_json or {}).get("crowdstrike_ioc_sync") or {}).get("synced_once")
-    return first or plan.changes > settings["preview_threshold"]
+    # An AI app found only by discovery (not decided by an administrator) is never pushed without one seeing it.
+    discovered = any(w.reason == "unapproved_ai" for w in plan.add) or any(w.reason == "unapproved_ai" and row.action != w.ioc_action for row, w in plan.change)
+    return first or discovered or plan.changes > settings["preview_threshold"]
 
 
 def _public(w: Wanted) -> dict[str, Any]:
@@ -433,25 +448,96 @@ def _create(client: FalconClient, items: list[Wanted], expires: datetime) -> dic
     for start in range(0, len(items), BATCH_SIZE):
         batch = items[start : start + BATCH_SIZE]
         body = client.request("POST", "/iocs/entities/indicators/v1", json_body={"comment": "Hawk AI decisions", "indicators": [_ioc(w, expires) for w in batch]}, what="Custom IOCs")
+        wanted = {w.domain for w in batch}
         for row in body.get("resources") or []:
             if not isinstance(row, dict):
                 continue
             value = str(row.get("value") or "").strip().lower()
+            if value not in wanted:
+                continue
             ioc_id = str(row.get("id") or "").strip()
-            results[value] = {"id": ioc_id or None, "failed": not ioc_id, "reason": str(row.get("message") or "")[:500]}
+            said = str(row.get("message") or "")[:500]
+            failed = not ioc_id or bool(said and row.get("message_type") == "error")
+            results[value] = {"id": None if failed else ioc_id, "failed": failed, "reason": said}
+        said = _error_text(body.get("errors") or [])
         for w in batch:
-            results.setdefault(w.domain, {"id": None, "failed": True, "reason": "CrowdStrike did not accept this IOC; the next sync asks again."})
+            results.setdefault(w.domain, {"id": None, "failed": True, "reason": said or "CrowdStrike did not accept this IOC; the next sync asks again."})
     return results
 
 
-def _delete_ids(client: FalconClient, ids: list[str | None]) -> None:
+def _update(client: FalconClient, items: list[tuple[ConnectorPushItem, Wanted]], expires: datetime) -> dict[str, dict[str, Any]]:
+    """Change or renew Hawk AI's own IOCs in place, by the id CrowdStrike gave them (the value and type stay)."""
+
+    results: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(items), BATCH_SIZE):
+        batch = items[start : start + BATCH_SIZE]
+        indicators = []
+        for row, w in batch:
+            ioc = _ioc(w, expires)
+            indicators.append({"id": row.external_id, **{k: ioc[k] for k in ("action", "severity", "platforms", "applied_globally", "source", "description", "expiration")}})
+        body = client.request("PATCH", "/iocs/entities/indicators/v1", json_body={"comment": "Hawk AI decisions", "indicators": indicators}, what="Custom IOCs")
+        by_id = {row.external_id: w.domain for row, w in batch}
+        for answer in body.get("resources") or []:
+            if not isinstance(answer, dict):
+                continue
+            ioc_id = str(answer.get("id") or "").strip()
+            if ioc_id in by_id:
+                results[by_id[ioc_id]] = {"id": ioc_id, "failed": False, "reason": "", "gone": False}
+        errors = body.get("errors") or []
+        said = _error_text(errors)
+        gone = any(int(e.get("code") or 0) == 404 for e in errors)
+        for row, w in batch:
+            # Not confirmed: the IOC keeps its id (it is still there in CrowdStrike unless CrowdStrike says it is not
+            # found) and the next sync asks again.
+            missing = gone and str(row.external_id) in said
+            results.setdefault(w.domain, {"id": None if missing else row.external_id, "failed": True, "reason": said or "CrowdStrike did not confirm this change; the next sync asks again.", "gone": missing})
+    return results
+
+
+def _delete_ids(client: FalconClient, ids: list[str | None]) -> tuple[set[str], str]:
+    """The ids CrowdStrike confirms it deleted (or no longer has), and what it said about the others."""
+
     clean = [i for i in ids if i]
+    confirmed: set[str] = set()
+    said: list[str] = []
     for start in range(0, len(clean), BATCH_SIZE):
         batch = clean[start : start + BATCH_SIZE]
-        client.request("DELETE", "/iocs/entities/indicators/v1?" + "&".join(f"ids={quote(i, safe='')}" for i in batch), what="Custom IOCs")
+        body = client.request("DELETE", "/iocs/entities/indicators/v1?" + "&".join(f"ids={quote(i, safe='')}" for i in batch), what="Custom IOCs")
+        listed = {str(r if not isinstance(r, dict) else r.get("id") or "").strip() for r in (body.get("resources") or [])}
+        errors = body.get("errors") or []
+        text = _error_text(errors)
+        not_found = {i for i in batch if any(int(e.get("code") or 0) == 404 and i in str(e.get("message") or "") for e in errors)}
+        confirmed |= (listed & set(batch)) | not_found
+        if text:
+            said.append(text)
+    return confirmed, "; ".join(said)[:500]
 
 
-def sync(
+_SYNC_LOCKS: dict[str, threading.Lock] = {}
+_SYNC_LOCKS_GUARD = threading.Lock()
+
+
+def _connector_lock(connector_id: str) -> threading.Lock:
+    with _SYNC_LOCKS_GUARD:
+        return _SYNC_LOCKS.setdefault(connector_id, threading.Lock())
+
+
+def sync(db: Session, *, connector: Connector, **kwargs: Any) -> dict[str, Any]:
+    """One sync of a connector at a time: in this process (a lock per connector) and across API processes (the
+    connector's row is locked FOR UPDATE on PostgreSQL until the caller commits). A second sync waits its turn."""
+
+    lock = _connector_lock(connector.id)
+    if not lock.acquire(timeout=120):
+        raise CrowdStrikeError("Another CrowdStrike sync of this connector is still running; try again in a minute.")
+    try:
+        # The ledger is read after the lock is held, so the second sync plans from what the first one wrote.
+        db.execute(select(Connector.id).where(Connector.id == connector.id, Connector.tenant_id == connector.tenant_id).with_for_update())
+        return _sync(db, connector=connector, **kwargs)
+    finally:
+        lock.release()
+
+
+def _sync(
     db: Session,
     *,
     connector: Connector,
@@ -491,43 +577,55 @@ def sync(
     owned = client is None
     try:
         client = client or client_from_connector(connector, secrets, destination_policy=destination_policy)
-        # A changed or renewed IOC is replaced: Hawk AI's own old IOC is deleted, then the new one created.
-        replaced = [row.external_id for row, _ in plan.change + plan.renew if row.external_id]
-        if replaced:
-            _delete_ids(client, replaced)
-        sending = plan.add + [w for _, w in plan.change] + [w for _, w in plan.renew]
-        results = _create(client, sending, expires) if sending else {}
         changed = {w.domain for _, w in plan.change}
         renewed = {w.domain for _, w in plan.renew}
-        for w in sending:
+        # A changed or renewed IOC Hawk AI made is updated in place by its id; one without an id (refused before, or
+        # gone) is created. Nothing is deleted to be replaced, so a failure half way never leaves a decision unsent.
+        in_place = [(row, w) for row, w in plan.change + plan.renew if row.external_id]
+        creating = plan.add + [w for row, w in plan.change + plan.renew if not row.external_id]
+        results: dict[str, dict[str, Any]] = {}
+        if in_place:
+            results.update(_update(client, in_place, expires))
+        if creating:
+            results.update(_create(client, creating, expires))
+        for w in [w for _, w in in_place] + creating:
             outcome = results[w.domain]
             row = by_value.get(w.domain)
             if row is None:
                 row = ConnectorPushItem(tenant_id=connector.tenant_id, connector_id=connector.id, kind=KIND, item_value=w.domain, action=w.ioc_action)
                 db.add(row)
                 by_value[w.domain] = row
-            row.action = w.ioc_action
+            row.last_synced_at = now
             row.app_key = w.app_key[:255]
             row.app_label = w.app_label[:255]
             row.reason = w.reason[:32]
-            row.last_synced_at = now
             if outcome["failed"]:
+                # The ledger keeps what CrowdStrike has: the old action and id when an update was not confirmed.
                 row.state = "failed"
-                row.external_id = None
+                row.external_id = outcome["id"]
                 row.failure_reason = outcome["reason"] or "CrowdStrike refused this IOC."
                 counts["failed"] += 1
                 failures.append({"value": w.domain, "action": w.ioc_action, "reason": row.failure_reason})
             else:
+                row.action = w.ioc_action
                 row.state = "active"
                 row.failure_reason = ""
                 row.external_id = outcome["id"]
                 row.expires_at = expires
                 counts["changed" if w.domain in changed else "renewed" if w.domain in renewed else "added"] += 1
         if plan.remove:
-            _delete_ids(client, [row.external_id for row in plan.remove])
+            confirmed, said = _delete_ids(client, [row.external_id for row in plan.remove])
             for row in plan.remove:
-                db.delete(row)
-            counts["removed"] = len(plan.remove)
+                if not row.external_id or row.external_id in confirmed:
+                    db.delete(row)
+                    counts["removed"] += 1
+                else:
+                    # Still in CrowdStrike as far as Hawk AI knows: kept, so the next sync removes it.
+                    row.state = "failed"
+                    row.failure_reason = (said or "CrowdStrike did not confirm the removal")[:500] + " (the next sync removes it)."
+                    row.last_synced_at = now
+                    counts["failed"] += 1
+                    failures.append({"value": row.item_value, "action": "remove", "reason": row.failure_reason})
     except CrowdStrikeError as exc:
         error = exc.message
     except Exception as exc:  # noqa: BLE001 - never echo a secret; the type is enough

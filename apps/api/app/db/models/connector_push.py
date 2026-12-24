@@ -15,11 +15,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, String, Text, func
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, String, Text, false, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.models.base import UUIDPrimaryKeyMixin
 from app.db.session import Base
+
+#: The states of a Defender response action that is still open (migration 0136 makes the same partial index).
+OPEN_STATES_SQL = "state IN ('pending_approval', 'approving', 'submitted', 'in_progress')"
 
 
 class ConnectorPushItem(Base, UUIDPrimaryKeyMixin):
@@ -55,6 +58,16 @@ class DefenderResponseAction(Base, UUIDPrimaryKeyMixin):
     __table_args__ = (
         Index("idx_defender_response_actions_tenant", "tenant_id", "connector_id", "state"),
         Index("idx_defender_response_actions_machine", "tenant_id", "machine_id"),
+        # One open request per connector, device and action (asked for, being approved, or running in Defender).
+        Index(
+            "uq_defender_response_open",
+            "connector_id",
+            "machine_id",
+            "action",
+            unique=True,
+            postgresql_where=text(OPEN_STATES_SQL),
+            sqlite_where=text(OPEN_STATES_SQL),
+        ),
     )
 
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
@@ -69,9 +82,13 @@ class DefenderResponseAction(Base, UUIDPrimaryKeyMixin):
     finding_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     requested_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    #: "Allow the requester to approve" as it was when the action was asked for (changing it later does not apply).
+    allow_self_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    #: The request's parameters, sealed when it was asked for and checked again when it is approved.
+    parameter_hash: Mapped[str] = mapped_column(String(128), nullable=False, default="", server_default="")
     approved_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    #: pending_approval | rejected | submitted | in_progress | succeeded | failed | cancelled | timed_out
+    #: pending_approval | approving | rejected | submitted | in_progress | succeeded | failed | cancelled | timed_out
     state: Mapped[str] = mapped_column(String(24), nullable=False, default="pending_approval", server_default="pending_approval")
     #: The machine action's id and status in Defender for Endpoint.
     mde_action_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)

@@ -6,8 +6,14 @@ is requested by one administrator and runs only when an administrator approves i
 ("defender.machine_action", like the endpoint and remediation seams) before the call to Defender.
 
 The device is never chosen by the request: the request names a device of Hawk AI's own copy of the Defender device
-list (connector items of type "device", this tenant and this connector) or a Hawk AI finding whose machine matches
-exactly one of them. Defender's machine id (40 hexadecimal characters) comes from that row and nothing else.
+list (connector items of type "device", this tenant and this connector), or a Hawk AI finding whose enrolled Hawk AI
+device carries a Microsoft Entra device id that exactly one Defender device has (aadDeviceId). A host name reported by a
+device never chooses the target. Defender's machine id (40 hexadecimal characters) comes from that row and nothing else.
+
+Who may approve is fixed when the action is asked for ("Allow the requester to approve" is copied onto the request),
+and the request's parameters are sealed by a hash then and checked again at approval. Approving moves the request to
+"approving" with a conditional update before anything is sent, so two approvals of the same request run it once, and
+a partial unique index keeps one open request per connector, device and action.
 
 Machine actions (Defender for Endpoint API, learn.microsoft.com/defender-endpoint/api/…; checked December 2026):
 
@@ -29,7 +35,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models.connector_push import DefenderResponseAction
@@ -53,7 +60,9 @@ ACTIONS: dict[str, dict[str, Any]] = {
 #: What undoes an action (shown on the action, offered as the next request).
 REVERSES = {"isolate": "release_isolation", "restrict_app_execution": "remove_app_restriction"}
 PERMISSIONS = sorted({spec["permission"] for spec in ACTIONS.values()})
-OPEN_STATES = ("pending_approval", "submitted", "in_progress")
+OPEN_STATES = ("pending_approval", "approving", "submitted", "in_progress")
+PARAMETER_DOMAIN = "hawk:defender-machine-action:v1"
+APPROVAL_DOMAIN = "hawk:defender-machine-action-approved:v1"
 FINAL_MDE = {"Succeeded": "succeeded", "Failed": "failed", "TimeOut": "timed_out", "Cancelled": "cancelled"}
 RUNNING_MDE = {"Pending": "submitted", "InProgress": "in_progress"}
 
@@ -127,8 +136,6 @@ def _machine_of(item: ConnectorItem) -> tuple[str, str]:
 def resolve_device(db: Session, *, connector: Connector, device_id: str | None = None, finding_id: str | None = None) -> tuple[str, str, str | None]:
     """(machine id, device name, finding id) from Hawk AI's own records of this tenant and connector."""
 
-    from app.services.defender_coverage_service import normalize_hostname
-
     if bool(device_id) == bool(finding_id):
         raise ResponseActionError("Name either the Defender device (device_id) or the Hawk AI finding (finding_id).")
     devices = _devices(db, connector)
@@ -140,21 +147,39 @@ def resolve_device(db: Session, *, connector: Connector, device_id: str | None =
                 return machine_id, name, None
         raise ResponseActionError("Defender device not found in this connector's device list.", status=404)
 
+    from app.db.models.activity_audit import DeploymentEndpoint
     from app.db.models.finding import Finding
+    from app.services.defender_coverage_service import normalize_entra_id
 
     finding = db.scalar(select(Finding).where(Finding.finding_id == str(finding_id), Finding.tenant_id == connector.tenant_id))
     if finding is None:
         raise ResponseActionError("Finding not found.", status=404)
-    host = normalize_hostname(finding.machine_id)
-    if not host:
+    # The finding's device is Hawk AI's own enrolled device (the endpoint id the agent signs in with), never the host
+    # name the device reports: a host name is chosen on the device and can name any other machine.
+    reported = str(finding.machine_id or "").strip()
+    if not reported:
         raise ResponseActionError("This finding names no device.")
-    matches = [item for item in devices if normalize_hostname((item.details or {}).get("computerDnsName") or item.title) == host]
-    if not matches:
-        raise ResponseActionError("No device in Defender has this finding's host name; pull the Defender connector, or name the device.", status=404)
-    if len(matches) > 1:
-        raise ResponseActionError("More than one Defender device has this finding's host name: name the device instead.", status=409)
-    machine_id, name = _machine_of(matches[0])
-    return machine_id, name, finding.finding_id
+    endpoint = db.scalar(
+        select(DeploymentEndpoint).where(DeploymentEndpoint.tenant_id == connector.tenant_id, DeploymentEndpoint.endpoint_id == reported[:64])
+    )
+    entra = normalize_entra_id((endpoint.metadata_json or {}).get("entra_device_id")) if endpoint is not None and endpoint.status != "revoked" else ""
+    if entra:
+        matches = [item for item in devices if normalize_entra_id((item.details or {}).get("aadDeviceId")) == entra]
+        if len(matches) == 1:
+            machine_id, name = _machine_of(matches[0])
+            return machine_id, name, finding.finding_id
+        if len(matches) > 1:
+            raise ResponseActionError("More than one Defender device has this device's Microsoft Entra device id: name the device instead.", status=409)
+    # No binding Hawk AI can trust: the administrator names the Defender device. A Defender device whose full DNS name
+    # is exactly the reported name is offered as a hint, never chosen.
+    wanted = reported.lower().rstrip(".")
+    hints = [item for item in devices if str((item.details or {}).get("computerDnsName") or "").strip().lower().rstrip(".") == wanted]
+    hint = f" Defender has a device named {_machine_of(hints[0])[1]}: check it is this one and name it." if len(hints) == 1 else ""
+    raise ResponseActionError(
+        "Hawk AI cannot tie this finding to a Defender device by its Microsoft Entra device id (the device is not enrolled with one, "
+        "or Defender has no device with it): name the Defender device (device_id)." + hint,
+        status=409,
+    )
 
 
 # ── Request, approve, reject ─────────────────────────────────────────────────────────────────────────────────────
@@ -264,9 +289,15 @@ def request_action(
         requested_by=actor_user_id,
         requested_at=_now(),
         state="pending_approval",
+        allow_self_approval=bool(settings["allow_self_approval"]),
     )
-    db.add(row)
-    db.flush()
+    row.parameter_hash = parameter_hash(row)
+    try:
+        with db.begin_nested():
+            db.add(row)
+            db.flush()
+    except IntegrityError:
+        raise ResponseActionError("The same action on this device is already waiting or running.", status=409) from None
     row.evidence_node_id = _evidence(db, row, step="requested")
     _audit(db, row, action="defender.response.requested", actor_user_id=actor_user_id)
     return row
@@ -287,12 +318,30 @@ def reject_action(db: Session, *, connector: Connector, action_id: str, actor_us
     row = _row(db, connector, action_id)
     if row.state != "pending_approval":
         raise ResponseActionError("Only an action waiting for approval can be rejected.", status=409)
-    row.state = "rejected"
-    row.error = " ".join(str(reason or "").split())[:500]
-    row.updated_at = _now()
+    rejected_at = _now()
+    done = db.execute(
+        update(DefenderResponseAction)
+        .where(DefenderResponseAction.id == row.id, DefenderResponseAction.tenant_id == row.tenant_id, DefenderResponseAction.state == "pending_approval")
+        .values(state="rejected", error=" ".join(str(reason or "").split())[:500], updated_at=rejected_at)
+        .execution_options(synchronize_session=False)
+    )
+    if done.rowcount != 1:
+        raise ResponseActionError("Only an action waiting for approval can be rejected.", status=409)
+    db.refresh(row)
     _evidence(db, row, step="rejected", extra={"by": actor_user_id})
     _audit(db, row, action="defender.response.rejected", actor_user_id=actor_user_id, extra={"reason": row.error})
     return row
+
+
+def parameter_hash(row: DefenderResponseAction) -> str:
+    """What the request asks Defender to do, sealed when it is asked for and checked again when it is approved."""
+
+    from app.services.action_integrity.canonical_v2 import domain_hash
+
+    return domain_hash(
+        PARAMETER_DOMAIN,
+        {"tenant": row.tenant_id, "connector": row.connector_id, "machine": row.machine_id, "action": row.action, "body": _body(row), "requested_by": row.requested_by or ""},
+    )
 
 
 def _body(row: DefenderResponseAction) -> dict[str, Any]:
@@ -330,17 +379,39 @@ def approve_action(
         raise ResponseActionError("Response actions (or this action) were turned off since the request.", status=409)
     if not actor_user_id:
         raise ResponseActionError("An administrator approves response actions.", status=403)
-    if row.requested_by and row.requested_by == actor_user_id and not settings["allow_self_approval"]:
-        raise ResponseActionError("Another administrator approves this action (Allow the requester to approve is off).", status=403)
+    # Who may approve was fixed when the action was asked for: turning "Allow the requester to approve" on later does
+    # not let the requester approve a request made while it was off.
+    if (not row.requested_by or row.requested_by == actor_user_id) and not row.allow_self_approval:
+        raise ResponseActionError("Another administrator approves this action (Allow the requester to approve was off when it was asked for).", status=403)
     if not _MACHINE_ID_RE.match(row.machine_id):
         raise ResponseActionError("The stored Defender machine id is not one Hawk AI uses.", status=409)
+    if not row.parameter_hash or row.parameter_hash != parameter_hash(row):
+        raise ResponseActionError("This request changed after it was asked for; reject it and ask again.", status=409)
     path = f"/api/machines/{row.machine_id}/{ACTIONS[row.action]['path']}"
     body = _body(row)
-    row.approved_by = actor_user_id
-    row.approved_at = _now()
-
+    approved_at = _now()
     owned = client is None
-    client = client or _client(connector, secrets, destination_policy)
+    client = client or _client(connector, secrets, destination_policy)  # refused before the request is claimed
+
+    # Claim the request: only one approval moves it out of pending_approval, and it is saved before Defender is called,
+    # so a second approval (another tab, another administrator, a retry) finds it taken and sends nothing.
+    claimed = db.execute(
+        update(DefenderResponseAction)
+        .where(
+            DefenderResponseAction.id == row.id,
+            DefenderResponseAction.tenant_id == row.tenant_id,
+            DefenderResponseAction.state == "pending_approval",
+        )
+        .values(state="approving", approved_by=actor_user_id, approved_at=approved_at, updated_at=approved_at)
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:
+        db.rollback()
+        if owned:
+            client.close()
+        raise ResponseActionError("This action is not waiting for approval.", status=409)
+    db.commit()
+    db.refresh(row)
 
     def executor() -> dict[str, Any]:
         return client.post(path, body, part="machineactions")
@@ -356,7 +427,11 @@ def approve_action(
             executing_principal="service:defender-response",
             operation=row.action,
             tool_or_service_ref=f"mde:machineactions:{ACTIONS[row.action]['path']}",
-            parameter_hash=domain_hash("hawk:defender-machine-action:v1", {"machine": row.machine_id, "action": row.action, "body": body}),
+            # The authority is bound to the sealed request and to the human approval of it (who asked, who approved).
+            parameter_hash=domain_hash(
+                APPROVAL_DOMAIN,
+                {"request": row.parameter_hash, "requested_by": row.requested_by or "", "approved_by": actor_user_id, "approved_at": approved_at.isoformat()},
+            ),
             target_ref=f"mde-machine:{row.machine_id}",
         )
         answer = invoke_final_seam(db, seam_ref=SEAM_REF, executor=executor)
@@ -371,6 +446,11 @@ def approve_action(
     except PermissionError as exc:
         row.state = "failed"
         row.error = f"Hawk AI's execution authority refused the action: {exc}"
+        answer = None
+    except Exception as exc:  # noqa: BLE001 - the request never stays "approving"; the type is enough
+        logger.warning("Defender response action failed: %s", type(exc).__name__)
+        row.state = "failed"
+        row.error = f"{ACTIONS[row.action]['label']}: Defender could not be reached ({type(exc).__name__}); check the action in Defender before asking again."
         answer = None
     finally:
         if owned:
@@ -483,6 +563,7 @@ def public(row: DefenderResponseAction) -> dict[str, Any]:
         "mde_status": row.mde_status,
         "error": row.error,
         "requested_by": row.requested_by,
+        "allow_self_approval": bool(row.allow_self_approval),
         "requested_at": row.requested_at.isoformat() if row.requested_at else None,
         "approved_by": row.approved_by,
         "approved_at": row.approved_at.isoformat() if row.approved_at else None,
@@ -503,6 +584,6 @@ def overview(db: Session, *, connector: Connector, limit: int = 200) -> dict[str
         "actions": {key: {"label": spec["label"], "permission": spec["permission"], "reverse": REVERSES.get(key)} for key, spec in ACTIONS.items()},
         "permissions": PERMISSIONS,
         "pending": sum(1 for r in rows if r.state == "pending_approval"),
-        "running": sum(1 for r in rows if r.state in {"submitted", "in_progress"}),
+        "running": sum(1 for r in rows if r.state in {"approving", "submitted", "in_progress"}),
         "items": [public(r) for r in rows],
     }
