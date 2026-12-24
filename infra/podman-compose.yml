@@ -11,7 +11,7 @@ x-dev-hardening: &dev-hardening
 
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16.16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
     restart: unless-stopped
     userns_mode: keep-id
     environment:
@@ -35,7 +35,7 @@ services:
       start_period: 5s
 
   redis:
-    image: redis:7
+    image: redis:7.4.12@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669
     restart: unless-stopped
     userns_mode: keep-id
     command: ["redis-server", "--appendonly", "yes"]

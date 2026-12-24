@@ -2,7 +2,7 @@
 # container with the container engine's socket, so it carries nothing but Python's standard library and its own
 # package, and runs no package manager. It updates and rolls back the whole stack on request from Settings → Updates.
 
-FROM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS base
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 # The base image's Debian security updates (e.g. OpenSSL), applied at build time; nothing installs at run time.
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
@@ -16,7 +16,7 @@ COPY VERSION /app/VERSION
 COPY deploy/compose.yaml deploy/install.sh deploy/postgres-hba.conf deploy/.env.example /app/deploy/
 
 # ---- The file list: every file the updater ships, with its SHA-256 (https://docs.cyquake.com/t/updates) -------------------------------
-FROM --platform=$BUILDPLATFORM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS integrity
+FROM --platform=$BUILDPLATFORM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS integrity
 ARG HAWK_COMMIT=""
 ARG HAWK_REPOSITORY=""
 COPY infra/scripts/integrity.py /tool/infra/scripts/integrity.py
