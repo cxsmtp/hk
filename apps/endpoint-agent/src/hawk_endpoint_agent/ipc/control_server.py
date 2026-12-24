@@ -20,6 +20,7 @@ Protocol (one JSON object per line, response is one JSON object + newline):
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import socket
@@ -249,7 +250,14 @@ def _valid_request_id(request: dict) -> bool:
     return isinstance(value, str) and 0 < len(value) <= _MAX_REQUEST_ID_CHARS
 
 
-class _ThreadingUnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+#: Windows' socketserver has no UnixStreamServer (and Python on Windows exposes no AF_UNIX): the control socket is a
+#: Unix-only adapter. On Windows the user-mode MSI tier runs without it (msi_bootstrap writes ipc_enabled=false) and
+#: start() refuses with EAFNOSUPPORT, which the runner reports as local_ipc not ready instead of crashing on import.
+UNIX_SOCKETS_AVAILABLE = hasattr(socketserver, "UnixStreamServer") and hasattr(socket, "AF_UNIX")
+_UnixStreamServerBase = socketserver.UnixStreamServer if UNIX_SOCKETS_AVAILABLE else socketserver.TCPServer
+
+
+class _ThreadingUnixServer(socketserver.ThreadingMixIn, _UnixStreamServerBase):  # type: ignore[misc, valid-type]
     daemon_threads = True
     allow_reuse_address = True
 
@@ -293,6 +301,8 @@ class ControlSocketServer:
         return self._path
 
     def start(self) -> Path:
+        if not UNIX_SOCKETS_AVAILABLE:
+            raise OSError(errno.EAFNOSUPPORT, "the local control socket needs Unix domain sockets")
         parent = self._path.parent
         if parent.is_symlink():
             raise OSError("endpoint socket parent must not be a symlink")

@@ -216,6 +216,8 @@ def _build_config(
     cfg.windows_native_enforcement_enabled = False
     cfg.proxy_enabled = False
     cfg.tls_intercept_enabled = False
+    # The local control socket is a Unix-domain adapter (browser bridge, operator CLI); this tier ships neither.
+    cfg.ipc_enabled = False
     return _persisted_config(cfg)
 
 

@@ -104,6 +104,7 @@ def test_stage_writes_config_without_secrets_and_parks_the_token(tmp_path):
     assert data["identity_helper_sha256"] == HELPER_SHA
     assert data["deployment_mode"] == "managed_machine"
     assert data["windows_native_enforcement_enabled"] is False
+    assert data["ipc_enabled"] is False  # the Unix-domain control socket does not exist on Windows
     assert data["endpoint_id"]  # derived from the host name when the token pins none
     pending = json.loads((config.parent / "state" / mb.PENDING_NAME).read_text())
     assert pending["token"] == token

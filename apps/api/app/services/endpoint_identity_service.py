@@ -80,9 +80,9 @@ def _load_p256_public_key(public_key_pem: str) -> ec.EllipticCurvePublicKey:
         key = serialization.load_pem_public_key(public_key_pem.encode("ascii"))
     except (ValueError, TypeError, UnicodeError) as exc:
         raise HTTPException(status_code=422, detail="Invalid endpoint public key") from exc
-    if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(
-        key.curve, ec.SECP256R1
-    ):
+    curve = getattr(key, "curve", None)
+    is_p256 = isinstance(curve, ec.SECP256R1)
+    if not isinstance(key, ec.EllipticCurvePublicKey) or not is_p256:
         raise HTTPException(status_code=422, detail="Endpoint key must be P-256")
     return key
 

@@ -44,7 +44,7 @@ jobs:
           python -m pip install uv==0.11.6
           uv sync --frozen --extra windows-build --extra dev --python 3.12
       - name: Unit tests for the MSI bootstrap
-        run: .venv\Scripts\python.exe -m pytest -q tests/test_windows_msi_bootstrap.py
+        run: .venv\Scripts\python.exe -m pytest -q tests/test_windows_msi_bootstrap.py tests/test_windows_import_graph.py tests/test_resource_governor.py
       - name: Build the MSI
         env:
           WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
