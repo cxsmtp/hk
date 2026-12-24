@@ -75,7 +75,7 @@ def _handler(fake: Fake):
             self.end_headers()
             self.wfile.write(data)
 
-        do_GET = do_POST = _go  # noqa: N815
+        do_GET = do_POST = do_PATCH = do_DELETE = _go  # noqa: N815
 
     return Handler
 
@@ -487,7 +487,8 @@ def test_fortinet_reads_the_chosen_log_device_and_trusts_only_its_own_certificat
     import ssl
 
     monkeypatch.setattr(settings, "outbound_destination_allowlist", json.dumps({"monitoring:fortinet": ["https://fw.acme.example:10443"]}))
-    fake.on("fw.acme.example", "/api/v2/", lambda r: (200, {}, {"http_status": 200, "results": [{"id": 1, "app": "ChatGPT", "eventtime": 1765300000}], "status": "success"}))
+    recent = int((datetime.now(timezone.utc) - timedelta(hours=1)).timestamp())
+    fake.on("fw.acme.example", "/api/v2/", lambda r: (200, {}, {"http_status": 200, "results": [{"id": 1, "app": "ChatGPT", "eventtime": recent}], "status": "success"}))
     verifies: list[Any] = []
     real_session = ics.connector_http_session
 
@@ -512,12 +513,88 @@ def test_fortinet_reads_the_chosen_log_device_and_trusts_only_its_own_certificat
         ics.validate_monitoring_connector_destination(provider_key="fortinet", connector_config={"base_url": "https://other.acme.example", "ca_certificate": pem})
 
 
+def test_fortinet_logs_page_back_to_the_last_pull_and_keep_each_record_once(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    """HK-00.03.74: FortiOS answers newest first (start/rows, no time filter): the read pages until it reaches before
+    its window, keeps the window's records, and the next pull starts where this one ended (5 minutes of overlap,
+    each record one item by eventtime, logid, device and session)."""
+
+    monkeypatch.setattr(settings, "outbound_destination_allowlist", json.dumps({"monitoring:fortinet": ["https://fw.acme.example"]}))
+    now = datetime.now(timezone.utc)
+    # 1,200 app-control records a minute apart, newest first, eventtime in nanoseconds (FortiOS 6.2+).
+    logs = [{"logid": "1059028704", "devid": "FGT60F", "sessionid": 9000 + i, "app": "ChatGPT", "eventtime": str(int((now - timedelta(minutes=1 + i)).timestamp() * 10**9))} for i in range(1200)]
+
+    def app_ctrl(r: Request) -> tuple[int, dict[str, str], Any]:
+        start, rows = int(r.q("start", "0")), int(r.q("rows", "500"))
+        return 200, {}, {"http_status": 200, "results": logs[start : start + rows], "session_id": 77, "status": "success"}
+
+    fake.on("fw.acme.example", "/api/v2/log/memory/app-ctrl", app_ctrl)
+    fake.on("fw.acme.example", "/api/v2/log/memory/event/system", lambda r: (200, {}, {"results": [{"logid": "0100032001", "date": now.strftime("%Y-%m-%d"), "time": (now - timedelta(minutes=2)).strftime("%H:%M:%S"), "tz": "+0000", "devid": "FGT60F"}]}))
+    fake.on("fw.acme.example", "/api/v2/cmdb/", lambda r: (200, {}, {"results": [{"policyid": 1, "name": "allow-web"}]}))
+    config = {"base_url": "https://fw.acme.example", "log_device": "memory", "lookback_days": 1}
+    first = _pull("fortinet", {}, config=config, secrets={"access_token": "k"})
+    assert first.status == "success", first.error
+    apps = [i for i in first.items if i["item_type"] == "app_control_logs"]
+    assert len(apps) == 1200 and len({i["external_id"] for i in apps}) == 1200  # under a day: all of them, each once
+    starts = [r.q("start") for r in fake.requests if r.path.endswith("/app-ctrl")]
+    assert starts == ["0", "500", "1000"]
+    assert [r.q("session_id") for r in fake.requests if r.path.endswith("/app-ctrl")][1:] == ["77", "77"]
+    assert [i for i in first.items if i["item_type"] == "events"]  # date + time + tz is a time too
+
+    # Three new records arrive; the next pull reads one page and stops at the records it already has.
+    for i in range(3):
+        logs.insert(0, {"logid": "1059028704", "devid": "FGT60F", "sessionid": 100 + i, "app": "Claude", "eventtime": str(int((datetime.now(timezone.utc) - timedelta(seconds=10 + i)).timestamp() * 10**9))})
+    fake.requests.clear()
+    second = _pull("fortinet", first.state, config=config, secrets={"access_token": "k"})
+    assert second.status == "success", second.error
+    again = [i for i in second.items if i["item_type"] == "app_control_logs"]
+    assert {i["external_id"] for i in again} >= {i["external_id"] for i in again if "Claude" in str(i)}
+    assert 3 <= len(again) <= 10  # the new ones and the 5-minute overlap, not the 1,200 before
+    assert [r.q("start") for r in fake.requests if r.path.endswith("/app-ctrl")] == ["0"]
+    assert ics.fortios_time({"eventtime": "1765300000"}) == datetime.fromtimestamp(1765300000, tz=timezone.utc)
+    assert ics.fortios_time({"eventtime": "1765300000123456"}).year == ics.fortios_time({"eventtime": "1765300000"}).year
+    assert ics.fortios_time({"date": "2026-12-01", "time": "10:00:00", "tz": "+0100"}) == datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    assert ics.fortios_time({}) is None
+
+
+def test_cyberark_reads_account_changes_since_the_last_pull(fake: Fake) -> None:
+    fake.on("abc1234.id.cyberark.cloud", "/oauth2/platformtoken", lambda r: (200, {}, {"access_token": "platform-token", "token_type": "Bearer", "expires_in": 900}))
+    since_seen: list[str] = []
+
+    def accounts(r: Request) -> tuple[int, dict[str, str], Any]:
+        flt = r.q("filter")
+        if flt:
+            since_seen.append(flt)
+            return 200, {}, {"value": [{"id": "a9", "name": "openai-key", "safeName": "AI-Keys", "categoryModificationTime": int(datetime.now(timezone.utc).timestamp()) - 60}], "count": 1}
+        return 200, {}, {"value": [{"id": f"a{i}", "name": f"acct{i}", "safeName": "AI-Keys"} for i in range(3)], "count": 3}
+
+    fake.on("acme.privilegecloud.cyberark.cloud", "/PasswordVault/API/Accounts", accounts)
+    fake.on("acme.privilegecloud.cyberark.cloud", "/PasswordVault/API/Safes", lambda r: (200, {}, {"value": [{"safeName": "AI-Keys"}], "count": 1}))
+    config = {"cyberark_variant": "privilege_cloud", "base_url": "https://acme.privilegecloud.cyberark.cloud", "identity_tenant_url": "https://abc1234.id.cyberark.cloud", "lookback_days": 2}
+    secrets = {"client_id": "hawk@acme", "client_secret": "pw"}
+    first = _pull("cyberark", {}, config=config, secrets=secrets)
+    assert first.status == "success", first.error
+    assert [i["external_id"] for i in first.items if i["item_type"] == "account_changes"] == ["a9"]
+    assert len([i for i in first.items if i["item_type"] == "accounts"]) == 3
+    first_since = int(since_seen[0].split("gte ")[1])
+    assert abs(first_since - (datetime.now(timezone.utc) - timedelta(days=2)).timestamp()) < 120
+    second = _pull("cyberark", first.state, config=config, secrets=secrets)
+    assert second.status == "success", second.error
+    # From where the last read ended (less 5 minutes), not the lookback again.
+    assert int(since_seen[1].split("gte ")[1]) > first_since + 86400
+
+
 def test_renamed_reads_keep_their_modules_and_name_what_they_read() -> None:
     assert ics.modules_for_signal("zscaler", "network.zscaler.url_filtering_rules") == ics.modules_for_signal("zscaler", "network.zscaler.audit_logs") != []
     assert ics.modules_for_signal("fortinet", "network.fortinet.app_control_logs")
     keys = {p: [m.signal_key for m in ics.PROVIDERS[p].signal_mappings] for p in ("teams", "office_apps", "power_platform", "zscaler", "fortinet")}
     assert "chat_messages" not in keys["teams"] and "sensitive_content_signal" not in keys["office_apps"]
-    assert "flow_activity" not in keys["power_platform"] and "audit_logs" not in keys["zscaler"] and "interfaces" not in keys["fortinet"]
+    assert "audit_logs" not in keys["zscaler"] and "interfaces" not in keys["fortinet"]
+    # HK-00.03.74: Outlook, the Office apps and Power Platform read their own audit records (Purview), not Entra
+    # sign-in or directory logs under their names.
+    for provider in ("outlook", "office_apps", "power_platform"):
+        reads = ics.PROVIDERS[provider].signal_mappings
+        assert reads and all(m.endpoint == "custom:purview_audit" for m in reads), provider
+        assert all((provider, m.signal_key) in ics.PURVIEW_READS for m in reads), provider
 
 
 # ── AWS ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -715,6 +792,66 @@ def test_purview_reads_every_page_of_a_query_and_asks_the_next_from_where_it_end
     assert not [r for r in fake.requests if "/records" in r.path]
 
 
+def test_office_apps_and_power_platform_read_their_own_purview_records(fake: Fake) -> None:
+    """HK-00.03.74: each read is a Purview audit query of its own (operation and service filters); Copilot
+    interactions are kept only for the app they happened in; a record read twice (the 15-minute overlap) is kept once."""
+
+    _graph_token(fake)
+    end = datetime.now(timezone.utc) - timedelta(minutes=20)
+    stamp = end.strftime("%Y-%m-%dT%H:%M:%SZ")
+    copilot = [
+        {"id": "c-word", "operation": "CopilotInteraction", "createdDateTime": stamp, "auditData": {"CopilotEventData": {"AppHost": "Word"}}},
+        {"id": "c-teams", "operation": "CopilotInteraction", "createdDateTime": stamp, "auditData": {"CopilotEventData": {"AppHost": "Teams"}}},
+        {"id": "c-studio", "operation": "CopilotInteraction", "createdDateTime": stamp, "auditData": {"CopilotEventData": {"AppHost": "Copilot Studio"}}},
+        {"id": "c-word", "operation": "CopilotInteraction", "createdDateTime": stamp, "auditData": {"CopilotEventData": {"AppHost": "Word"}}},
+    ]
+    by_signal = {
+        "copilot_usage": copilot,
+        "document_activity": [{"id": "d-1", "operation": "AnonymousLinkCreated", "service": "SharePoint", "createdDateTime": stamp}],
+        "sensitive_content": [{"id": "dlp-1", "operation": "DLPRuleMatch", "createdDateTime": stamp}],
+        "usage": [{"id": "pa-1", "operation": "LaunchPowerApp", "service": "PowerApps", "createdDateTime": stamp}],
+        "flow_activity": [{"id": "fl-1", "operation": "CreateFlow", "service": "MicrosoftFlow", "createdDateTime": stamp}],
+        "ai_workflow_risk": copilot,
+    }
+    created: list[dict[str, Any]] = []
+
+    def queries(r: Request) -> tuple[int, dict[str, str], Any]:
+        if r.method == "POST":
+            created.append(json.loads(r.body))
+            return 201, {}, {"id": "new", "status": "notStarted"}
+        if "/records" in r.path:
+            return 200, {}, {"value": by_signal[r.path.split("/queries/")[1].split("/")[0].split(".")[1]]}
+        listing = [
+            {"id": f"{provider}.{key}", "displayName": f"Hawk AI {provider} {key} {stamp}", "status": "succeeded", "filterEndDateTime": stamp}
+            for provider, keys in (("office_apps", ("copilot_usage", "document_activity", "sensitive_content")), ("power_platform", ("usage", "flow_activity", "ai_workflow_risk")))
+            for key in keys
+        ]
+        return 200, {}, {"value": listing}
+
+    fake.on("graph.microsoft.com", "/v1.0/security/auditLog/queries", queries)
+    office = _pull("office_apps", {})
+    kept = {(i["item_type"], i["external_id"]) for i in office.items}
+    assert ("copilot_usage", "c-word") in kept and ("copilot_usage", "c-teams") not in kept and ("copilot_usage", "c-studio") not in kept
+    assert len([i for i in office.items if i["item_type"] == "copilot_usage"]) == 1  # c-word read twice, kept once
+    assert ("document_activity", "d-1") in kept and ("sensitive_content", "dlp-1") in kept
+    assert {key for key in office.state if key.startswith("purview:")} == {"purview:copilot_usage", "purview:document_activity", "purview:sensitive_content"}
+    bodies = {b["displayName"].rsplit(" ", 1)[0]: b for b in created}
+    assert bodies["Hawk AI office_apps copilot_usage"]["operationFilters"] == ["CopilotInteraction"]
+    assert bodies["Hawk AI office_apps document_activity"]["serviceFilters"] == ["SharePoint", "OneDrive"]
+    assert "serviceFilters" not in bodies["Hawk AI office_apps sensitive_content"]
+    # No sign-in or directory log is read under the Office apps' name any more.
+    assert not [r for r in fake.requests if "/auditLogs/" in r.path]
+
+    created.clear()
+    power = _pull("power_platform", {})
+    kept = {(i["item_type"], i["external_id"]) for i in power.items}
+    assert ("ai_workflow_risk", "c-studio") in kept and ("ai_workflow_risk", "c-word") not in kept
+    assert ("usage", "pa-1") in kept and ("flow_activity", "fl-1") in kept
+    bodies = {b["displayName"].rsplit(" ", 1)[0]: b for b in created}
+    assert bodies["Hawk AI power_platform flow_activity"]["serviceFilters"] == ["MicrosoftFlow"]
+    assert "operationFilters" not in bodies["Hawk AI power_platform usage"]
+
+
 def test_inventories_follow_every_page(fake: Fake) -> None:
     _graph_token(fake)
 
@@ -731,3 +868,156 @@ def test_inventories_follow_every_page(fake: Fake) -> None:
     with ics.connector_http_session(_policy(), source="monitoring:entra_id") as http:
         rows = ics._fetch_records(provider, mapping, url="https://graph.microsoft.com/v1.0/oauth2PermissionGrants?$top=999", headers={}, destination_policy=http.policy)
     assert len(rows) == 1500  # before: 200
+
+
+# ── Zoom and Google Meet (HK-00.03.74) ─────────────────────────────────────────────────────────────────────────────
+
+
+ZOOM = {"client_secret": "zs"}
+ZOOM_CONFIG = {"account_id": "acct-1", "client_id": "zc"}
+
+
+def _zoom_token(fake: Fake) -> list[Request]:
+    import base64
+
+    seen: list[Request] = []
+
+    def token(r: Request) -> tuple[int, dict[str, str], Any]:
+        seen.append(r)
+        form = {k: v[0] for k, v in parse_qs(r.body.decode()).items()}
+        if r.headers.get("Authorization") != "Basic " + base64.b64encode(b"zc:zs").decode() or form != {"grant_type": "account_credentials", "account_id": "acct-1"}:
+            return 400, {}, {"reason": "Invalid client_id or client_secret", "error": "invalid_client"}
+        return 200, {}, {"access_token": "zoom-token", "token_type": "bearer", "expires_in": 3600}
+
+    fake.on("zoom.us", "/oauth/token", token)
+    return seen
+
+
+def test_zoom_signs_in_with_the_connectors_own_server_to_server_app_and_reads_from_its_cursor(fake: Fake) -> None:
+    tokens = _zoom_token(fake)
+    now = datetime.now(timezone.utc)
+
+    def paged(key: str, rows: list[dict[str, Any]]) -> Route:
+        def route(r: Request) -> tuple[int, dict[str, str], Any]:
+            if r.headers.get("Authorization") != "Bearer zoom-token":
+                return 401, {}, {"code": 124, "message": "Invalid access token."}
+            start = int(r.q("next_page_token", "0") or 0)
+            page = rows[start : start + 2]
+            nxt = str(start + 2) if start + 2 < len(rows) else ""
+            return 200, {}, {key: page, "next_page_token": nxt, "page_size": 2}
+
+        return route
+
+    meetings = [{"uuid": f"m{i}==", "id": 100 + i, "topic": f"Standup {i}", "end_time": (now - timedelta(hours=i + 1)).strftime("%Y-%m-%dT%H:%M:%SZ"), "has_recording": True} for i in range(5)]
+    ops = [{"time": (now - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ"), "operator": "admin@acme.example", "category_type": "Account", "action": "Update", "operation_detail": "Cloud recording: on"}]
+    fake.on("api.zoom.us", "/v2/metrics/meetings", paged("meetings", meetings))
+    fake.on("api.zoom.us", "/v2/report/operationlogs", paged("operation_logs", ops))
+    fake.on("api.zoom.us", "/v2/report/activities", paged("activity_logs", []))
+    first = _pull("zoom", {}, config=ZOOM_CONFIG, secrets=ZOOM)
+    assert first.status == "success", first.error
+    assert len(tokens) == 1
+    assert sorted(i["external_id"] for i in first.items if i["item_type"] == "meetings") == sorted(m["uuid"] for m in meetings)
+    assert len([i for i in first.items if i["item_type"] == "operation_logs"]) == 1
+    tokens_seen = [r.q("next_page_token") for r in fake.requests if r.path == "/v2/metrics/meetings"]
+    assert tokens_seen == ["", "2", "4"]
+    first_from = next(r for r in fake.requests if r.path == "/v2/metrics/meetings").q("from")
+    assert first_from < (now - timedelta(days=1)).strftime("%Y-%m-%d")  # the lookback
+    fake.requests.clear()
+    second = _pull("zoom", first.state, config=ZOOM_CONFIG, secrets=ZOOM)
+    assert second.status == "success", second.error
+    # From the last pull (an hour of overlap), not the lookback again.
+    assert next(r for r in fake.requests if r.path == "/v2/metrics/meetings").q("from") >= (now - timedelta(days=1)).strftime("%Y-%m-%d")
+    # Everything went to zoom.us and api.zoom.us only, under the connector's own credentials.
+    assert {r.host for r in fake.requests} <= {"zoom.us", "api.zoom.us"}
+
+    wrong = _pull("zoom", {}, config=ZOOM_CONFIG, secrets={"client_secret": "nope"})
+    assert wrong.status == "error" and "Invalid client_id" in wrong.error and "nope" not in wrong.error
+    assert "account ID, client ID and client secret" in ics._credentials_problem(ics.PROVIDERS["zoom"], {}, {})
+
+
+def _google_key() -> tuple[dict[str, Any], Any]:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+    return {"type": "service_account", "client_email": "hawk@acme.iam.gserviceaccount.com", "client_id": "109876543210", "private_key": pem, "private_key_id": "k1"}, key.public_key()
+
+
+def test_google_meet_activity_is_read_with_the_workspace_service_account(fake: Fake) -> None:
+    import jwt
+
+    sa, public = _google_key()
+    claims: list[dict[str, Any]] = []
+
+    def token(r: Request) -> tuple[int, dict[str, str], Any]:
+        form = {k: v[0] for k, v in parse_qs(r.body.decode()).items()}
+        claims.append(jwt.decode(form["assertion"], public, algorithms=["RS256"], audience=ics.GOOGLE_TOKEN_URL))
+        return 200, {}, {"access_token": "g-token", "expires_in": 3600}
+
+    now = datetime.now(timezone.utc)
+    meet = [{"id": {"time": _iso(now - timedelta(minutes=30)), "uniqueQualifier": "q1", "applicationName": "meet"}, "actor": {"email": "bot@otter.ai"}, "events": [{"name": "call_ended", "parameters": [{"name": "display_name", "value": "Otter.ai Notetaker"}]}]}]
+
+    def report(r: Request) -> tuple[int, dict[str, str], Any]:
+        return 200, {}, {"items": meet if r.path.endswith("/applications/meet") else []}
+
+    fake.on("oauth2.googleapis.com", "/token", token)
+    fake.on("admin.googleapis.com", "/admin/reports/v1/activity/users/all/applications/", report)
+    fake.on("admin.googleapis.com", "/admin/directory/v1/", lambda r: (200, {}, {"users": []}))
+    result = _pull("google_workspace", {}, config={"admin_email": "admin@acme.example"}, secrets={"service_account_json": json.dumps(sa)})
+    assert result.status == "success", result.error
+    assert [i["item_type"] for i in result.items if i["item_type"] == "meet_activity"] == ["meet_activity"]
+    assert claims[0]["sub"] == "admin@acme.example" and "admin.reports.audit.readonly" in claims[0]["scope"]
+    assert ics.modules_for_signal("google_workspace", "saas.google_workspace.meet_activity")
+
+
+def _iso(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def test_meeting_controls_use_the_tenants_connector_not_a_server_wide_token(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    import jwt
+
+    from app.services.google_workspace_integration_service import execute_google_meet_notetaker_action
+    from app.services.zoom_integration_service import execute_zoom_notetaker_action
+
+    _zoom_token(fake)
+    calls: list[Request] = []
+
+    def control(r: Request) -> tuple[int, dict[str, str], Any]:
+        calls.append(r)
+        return 204, {}, b""
+
+    fake.on("api.zoom.us", "/v2/meetings/", control)
+    monkeypatch.setenv("HAWK_ZOOM_EXECUTION_ENABLED", "1")
+    monkeypatch.setenv("HAWK_ZOOM_LOCK_MEETING_METHOD", "PATCH")
+    monkeypatch.setenv("HAWK_ZOOM_LOCK_MEETING_PATH_TEMPLATE", "/meetings/{meeting_id}/status")
+    monkeypatch.setenv("HAWK_ZOOM_ACCESS_TOKEN", "server-wide-token")  # no longer read
+    no_connector = execute_zoom_notetaker_action(action="lock_meeting", payload={"meeting_id": "123"})
+    assert no_connector["performed"] is False and no_connector["reason"] == "zoom_credentials_not_configured"
+    done = execute_zoom_notetaker_action(action="lock_meeting", payload={"meeting_id": "123"}, connector=(ZOOM_CONFIG, ZOOM))
+    assert done["performed"] is True, done
+    assert calls[0].path == "/v2/meetings/123/status" and calls[0].headers["Authorization"] == "Bearer zoom-token"
+    bad = execute_zoom_notetaker_action(action="lock_meeting", payload={"meeting_id": "123"}, connector=(ZOOM_CONFIG, {"client_secret": "x"}))
+    assert bad["performed"] is False and "Invalid client_id" in bad["credential_problem"]
+
+    sa, public = _google_key()
+    claims: list[dict[str, Any]] = []
+
+    def token(r: Request) -> tuple[int, dict[str, str], Any]:
+        claims.append(jwt.decode({k: v[0] for k, v in parse_qs(r.body.decode()).items()}["assertion"], public, algorithms=["RS256"], audience=ics.GOOGLE_TOKEN_URL))
+        return 200, {}, {"access_token": "cal-token", "expires_in": 3600}
+
+    fake.on("oauth2.googleapis.com", "/token", token)
+    fake.on("www.googleapis.com", "/calendar/v3/", control)
+    monkeypatch.setenv("HAWK_GOOGLE_MEET_EXECUTION_ENABLED", "1")
+    monkeypatch.setenv("HAWK_GOOGLE_MEET_REMOVE_CALENDAR_NOTETAKER_INVITEE_METHOD", "PATCH")
+    monkeypatch.setenv("HAWK_GOOGLE_MEET_REMOVE_CALENDAR_NOTETAKER_INVITEE_PATH_TEMPLATE", "/calendar/v3/calendars/primary/events/{meeting_id}")
+    meet = execute_google_meet_notetaker_action(
+        action="remove_calendar_notetaker_invitee",
+        payload={"meeting_id": "evt1", "notetaker_email": "bot@otter.ai", "organizer_email": "ceo@acme.example"},
+        connector=({"admin_email": "admin@acme.example"}, {"service_account_json": json.dumps(sa)}),
+    )
+    assert meet["performed"] is True, meet
+    assert claims[0]["sub"] == "ceo@acme.example" and claims[0]["scope"] == "https://www.googleapis.com/auth/calendar"
+    assert calls[-1].host == "www.googleapis.com" and calls[-1].headers["Authorization"] == "Bearer cal-token"

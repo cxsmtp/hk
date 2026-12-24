@@ -162,9 +162,12 @@ def _test_http(provider: Any, connector_config: dict[str, Any], secrets: dict[st
             continue
         if mapping.endpoint == "custom:purview_audit":
             label = "Purview audit"
+            if label in seen:
+                continue  # one check for every Purview read: they all list the same audit log queries
+            seen.add(label)
             try:
                 _fetch_records(provider, replace(mapping, endpoint="", max_records=1), url=f"{base_url}/security/auditLog/queries", headers=headers, destination_policy=policy)
-                steps.append({"step": label, "ok": True, "message": "Listed audit log queries (Copilot and AI app interactions arrive one pull after they are asked for)."})
+                steps.append({"step": label, "ok": True, "message": "Listed audit log queries (audit records arrive one pull after they are asked for)."})
             except Exception as exc:  # noqa: BLE001
                 steps.append({"step": label, "ok": False, "message": explain_connector_error(provider, exc, what=label, permission=mapping.permission)})
             continue

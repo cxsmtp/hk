@@ -446,3 +446,32 @@ def test_prompt_text_is_not_kept_by_default_and_only_owners_and_admins_change_or
     assert c.post("/settings/prompt-text/purge", headers=admin["h"], json={}).status_code == 400
     purged = c.post("/settings/prompt-text/purge", headers=admin["h"], json={"confirm": True})
     assert purged.status_code == 200 and purged.json()["purged"] == 0
+
+
+# ---- Connector keys --------------------------------------------------------------------------------------------------
+
+
+def test_connector_key_rotation_routes_are_for_server_admins_and_need_confirmation(env, monkeypatch):
+    from app.services.connector_secret_service import encrypt_connector_secrets, key_index
+
+    c = env["client"]
+    admin = member(env, "admin@acme.test", "admin")
+    viewer = member(env, "viewer@acme.test", "viewer")
+    monkeypatch.setattr(settings, "connector_secrets_kdf_iterations", 1000)
+    monkeypatch.setattr(settings, "hawk_connector_keys", "")
+    with env["db"]() as db:
+        db.add(Connector(tenant_id=admin["tenant"], name="okta", connector_type="saas", provider_key="okta", encrypted_secrets=encrypt_connector_secrets({"token": "t"})))
+        db.commit()
+    for method, path in (("GET", "/settings/connector-keys"), ("POST", "/settings/connector-keys/rotate")):
+        assert c.request(method, path, headers=viewer["h"], **({} if method == "GET" else {"json": {"confirm": True}})).status_code == 403, path
+    assert c.get("/settings/connector-keys", headers=admin["h"]).json() == {"keys": 1, "by_key": [1], "unreadable": 0, "needs_rotation": False}
+    monkeypatch.setattr(settings, "hawk_connector_keys", "a-brand-new-connector-passphrase-0001")
+    assert c.get("/settings/connector-keys", headers=admin["h"]).json()["needs_rotation"] is True
+    assert c.post("/settings/connector-keys/rotate", headers=admin["h"], json={}).status_code == 400
+    dry = c.post("/settings/connector-keys/rotate", headers=admin["h"], json={"dryRun": True}).json()
+    assert dry["dry_run"] is True and dry["rewrapped"] == 1
+    done = c.post("/settings/connector-keys/rotate", headers=admin["h"], json={"confirm": True})
+    assert done.status_code == 200 and done.json()["rewrapped"] == 1, done.text
+    with env["db"]() as db:
+        assert key_index(db.scalar(select(Connector.encrypted_secrets))) == 0
+    assert c.get("/settings/connector-keys", headers=admin["h"]).json()["needs_rotation"] is False

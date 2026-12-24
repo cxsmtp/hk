@@ -4,10 +4,7 @@ import json
 import os
 from typing import Any
 from urllib.parse import quote
-from urllib.request import Request
-from urllib.request import urlopen
 
-from app.services import connector_activity
 
 
 _ZOOM_NOTETAKER_ACTIONS: dict[str, dict[str, Any]] = {
@@ -172,6 +169,7 @@ def execute_zoom_notetaker_action(
     payload: dict[str, Any],
     access_token: str | None = None,
     http_client: Any | None = None,
+    connector: tuple[dict[str, Any], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Execute a Zoom notetaker control only when tenant configuration exists."""
     action_token = str(action or "").strip().lower()
@@ -184,12 +182,12 @@ def execute_zoom_notetaker_action(
             "reason": "zoom_execution_not_configured",
         }
 
-    token = str(
-        access_token
-        or os.getenv("HAWK_ZOOM_ACCESS_TOKEN")
-        or os.getenv("ZOOM_ACCESS_TOKEN")
-        or ""
-    ).strip()
+    # HK-00.03.74: the tenant's own Zoom connector (Server-to-Server OAuth), not one token for the whole server.
+    token, token_problem = str(access_token or "").strip(), ""
+    if not token and connector is not None:
+        from app.services.integration_connector_service import meeting_control_token
+
+        token, token_problem = meeting_control_token("zoom", connector[0], connector[1])
     if not token:
         return {
             "provider_control_path": "zoom",
@@ -197,6 +195,7 @@ def execute_zoom_notetaker_action(
             "control_mode": "external_required",
             "performed": False,
             "reason": "zoom_credentials_not_configured",
+            "credential_problem": token_problem[:300],
         }
 
     operation = build_zoom_notetaker_operation(action=action_token, payload=payload)
@@ -210,10 +209,9 @@ def execute_zoom_notetaker_action(
             "zoom_operation": {k: v for k, v in operation.items() if k not in {"body"}},
         }
 
-    base_url = str(os.getenv("ZOOM_API_BASE_URL") or "https://api.zoom.us").rstrip("/")
+    base_url = "https://api.zoom.us/v2"
     url = f"{base_url}/{str(operation['path']).lstrip('/')}"
     body = operation.get("body")
-    body_bytes = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
@@ -230,11 +228,11 @@ def execute_zoom_notetaker_action(
             )
             status_code = int(getattr(response, "status_code", 0))
         else:
-            req = Request(url, data=body_bytes, headers=headers, method=operation["method"])
-            with connector_activity.timed(operation["method"], url, source="zoom") as recorded:
-                with urlopen(req, timeout=10) as response:  # nosec B310 - URL is server-configured Zoom API base.
-                    status_code = int(getattr(response, "status", 0))
-                recorded["status"] = status_code
+            # Through the connector HTTP layer and the monitoring destination policy (HK-00.03.74).
+            from app.services.integration_connector_service import meeting_control_request
+
+            response = meeting_control_request("zoom", operation["method"], url, headers=headers, json_body=body)
+            status_code = int(getattr(response, "status_code", 0))
     except Exception as exc:
         return {
             "provider_control_path": "zoom",

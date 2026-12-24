@@ -509,7 +509,7 @@ def test_google_meet_notetaker_platform_action_triggers_when_google_adapter_succ
         jti="google-action-success-1",
     )
 
-    def fake_execute(*, action, payload, access_token=None, http_client=None):
+    def fake_execute(*, action, payload, access_token=None, http_client=None, connector=None):
         return {
             "provider_control_path": "google_workspace",
             "action": action,
@@ -629,7 +629,7 @@ def test_zoom_notetaker_platform_action_triggers_when_zoom_adapter_succeeds(test
         jti="zoom-action-success-1",
     )
 
-    def fake_execute(*, action, payload, access_token=None, http_client=None):
+    def fake_execute(*, action, payload, access_token=None, http_client=None, connector=None):
         return {
             "provider_control_path": "zoom",
             "action": action,

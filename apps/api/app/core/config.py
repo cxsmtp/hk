@@ -299,6 +299,11 @@ class Settings(BaseSettings):
     connector_secrets_key: str
     connector_secrets_kdf_salt: str
     connector_secrets_kdf_iterations: int = 390000
+    # Key rotation for connector secrets (app/services/connector_secret_service.py): HAWK_CONNECTOR_KEYS is a comma
+    # list of passphrases, newest first. New secrets are encrypted with the first; every listed key, then
+    # CONNECTOR_SECRETS_KEY, can still decrypt. `python -m app.cli.rotate_connector_keys` re-wraps everything with the
+    # newest key, after which an old passphrase can be taken off the list.
+    hawk_connector_keys: str = ""
     outbound_destination_allowlist: str = "{}"
     enforcement_payloads_key: str = ""
     llm_router_mode: str = "council"

@@ -31,6 +31,7 @@ from app.services.google_workspace_integration_service import (
 from app.services.microsoft_graph_integration_service import (
     execute_microsoft_teams_notetaker_graph_action,
 )
+from app.services.integration_connector_service import tenant_connector_credentials
 from app.services.zoom_integration_service import execute_zoom_notetaker_action
 
 
@@ -1486,9 +1487,14 @@ def execute_notetaker_platform_action(
     elif platform_token in teams_platforms:
         provider_executor = lambda: execute_microsoft_teams_notetaker_graph_action(action=action_token, payload=execution_payload)
     elif platform_token in google_platforms:
-        provider_executor = lambda: execute_google_meet_notetaker_action(action=action_token, payload=execution_payload)
+        # HK-00.03.74: the tenant's own Google Workspace connector signs the call, not a server-wide token.
+        provider_executor = lambda: execute_google_meet_notetaker_action(
+            action=action_token, payload=execution_payload, connector=tenant_connector_credentials(db, tenant_id, "google_workspace")
+        )
     elif platform_token in zoom_platforms:
-        provider_executor = lambda: execute_zoom_notetaker_action(action=action_token, payload=execution_payload)
+        provider_executor = lambda: execute_zoom_notetaker_action(
+            action=action_token, payload=execution_payload, connector=tenant_connector_credentials(db, tenant_id, "zoom")
+        )
     else:
         provider_executor = lambda: {
             "provider_control_path": provider_path,

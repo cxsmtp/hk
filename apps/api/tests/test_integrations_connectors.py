@@ -106,6 +106,13 @@ class _FakeResponse:
         return self._payload
 
 
+_PURVIEW_RECORDS = {
+    "mail_activity": {"id": "rec-mail-1", "operation": "SendAs", "service": "Exchange", "userPrincipalName": "ops@example.com", "createdDateTime": "2026-12-01T00:00:00Z", "subject": "Quarterly numbers", "bodyPreview": "sensitive", "body": {"contentType": "text", "content": "sensitive"}},
+    "mailbox_rules": {"id": "rec-rule-1", "operation": "New-InboxRule", "service": "Exchange", "userPrincipalName": "ops@example.com", "createdDateTime": "2026-12-01T00:00:00Z"},
+    "ai_usage": {"id": "rec-copilot-1", "operation": "CopilotInteraction", "service": "Copilot", "userPrincipalName": "ops@example.com", "createdDateTime": "2026-12-01T00:00:00Z", "auditData": {"CopilotEventData": {"AppHost": "Outlook"}}},
+}
+
+
 class _FakeHTTPClient:
     def __init__(self, *args, **kwargs):
         pass
@@ -127,6 +134,12 @@ class _FakeHTTPClient:
         return self.get(url, headers=kwargs.get("headers"))
 
     def get(self, url: str, headers=None):
+        # Purview audit (Graph Audit Log Query API): one finished query per Outlook read, and its records.
+        if "/security/auditLog/queries" in url:
+            if "/records" in url:
+                query_id = url.split("/queries/")[1].split("/")[0]
+                return _FakeResponse({"value": [_PURVIEW_RECORDS[query_id]]})
+            return _FakeResponse({"value": [{"id": key, "displayName": f"Hawk AI outlook {key} 2026-12-01T00:00:00Z", "status": "succeeded", "filterEndDateTime": "2026-12-01T00:00:00Z"} for key in _PURVIEW_RECORDS]})
         if "/auditLogs/signIns" in url:
             return _FakeResponse(
                 {

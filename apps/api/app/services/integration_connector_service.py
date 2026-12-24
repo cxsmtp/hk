@@ -96,6 +96,10 @@ CHATGPT_PERMISSION = (
 CHATGPT_NOT_FOUND = "no ChatGPT Enterprise workspace with this ID is reachable with this key. Copy the workspace ID from the admin console (Settings → Workspace → General) and check that the key belongs to the same workspace."
 
 
+#: What makes a FortiOS log record unique (it has no id): read twice in the overlap, it is one item.
+FORTIOS_ID_FIELDS = ("eventtime", "logid", "devid", "vd", "sessionid", "date", "time")
+
+
 @dataclass(frozen=True)
 class ConnectorSpec:
     auth_method: str
@@ -170,6 +174,9 @@ class SignalMapping:
     title_path: str = ""
     #: What a 404 means for this read, in plain words (GitHub answers 404 for a token that may not see the org).
     not_found: str = ""
+    #: The vendor cannot filter by time (FortiOS logs): the read pages newest first and keeps only the records of its
+    #: window (by cursor_field), stopping at the first page that reaches back before the window's start.
+    window_client_side: bool = False
 
 
 @dataclass(frozen=True)
@@ -630,13 +637,15 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="outlook",
         display_name="Outlook / Exchange Online",
         category="collaboration",
+        # HK-00.03.74: Exchange's own audit records through Purview (Graph Audit Log Query API), one query per read
+        # (PURVIEW_READS). Before, these were Entra sign-in and directory logs under Outlook's name.
         supports_live_pull=True,
         base_url="https://graph.microsoft.com/v1.0",
         auth_mode="bearer",
         connector_spec=_spec(
             auth_method="OAuth2 client credentials (Microsoft Graph, customer app registration)",
-            scopes=("AuditLog.Read.All", "Directory.Read.All"),
-            data_pulled=("Exchange Online sign-ins", "Directory audit activity", "Sign-ins to AI apps from Outlook users"),
+            scopes=("AuditLogsQuery.Read.All",),
+            data_pulled=("Mail sent as or on behalf of others (Exchange mailbox audit)", "Inbox rules, forwarding and transport rules", "Copilot interactions in Outlook"),
             polling_cadence_minutes=15,
             evidence_nodes_produced=("connector.outlook.mail_activity", "connector.outlook.mailbox_rules", "connector.outlook.ai_usage"),
         ),
@@ -647,29 +656,19 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-DLP-001",
                 severity="med",
                 evidence_signal_type="connector.outlook.mail_activity",
-                drift_title="Outlook mailbox activity drift",
-                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
-                cursor_field="createdDateTime",
-                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
-                max_records=GRAPH_LOG_MAX_RECORDS,
-                list_key="value",
-                match_any=("exchange", "outlook"),
-                match_fields=("appDisplayName", "resourceDisplayName"),
-                permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
+                drift_title="Outlook delegated and send-as mail drift",
+                endpoint="custom:purview_audit",
+                permission="the Microsoft Graph application permission AuditLogsQuery.Read.All (Microsoft Purview auditing must be on, as it is by default)",
             ),
             SignalMapping(
                 signal_key="mailbox_rules",
                 signal_type="saas.outlook.mailbox_rules",
                 control_id="CTRL-TOOL-001",
-                severity="med",
+                severity="high",
                 evidence_signal_type="connector.outlook.mailbox_rules",
-                drift_title="Outlook mailbox rules drift",
-                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}} and activityDateTime le {{until_iso}}",
-                cursor_field="activityDateTime",
-                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
-                max_records=GRAPH_LOG_MAX_RECORDS,
-                list_key="value",
-                permission="the Microsoft Graph application permission AuditLog.Read.All",
+                drift_title="Outlook inbox rule and forwarding changes",
+                endpoint="custom:purview_audit",
+                permission="the Microsoft Graph application permission AuditLogsQuery.Read.All (Microsoft Purview auditing must be on, as it is by default)",
             ),
             SignalMapping(
                 signal_key="ai_usage",
@@ -677,15 +676,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-INPUT-001",
                 severity="high",
                 evidence_signal_type="connector.outlook.ai_usage",
-                drift_title="Outlook AI usage drift",
-                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
-                cursor_field="createdDateTime",
-                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
-                max_records=GRAPH_LOG_MAX_RECORDS,
-                list_key="value",
-                match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
-                match_fields=("appDisplayName", "resourceDisplayName"),
-                permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
+                drift_title="Copilot use in Outlook",
+                endpoint="custom:purview_audit",
+                permission="the Microsoft Graph application permission AuditLogsQuery.Read.All (Microsoft Purview auditing must be on, as it is by default)",
             ),
         ),
     ),
@@ -790,13 +783,16 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="office_apps",
         display_name="Office Apps (Word/Excel/PowerPoint)",
         category="productivity",
+        # HK-00.03.74: Copilot interactions in the Office apps, document sharing and label changes, and DLP matches,
+        # from Purview audit (Graph Audit Log Query API). Before, these were Entra sign-in, directory and provisioning
+        # logs under the Office apps' name.
         supports_live_pull=True,
         base_url="https://graph.microsoft.com/v1.0",
         auth_mode="bearer",
         connector_spec=_spec(
             auth_method="OAuth2 client credentials (Microsoft Graph, customer app registration)",
-            scopes=("AuditLog.Read.All", "Directory.Read.All"),
-            data_pulled=("Sign-ins to Copilot and AI apps", "Directory audit activity", "Provisioning events"),
+            scopes=("AuditLogsQuery.Read.All",),
+            data_pulled=("Copilot interactions in Word, Excel, PowerPoint, OneNote and Loop", "Office documents shared, downloaded or relabelled", "Data loss prevention rule matches"),
             polling_cadence_minutes=15,
             evidence_nodes_produced=("connector.office_apps.copilot_usage", "connector.office_apps.document_activity", "connector.office_apps.sensitive_content_signal"),
         ),
@@ -807,15 +803,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-INPUT-001",
                 severity="high",
                 evidence_signal_type="connector.office_apps.copilot_usage",
-                drift_title="Office Copilot usage drift",
-                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
-                cursor_field="createdDateTime",
-                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
-                max_records=GRAPH_LOG_MAX_RECORDS,
-                list_key="value",
-                match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
-                match_fields=("appDisplayName", "resourceDisplayName"),
-                permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
+                drift_title="Copilot use in the Office apps",
+                endpoint="custom:purview_audit",
+                permission="the Microsoft Graph application permission AuditLogsQuery.Read.All (Microsoft Purview auditing must be on, as it is by default)",
             ),
             SignalMapping(
                 signal_key="document_activity",
@@ -823,27 +813,19 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-DLP-001",
                 severity="med",
                 evidence_signal_type="connector.office_apps.document_activity",
-                drift_title="Office document activity drift",
-                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}} and activityDateTime le {{until_iso}}",
-                cursor_field="activityDateTime",
-                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
-                max_records=GRAPH_LOG_MAX_RECORDS,
-                list_key="value",
-                permission="the Microsoft Graph application permission AuditLog.Read.All",
+                drift_title="Office document sharing and label changes",
+                endpoint="custom:purview_audit",
+                permission="the Microsoft Graph application permission AuditLogsQuery.Read.All (Microsoft Purview auditing must be on, as it is by default)",
             ),
             SignalMapping(
-                signal_key="provisioning",
-                signal_type="saas.office_apps.provisioning",
+                signal_key="sensitive_content",
+                signal_type="saas.office_apps.sensitive_content",
                 control_id="CTRL-DLP-001",
                 severity="high",
-                evidence_signal_type="connector.office_apps.provisioning",
-                drift_title="Office app provisioning drift (Entra provisioning logs)",
-                endpoint="/auditLogs/provisioning?$top=100&$filter=activityDateTime gt {{since_iso}} and activityDateTime lt {{until_iso}}",
-                cursor_field="activityDateTime",
-                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
-                max_records=GRAPH_LOG_MAX_RECORDS,
-                list_key="value",
-                permission="the Microsoft Graph application permission AuditLog.Read.All",
+                evidence_signal_type="connector.office_apps.sensitive_content_signal",
+                drift_title="Data loss prevention matches in Office documents",
+                endpoint="custom:purview_audit",
+                permission="the Microsoft Graph application permission AuditLogsQuery.Read.All (Microsoft Purview auditing must be on, as it is by default)",
             ),
         ),
     ),
@@ -1107,13 +1089,16 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         key="power_platform",
         display_name="Power Platform (Power Apps / Power Automate)",
         category="productivity",
+        # HK-00.03.74: Power Apps and Power Automate activity and Copilot interactions in Copilot Studio agents, from
+        # Purview audit (Graph Audit Log Query API). Before, these were Entra sign-in and directory logs under Power
+        # Platform's name.
         supports_live_pull=True,
         base_url="https://graph.microsoft.com/v1.0",
         auth_mode="bearer",
         connector_spec=_spec(
             auth_method="OAuth2 client credentials (Microsoft Graph, customer app registration)",
-            scopes=("AuditLog.Read.All", "Directory.Read.All"),
-            data_pulled=("Sign-ins to Power Apps, Power Automate and Copilot Studio", "Directory audit activity", "Sign-ins to AI apps"),
+            scopes=("AuditLogsQuery.Read.All",),
+            data_pulled=("Power Apps activity (apps created, launched, shared, deleted)", "Power Automate flows created, edited, shared or deleted", "Copilot interactions in Copilot Studio agents, Power Apps and Power Automate"),
             polling_cadence_minutes=15,
             evidence_nodes_produced=("connector.power_platform.usage", "connector.power_platform.flow_activity", "connector.power_platform.ai_workflow_risk"),
         ),
@@ -1124,29 +1109,19 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-INPUT-001",
                 severity="med",
                 evidence_signal_type="connector.power_platform.usage",
-                drift_title="Power Platform usage drift",
-                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
-                cursor_field="createdDateTime",
-                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
-                max_records=GRAPH_LOG_MAX_RECORDS,
-                list_key="value",
-                match_any=("power apps", "powerapps", "power automate", "microsoft flow", "copilot studio", "power virtual agents", "dataverse", "dynamics crm"),
-                match_fields=("appDisplayName", "resourceDisplayName"),
-                permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
+                drift_title="Power Apps activity",
+                endpoint="custom:purview_audit",
+                permission="the Microsoft Graph application permission AuditLogsQuery.Read.All (Microsoft Purview auditing must be on, as it is by default)",
             ),
             SignalMapping(
-                signal_key="directory_audit",
-                signal_type="saas.power_platform.directory_audit",
+                signal_key="flow_activity",
+                signal_type="saas.power_platform.flow_activity",
                 control_id="CTRL-TOOL-001",
                 severity="high",
-                evidence_signal_type="connector.power_platform.directory_audit",
-                drift_title="Power Platform directory audit drift (Entra directory audits)",
-                endpoint="/auditLogs/directoryAudits?$top=500&$filter=activityDateTime ge {{since_iso}} and activityDateTime le {{until_iso}}",
-                cursor_field="activityDateTime",
-                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
-                max_records=GRAPH_LOG_MAX_RECORDS,
-                list_key="value",
-                permission="the Microsoft Graph application permission AuditLog.Read.All",
+                evidence_signal_type="connector.power_platform.flow_activity",
+                drift_title="Power Automate flow changes",
+                endpoint="custom:purview_audit",
+                permission="the Microsoft Graph application permission AuditLogsQuery.Read.All (Microsoft Purview auditing must be on, as it is by default)",
             ),
             SignalMapping(
                 signal_key="ai_workflow_risk",
@@ -1154,15 +1129,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 control_id="CTRL-DLP-001",
                 severity="high",
                 evidence_signal_type="connector.power_platform.ai_workflow_risk",
-                drift_title="Power Platform AI workflow risk signal",
-                endpoint="/auditLogs/signIns?$top=1000&$filter=createdDateTime ge {{since_iso}} and createdDateTime le {{until_iso}}",
-                cursor_field="createdDateTime",
-                cursor_overlap=GRAPH_LOG_OVERLAP_SECONDS,
-                max_records=GRAPH_LOG_MAX_RECORDS,
-                list_key="value",
-                match_any=("copilot", "openai", "chatgpt", "claude", "anthropic", "gemini", "perplexity", "mistral", "midjourney", "hugging face", "cohere", "deepseek", "grok", "otter.ai", "jasper", "writer.com", "notion ai", "github copilot", "cursor", "poe"),
-                match_fields=("appDisplayName", "resourceDisplayName"),
-                permission="the Microsoft Graph application permissions AuditLog.Read.All and Directory.Read.All (sign-in logs also need a Microsoft Entra ID P1 or P2 licence)",
+                drift_title="Copilot use in Copilot Studio and Power Platform",
+                endpoint="custom:purview_audit",
+                permission="the Microsoft Graph application permission AuditLogsQuery.Read.All (Microsoft Purview auditing must be on, as it is by default)",
             ),
         ),
     ),
@@ -1175,13 +1144,14 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         supports_live_pull=True,
         base_url="https://admin.googleapis.com",
         auth_mode="google_service_account",
-        extra_origins=("https://oauth2.googleapis.com",),
+        # www.googleapis.com: the Google Meet / Calendar controls (HK-00.03.74), with the same service account.
+        extra_origins=("https://oauth2.googleapis.com", "https://www.googleapis.com"),
         connector_spec=_spec(
             auth_method="Service account with domain-wide delegation, acting as a Workspace admin (Admin SDK Reports API)",
             scopes=("https://www.googleapis.com/auth/admin.reports.audit.readonly",),
-            data_pulled=("Admin console activity", "Drive activity", "Login activity", "Gemini in Workspace usage", "Third-party app (OAuth) grants"),
+            data_pulled=("Admin console activity", "Drive activity", "Login activity", "Google Meet activity", "Gemini in Workspace usage", "Third-party app (OAuth) grants"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=("connector.gworkspace.admin_activity", "connector.gworkspace.drive_activity", "connector.gworkspace.login_activity", "connector.gworkspace.ai_usage", "connector.gworkspace.oauth_tokens"),
+            evidence_nodes_produced=("connector.gworkspace.admin_activity", "connector.gworkspace.drive_activity", "connector.gworkspace.login_activity", "connector.gworkspace.meet_activity", "connector.gworkspace.ai_usage", "connector.gworkspace.oauth_tokens"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -1220,6 +1190,22 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 evidence_signal_type="connector.gworkspace.login_activity",
                 drift_title="Google login anomaly drift",
                 endpoint="/admin/reports/v1/activity/users/all/applications/login?maxResults=1000&startTime={{since_iso}}&endTime={{until_iso}}",
+                cursor_field="id.time",
+                list_key="items",
+                paging="google",
+                max_records=EVENT_MAX_RECORDS,
+                permission="the scope https://www.googleapis.com/auth/admin.reports.audit.readonly in Domain-wide delegation for the service account's client ID, and an admin user to act as who holds the Reports privilege",
+            ),
+            SignalMapping(
+                # HK-00.03.74: Google Meet's own activity (who joined which meeting, from which device and how, external
+                # participants and AI notetaker bots among them), from the Reports API's meet application.
+                signal_key="meet_activity",
+                signal_type="saas.google_workspace.meet_activity",
+                control_id="CTRL-INPUT-001",
+                severity="med",
+                evidence_signal_type="connector.gworkspace.meet_activity",
+                drift_title="Google Meet participation drift",
+                endpoint="/admin/reports/v1/activity/users/all/applications/meet?maxResults=1000&startTime={{since_iso}}&endTime={{until_iso}}",
                 cursor_field="id.time",
                 list_key="items",
                 paging="google",
@@ -1719,6 +1705,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
     ),
     "fortinet": ProviderDefinition(
         key="fortinet",
+        # HK-00.03.74: the logs are read incrementally. FortiOS answers newest first and has no time filter we can rely
+        # on across versions, so each read pages (start/rows) back to where the last one ended (5 minutes of overlap,
+        # records de-duplicated by eventtime, logid, device and session) and keeps the window's records.
         display_name="Fortinet",
         category="network_firewall",
         # /api/v2/monitor/log/event does not exist on FortiOS; logs are /api/v2/log/<memory|disk|fortianalyzer>/….
@@ -1728,7 +1717,7 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         connector_spec=_spec(
             auth_method="FortiGate REST API administrator token (Authorization: Bearer)",
             scopes=("Admin profile: Log & Report read, Firewall read, System read",),
-            data_pulled=("System event logs", "Application control logs (incl. generative AI apps)", "Firewall policies"),
+            data_pulled=("System event logs (incremental)", "Application control logs, incl. generative AI apps (incremental)", "Firewall policies"),
             polling_cadence_minutes=15,
             evidence_nodes_produced=("connector.fortinet.events", "connector.fortinet.policies", "connector.fortinet.interfaces"),
         ),
@@ -1740,10 +1729,15 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="high",
                 evidence_signal_type="connector.fortinet.events",
                 drift_title="Fortinet event drift",
-                endpoint="/api/v2/log/{{log_device}}/event/system?rows=500",
+                endpoint="/api/v2/log/{{log_device}}/event/system?rows=500&start=0",
                 list_key="results",
-                paging="none",
-                max_records=500,
+                paging="fortios",
+                max_records=5000,
+                cursor_field="log_time",
+                cursor_order="desc",
+                cursor_overlap=300,
+                window_client_side=True,
+                id_fields=FORTIOS_ID_FIELDS,
                 permission="a REST API administrator (System → Administrators → Create New → REST API Admin) with an admin profile that can read Log & Report",
             ),
             SignalMapping(
@@ -1766,10 +1760,15 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 severity="med",
                 evidence_signal_type="connector.fortinet.app_control_logs",
                 drift_title="Fortinet application control log drift",
-                endpoint="/api/v2/log/{{log_device}}/app-ctrl?rows=500",
+                endpoint="/api/v2/log/{{log_device}}/app-ctrl?rows=500&start=0",
                 list_key="results",
-                paging="none",
-                max_records=500,
+                paging="fortios",
+                max_records=5000,
+                cursor_field="log_time",
+                cursor_order="desc",
+                cursor_overlap=300,
+                window_client_side=True,
+                id_fields=FORTIOS_ID_FIELDS,
                 permission="a REST API administrator (System → Administrators → Create New → REST API Admin) with an admin profile that can read Log & Report",
             ),
         ),
@@ -2115,9 +2114,9 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         connector_spec=_spec(
             auth_method="PVWA logon (CyberArk user) or a pre-issued token; Privilege Cloud at https://<subdomain>.privilegecloud.cyberark.cloud",
             scopes=("List accounts on the Safes to monitor", "Safe membership: view Safe members"),
-            data_pulled=("Privileged accounts", "Safes"),
+            data_pulled=("Privileged accounts", "Accounts added or changed since the last pull", "Safes"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=("connector.cyberark.accounts", "connector.cyberark.safes"),
+            evidence_nodes_produced=("connector.cyberark.accounts", "connector.cyberark.account_changes", "connector.cyberark.safes"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -2132,6 +2131,25 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 paging="odata",
                 next_link_base="/PasswordVault/",
                 max_records=INVENTORY_MAX_RECORDS,
+                permission="the Safe permission List accounts on the Safes to monitor for the Hawk AI user",
+            ),
+            SignalMapping(
+                # HK-00.03.74: accounts added or changed since the last pull (filter modificationTime gte, as
+                # documented for Get accounts in PVWA 12.2+ and Privilege Cloud; not run against a live vault).
+                signal_key="account_changes",
+                signal_type="pam.cyberark.account_changes",
+                control_id="CTRL-AI-IAM-001",
+                severity="high",
+                evidence_signal_type="connector.cyberark.account_changes",
+                drift_title="CyberArk accounts added or changed",
+                endpoint="/PasswordVault/API/Accounts?limit=1000&filter=modificationTime%20gte%20{{since_unix}}",
+                list_key="value",
+                paging="odata",
+                next_link_base="/PasswordVault/",
+                max_records=INVENTORY_MAX_RECORDS,
+                cursor_field="categoryModificationTime",
+                cursor_order="asc",
+                cursor_overlap=300,
                 permission="the Safe permission List accounts on the Safes to monitor for the Hawk AI user",
             ),
             SignalMapping(
@@ -2416,6 +2434,80 @@ PROVIDERS: dict[str, ProviderDefinition] = {
             ),
         ),
     ),
+    "zoom": ProviderDefinition(
+        key="zoom",
+        display_name="Zoom",
+        category="collaboration",
+        # HK-00.03.74: a Server-to-Server OAuth app of the customer's own account (before, one HAWK_ZOOM_ACCESS_TOKEN for
+        # the whole server, sent outside the destination policy). Reads as documented at developers.zoom.us (Dashboard
+        # metrics, Reports), December 2026; not run against a live account.
+        supports_live_pull=True,
+        base_url="https://api.zoom.us/v2",
+        auth_mode="zoom_s2s",
+        extra_origins=("https://zoom.us",),
+        connector_spec=_spec(
+            auth_method="Zoom Server-to-Server OAuth app (account ID, client ID and client secret), Zoom App Marketplace → Develop → Build App",
+            scopes=("dashboard:read:list_meetings:admin", "report:read:list_operation_logs:admin", "report:read:list_sign_in_sign_out_activities:admin"),
+            data_pulled=("Past meetings (Dashboard)", "Admin operation logs", "Sign-in and sign-out activity"),
+            polling_cadence_minutes=15,
+            evidence_nodes_produced=("connector.zoom.meetings", "connector.zoom.operation_logs", "connector.zoom.sign_in_activity"),
+        ),
+        signal_mappings=(
+            SignalMapping(
+                signal_key="meetings",
+                signal_type="saas.zoom.meetings",
+                control_id="CTRL-INPUT-001",
+                severity="med",
+                evidence_signal_type="connector.zoom.meetings",
+                drift_title="Zoom meeting activity",
+                endpoint="/metrics/meetings?type=past&page_size=300&from={{since_date}}&to={{until_date}}",
+                list_key="meetings",
+                paging="zoom",
+                cursor_field="end_time",
+                cursor_order="none",
+                cursor_overlap=3600,
+                id_path="uuid",
+                title_path="topic",
+                max_records=EVENT_MAX_RECORDS,
+                permission="the Server-to-Server OAuth app's scopes dashboard:read:list_meetings:admin (Dashboard needs a Business plan or higher)",
+                needs="a Zoom Business, Business Plus or Enterprise plan (the Dashboard)",
+            ),
+            SignalMapping(
+                signal_key="operation_logs",
+                signal_type="saas.zoom.operation_logs",
+                control_id="CTRL-TOOL-001",
+                severity="high",
+                evidence_signal_type="connector.zoom.operation_logs",
+                drift_title="Zoom admin setting changes",
+                endpoint="/report/operationlogs?page_size=300&from={{since_date}}&to={{until_date}}",
+                list_key="operation_logs",
+                paging="zoom",
+                cursor_field="time",
+                cursor_order="none",
+                cursor_overlap=3600,
+                id_fields=("time", "operator", "category_type", "action", "operation_detail"),
+                max_records=EVENT_MAX_RECORDS,
+                permission="the Server-to-Server OAuth app's scopes report:read:list_operation_logs:admin",
+            ),
+            SignalMapping(
+                signal_key="sign_in_activity",
+                signal_type="saas.zoom.sign_in_activity",
+                control_id="CTRL-AI-IAM-001",
+                severity="med",
+                evidence_signal_type="connector.zoom.sign_in_activity",
+                drift_title="Zoom sign-in activity",
+                endpoint="/report/activities?page_size=300&from={{since_date}}&to={{until_date}}",
+                list_key="activity_logs",
+                paging="zoom",
+                cursor_field="time",
+                cursor_order="none",
+                cursor_overlap=3600,
+                id_fields=("email", "time", "type", "ip_address", "client_type"),
+                max_records=EVENT_MAX_RECORDS,
+                permission="the Server-to-Server OAuth app's scopes report:read:list_sign_in_sign_out_activities:admin",
+            ),
+        ),
+    ),
     "splunk": ProviderDefinition(
         key="splunk",
         display_name="Splunk (source)",
@@ -2610,6 +2702,7 @@ PROVIDER_SETUP_GUIDES: dict[str, str] = {
     "sailpoint": "https://docs.cyquake.com/t/integrations#sailpoint",
     "akamai": "https://docs.cyquake.com/t/integrations#akamai",
     "okta": "https://docs.cyquake.com/t/integrations#okta",
+    "zoom": "https://docs.cyquake.com/t/integrations#zoom",
     "chatgpt_enterprise": "https://docs.cyquake.com/t/integrations#chatgpt-enterprise",
     "github_copilot": "https://docs.cyquake.com/t/integrations#github-copilot",
     "sentinel": "https://docs.cyquake.com/t/integrations#sentinel-and-splunk",
@@ -2661,6 +2754,11 @@ _SETUP_FIELDS: dict[str, list[dict[str, Any]]] = {
     "google_workspace": [
         _field("admin_email", "Admin to act as", help="Email of a Workspace super admin (or an admin with the Reports privilege) the service account acts as."),
         _field("service_account_json", "Service account JSON key", "secret_multiline", "secrets", help="Google Cloud console → IAM & Admin → Service accounts → Keys → Add key → JSON. Paste the whole file."),
+    ],
+    "zoom": [
+        _field("account_id", "Account ID", help="Zoom App Marketplace → Develop → Build App → Server-to-Server OAuth → App credentials."),
+        _field("client_id", "Client ID"),
+        _field("client_secret", "Client secret", "secret", "secrets"),
     ],
     "gmail": [
         _field("mailbox", "Mailbox to read", help="The Workspace user whose mailbox the service account reads (domain-wide delegation)."),
@@ -3773,9 +3871,13 @@ def _google_service_account_auth(
     secrets: dict[str, Any],
     destination_policy: OutboundDestinationPolicy,
     destination_source: str,
+    *,
+    scope_override: str = "",
+    subject_override: str = "",
 ) -> tuple[str, dict[str, str], str]:
     """Google: a service account key with domain-wide delegation signs a JWT acting as a Workspace user (an admin for
-    the Reports API, the mailbox for Gmail) and exchanges it for an hour's access token (RFC 7523)."""
+    the Reports API, the mailbox for Gmail) and exchanges it for an hour's access token (RFC 7523). The Meet controls
+    (HK-00.03.74) ask for their own scope, acting as the meeting's organizer."""
 
     import json as _json
     import time as _time
@@ -3797,11 +3899,11 @@ def _google_service_account_auth(
     if key.get("type") != "service_account" or not client_email or "PRIVATE KEY" not in private_key:
         return "", {}, f"{provider.display_name}: the JSON is not a service account key (it needs type service_account, client_email and private_key)."
     subject_field = "mailbox" if provider.key == "gmail" else "admin_email"
-    subject = _first_non_empty(connector_config, [subject_field, "admin_email", "subject"])
+    subject = subject_override or _first_non_empty(connector_config, [subject_field, "admin_email", "subject"])
     if not subject:
         who = "the mailbox to read" if provider.key == "gmail" else "the email of a Workspace admin the service account acts as"
         return "", {}, f"{provider.display_name}: enter {who}."
-    scope = " ".join(provider.connector_spec.scopes)
+    scope = scope_override or " ".join(provider.connector_spec.scopes)
     now = int(_time.time())
     assertion = _jwt.encode(
         {"iss": client_email, "sub": subject, "scope": scope, "aud": GOOGLE_TOKEN_URL, "iat": now, "exp": now + 3600},
@@ -3869,6 +3971,48 @@ def okta_host(connector_config: dict[str, Any]) -> str:
 def vertex_region(connector_config: dict[str, Any]) -> str:
     region = str(connector_config.get("region") or "").strip().lower()
     return region if _GCP_REGION.match(region) else ""
+
+
+ZOOM_TOKEN_URL = "https://zoom.us/oauth/token"
+
+
+def zoom_access_token(
+    connector_config: dict[str, Any],
+    secrets: dict[str, Any],
+    *,
+    destination_policy: OutboundDestinationPolicy,
+    destination_source: str,
+) -> tuple[str, str]:
+    """Zoom Server-to-Server OAuth (grant_type=account_credentials): the connector's own app, never a server-wide token.
+    Answers (token, "") or ("", what is wrong in plain words)."""
+
+    account_id = _first_non_empty(connector_config, ["account_id"]) or _first_non_empty(secrets, ["account_id"])
+    client_id = _first_non_empty(connector_config, ["client_id"]) or _first_non_empty(secrets, ["client_id"])
+    client_secret = _first_non_empty(secrets, ["client_secret"])
+    if not account_id or not client_id or not client_secret:
+        return "", "Zoom: enter the Server-to-Server OAuth app's account ID, client ID and client secret."
+    basic = base64.b64encode(f"{client_id}:{client_secret}".encode("utf-8")).decode("ascii")
+    response = _send(
+        "POST",
+        ZOOM_TOKEN_URL,
+        source=destination_source,
+        policy=destination_policy,
+        timeout=20.0,
+        headers={"Authorization": f"Basic {basic}", "Content-Type": "application/x-www-form-urlencoded"},
+        data={"grant_type": "account_credentials", "account_id": account_id},
+    )
+    if response.status_code >= 400:
+        try:
+            reason = str((response.json() or {}).get("reason") or (response.json() or {}).get("error") or "")
+        except ValueError:
+            reason = ""
+        hint = f" ({reason[:160]})" if reason else ""
+        return "", f"Zoom refused the sign-in ({response.status_code}){hint}. Check the account ID, client ID and secret of the Server-to-Server OAuth app, and that the app is activated."
+    try:
+        token = str(response.json().get("access_token") or "").strip()
+    except (ValueError, AttributeError):
+        token = ""
+    return (token, "") if token else ("", "Zoom: the sign-in answered no access token.")
 
 
 def new_connector_config_problem(provider_key: str, connector_config: dict[str, Any]) -> str:
@@ -3947,6 +4091,10 @@ def _credentials_problem(provider: ProviderDefinition, connector_config: dict[st
         return "" if _filled(secrets, "api_key", "token") else f"{provider.display_name}: enter the API key."
     if mode == "netskope_token":
         return "" if _filled(secrets, "api_token", "access_token", "api_key", "token") else "Netskope: enter the REST API v2 token."
+    if mode == "zoom_s2s":
+        if not _filled(connector_config, "account_id") or not (_filled(connector_config, "client_id") or _filled(secrets, "client_id")) or not _filled(secrets, "client_secret"):
+            return "Zoom: enter the Server-to-Server OAuth app's account ID, client ID and client secret."
+        return ""
     if mode in {"zscaler_oneapi", "crowdstrike_client_credentials"}:
         client = _filled(secrets, "client_id") or (mode == "zscaler_oneapi" and _filled(connector_config, "client_id"))
         if not client or not _filled(secrets, "client_secret"):
@@ -4244,8 +4392,11 @@ def _authenticate_new(
     """Sign-in of the HK-00.03.44 connectors (None for the others)."""
 
     mode = provider.auth_mode
-    if mode not in {"okta_token", "chatgpt_compliance", "github", "loganalytics", "splunk_token", "google_cloud"}:
+    if mode not in {"okta_token", "chatgpt_compliance", "github", "loganalytics", "splunk_token", "google_cloud", "zoom_s2s"}:
         return None
+    if mode == "zoom_s2s":
+        token, problem = zoom_access_token(connector_config, secrets, destination_policy=destination_policy, destination_source=destination_source)
+        return (base_url, {"Authorization": f"Bearer {token}", "Accept": "application/json"}, "") if token else ("", {}, problem)
     problem = new_connector_config_problem(provider.key, connector_config)
     if problem:
         return "", {}, problem
@@ -4884,6 +5035,18 @@ def _next_page_url(mapping: SignalMapping, url: str, payload: Any, records_on_pa
     if paging == "netskope":
         # The data-export iterator answers up to 10,000 records a call; a full page means more are waiting.
         return _with_query(url, operation="next") if records_on_page >= NETSKOPE_PAGE else None
+    if paging == "zoom":
+        token = payload.get("next_page_token")
+        return _with_query(url, next_page_token=str(token)) if isinstance(token, str) and token.strip() else None
+    if paging == "fortios":
+        # FortiOS log API: start (offset) and rows; a full page means there may be more. A session_id it answers
+        # keeps the next pages on the same result set.
+        rows = _query_int(url, "rows")
+        if not records_on_page or (rows and records_on_page < rows):
+            return None
+        session = payload.get("session_id")
+        extra = {"session_id": str(session)} if isinstance(session, (int, str)) and str(session).strip() else {}
+        return _with_query(url, start=str(_query_int(url, "start") + records_on_page), **extra)
     if paging == "akamai_siem":
         meta = payload.get("_meta") if isinstance(payload.get("_meta"), dict) else {}
         limit = int(meta.get("limit") or _query_int(url, "limit") or 0)
@@ -5021,6 +5184,7 @@ def _fetch_raw(
     outcome: dict[str, Any] | None = None,
     base_url: str = "",
     max_pages: int | None = None,
+    window_bounds: tuple[datetime, datetime] | None = None,
 ) -> list[dict[str, Any]]:
     """Every record of one read (flattened and normalized, not yet filtered by match_any), following the vendor's
     next pages (same origin only) until there are none or the read's safety cap (max_records, or max_pages pages) is
@@ -5068,8 +5232,22 @@ def _fetch_raw(
                 )
                 detail.raise_for_status()
                 page = _extract_records(detail.json(), mapping.list_key)
-        records.extend(page)
         following = _next_page_url(mapping, next_url, payload, len(page), _response_link(response))
+        if window_bounds is not None:
+            # Newest first, no server-side time filter: keep the window's records; a record from before the window
+            # means every later page is older still.
+            start, end = window_bounds
+            kept_page: list[dict[str, Any]] = []
+            for row in page:
+                moment = record_moment(mapping, row)
+                if moment is not None and moment < start:
+                    following = None
+                    continue
+                if moment is not None and moment > end:
+                    continue
+                kept_page.append(row)
+            page = kept_page
+        records.extend(page)
         if following and mapping.paging == "netskope":
             # Netskope says how long to wait before asking the iterator again (wait_time, in seconds).
             try:
@@ -5089,7 +5267,7 @@ def _fetch_raw(
         oldest: datetime | None = None
         if mapping.cursor_field:
             for row in records:
-                moment = _parse_time(_dig(row, mapping.cursor_field))
+                moment = record_moment(mapping, row)
                 if moment is None:
                     continue
                 newest = moment if newest is None or moment > newest else newest
@@ -5098,6 +5276,33 @@ def _fetch_raw(
     if mapping.flatten_key:
         records = _flatten(records, mapping.flatten_key)
     return [_apply_paths(mapping, _normalize_record(row)) for row in records]
+
+
+def fortios_time(record: dict[str, Any]) -> datetime | None:
+    """When a FortiOS log record happened: eventtime (epoch seconds, ms, µs or ns, by its size), else date + time
+    with the record's tz (+0100), else UTC."""
+
+    raw = str(record.get("eventtime") or "").strip()
+    if raw.isdigit():
+        number = int(raw)
+        for limit, divisor in ((10**17, 10**9), (10**14, 10**6), (10**11, 10**3)):
+            if number > limit:
+                return datetime.fromtimestamp(number / divisor, tz=timezone.utc)
+        return datetime.fromtimestamp(number, tz=timezone.utc) if number > 0 else None
+    date, clock = str(record.get("date") or "").strip(), str(record.get("time") or "").strip()
+    if not date or not clock:
+        return None
+    zone = str(record.get("tz") or "").strip().strip('"')
+    offset = zone if re.fullmatch(r"[+-]\d{4}", zone) else "Z"
+    return _parse_time(f"{date}T{clock}{offset}")
+
+
+def record_moment(mapping: SignalMapping, row: dict[str, Any]) -> datetime | None:
+    """The time a raw record of this read stands at (its cursor field)."""
+
+    if mapping.paging == "fortios":
+        return fortios_time(row)
+    return _parse_time(_dig(row, mapping.cursor_field)) if mapping.cursor_field else None
 
 
 def _response_link(response: Any) -> str:
@@ -5119,6 +5324,10 @@ def _apply_paths(mapping: SignalMapping, record: dict[str, Any]) -> dict[str, An
         value = _dig(record, mapping.title_path)
         if isinstance(value, (str, int)) and str(value).strip():
             record["title"] = str(value)
+    if mapping.paging == "fortios" and not record.get("log_time"):
+        moment = fortios_time(record)
+        if moment is not None:
+            record["log_time"] = _iso(moment)
     if mapping.cursor_field and not record.get("observed_time"):
         moment = _parse_time(_dig(record, mapping.cursor_field))
         if moment is not None:
@@ -5655,9 +5864,10 @@ def _pull_http_signals(
             raw: list[dict[str, Any]] = []
             try:
                 outcome: dict[str, Any] = {}
+                bounds = (window.since, window.until) if mapping.window_client_side and window is not None else None
                 for url in urls:
                     raw.extend(
-                        _fetch_raw(provider, mapping, url=url, headers=headers, destination_policy=destination_policy, outcome=outcome, base_url=base_url)
+                        _fetch_raw(provider, mapping, url=url, headers=headers, destination_policy=destination_policy, outcome=outcome, base_url=base_url, window_bounds=bounds)
                     )
                 fetched[raw_key] = raw
                 if stats is not None:
@@ -5707,6 +5917,88 @@ PURVIEW_AI_OPERATIONS = ["CopilotInteraction", "AIAppInteraction", "ConnectedAIA
 PURVIEW_MAX_RECORDS = 10000
 
 
+@dataclass(frozen=True)
+class PurviewRead:
+    """One Purview audit read (a Graph auditLogQuery of its own): which records it asks for, and, for Copilot
+    interactions, which app they must have happened in (auditData.CopilotEventData.AppHost, matched as words)."""
+
+    label: str
+    operations: tuple[str, ...] = ()
+    services: tuple[str, ...] = ()
+    app_hosts: tuple[str, ...] = ()
+
+
+#: The Purview audit reads, by (provider, signal key): the mappings whose endpoint is custom:purview_audit. Microsoft
+#: 365's read keeps the name and cursor it had (pull_state["purview"]); the others have pull_state["purview:<key>"].
+#: Record shapes and filters as documented for the Graph Audit Log Query API and the Purview audit schema (December
+#: 2026); not run against a live tenant.
+PURVIEW_READS: dict[tuple[str, str], PurviewRead] = {
+    ("microsoft_365", "purview_audit"): PurviewRead("Copilot and AI app interactions", operations=tuple(PURVIEW_AI_OPERATIONS)),
+    ("outlook", "mail_activity"): PurviewRead("mail sent as, on behalf of or by delegates (Exchange mailbox audit)", operations=("Send", "SendAs", "SendOnBehalf"), services=("Exchange",)),
+    ("outlook", "mailbox_rules"): PurviewRead(
+        "inbox rules and mail forwarding (Exchange)",
+        operations=("New-InboxRule", "Set-InboxRule", "Enable-InboxRule", "Remove-InboxRule", "UpdateInboxRules", "Set-Mailbox", "New-TransportRule", "Set-TransportRule"),
+        services=("Exchange",),
+    ),
+    ("outlook", "ai_usage"): PurviewRead("Copilot interactions in Outlook", operations=("CopilotInteraction",), app_hosts=("Outlook",)),
+    ("office_apps", "copilot_usage"): PurviewRead("Copilot interactions in Word, Excel, PowerPoint, OneNote and Loop", operations=("CopilotInteraction",), app_hosts=("Word", "Excel", "PowerPoint", "OneNote", "Loop", "Whiteboard")),
+    ("office_apps", "document_activity"): PurviewRead(
+        "Office documents shared, downloaded or relabelled (SharePoint and OneDrive)",
+        operations=("SharingSet", "AnonymousLinkCreated", "CompanyLinkCreated", "SecureLinkCreated", "AddedToSecureLink", "FileDownloaded", "FileSensitivityLabelRemoved", "FileSensitivityLabelChanged"),
+        services=("SharePoint", "OneDrive"),
+    ),
+    ("office_apps", "sensitive_content"): PurviewRead("data loss prevention rule matches in Office documents", operations=("DLPRuleMatch",)),
+    ("power_platform", "usage"): PurviewRead("Power Apps activity (apps created, launched, shared, deleted)", services=("PowerApps",)),
+    ("power_platform", "flow_activity"): PurviewRead("Power Automate flows created, edited, shared or deleted", services=("MicrosoftFlow",)),
+    ("power_platform", "ai_workflow_risk"): PurviewRead("Copilot interactions in Copilot Studio agents, Power Apps and Power Automate", operations=("CopilotInteraction",), app_hosts=("Copilot Studio", "Power Apps", "Power Automate", "PowerApps", "Dynamics")),
+}
+
+
+def purview_reads(provider_key: str) -> list[tuple[SignalMapping, PurviewRead]]:
+    provider = PROVIDERS.get(provider_key)
+    if provider is None:
+        return []
+    return [(m, PURVIEW_READS[(provider_key, m.signal_key)]) for m in provider.signal_mappings if m.endpoint == "custom:purview_audit" and (provider_key, m.signal_key) in PURVIEW_READS]
+
+
+def _purview_state_key(provider_key: str, signal_key: str) -> str:
+    return "purview" if provider_key == "microsoft_365" else f"purview:{signal_key}"
+
+
+def _purview_prefix(provider_key: str, signal_key: str) -> str:
+    return PURVIEW_QUERY_PREFIX if provider_key == "microsoft_365" else f"Hawk AI {provider_key} {signal_key}"
+
+
+def _purview_app_host(record: dict[str, Any]) -> str:
+    data = record.get("auditData") if isinstance(record.get("auditData"), dict) else {}
+    event = data.get("CopilotEventData") if isinstance(data.get("CopilotEventData"), dict) else {}
+    return str(event.get("AppHost") or data.get("AppHost") or "")
+
+
+def purview_record_matches(read: PurviewRead, record: dict[str, Any]) -> bool:
+    """The query asks Purview for the operations and services; the app a Copilot interaction happened in is checked
+    here (Purview has no filter for it)."""
+
+    if not read.app_hosts:
+        return True
+    host = _purview_app_host(record).lower()
+    return any(re.search(r"(?<![a-z])" + re.escape(name.lower()) + r"(?![a-z])", host) for name in read.app_hosts)
+
+
+def purview_query_body(read: PurviewRead, *, display_name: str, since: datetime, until: datetime) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "@odata.type": "#microsoft.graph.security.auditLogQuery",
+        "displayName": display_name,
+        "filterStartDateTime": _iso(since),
+        "filterEndDateTime": _iso(until),
+    }
+    if read.operations:
+        body["operationFilters"] = list(read.operations)
+    if read.services:
+        body["serviceFilters"] = list(read.services)
+    return body
+
+
 def _pull_purview_audit(
     provider: ProviderDefinition,
     *,
@@ -5719,23 +6011,65 @@ def _pull_purview_audit(
     state: dict[str, Any] | None = None,
     new_state: dict[str, Any] | None = None,
     stats: dict[str, int] | None = None,
+    mappings: tuple[SignalMapping, ...] | None = None,
 ) -> list[PullSignal]:
-    """Microsoft Purview audit through the Graph Audit Log Query API, which answers asynchronously: each pull reads the
-    records of Hawk AI's latest finished query (every page, up to 10,000 a pull; the rest at the next pull) and starts
-    the next query (unless one is still running) from where the last one ended, so records arrive one pull after they
-    are asked for. The first query looks back lookback_days (7). Copilot and AI app interactions only (operations
-    CopilotInteraction, AIAppInteraction, ConnectedAIAppInteraction). Its cursor is pull_state["purview"]."""
+    """Microsoft Purview audit through the Graph Audit Log Query API, one query of its own per read (PURVIEW_READS),
+    which answers asynchronously: each pull reads the records of that read's latest finished query (every page, up to
+    10,000 a pull; the rest at the next pull) and starts its next query (unless one is still running) from where the
+    last one ended, so records arrive one pull after they are asked for. The first query looks back lookback_days.
+    Each read's cursor is pull_state["purview"] (Microsoft 365) or pull_state["purview:<signal key>"]."""
 
-    mapping = next(m for m in provider.signal_mappings if m.signal_key == "purview_audit")
+    selected = {m.signal_key for m in mappings} if mappings else None
+    signals: list[PullSignal] = []
+    for mapping, read in purview_reads(provider.key):
+        if selected is not None and mapping.signal_key not in selected:
+            continue
+        signals.extend(
+            _pull_one_purview_read(
+                provider,
+                mapping,
+                read,
+                base_url=base_url,
+                headers=headers,
+                connector_config=connector_config,
+                destination_policy=destination_policy,
+                items=items,
+                errors=errors,
+                state=state,
+                new_state=new_state,
+                stats=stats,
+            )
+        )
+    return signals
+
+
+def _pull_one_purview_read(
+    provider: ProviderDefinition,
+    mapping: SignalMapping,
+    read: PurviewRead,
+    *,
+    base_url: str,
+    headers: dict[str, str],
+    connector_config: dict[str, Any],
+    destination_policy: OutboundDestinationPolicy,
+    items: list[dict[str, Any]],
+    errors: list[str],
+    state: dict[str, Any] | None,
+    new_state: dict[str, Any] | None,
+    stats: dict[str, int] | None,
+) -> list[PullSignal]:
     source = _monitoring_destination_source(provider.key)
     queries_url = f"{base_url}/security/auditLog/queries"
-    prior = (state or {}).get("purview") if isinstance((state or {}).get("purview"), dict) else {}
+    state_key = _purview_state_key(provider.key, mapping.signal_key)
+    prefix = _purview_prefix(provider.key, mapping.signal_key)
+    prior = (state or {}).get(state_key) if isinstance((state or {}).get(state_key), dict) else {}
     cursor = dict(prior)
     now = datetime.now(timezone.utc)
     records: list[dict[str, Any]] = []
     try:
         listing = _fetch_raw(provider, replace(mapping, endpoint="", paging="odata", max_records=1000, cursor_field=""), url=queries_url, headers=headers, destination_policy=destination_policy)
-        ours = [q for q in listing if str(q.get("displayName") or "").startswith(PURVIEW_QUERY_PREFIX)]
+        # "Hawk AI outlook ai_usage 2026-…" must not be taken for "Hawk AI outlook ai_usage_x …": the prefix ends at a space.
+        ours = [q for q in listing if str(q.get("displayName") or "").startswith(prefix + " ")]
         ours.sort(key=lambda q: str(q.get("displayName") or ""), reverse=True)
         by_id = {str(q.get("id") or ""): q for q in ours}
         pending = any(q.get("status") in {"notStarted", "running"} for q in ours)
@@ -5778,27 +6112,31 @@ def _pull_purview_audit(
                 source=source,
                 policy=destination_policy,
                 headers={**headers, "Content-Type": "application/json"},
-                json={
-                    "@odata.type": "#microsoft.graph.security.auditLogQuery",
-                    "displayName": f"{PURVIEW_QUERY_PREFIX} {_iso(now)}",
-                    "filterStartDateTime": _iso(window.since),
-                    "filterEndDateTime": _iso(now),
-                    "operationFilters": PURVIEW_AI_OPERATIONS,
-                },
+                json=purview_query_body(read, display_name=f"{prefix} {_iso(now)}", since=window.since, until=now),
             )
             created.raise_for_status()
     except Exception as exc:  # noqa: BLE001 - said on the connector; the cursor stays where it was
-        errors.append(explain_connector_error(provider, exc, what="Purview audit (/security/auditLog/queries)", permission=mapping.permission))
+        errors.append(explain_connector_error(provider, exc, what=f"Purview audit: {read.label} (/security/auditLog/queries)", permission=mapping.permission))
         return []
     if stats is not None:
         stats["ok"] = stats.get("ok", 0) + 1
     if new_state is not None:
-        new_state["purview"] = cursor
+        new_state[state_key] = cursor
+    # The overlap of 15 minutes reads some records twice: each is one item (by its id), and counted once here.
+    seen: set[str] = set()
+    kept: list[dict[str, Any]] = []
     for record in records:
+        if not isinstance(record, dict) or not purview_record_matches(read, record):
+            continue
+        record_id = str(record.get("id") or "")
+        if record_id and record_id in seen:
+            continue
+        seen.add(record_id)
+        kept.append(record)
         items.append(_record_item(provider, mapping, record, details=metadata_only_graph_record(record=record, provider_key=provider.key, signal_type=mapping.signal_type)))
-    if not records:
+    if not kept:
         return []
-    return [PullSignal(signal_key="purview_audit", payload={**records[0], "_record_count": len(records)}, observed_at=datetime.now(timezone.utc))]
+    return [PullSignal(signal_key=mapping.signal_key, payload={**kept[0], "_record_count": len(kept)}, observed_at=datetime.now(timezone.utc))]
 
 
 def _pull_checkmarx(
@@ -6264,8 +6602,8 @@ def run_provider_pull(
                     new_state=new_state,
                     stats=stats,
                 )
-                if provider.key == "microsoft_365":
-                    pulled.extend(_pull_purview_audit(provider, base_url=base_url, headers=headers, connector_config=connector_config, destination_policy=policy, items=items, errors=read_errors, state=state, new_state=new_state, stats=stats))
+                if purview_reads(provider.key):
+                    pulled.extend(_pull_purview_audit(provider, base_url=base_url, headers=headers, connector_config=connector_config, destination_policy=policy, items=items, errors=read_errors, state=state, new_state=new_state, stats=stats, mappings=active_mappings))
                 # Every read failed (none answered): the pull failed. Some failed: it is partial.
                 graph_failed = bool(read_errors) and not stats.get("ok")
                 if provider.key == "microsoft_defender":
@@ -6536,3 +6874,52 @@ def check_connector_health(
         response = _send("GET", url, source=source, policy=policy, timeout=20.0, retry=False, headers=headers)
     if response.status_code >= 400:
         raise ConnectorHealthError(f"{provider.display_name} answered {response.status_code}.", response.status_code)
+
+
+# ── Meeting controls: the tenant's own connector credentials (HK-00.03.74) ──────────────────────────────────────────
+
+
+def tenant_connector_credentials(db: Any, tenant_id: str, provider_key: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """The settings and secrets of the tenant's enabled connector of this kind (the newest), or None."""
+
+    from app.db.models.monitoring import Connector
+    from app.services.connector_secret_service import decrypt_connector_secrets
+
+    row = (
+        db.query(Connector)
+        .filter(Connector.tenant_id == tenant_id, Connector.provider_key == provider_key, Connector.enabled.is_(True))
+        .order_by(Connector.created_at.desc())
+        .first()
+    )
+    if row is None:
+        return None
+    return dict(row.config or {}), decrypt_connector_secrets(row.encrypted_secrets)
+
+
+def meeting_control_request(provider_key: str, method: str, url: str, *, headers: dict[str, str], json_body: Any = None) -> Any:
+    """One meeting-control call, through the connector HTTP layer and the monitoring destination policy."""
+
+    policy = build_monitoring_destination_policy()
+    return _send(method, url, source=_monitoring_destination_source(provider_key), policy=policy, timeout=10.0, retry=False, headers=headers, json=json_body)
+
+
+def meeting_control_token(provider_key: str, connector_config: dict[str, Any], secrets: dict[str, Any], *, subject: str = "", scope: str = "") -> tuple[str, str]:
+    """An access token for a meeting control from the tenant's connector: Zoom Server-to-Server OAuth, or the Google
+    Workspace service account acting as the organizer. Answers (token, "") or ("", reason)."""
+
+    policy = build_monitoring_destination_policy()
+    source = _monitoring_destination_source(provider_key)
+    if provider_key == "zoom":
+        return zoom_access_token(connector_config, secrets, destination_policy=policy, destination_source=source)
+    provider = PROVIDERS["google_workspace"]
+    if not secrets.get("service_account_json"):
+        return "", "google_workspace_service_account_required"
+    try:
+        _base, headers, problem = _google_service_account_auth(
+            provider, provider.base_url or "", connector_config, secrets, policy, source, scope_override=scope, subject_override=subject
+        )
+    except ConnectorSignInError as exc:
+        return "", str(exc)
+    if problem:
+        return "", problem
+    return headers.get("Authorization", "").removeprefix("Bearer ").strip(), ""

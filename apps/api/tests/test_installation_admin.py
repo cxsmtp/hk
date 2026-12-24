@@ -33,6 +33,8 @@ GATED = {
     ("POST", "/auth/sign-in-settings/test-email"),
     ("PUT", "/compliance/settings"),
     ("PUT", "/settings/branding"),
+    ("GET", "/settings/connector-keys"),
+    ("POST", "/settings/connector-keys/rotate"),
     ("PUT", "/settings/smtp"),
     ("POST", "/settings/smtp/test"),
     ("POST", "/settings/smtp/send-test"),
