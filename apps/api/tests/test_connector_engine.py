@@ -1009,7 +1009,13 @@ def test_meeting_controls_use_the_tenants_connector_not_a_server_wide_token(fake
         return 200, {}, {"access_token": "cal-token", "expires_in": 3600}
 
     fake.on("oauth2.googleapis.com", "/token", token)
-    fake.on("www.googleapis.com", "/calendar/v3/", control)
+    def calendar(r: Request) -> tuple[int, dict[str, str], Any]:
+        calls.append(r)
+        if r.method == "GET":
+            return 200, {}, {"id": "evt1", "organizer": {"email": "ceo@acme.example", "self": True}}
+        return 204, {}, b""
+
+    fake.on("www.googleapis.com", "/calendar/v3/", calendar)
     monkeypatch.setenv("HAWK_GOOGLE_MEET_EXECUTION_ENABLED", "1")
     monkeypatch.setenv("HAWK_GOOGLE_MEET_REMOVE_CALENDAR_NOTETAKER_INVITEE_METHOD", "PATCH")
     monkeypatch.setenv("HAWK_GOOGLE_MEET_REMOVE_CALENDAR_NOTETAKER_INVITEE_PATH_TEMPLATE", "/calendar/v3/calendars/primary/events/{meeting_id}")
@@ -1021,3 +1027,47 @@ def test_meeting_controls_use_the_tenants_connector_not_a_server_wide_token(fake
     assert meet["performed"] is True, meet
     assert claims[0]["sub"] == "ceo@acme.example" and claims[0]["scope"] == "https://www.googleapis.com/auth/calendar"
     assert calls[-1].host == "www.googleapis.com" and calls[-1].headers["Authorization"] == "Bearer cal-token"
+    assert [c.method for c in calls[-2:]] == ["GET", "PATCH"]
+    # Another domain's user, or a user Google doesn't confirm as the organizer, gets no call.
+    other = execute_google_meet_notetaker_action(
+        action="remove_calendar_notetaker_invitee",
+        payload={"meeting_id": "evt1", "notetaker_email": "bot@otter.ai", "organizer_email": "ceo@elsewhere.example"},
+        connector=({"admin_email": "admin@acme.example"}, {"service_account_json": json.dumps(sa)}),
+    )
+    assert other["reason"] == "meeting_organizer_unknown"
+
+    def not_organizer(r: Request) -> tuple[int, dict[str, str], Any]:
+        calls.append(r)
+        return 200, {}, {"id": "evt1", "organizer": {"email": "boss@acme.example"}}
+
+    fake.on("www.googleapis.com", "/calendar/v3/", not_organizer)
+    before = len(calls)
+    refused = execute_google_meet_notetaker_action(
+        action="remove_calendar_notetaker_invitee",
+        payload={"meeting_id": "evt1", "notetaker_email": "bot@otter.ai", "organizer_email": "ceo@acme.example"},
+        connector=({"admin_email": "admin@acme.example"}, {"service_account_json": json.dumps(sa)}),
+    )
+    assert refused["reason"] == "meeting_organizer_not_confirmed"
+    assert [c.method for c in calls[before:]] == ["GET"]
+
+
+def test_meeting_controls_refuse_dot_segments_and_an_unknown_organizer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HK-00.03.74: a path value of "." or ".." could climb to another API path; and Hawk never acts in Google
+    Workspace without an organizer to act as."""
+    from app.services.google_workspace_integration_service import build_google_meet_notetaker_operation, execute_google_meet_notetaker_action
+    from app.services.zoom_integration_service import build_zoom_notetaker_operation
+
+    monkeypatch.setenv("HAWK_ZOOM_LOCK_MEETING_METHOD", "PATCH")
+    monkeypatch.setenv("HAWK_ZOOM_LOCK_MEETING_PATH_TEMPLATE", "/meetings/{meeting_id}/status")
+    assert build_zoom_notetaker_operation(action="lock_meeting", payload={"meeting_id": ".."})["reason"] == "zoom_path_template_invalid"
+    assert build_zoom_notetaker_operation(action="lock_meeting", payload={"meeting_id": "123"})["path"] == "/meetings/123/status"
+
+    monkeypatch.setenv("HAWK_GOOGLE_MEET_EXECUTION_ENABLED", "1")
+    monkeypatch.setenv("HAWK_GOOGLE_MEET_REMOVE_MEETING_PARTICIPANT_METHOD", "PATCH")
+    monkeypatch.setenv("HAWK_GOOGLE_MEET_REMOVE_MEETING_PARTICIPANT_PATH_TEMPLATE", "/calendar/v3/calendars/{calendar_id}/events/{meeting_id}")
+    dotted = build_google_meet_notetaker_operation(action="remove_meeting_participant", payload={"meeting_id": "..", "calendar_id": "primary"})
+    assert dotted.get("configured") is False
+    no_organizer = execute_google_meet_notetaker_action(
+        action="remove_meeting_participant", payload={"meeting_id": "evt-1"}, connector=({}, {"service_account_json": "{}"})
+    )
+    assert no_organizer["performed"] is False and no_organizer["reason"] == "meeting_organizer_unknown"

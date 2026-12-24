@@ -1475,6 +1475,10 @@ def execute_notetaker_platform_action(
         "hostname": hostname,
         "platform": platform_token,
         "action": action_token,
+        # The device can't pick the calendar or a provider user id: Hawk edits the organizer's own primary calendar,
+        # and the Google control checks with Google that the organizer really organizes this event before acting.
+        "organizer_user_id": None,
+        "calendar_id": "primary",
     }
     if not source_matches:
         provider_executor = lambda: {

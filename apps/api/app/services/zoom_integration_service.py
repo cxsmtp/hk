@@ -58,13 +58,21 @@ def _env_action_key(action: str, suffix: str) -> str:
     return f"HAWK_ZOOM_{token}_{suffix}"
 
 
+def _path_value(value: Any) -> str:
+    """One URL path segment from request data; "." and ".." would let a value climb to another API path."""
+    text = str(value or "")
+    if text.strip() in {".", ".."}:
+        raise ValueError("path value is a dot segment")
+    return quote(text, safe="")
+
+
 def _format_zoom_path(template: str, payload: dict[str, Any]) -> str:
     values = {
-        "account_id": quote(str(payload.get("account_id") or ""), safe=""),
-        "meeting_id": quote(str(payload.get("meeting_id") or ""), safe=""),
-        "participant_id": quote(str(payload.get("participant_id") or ""), safe=""),
-        "notetaker_email": quote(str(payload.get("notetaker_email") or ""), safe=""),
-        "organizer_user_id": quote(str(payload.get("organizer_user_id") or ""), safe=""),
+        "account_id": _path_value(str(payload.get("account_id") or "")),
+        "meeting_id": _path_value(str(payload.get("meeting_id") or "")),
+        "participant_id": _path_value(str(payload.get("participant_id") or "")),
+        "notetaker_email": _path_value(str(payload.get("notetaker_email") or "")),
+        "organizer_user_id": _path_value(str(payload.get("organizer_user_id") or "")),
     }
     return template.format(**values)
 
@@ -209,8 +217,9 @@ def execute_zoom_notetaker_action(
             "zoom_operation": {k: v for k, v in operation.items() if k not in {"body"}},
         }
 
-    base_url = "https://api.zoom.us/v2"
-    url = f"{base_url}/{str(operation['path']).lstrip('/')}"
+    # Templates may be written with or without the API version ("/meetings/..." or "v2/meetings/...").
+    path = str(operation["path"]).lstrip("/")
+    url = f"https://api.zoom.us/{path if path.startswith('v2/') else 'v2/' + path}"
     body = operation.get("body")
     headers = {
         "Authorization": f"Bearer {token}",

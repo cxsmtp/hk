@@ -58,13 +58,21 @@ def _env_action_key(action: str, suffix: str) -> str:
     return f"HAWK_GOOGLE_MEET_{token}_{suffix}"
 
 
+def _path_value(value: Any) -> str:
+    """One URL path segment from request data; "." and ".." would let a value climb to another API path."""
+    text = str(value or "")
+    if text.strip() in {".", ".."}:
+        raise ValueError("path value is a dot segment")
+    return quote(text, safe="")
+
+
 def _format_google_path(template: str, payload: dict[str, Any]) -> str:
     values = {
-        "calendar_id": quote(str(payload.get("calendar_id") or "primary"), safe=""),
-        "meeting_id": quote(str(payload.get("meeting_id") or ""), safe=""),
-        "participant_id": quote(str(payload.get("participant_id") or ""), safe=""),
-        "notetaker_email": quote(str(payload.get("notetaker_email") or ""), safe=""),
-        "organizer_user_id": quote(str(payload.get("organizer_user_id") or ""), safe=""),
+        "calendar_id": _path_value(str(payload.get("calendar_id") or "primary")),
+        "meeting_id": _path_value(str(payload.get("meeting_id") or "")),
+        "participant_id": _path_value(str(payload.get("participant_id") or "")),
+        "notetaker_email": _path_value(str(payload.get("notetaker_email") or "")),
+        "organizer_user_id": _path_value(str(payload.get("organizer_user_id") or "")),
     }
     return template.format(**values)
 
@@ -164,6 +172,31 @@ def build_google_meet_notetaker_operation(
     }
 
 
+def _organizer_confirmed(token: str, organizer: str, payload: dict[str, Any], http_client: Any | None) -> bool:
+    """Google's own answer: is ``organizer`` the organizer of this event on their primary calendar?"""
+    try:
+        url = f"https://www.googleapis.com/calendar/v3/calendars/primary/events/{_path_value(payload.get('meeting_id'))}"
+    except ValueError:
+        return False
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        if http_client is not None:
+            response = http_client.request("GET", url, headers=headers, timeout=10)
+        else:
+            from app.services.integration_connector_service import meeting_control_request
+
+            response = meeting_control_request("google_workspace", "GET", url, headers=headers)
+        if int(getattr(response, "status_code", 0)) != 200:
+            return False
+        event = response.json()
+    except Exception:  # noqa: BLE001 - any failure means "not confirmed"
+        return False
+    found = event.get("organizer") if isinstance(event, dict) else None
+    if not isinstance(found, dict):
+        return False
+    return bool(found.get("self")) or str(found.get("email") or "").strip().lower() == organizer
+
+
 def execute_google_meet_notetaker_action(
     *,
     action: str,
@@ -189,9 +222,28 @@ def execute_google_meet_notetaker_action(
     if not token and connector is not None:
         from app.services.integration_connector_service import meeting_control_token
 
-        organizer = str(payload.get("organizer_email") or payload.get("organizer_user_id") or "").strip()
+        # The organizer is named by the device, so it is never trusted on its own: it must be in the Workspace's own
+        # domain, and Google must confirm (below) that this user organizes the event before Hawk changes anything.
+        organizer = str(payload.get("organizer_email") or "").strip().lower()
+        admin_domain = str((connector[0] or {}).get("admin_email") or "").strip().lower().rpartition("@")[2]
+        if "@" not in organizer or (admin_domain and organizer.rpartition("@")[2] != admin_domain):
+            return {
+                "provider_control_path": "google_workspace",
+                "action": action_token,
+                "control_mode": "external_required",
+                "performed": False,
+                "reason": "meeting_organizer_unknown",
+            }
         scope = str(os.getenv("HAWK_GOOGLE_MEET_SCOPES") or "https://www.googleapis.com/auth/calendar").strip()
-        token, token_problem = meeting_control_token("google_workspace", connector[0], connector[1], subject=organizer if "@" in organizer else "", scope=scope)
+        token, token_problem = meeting_control_token("google_workspace", connector[0], connector[1], subject=organizer, scope=scope)
+        if token and not _organizer_confirmed(token, organizer, payload, http_client):
+            return {
+                "provider_control_path": "google_workspace",
+                "action": action_token,
+                "control_mode": "external_required",
+                "performed": False,
+                "reason": "meeting_organizer_not_confirmed",
+            }
     if not token:
         return {
             "provider_control_path": "google_workspace",
