@@ -191,7 +191,23 @@ class WindowsTreeOps:  # pragma: no cover - exercised on Windows by scripts/wind
             _fields_ = [("count", wt.DWORD), ("luid", _Luid), ("attributes", wt.DWORD)]
 
         token = wt.HANDLE()
+        # Declare every signature: without argtypes ctypes passes a Python int as a 32-bit C int, and the
+        # pseudo-handle from GetCurrentProcess (-1 as a 64-bit pointer) overflows it.
         self._k32.GetCurrentProcess.restype = wt.HANDLE
+        self._k32.GetCurrentProcess.argtypes = []
+        self._adv.OpenProcessToken.restype = wt.BOOL
+        self._adv.OpenProcessToken.argtypes = [wt.HANDLE, wt.DWORD, ctypes.POINTER(wt.HANDLE)]
+        self._adv.LookupPrivilegeValueW.restype = wt.BOOL
+        self._adv.LookupPrivilegeValueW.argtypes = [wt.LPCWSTR, wt.LPCWSTR, ctypes.POINTER(_Luid)]
+        self._adv.AdjustTokenPrivileges.restype = wt.BOOL
+        self._adv.AdjustTokenPrivileges.argtypes = [
+            wt.HANDLE,
+            wt.BOOL,
+            ctypes.POINTER(_Privileges),
+            wt.DWORD,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+        ]
         if not self._adv.OpenProcessToken(self._k32.GetCurrentProcess(), 0x0028, ctypes.byref(token)):
             return
         try:
