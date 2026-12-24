@@ -19,7 +19,7 @@ from tests.test_connector_vendor_e2e import env  # noqa: F401
 INTEGRATIONS_SECTIONS = frozenset({
     "akamai", "anthropic", "aws", "azure-ai", "chatgpt-enterprise", "checkmarx-one", "crowdstrike", "cyberark", "fortinet",
     "gemini", "github-copilot", "google-workspace", "jira", "microsoft-365", "microsoft-defender", "netskope", "okta",
-    "openai", "sailpoint", "sentinel-and-splunk", "slack", "vertex-ai", "zscaler",
+    "openai", "sailpoint", "sentinel-and-splunk", "slack", "vertex-ai", "zoom", "zscaler",
 })
 TENANT = "11111111-2222-4333-8444-555555555555"
 CLIENT = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"

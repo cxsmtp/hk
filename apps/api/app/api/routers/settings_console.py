@@ -148,6 +148,30 @@ def purge_prompt_text(ctx: SettingsContext, body: Annotated[dict[str, Any] | Non
     return JSONResponse({**prompt_text_service.view(db, ctx.tenant.id), "purged": count}, headers=NO_STORE)
 
 
+# ---- Connector keys -------------------------------------------------------------------------------------------------
+# Key rotation for the secrets Hawk AI keeps for its connectors (app/services/connector_key_rotation.py). The keys are
+# the server's own (CONNECTOR_SECRETS_KEY, HAWK_CONNECTOR_KEYS), so only its administrators see or run this.
+
+
+@router.get("/settings/connector-keys")
+def get_connector_keys(ctx: InstallationContext, db: Session = Depends(get_db)):
+    from app.services import connector_key_rotation
+
+    return JSONResponse(connector_key_rotation.key_status(db), headers=NO_STORE)
+
+
+@router.post("/settings/connector-keys/rotate")
+def rotate_connector_keys(ctx: InstallationContext, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+    from app.services import connector_key_rotation
+
+    body = body if isinstance(body, dict) else {}
+    dry_run = body.get("dryRun") is True
+    if not dry_run and body.get("confirm") is not True:
+        return _refused(400, "Confirm the rotation (confirm: true), or ask for a dry run (dryRun: true) first.")
+    report = connector_key_rotation.rotate_connector_keys(db, dry_run=dry_run, actor_user_id=ctx.user.id if ctx.user else None)
+    return JSONResponse(report.as_dict(), headers=NO_STORE)
+
+
 # ---- Branding -------------------------------------------------------------------------------------------------------
 
 

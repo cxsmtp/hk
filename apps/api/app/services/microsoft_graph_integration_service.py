@@ -84,14 +84,14 @@ MICROSOFT_PERMISSION_MODES: dict[str, dict[str, Any]] = {
 _PROVIDER_REQUIRED_SCOPE_HINTS: dict[str, tuple[str, ...]] = {
     "entra_id": ("AuditLog.Read.All", "Directory.Read.All", "Application.Read.All"),
     "microsoft_365": ("AuditLog.Read.All", "Directory.Read.All", "Sites.Read.All", "AuditLogsQuery.Read.All"),
-    "outlook": ("AuditLog.Read.All", "Directory.Read.All"),
+    "outlook": ("AuditLogsQuery.Read.All",),
     "teams": ("Team.ReadBasic.All", "AppCatalog.Read.All", "AuditLog.Read.All", "Directory.Read.All"),
     "onedrive_sharepoint": ("Sites.Read.All", "Directory.Read.All"),
-    "office_apps": ("AuditLog.Read.All", "Directory.Read.All"),
+    "office_apps": ("AuditLogsQuery.Read.All",),
     # Microsoft Graph security API (alerts_v2, incidents); SecurityEvents.Read.All was for the legacy alerts API,
     # which Microsoft retired in 2026.
     "microsoft_defender": ("SecurityAlert.Read.All", "SecurityIncident.Read.All"),
-    "power_platform": ("AuditLog.Read.All", "Directory.Read.All"),
+    "power_platform": ("AuditLogsQuery.Read.All",),
 }
 
 #: Providers whose reads need only their own permissions: the permission profile's mail, files and chats are not

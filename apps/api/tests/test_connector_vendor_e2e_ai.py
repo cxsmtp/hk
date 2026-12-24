@@ -287,6 +287,8 @@ def _handler(state: State):
                 return self._send(200, {"kind": "admin#reports#activities"})
             if app == "token":
                 return self._send(200, {"kind": "admin#reports#activities", "items": [_gact("token", 4, "authorize", {"app_name": "Otter.ai", "client_id": "otter-123", "scope": "https://www.googleapis.com/auth/calendar"})]})
+            if app == "meet":  # Google Meet activity (HK-00.03.74): a notetaker bot joining a call
+                return self._send(200, {"kind": "admin#reports#activities", "items": [_gact("meet", 5, "call_ended", {"display_name": "Otter.ai Notetaker", "is_external": "true"})]})
             if app in {"admin", "login"}:
                 return self._send(200, {"kind": "admin#reports#activities"})  # nothing in the window: no items key
             return self._send(400, {"error": {"code": 400, "message": f"Invalid value '{app}'. Values must match the following regular expression."}})
@@ -622,7 +624,7 @@ def test_google_workspace_signs_in_with_domain_wide_delegation_and_reads_gemini_
     card = _pull(env, connector_id)
     assert card["last_pull_status"] == "success", (card["last_pull_message"], card.get("last_pull_error"))
     # Drive followed to its second page; admin and login answered no items (not one empty record each).
-    assert card["item_counts"] == {"drive_activity": 2, "ai_usage": 1, "oauth_tokens": 1}
+    assert card["item_counts"] == {"drive_activity": 2, "meet_activity": 1, "ai_usage": 1, "oauth_tokens": 1}
     gemini = _items(env, connector_id, item_type="ai_usage")["items"][0]
     assert gemini["title"] == "feature_utilization: docs" and gemini["details"]["action"] == "summarize"
     grant = _items(env, connector_id, item_type="oauth_tokens")["items"][0]

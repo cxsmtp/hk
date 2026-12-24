@@ -509,7 +509,10 @@ def test_google_meet_notetaker_platform_action_triggers_when_google_adapter_succ
         jti="google-action-success-1",
     )
 
-    def fake_execute(*, action, payload, access_token=None, http_client=None):
+    seen: dict = {}
+
+    def fake_execute(*, action, payload, access_token=None, http_client=None, connector=None):
+        seen.update(payload)
         return {
             "provider_control_path": "google_workspace",
             "action": action,
@@ -534,6 +537,7 @@ def test_google_meet_notetaker_platform_action_triggers_when_google_adapter_succ
             "source": "google_calendar",
             "platform": "google_meet",
             "meeting_id": "calendar-event-123",
+            "organizer_email": "owner@example.com",
             "attendees": [
                 {"email": "bot@fireflies.ai", "display_name": "Fireflies.ai"}
             ],
@@ -562,6 +566,10 @@ def test_google_meet_notetaker_platform_action_triggers_when_google_adapter_succ
             "meeting_id": "calendar-event-123",
             "notetaker_email": "bot@fireflies.ai",
             "notetaker_label": "Fireflies.ai",
+            # A device can't choose whom Hawk acts as, or whose calendar it edits.
+            "organizer_email": "ceo@example.com",
+            "organizer_user_id": "ceo",
+            "calendar_id": "..",
             "source_detection_evidence_id": detection.json()["evidence_node_id"],
         },
     )
@@ -574,6 +582,7 @@ def test_google_meet_notetaker_platform_action_triggers_when_google_adapter_succ
     assert body["provider_control_path"] == "google_workspace"
     assert body["evidence_node_id"]
     assert body["audit_log_id"]
+    assert seen["organizer_user_id"] is None and seen["calendar_id"] == "primary"
 
 
 def test_zoom_notetaker_platform_action_without_zoom_config_is_external_required(test_env, monkeypatch):
@@ -629,7 +638,7 @@ def test_zoom_notetaker_platform_action_triggers_when_zoom_adapter_succeeds(test
         jti="zoom-action-success-1",
     )
 
-    def fake_execute(*, action, payload, access_token=None, http_client=None):
+    def fake_execute(*, action, payload, access_token=None, http_client=None, connector=None):
         return {
             "provider_control_path": "zoom",
             "action": action,

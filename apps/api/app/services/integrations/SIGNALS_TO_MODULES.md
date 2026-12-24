@@ -29,6 +29,12 @@ This mapping defines which product modules consume connector signals.
 | `google_workspace` | `saas.google_workspace.admin_activity` | `governance`, `monitoring`, `auditor` |
 | `google_workspace` | `saas.google_workspace.drive_activity` | `interaction_security`, `monitoring`, `auditor` |
 | `google_workspace` | `saas.google_workspace.login_activity` | `ai_iam`, `monitoring`, `auditor` |
+| `google_workspace` | `saas.google_workspace.meet_activity` | `shadow_ai`, `interaction_security`, `monitoring`, `auditor` |
+| `zoom` | `saas.zoom.meetings` | `shadow_ai`, `interaction_security`, `monitoring`, `auditor` |
+| `zoom` | `saas.zoom.operation_logs` | `governance`, `monitoring`, `auditor` |
+| `zoom` | `saas.zoom.sign_in_activity` | `ai_iam`, `monitoring`, `auditor` |
+| `office_apps` | `saas.office_apps.sensitive_content` | `interaction_security`, `monitoring`, `auditor` |
+| `power_platform` | `saas.power_platform.flow_activity` | `governance`, `monitoring`, `auditor` |
 | `jira` | `ticketing.jira.audit.records` | `governance`, `monitoring`, `auditor` |
 | `jira` | `ticketing.jira.permission_schemes` | `ai_iam`, `monitoring`, `auditor` |
 | `jira` | `ticketing.jira.project_roles` | `monitoring`, `validation`, `auditor` |
@@ -61,6 +67,7 @@ This mapping defines which product modules consume connector signals.
 | `crowdstrike` | `endpoint.crowdstrike.incidents` | `monitoring`, `validation`, `auditor` |
 | `crowdstrike` | `endpoint.crowdstrike.hosts` | `ai_iam`, `monitoring`, `auditor` |
 | `cyberark` | `pam.cyberark.accounts` | `ai_iam`, `monitoring`, `auditor` |
+| `cyberark` | `pam.cyberark.account_changes` | `ai_iam`, `monitoring`, `auditor` |
 | `cyberark` | `pam.cyberark.safes` | `governance`, `monitoring`, `auditor` |
 | `entra_id` | `identity.entra.ai_apps` | `shadow_ai`, `ai_iam`, `governance` |
 | `entra_id` | `identity.entra.oauth_grants` | `ai_iam`, `shadow_ai`, `auditor` |
