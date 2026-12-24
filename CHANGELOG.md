@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.73 — pending
+## HK-00.03.73 — 2026-12-24 01:08 UTC
 
 **Prompt text is no longer kept by default, names are found in every published image, and three new alerts.** Before this version, the full text of every prompt with no finding was stored in the clear. Now Hawk AI keeps no prompt text unless an Owner or admin chooses to, and what it keeps is encrypted.
 
