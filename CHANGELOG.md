@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.75 — pending
+## HK-00.03.75 — 2026-12-24 04:02 UTC
 
 **Fresh base images.** Every image Hawk AI is built on now uses its newest build, so operating-system fixes released since the last pins are included. No version changes for anyone using Hawk AI.
 
