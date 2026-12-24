@@ -337,6 +337,15 @@ celery_app.conf.beat_schedule["terms-copy-emails"] = {
     "options": {"queue": "default"},
 }
 
+# Kept prompt text past each organisation's retention period (app/jobs/prompt_text_jobs.py): every hour.
+# The names are written here: the job module imports this one, and may be imported first.
+celery_app.conf.beat_schedule["prompt-text-retention"] = {
+    "task": "app.jobs.prompt_text_jobs.purge_expired_prompt_text",
+    "schedule": 3600.0,
+    "options": {"queue": "auditor"},
+}
+from app.jobs import prompt_text_jobs  # noqa: E402,F401
+
 # Drive agent access (Google Drive, Zoho WorkDrive; app/jobs/agent_access_jobs.py): hourly, each connection on its own
 # interval.
 from app.jobs import agent_access_jobs  # noqa: E402

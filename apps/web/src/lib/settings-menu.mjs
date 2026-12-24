@@ -51,6 +51,8 @@ export const SETTINGS_GROUPS = [
     label: "Data protection",
     items: [
       { href: "/settings/data-match", label: "Exact data match" },
+      // What is kept of the prompts Hawk AI sees (apps/api/app/services/prompt_text_service.py).
+      { href: "/settings/prompt-text", label: "Prompt text" },
     ],
   },
   {
@@ -102,6 +104,8 @@ export const SETTINGS_PERMISSIONS = {
   "/settings/approvals": ["settings.manage", "discovery.view"],
   // Everyone who sees the policies sees the datasets; owners and admins (policies.manage) import and delete them.
   "/settings/data-match": ["policies.view", "policies.manage"],
+  // Whether prompt text is kept, and the purge of what was kept: owners and admins.
+  "/settings/prompt-text": ["settings.manage"],
   // DESC ISR / UAE IA / CERT-In controls and the incident report (apps/api/app/api/routers/compliance.py).
   // Those who answer data requests (compliance.dsr.manage) open it for the Data requests tab.
   "/settings/compliance": ["audit.view", "compliance.dsr.manage"],

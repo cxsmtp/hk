@@ -445,6 +445,7 @@ def record_account_observation(
         )
     )
     now = _now()
+    first_sighting = row is None
     if row is None:
         row = AIAccountObservation(
             tenant_id=tenant_id,
@@ -476,6 +477,19 @@ def record_account_observation(
     if hostname:
         row.hostname = hostname
     db.flush()
+    if first_sighting and classification == "personal":
+        # The first time this account is seen on this app: an alert (Settings → Alert destinations, "Personal AI
+        # account used"). The account's email domain only, never its address.
+        write_audit_log(
+            db,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            actor_type="system",
+            action="account_identity.personal_account.first_seen",
+            resource_type="ai_account_observation",
+            resource_id=row.id,
+            payload={"app": app, "app_label": ACCOUNT_APPS.get(app, app), "email_domain": email_domain, "policy_action": action},
+        )
     return observation_to_dict(row)
 
 

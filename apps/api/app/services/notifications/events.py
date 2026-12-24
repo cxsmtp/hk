@@ -36,6 +36,9 @@ EVENT_TYPES: dict[str, dict[str, str]] = {
     "backup.failed": {"label": "Backup failed", "severity": "high", "help": "A scheduled or manual backup failed."},
     "system.problem": {"label": "Self-check problem", "severity": "medium", "help": "The self-check raised a support case, a certificate renewal failed, or the software integrity check found a change."},
     "governance.fail_secure": {"label": "Fail-secure mode", "severity": "critical", "help": "Governance went to fail-secure: AI requests are refused until it recovers."},
+    "protection.lost": {"label": "Browser protection lost", "severity": "critical", "help": "The browser extension was turned off or removed on a device without an administrator's authorisation."},
+    "ai_app.first_seen": {"label": "New AI app seen", "severity": "medium", "help": "An AI application was seen in use in this organisation for the first time."},
+    "account.personal_used": {"label": "Personal AI account used", "severity": "medium", "help": "Someone used a personal (not company) account on an AI app, the first time for that account and app."},
 }
 
 _BLOCKED = {"block", "blocked", "deny", "denied", "refuse", "refused", "reject", "rejected", "safe_fallback"}
@@ -209,6 +212,21 @@ def classify(row: Any) -> Alert | None:
             severity = "high" if tier in {"high", "critical"} else "medium"
             return make("detection.high_risk", "Sensitive data detected" + (f" on {host}" if host else ""), severity=severity, facts=facts, group=f"{surface}:{host}")
         return None
+    if action == "extension.status.report":
+        control = payload.get("extension_removal_control")
+        if isinstance(control, Mapping) and control.get("classification") == "unauthorized_disable_or_removal":
+            what = "removed" if str(control.get("action") or "") == "remove" else "turned off"
+            browser = safe_code(payload.get("browser"))
+            target = control.get("target") if isinstance(control.get("target"), Mapping) else {}
+            device = safe_host((target or {}).get("hostname") or "") or safe_code((target or {}).get("endpoint_id") or "")
+            return make("protection.lost", f"The browser extension was {what} without authorisation", facts=[("Browser", browser), ("Device", device), ("Extension", safe_code(payload.get("extension_id")))], group=f"{device}:{browser}")
+        return None
+    if action == "discovery.application.first_seen":
+        name = safe_text(payload.get("tool_name") or "", 80)
+        return make("ai_app.first_seen", "A new AI app was seen" + (f": {name}" if name else ""), facts=[("App", name), ("Site", safe_host(payload.get("host") or "")), ("Seen by", safe_code(payload.get("source")))], group=resource_id)
+    if action == "account_identity.personal_account.first_seen":
+        app = safe_code(payload.get("app_label") or payload.get("app"))
+        return make("account.personal_used", "A personal account was used" + (f" on {app}" if app else ""), facts=[("App", app), ("Account domain", safe_host(payload.get("email_domain") or "")), ("Action", safe_code(payload.get("policy_action")))], group=f"{payload.get('app')}:{resource_id}")
     if action in _EXPLICIT_BLOCKS:
         return make("prompt.blocked", f"{_EXPLICIT_BLOCKS[action]} blocked a request", facts=[("Decision", decision or "blocked"), ("Where", _EXPLICIT_BLOCKS[action])], group=action)
     if action == "telemetry.browser.ingest":

@@ -479,6 +479,7 @@ jobs:
             HAWK_COMMIT=${{ github.sha }}
             HAWK_REPOSITORY=${{ github.repository }}
             HAWK_EXTENSION_ID=${{ steps.extension.outputs.id }}
+            HAWK_NER_MODEL=${{ matrix.image == 'api' && 'en_core_web_sm' || '' }}
           secret-files: ${{ matrix.image == 'api' && format('extension_signing_key={0}/extension-signing-key.pem', runner.temp) || '' }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}

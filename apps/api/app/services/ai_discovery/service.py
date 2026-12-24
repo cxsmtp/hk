@@ -205,6 +205,7 @@ def _touch_discovery_application(
         )
         db.add(row)
         db.flush()
+        _audit_first_seen(db, row, host=observed_host, source=source_surface)
     else:
         row.tool_name = display_name
         # Every browser's every event names its app: written each time, the app's one row was a queue for the whole
@@ -605,3 +606,21 @@ def get_identity_profile(
         "anomaly_score": anomaly_score,
         "anomaly_count_7d": anomaly_count,
     }
+
+
+def _audit_first_seen(db: Session, row: DiscoveryApplication, *, host: str | None, source: str) -> None:
+    """An AI app seen in this organisation for the first time: an alert (Settings → Alert destinations, "New AI app
+    seen"), once per app."""
+
+    from app.services.audit_service import write_audit_log
+
+    write_audit_log(
+        db,
+        tenant_id=row.tenant_id,
+        actor_user_id=None,
+        actor_type="system",
+        action="discovery.application.first_seen",
+        resource_type="discovery_application",
+        resource_id=row.id,
+        payload={"tool_name": row.tool_name, "tool_key": row.tool_key, "host": host or "", "source": source},
+    )

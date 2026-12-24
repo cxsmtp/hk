@@ -326,7 +326,8 @@ def _counts(session_local) -> tuple[int, int, int]:
     with session_local() as db:
         return (
             db.scalar(select(func.count()).select_from(EnforcementEvent)),
-            db.scalar(select(func.count()).select_from(AuditLog)),
+            # The first request also records its AI app as seen for the first time (once per app): not a per-request entry.
+            db.scalar(select(func.count()).select_from(AuditLog).where(AuditLog.action != "discovery.application.first_seen")),
             db.scalar(select(func.count()).select_from(EvidenceNode)),
         )
 

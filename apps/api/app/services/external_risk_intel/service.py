@@ -759,19 +759,21 @@ def run_sync(
         except ExternalFeedFetchError as exc:
             transport_failures += 1
             source.last_sync_status = "failed"
-            source.last_sync_error = str(exc)
+            # The message is Hawk AI's own (source_connector.ExternalFeedFetchError), bounded here.
+            reason = _feed_failure_reason(exc)
+            source.last_sync_error = reason
             _ingest_transport_failure_signal(
                 db,
                 tenant_id=tenant_id,
                 source=source,
-                reason=str(exc),
+                reason=reason,
                 actor_user_id=actor_user_id,
             )
             source_summaries.append(
                 {
                     "source": source.source,
                     "status": "failed",
-                    "reason": str(exc),
+                    "reason": reason,
                     "record_count": 0,
                 }
             )
@@ -1071,3 +1073,11 @@ def get_summary(db: Session, *, tenant_id: str, lookback_hours: int = 24 * 7) ->
         "total_residual_risk_usd": round(total_residual, 2),
         "drilldown": "/monitoring?focus=external-risk",
     }
+
+
+def _feed_failure_reason(exc: ExternalFeedFetchError) -> str:
+    """What a caller may see of a feed failure: the connector's code and hint, one line, at most 500 characters. The
+    exception's cause (and curl's words) are in the server log only."""
+
+    text = " ".join(str(exc.args[0] if exc.args else "").split())
+    return text[:500] or "source_fetch_failed"
