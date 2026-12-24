@@ -71,7 +71,7 @@ Assert-That ($acl.AreAccessRulesProtected) "the data folder does not inherit Pro
 $sids = @($acl.Access | ForEach-Object {
     $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
 } | Sort-Object -Unique)
-Assert-That (($sids | Where-Object { $_ -notin @("S-1-5-18", "S-1-5-32-544") }).Count -eq 0) "only SYSTEM and Administrators have access (found: $($sids -join ', '))"
+Assert-That (@($sids | Where-Object { $_ -notin @("S-1-5-18", "S-1-5-32-544") }).Count -eq 0) "only SYSTEM and Administrators have access (found: $($sids -join ', '))"
 $config = Join-Path $dataDir "endpoint-agent.json"
 $pending = Join-Path $dataDir "state\enrollment-pending.json"
 Assert-That (Test-Path $config) "the configuration is written"
@@ -90,7 +90,7 @@ $status = $null
 do {
     Start-Sleep -Seconds 3
     if (Test-Path $statusPath) { $status = Get-Content $statusPath -Raw | ConvertFrom-Json }
-} while (($null -eq $status -or $status.status -eq "pending" -and $status.reason -eq "staged") -and (Get-Date) -lt $deadline)
+} while ((($null -eq $status) -or ($status.status -eq "pending" -and $status.reason -eq "staged")) -and ((Get-Date) -lt $deadline))
 Assert-That ($null -ne $status) "the service writes enrollment-status.json"
 Write-Host "enrolment status: $($status.status) / $($status.reason)"
 Assert-That ($status.status -in @("pending", "failed")) "with no reachable server the endpoint is not reported as enrolled"
