@@ -180,11 +180,11 @@ try {
 # ---- release.json for the server's download centre (app/services/endpoint_agent_downloads.py) -----------------------
 $msiItem = Get-Item $msi
 $installer = New-Object -ComObject WindowsInstaller.Installer
-$database = $installer.GetType().InvokeMember("OpenDatabase", "InvokeMethod", $null, $installer, @($msi, 0))
-$view = $database.GetType().InvokeMember("OpenView", "InvokeMethod", $null, $database, @("SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ProductCode'"))
+$database = $installer.GetType().InvokeMember("OpenDatabase", "InvokeMethod", $null, $installer, [object[]]@([string]$msiItem.FullName, [int]0))
+$view = $database.GetType().InvokeMember("OpenView", "InvokeMethod", $null, $database, [object[]]@([string]"SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ProductCode'"))
 $view.GetType().InvokeMember("Execute", "InvokeMethod", $null, $view, $null) | Out-Null
 $record = $view.GetType().InvokeMember("Fetch", "InvokeMethod", $null, $view, $null)
-$productCode = $record.GetType().InvokeMember("StringData", "GetProperty", $null, $record, 1)
+$productCode = $record.GetType().InvokeMember("StringData", "GetProperty", $null, $record, [object[]]@([int]1))
 $view.GetType().InvokeMember("Close", "InvokeMethod", $null, $view, $null) | Out-Null
 [Runtime.InteropServices.Marshal]::FinalReleaseComObject($view) | Out-Null
 [Runtime.InteropServices.Marshal]::FinalReleaseComObject($database) | Out-Null
