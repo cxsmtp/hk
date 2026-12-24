@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.74 — pending
+## HK-00.03.74 — 2026-12-24 02:16 UTC
 
 **Integrations: real reads, per-connector credentials and incremental pulls.** Outlook, Office apps and Power Platform now read their own Microsoft Purview audit records instead of relabelled sign-in logs. Zoom is a connector with its own sign-in. Google Workspace reads Google Meet activity. Fortinet and CyberArk pull only what changed since the last pull. Connector secrets can now be moved to a new encryption key.
 
