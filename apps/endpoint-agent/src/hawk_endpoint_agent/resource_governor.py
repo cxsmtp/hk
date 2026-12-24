@@ -3,10 +3,27 @@
 from __future__ import annotations
 
 import platform
-import resource
+
+try:  # POSIX only; Windows has no resource module (the frozen Windows service imports this module).
+    import resource
+except ImportError:  # pragma: no cover - exercised by tests/test_windows_import_graph.py
+    resource = None  # type: ignore[assignment]
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+
+
+def _peak_rss_mb() -> float:
+    if resource is not None:
+        usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return usage / (1024 * 1024) if platform.system() == "Darwin" else usage / 1024
+    try:  # Windows: psutil ships in the frozen runtime (windows-build extra); peak working set, like ru_maxrss.
+        import psutil
+
+        info = psutil.Process().memory_info()
+        return float(getattr(info, "peak_wset", info.rss)) / (1024 * 1024)
+    except Exception:  # noqa: BLE001 - no reading is better than a crashed service
+        return 0.0
 
 
 @dataclass(frozen=True)
@@ -66,8 +83,7 @@ class ResourceGovernor:
         cpu_delta = max(0.0, now_cpu - self._last_cpu)
         self._last_wall = now_wall
         self._last_cpu = now_cpu
-        usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        rss_mb = usage / (1024 * 1024) if platform.system() == "Darwin" else usage / 1024
+        rss_mb = _peak_rss_mb()
         return ResourceSample(
             rss_mb=round(rss_mb, 3),
             cpu_percent=round((cpu_delta / wall_delta) * 100, 3),

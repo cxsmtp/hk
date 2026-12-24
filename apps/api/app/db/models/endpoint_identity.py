@@ -28,6 +28,8 @@ class EndpointDeviceIdentity(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
     )
     endpoint_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    # The AI system an MSI enrolment was issued for (from the authorization); decisions may name no other.
+    ai_system_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     assigned_user_id: Mapped[Optional[str]] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -63,6 +65,8 @@ class EndpointEnrollmentAuthorization(Base, UUIDPrimaryKeyMixin, TimestampMixin)
         ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
     )
     endpoint_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    # Set for Windows MSI tokens: the AI system the console chose. The copy inside the token is only a hint.
+    ai_system_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     assigned_user_id: Mapped[Optional[str]] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

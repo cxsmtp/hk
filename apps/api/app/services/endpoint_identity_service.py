@@ -80,9 +80,9 @@ def _load_p256_public_key(public_key_pem: str) -> ec.EllipticCurvePublicKey:
         key = serialization.load_pem_public_key(public_key_pem.encode("ascii"))
     except (ValueError, TypeError, UnicodeError) as exc:
         raise HTTPException(status_code=422, detail="Invalid endpoint public key") from exc
-    if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(
-        key.curve, ec.SECP256R1
-    ):
+    curve = getattr(key, "curve", None)
+    is_p256 = isinstance(curve, ec.SECP256R1)
+    if not isinstance(key, ec.EllipticCurvePublicKey) or not is_p256:
         raise HTTPException(status_code=422, detail="Endpoint key must be P-256")
     return key
 
@@ -158,7 +158,13 @@ def create_enrollment_authorization(
     assigned_user_id: str | None,
     issued_by_user_id: str,
     scopes: list[str] | tuple[str, ...] = DEFAULT_ENDPOINT_SCOPES,
+    ttl_minutes: int = 5,
+    ai_system_id: str | None = None,
 ) -> dict[str, Any]:
+    # Five minutes for a hand-run enrolment; the Windows MSI token (endpoint_agent router) allows up to a day so a
+    # software-distribution tool can reach the device. Still single-use: consumed_at is set on first enrolment.
+    if not 1 <= int(ttl_minutes) <= 1440:
+        raise HTTPException(status_code=422, detail="Enrollment authorization lifetime is out of range")
     code = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(32)
     record = EndpointEnrollmentAuthorization(
@@ -168,8 +174,9 @@ def create_enrollment_authorization(
         code_hash=_sha256_hex(code),
         nonce_hash=_sha256_hex(nonce),
         scopes=_validate_scopes(scopes),
-        expires_at=utcnow() + timedelta(minutes=5),
+        expires_at=utcnow() + timedelta(minutes=int(ttl_minutes)),
         issued_by_user_id=issued_by_user_id,
+        ai_system_id=(ai_system_id or "").strip() or None,
     )
     db.add(record)
     db.commit()
@@ -300,6 +307,10 @@ def complete_enrollment(
     )
     if existing is not None and existing.status == "active":
         raise HTTPException(status_code=409, detail="Endpoint already has an active identity")
+    if existing is not None and record.endpoint_id != endpoint_id:
+        # A revoked identity comes back only through an authorization issued for that endpoint (the console's
+        # re-enrolment); a general token cannot pick a revoked endpoint id and revive it.
+        raise HTTPException(status_code=409, detail="Endpoint identity conflicts with an existing device")
 
     if existing is None:
         identity = EndpointDeviceIdentity(
@@ -312,6 +323,7 @@ def complete_enrollment(
             status="active",
             scopes=list(record.scopes),
             enrolled_by_user_id=record.issued_by_user_id,
+            ai_system_id=record.ai_system_id,
         )
         db.add(identity)
     else:
@@ -323,6 +335,7 @@ def complete_enrollment(
         identity.status = "active"
         identity.scopes = list(record.scopes)
         identity.enrolled_by_user_id = record.issued_by_user_id
+        identity.ai_system_id = record.ai_system_id
         identity.last_authenticated_at = None
         identity.revoked_at = None
         identity.revoked_by_user_id = None

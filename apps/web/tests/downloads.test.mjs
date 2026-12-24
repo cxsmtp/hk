@@ -97,7 +97,7 @@ test("the MCP proxy's configuration request, its text and the starting computer"
 
 test("the downloads page shows the MCP proxy with its SHA-256 and the configuration generator", () => {
   const page = source("app/downloads/page.tsx");
-  assert.match(page, /item\.kind === "mcp-proxy" \? <McpProxyCard/);
+  assert.match(page, /item\.kind === "mcp-proxy" \? \(?\s*<McpProxyCard/);
   assert.match(page, /data-ui="mcp-proxy-sha256"/);
   assert.match(page, /api\.mcpConfig\(\{ client, os: platform, directory, proxyPath \}\)/);
   // The page never asks for, or holds, a key.

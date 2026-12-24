@@ -203,6 +203,8 @@ class Settings(BaseSettings):
     # The MCP proxy as one file (infra/Dockerfile.api, stage "mcp-proxy"): hawk-mcp-proxy.mjs and release.json
     # (app/services/mcp_proxy_downloads.py; GET /downloads/hawk-mcp-proxy.mjs).
     hawk_mcp_proxy_release_dir: str = "/workspace/mcp-proxy-release"
+    # The Windows endpoint agent MSI and its release.json (app/services/endpoint_agent_downloads.py).
+    hawk_endpoint_agent_release_dir: str = "/workspace/endpoint-agent-release"
     # Governance → Model & keys → Connect an MCP client (app/services/mcp_connection_service.py): the longest owner
     # attestation an administrator may give a desktop MCP connection's agent, in minutes. Every MCP session and tool
     # call checks it, so when it runs out the client's tool calls stop until someone renews it. The default keeps the

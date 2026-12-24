@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Hawk AI Endpoint Agent (user mode): the per-machine MSI. Built by scripts/windows/build_user_mode_msi.ps1
+  (WiX Toolset 5, pinned there), tested by .github/workflows/endpoint-windows-msi.yml.
+
+  User mode only: a Windows service (HawkEndpointService.exe, which runs the frozen Python agent in a job object), the
+  TPM/CNG identity helper and the package manifest. No kernel driver: the kernel floor is the separate managed package
+  that needs a Microsoft-allocated minifilter altitude and Hardware Dev Center signing, and this MSI refuses to install
+  over it.
+
+  Silent install:  msiexec /i HawkAIEndpointAgent-x64.msi /qn SERVER_URL=https://hawk.example.com ENROLLMENT_TOKEN=hawkenr1....
+  ENROLLMENT_TOKEN is a hidden property (never written to the MSI log) and the custom action that receives it hides its
+  command line; the agent keeps it only until the endpoint has enrolled (src/hawk_endpoint_agent/windows/msi_bootstrap.py).
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package
+      Name="Hawk AI Endpoint Agent (user mode)"
+      Manufacturer="Cyquake"
+      Version="$(var.Version)"
+      UpgradeCode="1931762d-2fdc-44d1-8444-9a02105913f4"
+      Scope="perMachine"
+      InstallerVersion="500"
+      Compressed="yes">
+    <SummaryInformation Description="Hawk AI Endpoint Agent (user mode)" Manufacturer="Cyquake" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="SERVER_URL" Secure="yes" />
+    <Property Id="ENROLLMENT_TOKEN" Secure="yes" Hidden="yes" />
+    <Property Id="SECURITY_PROFILE" Value="bank" Secure="yes" />
+    <Property Id="MSIUSEREALADMINDETECTION" Value="1" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <Property Id="ARPCOMMENTS" Value="User-mode endpoint agent: AI tool discovery and policy through the Hawk AI server. No kernel driver." />
+    <Property Id="ARPURLINFOABOUT" Value="https://docs.cyquake.com/t/windows-endpoint-agent" />
+
+    <!-- The managed kernel-floor package writes this state file; never install over it. -->
+    <Property Id="HAWKKERNELFLOOR">
+      <DirectorySearch Id="HawkKernelStateDir" Path="[CommonAppDataFolder]Hawk\EndpointAgent" Depth="0">
+        <FileSearch Id="HawkKernelStateFile" Name="windows-install-state.json" />
+      </DirectorySearch>
+    </Property>
+
+    <Launch Condition="Privileged" Message="Install [ProductName] as an administrator (or from Intune, Configuration Manager or Group Policy, which run as SYSTEM)." />
+    <Launch Condition="VersionNT64" Message="[ProductName] needs 64-bit Windows." />
+    <Launch Condition="Installed OR NOT HAWKKERNELFLOOR" Message="The Hawk managed kernel-floor package is installed on this computer. Remove it first (uninstall_managed_agent.ps1); the two do not run side by side." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="HawkProgramDir" Name="Hawk">
+        <Directory Id="INSTALLFOLDER" Name="EndpointAgent" />
+      </Directory>
+    </StandardDirectory>
+    <!-- Deliberately not created by MSI (no component or CreateFolder/PermissionEx references these): any user may
+         create folders in ProgramData before the install, and MSI's folder creation and lock would follow a junction
+         planted there. The stage custom action takes both levels over instead (windows/secure_tree.py): no-follow
+         handles, owner SYSTEM, a protected SYSTEM + Administrators DACL, a link anywhere refuses the install, and
+         anything a user created there is removed. -->
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="HawkDataRoot" Name="Hawk">
+        <Directory Id="DATAFOLDER" Name="EndpointAgent" />
+      </Directory>
+    </StandardDirectory>
+
+    <ComponentGroup Id="AgentFiles" Directory="INSTALLFOLDER">
+      <Component Id="ServiceHost">
+        <File Id="ServiceExe" Source="$(var.SourceDir)\HawkEndpointService.exe" KeyPath="yes" />
+        <ServiceInstall
+            Id="HawkEndpointAgentService"
+            Name="HawkEndpointAgent"
+            DisplayName="Hawk AI Endpoint Agent"
+            Description="Hawk AI Endpoint Agent (user mode): discovers AI tools on this computer and applies the Hawk AI policy."
+            Type="ownProcess"
+            Start="auto"
+            ErrorControl="normal"
+            Account="LocalSystem"
+            Arguments="--config &quot;[DATAFOLDER]endpoint-agent.json&quot;"
+            Vital="yes">
+          <util:ServiceConfig
+              FirstFailureActionType="restart"
+              SecondFailureActionType="restart"
+              ThirdFailureActionType="restart"
+              RestartServiceDelayInSeconds="60"
+              ResetPeriodInDays="1" />
+        </ServiceInstall>
+        <ServiceControl Id="HawkEndpointAgentControl" Name="HawkEndpointAgent" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+      </Component>
+      <Component Id="AgentRuntime">
+        <File Id="RuntimeExe" Source="$(var.SourceDir)\hawk-endpoint-agent-runtime.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="IdentityHelper">
+        <File Id="IdentityExe" Source="$(var.SourceDir)\hawk-device-identity.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="PackageManifest">
+        <File Id="PackageJson" Source="$(var.SourceDir)\hawk-agent-package.json" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="Agent" Title="Hawk AI Endpoint Agent" Level="1">
+      <ComponentGroupRef Id="AgentFiles" />
+    </Feature>
+
+    <!-- Deferred, as SYSTEM, after the files are in place and before the service starts. HideTarget keeps the
+         command line (which carries ENROLLMENT_TOKEN) out of the MSI log. A refusal fails the install. -->
+    <CustomAction
+        Id="HawkStageEnrollment"
+        FileRef="RuntimeExe"
+        ExeCommand="--msi-stage-enrollment --config &quot;[DATAFOLDER]endpoint-agent.json&quot; --api-url &quot;[SERVER_URL]&quot; --security-profile &quot;[SECURITY_PROFILE]&quot; --enrollment-token &quot;[ENROLLMENT_TOKEN]&quot;"
+        Execute="deferred"
+        Impersonate="no"
+        Return="check"
+        HideTarget="yes" />
+    <!-- Uninstall only (not the removal half of an upgrade): the configuration, any token and the state go. -->
+    <CustomAction
+        Id="HawkRemoveData"
+        FileRef="RuntimeExe"
+        ExeCommand="--msi-remove-data --config &quot;[DATAFOLDER]endpoint-agent.json&quot;"
+        Execute="deferred"
+        Impersonate="no"
+        Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="HawkStageEnrollment" After="InstallFiles" Condition="NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="HawkRemoveData" Before="RemoveFiles" Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

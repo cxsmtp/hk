@@ -211,6 +211,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Development only: allow same-user local mode/baseline changes",
     )
+    # The user-mode MSI's own custom actions (packaging/windows/msi). Not for people: the MSI passes the
+    # ENROLLMENT_TOKEN property here with a command line it does not log.
+    parser.add_argument("--msi-stage-enrollment", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--msi-remove-data", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--enrollment-token", default="", help=argparse.SUPPRESS)
     parser.add_argument("--log-dir", default="", help="Agent log directory for launchd")
     parser.add_argument("--python-path", default="", help="Private package path used by launchd")
     return parser
@@ -220,6 +225,33 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.version:
         print(__version__)
+        return 0
+
+    if args.enrollment_token and not args.msi_stage_enrollment:
+        raise SystemExit("--enrollment-token is only accepted from the MSI installer")
+    if args.msi_stage_enrollment or args.msi_remove_data:
+        from .windows import msi_bootstrap
+
+        if not args.config:
+            raise SystemExit("--config is required")
+        config_path = Path(args.config)
+        if args.msi_remove_data:
+            result = msi_bootstrap.remove_data(config_path.parent)
+            print(json.dumps({"ok": True, "removed": True, **result}, sort_keys=True))
+            return 0
+        try:
+            summary = msi_bootstrap.stage(
+                config_path=config_path,
+                api_url=args.api_url or "",
+                token_text=args.enrollment_token,
+                security_profile=args.security_profile,
+            )
+        except msi_bootstrap.StageError as exc:
+            print(json.dumps({"ok": False, "reason": str(exc)}))
+            return 1
+        finally:
+            args.enrollment_token = ""
+        print(json.dumps(summary, sort_keys=True))
         return 0
 
     if args.enroll_existing_config:
@@ -326,6 +358,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wrote {args.write_pilot_config}")
         return 0
 
+    no_action = not (
+        args.hmair_discovery_snapshot or args.windows_binary_identity or args.windows_floor_status
+        or args.verify_device_identity or args.print_config or args.once
+    )
+    if no_action and args.config and sys.platform == "win32":
+        from .windows import msi_bootstrap
+
+        if msi_bootstrap.is_msi_install(Path(args.config)):
+            # User-mode MSI service: finish the staged enrolment before the agent loop starts.
+            msi_bootstrap.wait_until_enrolled(Path(args.config))
     config = load_config(Path(args.config).expanduser() if args.config else None)
     if args.hmair_discovery_snapshot:
         try:

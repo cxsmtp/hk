@@ -20,6 +20,7 @@ import {
   policySnippets,
 } from "@/lib/downloads";
 import type { ChromePolicy, DownloadItem, McpClient, McpConfig, McpPlatform, PolicySnippet } from "@/lib/downloads";
+import { signedLabel, type WindowsAgentInfo } from "@/lib/windows-agent";
 
 /**
  * Downloads (no sign-in needed; linked from the sign-in page): what this server offers at GET /api/downloads, today the
@@ -70,7 +71,15 @@ export default function DownloadsPage() {
         ) : items.length === 0 ? (
           <p className="text-sm text-slate-400">Nothing to download from this server.</p>
         ) : (
-          items.map((item) => (item.kind === "mcp-proxy" ? <McpProxyCard key={item.id} item={item} /> : <DownloadCard key={item.id} item={item} />))
+          items.map((item) =>
+            item.kind === "mcp-proxy" ? (
+              <McpProxyCard key={item.id} item={item} />
+            ) : item.kind === "windows-endpoint-agent" ? (
+              <WindowsAgentCard key={item.id} item={item as unknown as WindowsAgentInfo} />
+            ) : (
+              <DownloadCard key={item.id} item={item} />
+            ),
+          )
         )}
       </div>
     </SignInFrame>
@@ -192,6 +201,65 @@ function McpProxyCard({ item }: { item: DownloadItem }) {
         )}
         {item.steps?.install?.length ? <Steps title="Install" steps={item.steps.install} /> : null}
         <McpConfigGenerator />
+      </CardContent>
+    </Card>
+  );
+}
+
+function WindowsAgentCard({ item }: { item: WindowsAgentInfo }) {
+  const msi = item.files[0];
+  const signed = signedLabel(item);
+  return (
+    <Card data-ui="download-windows-endpoint-agent">
+      <CardHeader>
+        <CardTitle>{item.name}</CardTitle>
+        <CardDescription>{item.description}</CardDescription>
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+          {item.version ? (
+            <>
+              <dt className="text-slate-400">Version</dt>
+              <dd data-ui="download-version">{item.version}</dd>
+            </>
+          ) : null}
+          {msi?.sha256 ? (
+            <>
+              <dt className="text-slate-400">SHA-256</dt>
+              <dd className="break-all font-mono text-xs leading-5" data-ui="windows-agent-sha256">{msi.sha256}</dd>
+            </>
+          ) : null}
+          <dt className="text-slate-400">Signature</dt>
+          <dd className={signed.tone === "warn" ? "text-amber-200" : signed.tone === "ok" ? "text-emerald-200" : "text-slate-300"} data-ui="windows-agent-signed">
+            {signed.text}
+          </dd>
+        </dl>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {!item.available || !msi ? (
+          <p className="text-sm text-slate-400" data-ui="download-unavailable">{item.message || "Not available on this server."}</p>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            <Button asChild>
+              <a href={msi.path ? downloadHref(API_BASE_URL, msi.path) : msi.url} download={msi.name} data-ui="download-windows-msi">
+                {msi.label}
+                {msi.size ? <span className="ml-2 text-xs opacity-75">{formatBytes(msi.size)}</span> : null}
+              </a>
+            </Button>
+          </div>
+        )}
+        {item.steps?.install?.length ? <Steps title="Install" steps={item.steps.install} /> : null}
+        <Snippet
+          snippet={{
+            id: "windows-agent-install",
+            group: "Windows",
+            title: "Silent install (as SYSTEM)",
+            text: item.commands.install,
+            hint: "Administrators make the one-time token in Deployments → Windows endpoint agent, which fills it in.",
+          }}
+        />
+        <p className="text-xs text-slate-400">
+          <Link href="/deploy/windows-agent" className="text-sky-300 hover:underline">Deployments → Windows endpoint agent</Link>{" "}
+          has the token, and the Intune, Configuration Manager and Group Policy commands.
+        </p>
       </CardContent>
     </Card>
   );

@@ -48,6 +48,7 @@ import type { Criterion, ValueReport, ValueReportExportFormat, ValueReportSettin
 import { exportPath, periodQuery } from "@/lib/value-report";
 import { mcpConfigQuery } from "@/lib/downloads";
 import type { ChromePolicy, DownloadsList, McpConfig, McpConfigParams } from "@/lib/downloads";
+import type { MsiToken, MsiTokenRequest, WindowsAgentInfo } from "@/lib/windows-agent";
 import type { McpConnection, McpConnectionList, McpToolFingerprint } from "@/lib/mcp-connect-installer";
 import type { QuickScanComparison, QuickScanFix, QuickScanFixPreview, QuickScanRun, QuickScanRunList } from "@/lib/quickscan";
 import type {
@@ -846,6 +847,10 @@ export const api = {
   // Downloads, open to everyone (/downloads): the browser extension and its browser policy for a managed install.
   downloads: () => request<DownloadsList>("/downloads", undefined, false),
   chromePolicy: () => request<ChromePolicy>("/downloads/chrome-policy", undefined, false),
+  // The Windows endpoint agent MSI (open), and its one-time enrolment token (administrators, audited).
+  windowsAgent: () => request<WindowsAgentInfo>("/downloads/windows-endpoint-agent", undefined, false),
+  createMsiEnrollmentToken: (body: MsiTokenRequest) =>
+    request<MsiToken>("/endpoint-agent/msi-enrollment-tokens", { method: "POST", body: JSON.stringify(body) }),
   // The MCP proxy's Claude Desktop / Cursor configuration (placeholders for the keys).
   mcpConfig: (params: McpConfigParams) => request<McpConfig>(`/downloads/mcp-config${mcpConfigQuery(params)}`, undefined, false),
   // Settings → HTTPS (https://docs.cyquake.com/t/https).

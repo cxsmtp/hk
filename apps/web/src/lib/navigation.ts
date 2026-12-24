@@ -74,6 +74,7 @@ export const LIFECYCLE_NAV_ITEMS = [
       { href: "/deploy", label: "Deployment Overview", description: "Control coverage and blind spots" },
       { href: "/surface-coverage", label: "Surface Coverage", description: "Inline, monitor-only and outside control" },
       { href: "/deploy/silent-rollout", label: "Silent rollout", description: "Push the browser extension with no sign-in" },
+      { href: "/deploy/windows-agent", label: "Windows endpoint agent", description: "Silent MSI install and one-time enrolment tokens" },
       { href: "/deploy/devices", label: "Browser devices", description: "Machines, people and AI accounts per device" },
       { href: "/deploy/ai-sites", label: "AI sites", description: "The AI sites the browser extension inspects, and your own" },
       { href: "/control-coverage/source-control/github-repository-boundary", label: "GitHub", description: "Connect repositories and govern AI access" },

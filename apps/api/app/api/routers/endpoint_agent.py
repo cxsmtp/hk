@@ -184,6 +184,19 @@ class EndpointRevokeRequest(BaseModel):
     reason: str = Field(default="operator_revoked", min_length=1, max_length=255)
 
 
+def _require_bound_ai_system(principal: EndpointPrincipal, payload: BaseModel) -> None:
+    """An endpoint enrolled for one AI system (the Windows MSI token) may not decide for another."""
+
+    bound = str(getattr(principal.identity, "ai_system_id", None) or "")
+    if not bound:
+        return
+    claimed = getattr(payload, "ai_system_id", None)
+    if claimed is None and isinstance(getattr(payload, "model_extra", None), dict):
+        claimed = payload.model_extra.get("ai_system_id")
+    if claimed not in (None, "") and str(claimed) != bound:
+        raise HTTPException(status_code=403, detail="This endpoint is enrolled for a different AI system")
+
+
 def _endpoint_tenant_context(principal: EndpointPrincipal) -> TenantContext:
     return TenantContext(tenant=principal.tenant, role="operator", user=principal.user)
 
@@ -268,6 +281,125 @@ def issue_endpoint_reenrollment_authorization(
     )
     db.commit()
     return EndpointReenrollmentAuthorizationResponse(**issued)
+
+
+#: Lifetimes an administrator can choose for a Windows MSI enrolment token, in minutes (single-use either way).
+MSI_TOKEN_LIFETIMES = (15, 60, 240, 1440)
+_MSI_TOKEN_PREFIX = "hawkenr1."
+
+
+class MsiEnrollmentTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ai_system_id: str = Field(min_length=1, max_length=64)
+    endpoint_id: str | None = Field(default=None, max_length=128, pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
+    assigned_user_id: str | None = Field(default=None, max_length=64)
+    expires_in_minutes: int = 60
+
+
+def _msi_token(issued: dict[str, Any], *, tenant_id: str, ai_system_id: str, endpoint_id: str | None) -> str:
+    """The one value the MSI takes (ENROLLMENT_TOKEN): the one-time authorization plus the tenant and AI system it
+    enrols into, so nothing on the device chooses them (apps/endpoint-agent/.../windows/msi_bootstrap.py parses it)."""
+
+    import base64
+    import json
+
+    body = {
+        "a": issued["authorization_id"],
+        "c": issued["enrollment_code"],
+        "n": issued["enrollment_nonce"],
+        "t": tenant_id,
+        "s": ai_system_id,
+        "e": endpoint_id or "",
+        "x": int(issued["expires_at"].timestamp()),
+    }
+    raw = json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    return _MSI_TOKEN_PREFIX + base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+@router.post("/msi-enrollment-tokens")
+def issue_windows_msi_enrollment_token(
+    payload: MsiEnrollmentTokenRequest,
+    request: Request,
+    ctx: TenantContext = Depends(require_permission("deployments.manage")),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """A one-time, short-lived ENROLLMENT_TOKEN for the Windows MSI (Deployments → Windows endpoint agent). Shown
+    once; only its hashes are stored (endpoint_enrollment_authorizations), and the audit log records who made it, for
+    which AI system and device, and until when, never the token."""
+
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.responses import JSONResponse
+
+    from app.db.models.ai_system import AISystem
+    from app.services import endpoint_agent_downloads as windows_agent
+    from app.services import extension_downloads as ext
+
+    if payload.expires_in_minutes not in MSI_TOKEN_LIFETIMES:
+        raise HTTPException(status_code=422, detail="expires_in_minutes must be one of 15, 60, 240 or 1440")
+    ai_system = db.scalar(
+        select(AISystem).where(AISystem.id == payload.ai_system_id, AISystem.tenant_id == ctx.tenant.id)
+    )
+    if ai_system is None:
+        raise HTTPException(status_code=422, detail="AI system is not registered in this workspace")
+    if payload.assigned_user_id:
+        membership = db.scalar(
+            select(UserTenantRole).where(
+                UserTenantRole.user_id == payload.assigned_user_id,
+                UserTenantRole.tenant_id == ctx.tenant.id,
+            )
+        )
+        if membership is None:
+            raise HTTPException(status_code=422, detail="Assigned user is not in tenant")
+    try:
+        origin = ext.request_origin(request)
+    except ext.DownloadUnavailable as error:
+        raise HTTPException(status_code=error.status, detail=error.message) from error
+    issued = create_enrollment_authorization(
+        db,
+        tenant_id=ctx.tenant.id,
+        endpoint_id=payload.endpoint_id,
+        assigned_user_id=payload.assigned_user_id or current_user.id,
+        issued_by_user_id=current_user.id,
+        scopes=DEFAULT_ENDPOINT_SCOPES,
+        ttl_minutes=payload.expires_in_minutes,
+        ai_system_id=ai_system.id,
+    )
+    write_audit_log(
+        db,
+        tenant_id=ctx.tenant.id,
+        actor_user_id=current_user.id,
+        actor_type="human",
+        action="endpoint.identity.msi_enrollment_token_issued",
+        resource_type="endpoint_enrollment_authorization",
+        resource_id=issued["authorization_id"],
+        payload={
+            "endpoint_id": payload.endpoint_id,
+            "ai_system_id": ai_system.id,
+            "assigned_user_id": payload.assigned_user_id or current_user.id,
+            "expires_at": issued["expires_at"].isoformat(),
+            "expires_in_minutes": payload.expires_in_minutes,
+        },
+    )
+    db.commit()
+    token = _msi_token(issued, tenant_id=ctx.tenant.id, ai_system_id=ai_system.id, endpoint_id=payload.endpoint_id)
+    release = windows_agent.load_release()
+    signed = bool(release and release.signed)
+    body = {
+        "token": token,
+        "authorization_id": issued["authorization_id"],
+        "expires_at": issued["expires_at"],
+        "endpoint_id": payload.endpoint_id,
+        "ai_system_id": ai_system.id,
+        "ai_system_name": ai_system.name,
+        "server_url": origin.api,
+        "signed": signed,
+        "commands": windows_agent.install_commands(
+            origin.api, token, signed=signed, product_code=release.product_code if release else ""
+        ),
+    }
+    return JSONResponse(content=jsonable_encoder(body), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/enroll", response_model=EndpointEnrollResponse)
@@ -382,6 +514,7 @@ def endpoint_llm_decision(
     ),
     db: Session = Depends(get_db),
 ):
+    _require_bound_ai_system(principal, payload)
     return gateway_llm_intercept(
         payload=payload,
         ctx=_endpoint_tenant_context(principal),
@@ -397,6 +530,7 @@ def endpoint_mcp_decision(
     ),
     db: Session = Depends(get_db),
 ):
+    _require_bound_ai_system(principal, payload)
     return gateway_mcp_authorize(
         payload=payload,
         ctx=_endpoint_tenant_context(principal),
@@ -412,6 +546,7 @@ def endpoint_mcp_tool_scan(
     ),
     db: Session = Depends(get_db),
 ):
+    _require_bound_ai_system(principal, payload)
     return gateway_mcp_tool_scan(
         payload=payload,
         ctx=_endpoint_tenant_context(principal),
@@ -428,6 +563,7 @@ def endpoint_data_transfer_decision(
     ),
     db: Session = Depends(get_db),
 ):
+    _require_bound_ai_system(principal, payload)
     return data_transfer_check(
         request=request,
         payload=payload,
@@ -446,6 +582,7 @@ def endpoint_interaction_decision(
     ),
     db: Session = Depends(get_db),
 ):
+    _require_bound_ai_system(principal, payload)
     return desktop_interaction_eval(
         request=request,
         payload=payload,
