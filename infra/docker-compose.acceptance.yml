@@ -3,7 +3,7 @@
 # not gain privileges (PostgreSQL's and Redis's entrypoints keep only what they need to set up and drop to their own user).
 services:
   db:
-    image: postgres:16
+    image: postgres:16.16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
     cap_drop:
       - ALL
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
@@ -21,7 +21,7 @@ services:
     volumes:
       - test-db:/var/lib/postgresql/data
   redis:
-    image: redis:7
+    image: redis:7.4.12@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669
     cap_drop:
       - ALL
     cap_add: [CHOWN, SETGID, SETUID]

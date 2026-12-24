@@ -2,6 +2,17 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.75 — pending
+
+**Fresh base images.** Every image Hawk AI is built on now uses its newest build, so operating-system fixes released since the last pins are included. No version changes for anyone using Hawk AI.
+
+- **Python 3.14 slim** (API, appliance, installer, proxy, updater and web build stages) moves to the build of 23 Dec 2026 (`sha256:6d1ef73b…`, Python 3.14.11 on Debian 13).
+- **PostgreSQL 16.16** (server and appliance) moves to the build of 22 Dec 2026 (`sha256:8c56a5f8…`).
+- **Docker CLI 29.10.2** (installer) moves to the build of 16 Dec 2026 (`sha256:cc8dfc33…`).
+- **Redis 7.4.12, Node 26.15.1 (Alpine and Debian slim) and Caddy 2.11.9** were already on their newest builds and are unchanged.
+- **The development, test, demo and Podman compose files** now pin the same PostgreSQL 16.16 and Redis 7.4.12 builds as production, replacing the floating `postgres:16` and `redis:7` tags.
+- Runtime stages still apply the operating system's newest fixes when the image is built (`apt-get upgrade`, `apk upgrade`), as before.
+
 ## HK-00.03.74 — 2026-12-24 02:16 UTC
 
 **Integrations: real reads, per-connector credentials and incremental pulls.** Outlook, Office apps and Power Platform now read their own Microsoft Purview audit records instead of relabelled sign-in logs. Zoom is a connector with its own sign-in. Google Workspace reads Google Meet activity. Fortinet and CyberArk pull only what changed since the last pull. Connector secrets can now be moved to a new encryption key.

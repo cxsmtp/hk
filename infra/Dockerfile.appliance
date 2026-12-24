@@ -58,7 +58,7 @@
 # this commit, by digest. Third-party images are pinned by digest, as in infra/Dockerfile.api.
 
 # ---- s6-overlay, the supervisor: downloaded on the machine that builds, its pinned SHA-256 checked -------------------
-FROM --platform=$BUILDPLATFORM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS s6
+FROM --platform=$BUILDPLATFORM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS s6
 ARG TARGETARCH
 COPY infra/appliance/fetch-s6-overlay.py /tool/fetch-s6-overlay.py
 RUN --mount=type=secret,id=ca,required=false \
@@ -69,7 +69,7 @@ RUN --mount=type=secret,id=ca,required=false \
 FROM hawk-api AS api
 FROM hawk-web AS web
 FROM hawk-proxy AS proxy
-FROM postgres:16.16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea AS postgres
+FROM postgres:16.16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084 AS postgres
 FROM redis:7.4.12@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669 AS redis
 # Node.js for the console: the same version as the web image's (node:26-alpine), built for glibc (Debian 13, as here).
 FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS node
@@ -133,7 +133,7 @@ RUN groupadd --system --gid 999 postgres && useradd --system --uid 999 --gid 999
 # The api and web parts keep their own lists (/workspace/integrity.json, /web/workspace/integrity.json), byte for byte
 # the ones the release workflow signed for those images; this one covers what the appliance adds. The same on amd64 and
 # arm64 (no platform's binary in it). Signed by the release workflow.
-FROM --platform=$BUILDPLATFORM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS integrity
+FROM --platform=$BUILDPLATFORM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS integrity
 ARG HAWK_COMMIT=""
 ARG HAWK_REPOSITORY=""
 COPY infra/scripts/integrity.py /tool/infra/scripts/integrity.py
