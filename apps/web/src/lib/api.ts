@@ -10,7 +10,20 @@ import type { AiUseNoticeBody, AiUseNoticeSettings } from "@/lib/ai-use-notice";
 import type { AiConnectorAttempt, AiConnectorPolicyBody, AiConnectorPolicyView } from "@/lib/ai-connector-policy";
 import type { TopicPolicyBody, TopicPolicySettings, TopicPolicyTestResult } from "@/lib/topic-policies";
 import type { CreatedToken, DeviceListing, EnrollmentToken, RolloutInfo } from "@/lib/extension-devices";
-import type { DefenderCoverage, IndicatorOverview, IndicatorPreview, IndicatorSettings, IndicatorSyncResult } from "@/lib/defender-console";
+import type {
+  CloudAppsTagPreview,
+  CloudAppsView,
+  DefenderCoverage,
+  IndicatorOverview,
+  IndicatorPreview,
+  IndicatorSettings,
+  IndicatorSyncResult,
+  ResponseAction,
+  ResponseOverview,
+  ResponseRequest,
+  ResponseSettings,
+} from "@/lib/defender-console";
+import type { CrowdStrikeCoverage, CrowdStrikeIocOverview, CrowdStrikeIocPreview, CrowdStrikeIocSettings } from "@/lib/crowdstrike-console";
 import type { AiSite, AiSiteInput, AiSitesView } from "@/lib/extension-ai-sites";
 import type { AppKeyCreated, AppKeyList, AppKey, ConnectionTestResult, ModelEndpoint, ModelEndpointInput, ModelEndpointResponse } from "@/lib/ai-system-connectivity";
 import type { AcmeStatus, HttpsCertificateReport, HttpsMode, HttpsStatus, UploadFile } from "@/lib/https-settings";
@@ -2792,6 +2805,36 @@ export const api = {
   exportDefenderCoverage: (connectorId: string, query: string) =>
     requestBlob(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/coverage?${query}`),
   defenderRolloutCoverage: () => request<{ coverage: DefenderCoverage | null }>("/monitoring/defender/coverage"),
+  // HK-00.03.76: Defender response actions and Defender for Cloud Apps; CrowdStrike coverage and custom IOCs.
+  defenderResponse: (connectorId: string) => request<ResponseOverview>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/response`),
+  saveDefenderResponseSettings: (connectorId: string, settings: Partial<ResponseSettings>) =>
+    request<ResponseOverview>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/response/settings`, { method: "PUT", body: JSON.stringify(settings) }),
+  requestDefenderResponse: (connectorId: string, body: ResponseRequest) =>
+    request<ResponseAction>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/response/actions`, { method: "POST", body: JSON.stringify(body) }),
+  decideDefenderResponse: (connectorId: string, actionId: string, decision: "approve" | "reject" | "refresh", reason?: string) =>
+    request<ResponseAction>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/response/actions/${encodeURIComponent(actionId)}/${decision}`, {
+      method: "POST",
+      body: decision === "reject" ? JSON.stringify({ reason: reason ?? null }) : "{}",
+    }),
+  defenderCloudApps: (connectorId: string) => request<CloudAppsView>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/cloud-apps`),
+  exportDefenderCloudApps: (connectorId: string) => requestBlob(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/cloud-apps?format=csv`),
+  saveDefenderCloudAppsSettings: (connectorId: string, enabled: boolean) =>
+    request<CloudAppsView>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/cloud-apps/settings`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+  refreshDefenderCloudApps: (connectorId: string) =>
+    request<{ status: string; message: string }>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/cloud-apps/refresh`, { method: "POST", body: "{}" }, true, true, { timeoutMs: 120_000 }),
+  previewDefenderCloudAppTags: (connectorId: string) =>
+    request<CloudAppsTagPreview>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/cloud-apps/tags/preview`, { method: "POST", body: "{}" }),
+  approveDefenderCloudAppTags: (connectorId: string, planHash: string) =>
+    request<{ status: string; message: string }>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/cloud-apps/tags/approve`, { method: "POST", body: JSON.stringify({ plan_hash: planHash }) }),
+  crowdstrikeCoverage: (connectorId: string, includeServers = false) =>
+    request<CrowdStrikeCoverage>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/crowdstrike/coverage${includeServers ? "?include_servers=true" : ""}`),
+  crowdstrikeIocs: (connectorId: string) => request<CrowdStrikeIocOverview>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/crowdstrike/iocs`),
+  saveCrowdstrikeIocSettings: (connectorId: string, settings: Partial<CrowdStrikeIocSettings>) =>
+    request<CrowdStrikeIocOverview>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/crowdstrike/iocs/settings`, { method: "PUT", body: JSON.stringify(settings) }),
+  previewCrowdstrikeIocs: (connectorId: string) =>
+    request<CrowdStrikeIocPreview>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/crowdstrike/iocs/preview`, { method: "POST", body: "{}" }),
+  syncCrowdstrikeIocs: (connectorId: string, approvedPlan?: string | null) =>
+    request<IndicatorSyncResult>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/crowdstrike/iocs/sync`, { method: "POST", body: JSON.stringify({ approved_plan: approvedPlan ?? null }) }),
   updateConnector: (connectorId: string, payload: ConnectorUpdatePayload) =>
     request<Connector>(`/monitoring/connectors/${encodeURIComponent(connectorId)}`, { method: "PATCH", body: JSON.stringify(payload) }),
   /** Removes the connector and what it fetched (admins and owners; written to the audit log). */

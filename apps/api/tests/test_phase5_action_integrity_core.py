@@ -332,6 +332,7 @@ def test_non_authoritative_rollout_modes_preserve_the_generic_final_callback(tmp
 @pytest.mark.parametrize("seam_ref", [
     "llm.provider.json", "llm.provider.text", "mcp.registered_executor", "agui.actual_executor",
     "endpoint.platform_invocation", "itsm.http_post", "remediation.apply", "remediation.rollback",
+    "defender.machine_action",
 ])
 def test_authoritative_lifecycle_installs_a_committed_permit_before_final_callback(
     tmp_path,

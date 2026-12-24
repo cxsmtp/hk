@@ -10,14 +10,20 @@ import { api } from "@/lib/api";
 import {
   ACTION_CLASS,
   DEFENDER_TABS,
+  TAG_CLASS,
   TAB_ITEM_TYPE,
   coverageHeadline,
   coverageQuery,
   previewLine,
+  responseRequest,
+  responseTone,
   settingsPayload,
   shortDate,
   syncTone,
+  type CloudAppsTagPreview,
+  type CloudAppsView,
   type CoverageFilters,
+  type ResponseOverview,
   type DefenderCoverage,
   type DefenderTab,
   type IndicatorOverview,
@@ -68,6 +74,8 @@ export function DefenderConsole({ connector }: { connector: Connector }) {
         {tab === "status" && !defenderStatusOf(connector) ? <p className="text-[11px] text-slate-400">Pull the connector once to see what each permission gave.</p> : null}
         {tab === "coverage" ? <CoverageTab connectorId={connector.id} /> : null}
         {tab === "indicators" ? <IndicatorsTab connectorId={connector.id} /> : null}
+        {tab === "response" ? <ResponseTab connectorId={connector.id} /> : null}
+        {tab === "cloud_apps" ? <CloudAppsTab connectorId={connector.id} /> : null}
         {TAB_ITEM_TYPE[tab] ? <ItemsTab connectorId={connector.id} itemType={TAB_ITEM_TYPE[tab] as string} /> : null}
       </div>
     </section>
@@ -446,6 +454,232 @@ function ItemsTab({ connectorId, itemType }: { connectorId: string; itemType: st
         </tbody>
       </table>
       {total > items.length ? <p className="mt-1 text-slate-500">Showing {items.length} of {total}; Fetched items has them all.</p> : null}
+    </div>
+  );
+}
+
+/** Response actions (HK-00.03.76): asked for here, run only after an administrator approves (another one by default). */
+function ResponseTab({ connectorId }: { connectorId: string }) {
+  const [view, setView] = useState<ResponseOverview | null>(null);
+  const [devices, setDevices] = useState<ConnectorItem[]>([]);
+  const [form, setForm] = useState({ action: "antivirus_scan", deviceId: "", comment: "", isolationType: "Selective" as "Selective" | "Full", scanType: "Quick" as "Quick" | "Full" });
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setView(await api.defenderResponse(connectorId));
+    } catch (err) {
+      toast.error(message(err, "Response actions unavailable"));
+    }
+  }, [connectorId]);
+
+  useEffect(() => {
+    void load();
+    api
+      .listConnectorItems(connectorId, { item_type: "device", limit: 200 })
+      .then((page) => setDevices(page.items))
+      .catch(() => setDevices([]));
+  }, [connectorId, load]);
+
+  async function run(step: () => Promise<unknown>, done?: string) {
+    setBusy(true);
+    try {
+      await step();
+      if (done) toast.success(done);
+      await load();
+    } catch (err) {
+      toast.error(message(err, "Defender refused"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!view) return <p className="text-[11px] text-slate-400">Loading…</p>;
+  const allowed = view.settings.allowed_actions;
+  return (
+    <div data-ui="defender-response" className="space-y-3 text-[11px] leading-5 text-slate-400">
+      <p>
+        Isolate a device, restrict app execution, run an antivirus scan or collect an investigation package from a Hawk AI finding. Nothing runs automatically: each action waits for an
+        administrator&apos;s approval{view.settings.allow_self_approval ? "" : " (another administrator than the one who asked)"}. Permissions: {view.permissions.join(", ")}.
+      </p>
+      <div className="flex flex-wrap gap-4">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={view.settings.enabled} disabled={busy} onChange={(event) => void run(() => api.saveDefenderResponseSettings(connectorId, { enabled: event.target.checked }))} />
+          Response actions
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={view.settings.allow_self_approval} disabled={busy} onChange={(event) => void run(() => api.saveDefenderResponseSettings(connectorId, { allow_self_approval: event.target.checked }))} />
+          Allow the requester to approve
+        </label>
+      </div>
+      {view.settings.enabled ? (
+        <div className="flex flex-wrap items-end gap-2 border border-[#273045] p-2">
+          <label className="flex flex-col gap-1">
+            <span>Device</span>
+            <select className="h-8 rounded-md border border-[#303a50] bg-[#0b1018] px-2 text-xs text-slate-200" value={form.deviceId} onChange={(event) => setForm((f) => ({ ...f, deviceId: event.target.value }))}>
+              <option value="">Choose a Defender device</option>
+              {devices.map((device) => (
+                <option key={device.id} value={device.external_id}>{device.title}</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span>Action</span>
+            <select className="h-8 rounded-md border border-[#303a50] bg-[#0b1018] px-2 text-xs text-slate-200" value={form.action} onChange={(event) => setForm((f) => ({ ...f, action: event.target.value }))}>
+              {Object.entries(view.actions).filter(([key]) => allowed.includes(key)).map(([key, spec]) => (
+                <option key={key} value={key}>{spec.label}</option>
+              ))}
+            </select>
+          </label>
+          {form.action === "isolate" ? (
+            <select aria-label="Isolation" className="h-8 rounded-md border border-[#303a50] bg-[#0b1018] px-2 text-xs text-slate-200" value={form.isolationType} onChange={(event) => setForm((f) => ({ ...f, isolationType: event.target.value as "Selective" | "Full" }))}>
+              <option value="Selective">Selective</option>
+              <option value="Full">Full</option>
+            </select>
+          ) : null}
+          {form.action === "antivirus_scan" ? (
+            <select aria-label="Scan" className="h-8 rounded-md border border-[#303a50] bg-[#0b1018] px-2 text-xs text-slate-200" value={form.scanType} onChange={(event) => setForm((f) => ({ ...f, scanType: event.target.value as "Quick" | "Full" }))}>
+              <option value="Quick">Quick</option>
+              <option value="Full">Full</option>
+            </select>
+          ) : null}
+          <label className="flex flex-col gap-1">
+            <span>Why (Defender shows it)</span>
+            <Input className="h-8 w-64 text-xs" value={form.comment} onChange={(event) => setForm((f) => ({ ...f, comment: event.target.value }))} />
+          </label>
+          <Button size="sm" disabled={busy || !form.deviceId || form.comment.trim().length < 3} onClick={() => void run(() => api.requestDefenderResponse(connectorId, responseRequest(form)), "Asked; waiting for approval")}>
+            Ask for approval
+          </Button>
+        </div>
+      ) : null}
+      {view.items.length ? (
+        <table className="w-full text-left">
+          <thead className="text-slate-500">
+            <tr><th className="py-1">Action</th><th>Device</th><th>State</th><th>Asked</th><th /></tr>
+          </thead>
+          <tbody>
+            {view.items.map((item) => (
+              <tr key={item.id} className="border-t border-[#1d2433] text-slate-300">
+                <td className="py-1" title={item.comment}>{item.label}</td>
+                <td>{item.device_name || item.machine_id}</td>
+                <td className={TONE_TEXT[responseTone(item.state)]} title={item.error}>{item.state.replace(/_/g, " ")}{item.mde_status ? ` (${item.mde_status})` : ""}</td>
+                <td>{shortDate(item.requested_at)}</td>
+                <td className="space-x-1 text-right">
+                  {item.state === "pending_approval" ? (
+                    <>
+                      <Button size="sm" disabled={busy} onClick={() => void run(() => api.decideDefenderResponse(connectorId, item.id, "approve"), "Sent to Defender")}>Approve</Button>
+                      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => api.decideDefenderResponse(connectorId, item.id, "reject"))}>Reject</Button>
+                    </>
+                  ) : null}
+                  {item.state === "submitted" || item.state === "in_progress" ? (
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => api.decideDefenderResponse(connectorId, item.id, "refresh"))}>Status</Button>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+    </div>
+  );
+}
+
+/** Defender for Cloud Apps (HK-00.03.76): the AI apps Cloud Discovery found, and the tag that matches Hawk AI's decision. */
+function CloudAppsTab({ connectorId }: { connectorId: string }) {
+  const [view, setView] = useState<CloudAppsView | null>(null);
+  const [preview, setPreview] = useState<CloudAppsTagPreview | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setView(await api.defenderCloudApps(connectorId));
+    } catch (err) {
+      toast.error(message(err, "Defender for Cloud Apps unavailable"));
+    }
+  }, [connectorId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function run(step: () => Promise<unknown>) {
+    setBusy(true);
+    try {
+      await step();
+      await load();
+    } catch (err) {
+      toast.error(message(err, "Defender for Cloud Apps refused"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function exportCsv() {
+    try {
+      save(await api.exportDefenderCloudApps(connectorId), "defender-cloud-apps-ai-tags.csv");
+    } catch (err) {
+      toast.error(message(err, "Export failed"));
+    }
+  }
+
+  if (!view) return <p className="text-[11px] text-slate-400">Loading…</p>;
+  return (
+    <div data-ui="defender-cloud-apps" className="space-y-3 text-[11px] leading-5 text-slate-400">
+      <p>AI apps that Cloud Discovery found in the last 30 days (Microsoft Graph permission {view.permission}). {view.tagging}</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={view.settings.enabled} disabled={busy} onChange={(event) => void run(() => api.saveDefenderCloudAppsSettings(connectorId, event.target.checked))} />
+          Read Defender for Cloud Apps discovery
+        </label>
+        <Button variant="outline" size="sm" disabled={busy || !view.settings.enabled} onClick={() => void run(async () => toast((await api.refreshDefenderCloudApps(connectorId)).message))}>
+          Read now
+        </Button>
+        <Button variant="outline" size="sm" disabled={busy || !view.counts.apps} onClick={() => void run(async () => setPreview(await api.previewDefenderCloudAppTags(connectorId)))}>
+          Preview tags
+        </Button>
+        <Button variant="outline" size="sm" disabled={!view.apps.length} onClick={() => void exportCsv()}>
+          Export CSV
+        </Button>
+      </div>
+      {view.last_read ? <p className={TONE_TEXT[syncTone(view.last_read.status)]}>Last read {shortDate(view.last_read.at)}: {view.last_read.message}</p> : null}
+      {preview ? (
+        <div className="border border-[#273045] p-2" data-ui="defender-cloud-apps-preview">
+          <p className="text-slate-200">{previewLine({ ...preview.counts, renew: 0 })}</p>
+          <ul className="mt-1 max-h-40 overflow-auto">
+            {preview.add.map((row) => <li key={`a-${row.app_id}`}>+ {row.name}: {row.tag}</li>)}
+            {preview.change.map((row) => <li key={`c-${row.app_id}`}>~ {row.name}: {row.from} → {row.tag}</li>)}
+            {preview.remove.map((row) => <li key={`r-${row.app_id}`}>− {row.name}: remove {row.tag}</li>)}
+          </ul>
+          <div className="mt-2 flex gap-2">
+            <Button size="sm" disabled={busy} onClick={() => void run(async () => { toast((await api.approveDefenderCloudAppTags(connectorId, preview.plan_hash)).message); setPreview(null); })}>
+              Approve
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setPreview(null)}>Cancel</Button>
+          </div>
+        </div>
+      ) : null}
+      <p>{view.counts.apps} AI apps · {view.counts.unsanctioned} to tag Unsanctioned · {view.counts.monitored} Monitored · {view.counts.sanctioned} Sanctioned · {view.counts.undecided} not decided in Hawk AI</p>
+      {view.apps.length ? (
+        <table className="w-full text-left">
+          <thead className="text-slate-500"><tr><th className="py-1">App</th><th>Users</th><th>Hawk AI</th><th>Tag</th><th>Last seen</th></tr></thead>
+          <tbody>
+            {view.apps.map((row) => (
+              <tr key={row.app_id} className="border-t border-[#1d2433] text-slate-300">
+                <td className="py-1">{row.url ? <a className="text-cyan-200 hover:underline" href={row.url} target="_blank" rel="noreferrer">{row.name}</a> : row.name}</td>
+                <td>{row.users}</td>
+                <td>{row.decision}</td>
+                <td>{row.tag ? <span className={cn("border px-1.5 py-0.5", TAG_CLASS[row.tag])}>{row.tag}</span> : "—"}</td>
+                <td>{shortDate(row.last_seen)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+      {view.ledger.length ? (
+        <p>
+          Approved tags: {view.ledger.filter((row) => row.state === "applied").length} applied, {view.ledger.filter((row) => row.state !== "applied").length} to apply in the Cloud app catalog.
+        </p>
+      ) : null}
     </div>
   );
 }

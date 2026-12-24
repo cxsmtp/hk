@@ -1,5 +1,6 @@
 "use client";
 
+import { CrowdStrikeConsole } from "@/components/integrations/crowdstrike-console";
 import { DefenderPermissionStatus } from "@/components/integrations/defender-permissions";
 import Link from "@/components/link";
 import {
@@ -826,6 +827,12 @@ export function ConnectorControlRoom(props: ConnectorControlRoomProps) {
       /> : null}
 
       {connectionGuide}
+
+      {selectedConnector?.provider_key === "crowdstrike" ? (
+        <div className="px-4 md:px-6">
+          <CrowdStrikeConsole connector={selectedConnector} />
+        </div>
+      ) : null}
 
       {selectedConnector ? (
         <ConnectorProofWorkspace

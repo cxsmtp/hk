@@ -2,6 +2,28 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.76 — pending
+
+**Microsoft Defender closes the loop; CrowdStrike at parity.** Defender response actions can now be run from Hawk AI findings, after approval. Hawk AI reads the AI apps Defender for Cloud Apps discovers. CrowdStrike gets coverage, AI alerts and custom IOCs, like Defender.
+
+- **Defender response actions (new, off by default).** Integrations → the Defender connector → *Response actions*:
+  - **Actions.** Isolate a device (selective or full), restrict app execution, run an antivirus scan (quick or full), or collect an investigation package. Releasing isolation and removing the app restriction undo the first two.
+  - **Approval.** One administrator asks and another approves. *Allow the requester to approve* is for one-person tenants. Nothing runs automatically.
+  - **Device.** The device comes only from Hawk AI's own copy of this connector's Defender device list, or from a Hawk AI finding whose host name matches exactly one device. The request never supplies Defender's machine id.
+  - **Execution.** The approved call passes Hawk AI's execution-authority seam (*defender.machine_action*). Hawk AI then reads its status (Pending, InProgress, Succeeded, Failed, TimeOut, Cancelled) on request and after each pull.
+  - **Record.** Each step is an evidence node and an audit entry.
+  - **Permissions.** Each action needs its own WindowsDefenderATP permission: *Machine.Isolate*, *Machine.RestrictExecution*, *Machine.Scan* or *Machine.CollectForensics*. All four are listed as optional in the permission status.
+- **Defender for Cloud Apps discovery (new, off by default).** *Read Defender for Cloud Apps discovery* reads Cloud Discovery's apps for the last 30 days. It uses Microsoft Graph beta (*cloudAppDiscovery* streams and *aggregatedAppsDetails*) with the permission *CloudApp-Discovery.Read.All*.
+  - **What is kept.** Generative AI apps, and apps on the domains of known AI apps, become connector items. New ones reach shadow-AI discovery.
+  - **Cloud Apps tab.** Each AI app shows Hawk AI's decision and the matching tag: blocked → *Unsanctioned*, not approved → *Monitored*, approved → *Sanctioned*. Each app links to the Cloud app catalog, and the list exports as CSV.
+  - **Tag decisions.** After a preview, an approved plan of tag decisions is written to a ledger and the audit log. A tag stays *to apply* until Cloud Discovery reports it on the app.
+  - **Tags are applied in the portal.** Microsoft publishes no API to set app tags, so Hawk AI does not write them. Devices are still protected without the tag: *Send Hawk AI blocks to Defender* already sends the same sites as Defender for Endpoint indicators.
+- **CrowdStrike at parity.**
+  - **AI alerts.** The alerts read (Alerts API v2, from where the last pull ended) now also keeps alerts about AI as their own signal. They are in the CrowdStrike panel's *AI alerts* tab.
+  - **Coverage.** *Coverage* shows how many active Windows and macOS Falcon hosts have Hawk AI, matched by host name, and lists those without it.
+  - **Custom IOCs (new, off by default).** *Send Hawk AI blocks to CrowdStrike* turns blocked apps and AI apps not approved into domain IOCs. Blocked apps are sent as *detect*, or as *prevent* if chosen. Each IOC is in a ledger, and Hawk AI only replaces or deletes its own. The first sync, and any sync that changes more than the threshold, waits for approval of the previewed plan. IOCs expire after 30 days and are renewed half way. This needs the API client scope *IOC Management: Read and Write*.
+  - **Fixed hosts.** Pushes go only to the fixed host of the chosen Falcon cloud (US-1, US-2, EU-1, US-GOV-1, US-GOV-2), through the connector HTTP layer and the egress policy.
+- **Database.** Migration *0136_connector_push_and_response* adds *connector_push_items* (Cloud Apps tags, CrowdStrike IOCs) and *defender_response_actions*.
 ## HK-00.03.75 — 2026-12-24 04:02 UTC
 
 **Fresh base images.** Every image Hawk AI is built on now uses its newest build, so operating-system fixes released since the last pins are included. No version changes for anyone using Hawk AI.
