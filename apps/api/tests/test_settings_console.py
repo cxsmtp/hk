@@ -425,3 +425,24 @@ def test_a_connector_health_check_signs_in_and_reads_once(monkeypatch):
     with pytest.raises(integration_connector_service.ConnectorHealthError) as error:
         integration_connector_service.check_connector_health(provider_key="entra_id", connector_config={}, secrets={"access_token": "tok"})
     assert error.value.http_status == 503
+
+
+# ---- Prompt text -------------------------------------------------------------------------------------------------------
+
+
+def test_prompt_text_is_not_kept_by_default_and_only_owners_and_admins_change_or_purge_it(env):
+    c = env["client"]
+    admin = member(env, "admin@acme.test", "admin")
+    viewer = member(env, "viewer@acme.test", "viewer")
+    for method, path in (("GET", "/settings/prompt-text"), ("PUT", "/settings/prompt-text"), ("POST", "/settings/prompt-text/purge")):
+        assert c.request(method, path, headers=viewer["h"], **({} if method == "GET" else {"json": {}})).status_code == 403, path
+    view = c.get("/settings/prompt-text", headers=admin["h"]).json()
+    assert view["keepPromptText"] is False and view["counts"]["withText"] == 0
+    assert c.put("/settings/prompt-text", headers=admin["h"], json={"keepPromptText": "yes"}).status_code == 400
+    assert c.put("/settings/prompt-text", headers=admin["h"], json={"keepPromptText": True, "retentionDays": 0}).status_code == 400
+    kept = c.put("/settings/prompt-text", headers=admin["h"], json={"keepPromptText": True, "retentionDays": 14})
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["keepPromptText"] is True and kept.json()["retentionDays"] == 14
+    assert c.post("/settings/prompt-text/purge", headers=admin["h"], json={}).status_code == 400
+    purged = c.post("/settings/prompt-text/purge", headers=admin["h"], json={"confirm": True})
+    assert purged.status_code == 200 and purged.json()["purged"] == 0

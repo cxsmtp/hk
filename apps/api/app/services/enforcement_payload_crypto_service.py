@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from functools import lru_cache
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -12,18 +13,17 @@ from app.services.pci_controls import scrub_pan
 PROMPT_ENCRYPTION_PREFIX = "enc:v1:"
 
 
+@lru_cache(maxsize=8)
+def _derived_key(source: str, salt: str, iterations: int) -> bytes:
+    # PBKDF2 is slow on purpose: derive once per key, not once per row (stored prompt text is decrypted on read).
+    derived = hashlib.pbkdf2_hmac("sha256", source.encode("utf-8"), salt.encode("utf-8"), iterations, dklen=32)
+    return base64.urlsafe_b64encode(derived)
+
+
 def _fernet() -> Fernet:
     # Keep the key source explicit and environment-controlled.
     source = settings.enforcement_payloads_key or settings.connector_secrets_key
-    derived = hashlib.pbkdf2_hmac(
-        "sha256",
-        source.encode("utf-8"),
-        settings.connector_secrets_kdf_salt.encode("utf-8"),
-        settings.connector_secrets_kdf_iterations,
-        dklen=32,
-    )
-    key = base64.urlsafe_b64encode(derived)
-    return Fernet(key)
+    return Fernet(_derived_key(source, settings.connector_secrets_kdf_salt, int(settings.connector_secrets_kdf_iterations)))
 
 
 def encrypt_enforcement_prompt(prompt: str | None) -> str:
@@ -59,4 +59,25 @@ def encrypt_transient_payload(value: str | None) -> str:
 
 
 def decrypt_transient_payload(payload: str | None) -> str:
+    return decrypt_enforcement_prompt(payload)
+
+
+def encrypt_stored_prompt(prompt: str | None) -> str | None:
+    """Prompt text kept by the tenant's own choice (prompt_payloads.raw_prompt): masked card numbers, then encrypted.
+    Text that is already encrypted is kept as it is."""
+
+    if prompt is None:
+        return None
+    text = str(prompt)
+    if text.startswith(PROMPT_ENCRYPTION_PREFIX):
+        return text
+    return encrypt_enforcement_prompt(text)
+
+
+def decrypt_stored_prompt(payload: str | None) -> str | None:
+    """The stored prompt text in the clear. A row written before 0.3.73 holds plain text and is returned as it is;
+    text that cannot be decrypted (another key) reads as empty."""
+
+    if payload is None:
+        return None
     return decrypt_enforcement_prompt(payload)

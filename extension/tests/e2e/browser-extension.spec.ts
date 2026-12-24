@@ -664,12 +664,12 @@ test.describe("browser extension e2e (deterministic mock backend)", () => {
 
   test("copy from internal page to Gmail requires justification and calls justify endpoint", async () => {
     const { context, page, userDataDir } = await createConfiguredPageForOrigins([
-      "https://internal.acme.ai",
+      "https://internal.localhost",
       "https://mail.google.com",
     ]);
     try {
-      await page.goto("https://internal.acme.ai/");
-      await waitForExtensionConnected("internal.acme.ai");
+      await page.goto("https://internal.localhost/");
+      await waitForExtensionConnected("internal.localhost");
       await page.locator("#prompt").fill("Internal credential secret for incident response");
       await page.locator("#prompt").evaluate((node) => {
         const input = node as HTMLTextAreaElement;
@@ -683,7 +683,7 @@ test.describe("browser extension e2e (deterministic mock backend)", () => {
           telemetryEvents.find(
             (event) =>
               String(event.event_type) === "clipboard_copy_detected"
-              && String((event.source_context as Record<string, unknown> | undefined)?.source_domain || "") === "internal.acme.ai"
+              && String((event.source_context as Record<string, unknown> | undefined)?.source_domain || "") === "internal.localhost"
           ),
         10000
       );
@@ -720,12 +720,12 @@ test.describe("browser extension e2e (deterministic mock backend)", () => {
 
   test("copy from internal page to ChatGPT triggers block decision", async () => {
     const { context, page, userDataDir } = await createConfiguredPageForOrigins([
-      "https://internal.acme.ai",
+      "https://internal.localhost",
       "https://chat.openai.com",
     ]);
     try {
-      await page.goto("https://internal.acme.ai/");
-      await waitForExtensionConnected("internal.acme.ai");
+      await page.goto("https://internal.localhost/");
+      await waitForExtensionConnected("internal.localhost");
       await page.locator("#prompt").fill("Internal protected roadmap with secrets");
       await page.locator("#prompt").evaluate((node) => {
         const input = node as HTMLTextAreaElement;
@@ -739,7 +739,7 @@ test.describe("browser extension e2e (deterministic mock backend)", () => {
           telemetryEvents.find(
             (event) =>
               String(event.event_type) === "clipboard_copy_detected"
-              && String((event.source_context as Record<string, unknown> | undefined)?.source_domain || "") === "internal.acme.ai"
+              && String((event.source_context as Record<string, unknown> | undefined)?.source_domain || "") === "internal.localhost"
           ),
         10000
       );

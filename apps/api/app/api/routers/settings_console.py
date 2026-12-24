@@ -101,6 +101,53 @@ def general(ctx: SettingsContext):
     )
 
 
+# ---- Prompt text ----------------------------------------------------------------------------------------------------
+# What Hawk AI keeps of the prompts it sees (app/services/prompt_text_service.py): by default no prompt text, only a
+# hash and length, or the redacted form when something was found. Keeping the full text is an Owner's or admin's choice,
+# for a number of days, encrypted at rest.
+
+
+@router.get("/settings/prompt-text")
+def get_prompt_text(ctx: SettingsContext, db: Session = Depends(get_db)):
+    from app.services import prompt_text_service
+
+    return JSONResponse(prompt_text_service.view(db, ctx.tenant.id), headers=NO_STORE)
+
+
+@router.put("/settings/prompt-text")
+def put_prompt_text(ctx: SettingsContext, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+    from app.services import prompt_text_service
+
+    body = body if isinstance(body, dict) else {}
+    keep = body.get("keepPromptText")
+    if not isinstance(keep, bool):
+        return _refused(400, "Say whether to keep prompt text (keepPromptText: true or false).")
+    days = body.get("retentionDays")
+    if days is not None and (isinstance(days, bool) or not isinstance(days, int)):
+        return _refused(400, "The retention period is a whole number of days.")
+    try:
+        view = prompt_text_service.update_setting(db, ctx.tenant.id, keep_prompt_text=keep, retention_days=days)
+    except prompt_text_service.PromptTextError as error:
+        db.rollback()
+        return _refused(400, str(error))
+    _audit(db, ctx, "settings.prompt_text", "kept" if keep else "not kept", {"keepPromptText": keep, "retentionDays": view["retentionDays"]})
+    db.commit()
+    return JSONResponse(view, headers=NO_STORE)
+
+
+@router.post("/settings/prompt-text/purge")
+def purge_prompt_text(ctx: SettingsContext, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+    from app.services import prompt_text_service
+
+    body = body if isinstance(body, dict) else {}
+    if body.get("confirm") is not True:
+        return _refused(400, "Confirm the purge (confirm: true): the stored prompt text cannot be brought back.")
+    count = prompt_text_service.purge_prompt_text(db, ctx.tenant.id)
+    _audit(db, ctx, "settings.prompt_text.purge", f"{count} prompts", {"purged": count})
+    db.commit()
+    return JSONResponse({**prompt_text_service.view(db, ctx.tenant.id), "purged": count}, headers=NO_STORE)
+
+
 # ---- Branding -------------------------------------------------------------------------------------------------------
 
 

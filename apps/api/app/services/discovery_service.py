@@ -556,6 +556,9 @@ def touch_discovery_application_from_finding(db: Session, *, finding: Finding) -
         )
         db.add(app)
         db.flush()
+        from app.services.ai_discovery.service import _audit_first_seen
+
+        _audit_first_seen(db, app, host=observed_host, source="finding")
         return app
 
     app.tool_name = display_name

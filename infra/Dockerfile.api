@@ -8,9 +8,10 @@ RUN --mount=type=secret,id=ca,required=false \
     if [ -s /run/secrets/ca ]; then cat /etc/ssl/certs/ca-certificates.crt /run/secrets/ca > /tmp/ca.pem && export PIP_CERT=/tmp/ca.pem; fi && \
     pip wheel --require-hashes --no-cache-dir --wheel-dir /wheels -r /tmp/requirements.lock && rm -f /tmp/ca.pem
 
-# Optional named-entity model for DLP (people, places, organisations): off by default, so the standard image has none and
-# /health and /detection/coverage say so. `--build-arg HAWK_NER_MODEL=en_core_web_sm` builds it in from its pinned hash
-# (apps/api/requirements-ner.lock); nothing is downloaded at run time either way.
+# Named-entity model for DLP (people, places, organisations): the published images have it (.github/workflows/release.yml
+# passes HAWK_NER_MODEL=en_core_web_sm from HK-00.03.73); a local build has none unless asked, and /health and
+# /detection/coverage say which. Built in from its pinned hash (apps/api/requirements-ner.lock); nothing is downloaded
+# at run time either way.
 ARG HAWK_NER_MODEL=""
 COPY apps/api/requirements-ner.lock /tmp/requirements-ner.lock
 RUN --mount=type=secret,id=ca,required=false \

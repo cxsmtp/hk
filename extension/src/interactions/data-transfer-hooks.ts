@@ -1641,7 +1641,7 @@ function isExternalDomain(domain: string): boolean {
   const normalized = normalizeDomain(domain);
   if (!normalized) return true;
   if (normalized.endsWith(".local")) return false;
-  const internalHints = ["internal", "intranet", "corp", "company", "acme.ai", "localhost"];
+  const internalHints = ["internal", "intranet", "corp", "company", "localhost"];
   return !internalHints.some((hint) => normalized === hint || normalized.endsWith(`.${hint}`));
 }
 

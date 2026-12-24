@@ -2,6 +2,21 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.73 — pending
+
+**Prompt text is no longer kept by default, names are found in every published image, and three new alerts.** Before this version, the full text of every prompt with no finding was stored in the clear. Now Hawk AI keeps no prompt text unless an Owner or admin chooses to, and what it keeps is encrypted.
+
+- **No prompt text by default.** A prompt now keeps its redacted form (secrets, keys, email addresses, phone and card numbers masked, at most 400 characters), its fingerprint (SHA-256) and its length. A very sensitive prompt keeps its fingerprint and length only. A browser or agent that asks for the full text to be stored no longer gets it.
+- **Settings → Prompt text** (new, Data protection group, Owners and admins): *Keep prompt text* keeps the full text of prompts with no personal data for a number of days (30 by default, 1 to 3,650), for the audited, one-time reveal on the Users pages. Kept text is encrypted in the database and removed every hour once its days are up. It is the same setting as the Users pages' content reveal, so the two always agree.
+- **Text kept by earlier versions is not deleted on upgrade.** The page shows how many prompts still hold text, and since when. *Purge stored prompt text* removes it, after you confirm. The fingerprint and redacted form stay. The purge is in the audit log.
+- **Names, places and organisations in every published image.** The images on GitHub Container Registry now include the pinned spaCy English model, so the named-entity layer of DLP runs out of the box. /health and Detection → Coverage show it as available. A local build still has it only with `--build-arg HAWK_NER_MODEL=en_core_web_sm`. It adds some processor time per prompt, so re-check sizing above 100 users per server.
+- **New alerts** (Settings → Alert destinations):
+  - *Browser protection lost* (critical, sent by default): the extension was turned off or removed on a device without an administrator's authorisation.
+  - *New AI app seen* (medium, choose it): an AI app is seen in use in the organisation for the first time.
+  - *Personal AI account used* (medium, choose it): the first time a personal account is seen on an AI app. The alert names the account's email domain, never its address.
+- **The browser extension no longer asks for access to `*.acme.ai`**, a test domain. Slack stays, for Slack AI.
+- **External risk feeds no longer show raw error text** (Checkmarx: information exposure through an error message). When a feed (NVD, CISA KEV and others) cannot be read, *Sync now* and the source's last error show the failure code, the kind of error and the hint, as before. The error's own text, and curl's output when the fallback fails, which can name internal hosts, proxies and certificate paths, go to the server log only. A curl failure now shows its exit code.
+
 ## HK-00.03.72 — 2026-12-23 23:49 UTC
 
 **Microsoft Defender: Hawk AI's decisions are enforced on every device, and you can see which devices Hawk AI is missing.** Defender for Endpoint can now block the AI apps you block in Hawk AI, in every browser and app. The Defender connector also lists the devices that Defender sees but Hawk AI does not protect yet.

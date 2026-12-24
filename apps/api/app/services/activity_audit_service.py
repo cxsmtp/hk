@@ -426,20 +426,32 @@ def _resolve_prompt_storage_mode(
     requested_mode: str | None,
     sensitivity_score: float,
     pii_detected: bool,
+    keep_prompt_text: bool = False,
 ) -> str:
+    """How much of a prompt is kept (HK-00.03.73).
+
+    - Very sensitive (score at or above the high threshold): its hash only, whatever was asked.
+    - The organisation keeps no prompt text (the default, Settings → Prompt text): the redacted form (``redacted``:
+      secrets, keys, emails, phone and card numbers masked, bounded) with its SHA-256 and length, or the hash and length
+      only when a client asks for that. ``full`` is never chosen, even when a client asks for it.
+    - The organisation keeps prompt text (an Owner's or admin's choice, with a retention period): as before, the full
+      text for prompts with no finding, redacted when personal data was found, encrypted at rest either way.
+    """
+
     high_threshold = float(getattr(settings, "prompt_logging_high_sensitivity_threshold", 0.75))
     if sensitivity_score >= high_threshold:
         return "hashed_only"
-
+    medium_threshold = float(getattr(settings, "prompt_logging_medium_sensitivity_threshold", 0.35))
     requested = str(requested_mode or "").strip().lower()
+
+    if not keep_prompt_text:
+        return "hashed_only" if requested == "hashed_only" else "redacted"
+
     if requested in ALLOWED_STORAGE_MODES:
         mode = requested
     else:
-        medium_threshold = float(getattr(settings, "prompt_logging_medium_sensitivity_threshold", 0.35))
         mode = "full"
-        if sensitivity_score >= high_threshold:
-            mode = "hashed_only"
-        elif sensitivity_score >= medium_threshold:
+        if sensitivity_score >= medium_threshold:
             mode = "redacted"
         if pii_detected and mode == "full":
             mode = "redacted"
@@ -447,6 +459,20 @@ def _resolve_prompt_storage_mode(
     if pii_detected and mode == "full" and not allow_sensitive_raw:
         return "redacted"
     return mode
+
+
+def tenant_keeps_prompt_text(db: Session, tenant_id: str | None) -> bool:
+    """Whether the organisation chose to keep prompt text (Settings → Prompt text): the full-content setting on, with
+    a retention period of at least a day (tenants.user_visibility_*)."""
+
+    if not tenant_id:
+        return False
+    from app.db.models.tenant import Tenant
+
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None:
+        return False
+    return bool(tenant.user_visibility_full_content_reveal_enabled) and int(tenant.user_visibility_prompt_retention_days or 0) >= 1
 
 
 def _severity_for_action(enforcement_action: str, risk_score: float, explicit: str | None = None) -> str:
@@ -975,6 +1001,7 @@ def _upsert_prompt_payload_for_action(
         requested_mode=action_context.get("storage_mode"),
         sensitivity_score=float(action.sensitivity_score or 0.0),
         pii_detected=pii_detected,
+        keep_prompt_text=tenant_keeps_prompt_text(db, getattr(action, "tenant_id", None)),
     )
     source_prompt = prompt_raw or prompt_preview_redacted
     redacted_prompt = _redact_prompt(prompt_preview_redacted or source_prompt)
@@ -995,6 +1022,7 @@ def _upsert_prompt_payload_for_action(
         existing_prompt.sensitive_entities = entities
         existing_prompt.storage_mode = prompt_storage_mode
         existing_prompt.prompt_hash = _prompt_hash(source_prompt)
+        existing_prompt.prompt_length = len(source_prompt)
         db.flush()
         return prompt_storage_mode
 
@@ -1006,6 +1034,7 @@ def _upsert_prompt_payload_for_action(
         sensitive_entities=entities,
         storage_mode=prompt_storage_mode,
         prompt_hash=_prompt_hash(source_prompt),
+        prompt_length=len(source_prompt),
     )
     db.add(prompt_payload)
     db.flush()

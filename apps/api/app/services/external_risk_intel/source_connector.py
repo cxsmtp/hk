@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import socket
 import shutil
 import ssl
@@ -10,6 +11,7 @@ from typing import Any, Callable
 from urllib import request as urllib_request
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
+from app.core.log_config import logged_failure
 from app.db.models.external_risk import ExternalRiskSource
 from app.services.outbound_destination_policy import (
     OutboundDestinationPolicy,
@@ -45,8 +47,13 @@ def _external_risk_destination_policy() -> OutboundDestinationPolicy:
     )
 
 
+_logger = logging.getLogger(__name__)
+
+
 class ExternalFeedFetchError(RuntimeError):
-    pass
+    """A feed could not be read. Its message is Hawk AI's own (a code, the source's name, a hint): never an exception's
+    or curl's text, which goes to the server log (app/core/log_config.py logged_failure). It is shown to the caller of
+    POST /external-risk/sync and kept on the source."""
 
 
 @dataclass(frozen=True)
@@ -329,10 +336,12 @@ def _fetch_json_via_curl(
 
     run = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if run.returncode != 0:
-        stderr = str(run.stderr or "").strip()
-        raise ExternalFeedFetchError(
-            f"curl_tls_fallback_failed:{source.source}:{stderr or f'code_{run.returncode}'}"
+        # curl's own words (they can name hosts, paths and certificates) go to the server log only.
+        _logger.warning(
+            "External risk feed: curl fallback failed",
+            extra={"source": str(source.source), "returncode": run.returncode, "stderr": str(run.stderr or "").strip()[:2000]},
         )
+        raise ExternalFeedFetchError(f"curl_tls_fallback_failed:{source.source}:code_{run.returncode}")
     return _decode_json_payload(str(run.stdout or "{}").encode("utf-8"))
 
 
@@ -486,7 +495,7 @@ def fetch_source_records(
                     except ExternalFeedFetchError:
                         pass
                 raise ExternalFeedFetchError(
-                    f"source_fetch_failed:{source.source}:{exc}. "
+                    f"source_fetch_failed:{source.source}:{logged_failure(exc, what='External risk feed: TLS failure', logger=_logger)}. "
                     "Hint: provide transport_policy.ca_bundle_path or SSL_CERT_FILE/REQUESTS_CA_BUNDLE for your local issuer."
                 ) from exc
             if is_dns_error:
@@ -513,11 +522,11 @@ def fetch_source_records(
                     except ExternalFeedFetchError:
                         pass
                 raise ExternalFeedFetchError(
-                    f"source_fetch_failed:{source.source}:{exc}. "
+                    f"source_fetch_failed:{source.source}:{logged_failure(exc, what='External risk feed: network failure', logger=_logger)}. "
                     "Hint: current API runtime cannot resolve or reach external hosts. Check DNS, outbound internet egress, or run the sync from a runtime with external network access."
                 ) from exc
-            raise ExternalFeedFetchError(f"source_fetch_failed:{source.source}:{exc}") from exc
+            raise ExternalFeedFetchError(f"source_fetch_failed:{source.source}:{logged_failure(exc, what='External risk feed could not be read', logger=_logger)}") from exc
 
     if last_exc is not None:
-        raise ExternalFeedFetchError(f"source_fetch_failed:{source.source}:{last_exc}") from last_exc
+        raise ExternalFeedFetchError(f"source_fetch_failed:{source.source}:{logged_failure(last_exc, what='External risk feed could not be read', logger=_logger)}") from last_exc
     raise ExternalFeedFetchError(f"source_fetch_failed:{source.source}:unknown_error")

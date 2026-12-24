@@ -171,7 +171,7 @@ def test_prompt_storage_policy_modes_are_safe_in_normal_timeline_and_keyword_sea
     owner = _register_owner(client, email="activity-audit-prompt-storage@example.com")
     headers = _headers(owner["access_token"], owner["tenant_id"])
 
-    # Low sensitivity prompt: store full.
+    # Low sensitivity prompt: the redacted form (the full text only when the organisation keeps prompt text).
     allow_response = client.post(
         "/telemetry/browser/interaction-eval",
         headers=headers,
@@ -235,7 +235,7 @@ def test_prompt_storage_policy_modes_are_safe_in_normal_timeline_and_keyword_sea
     assert "corr-storage-hash-1" in by_corr
 
     full_payload = by_corr["corr-storage-full-1"]["prompt_payload"]
-    assert full_payload["storage_mode"] == "full"
+    assert full_payload["storage_mode"] == "redacted"
     assert full_payload["content_access_level"] == "REDACTED_PREVIEW"
     assert full_payload["redacted_preview"] == "Draft a concise weekly standup summary for engineering"
     assert "raw_prompt" not in full_payload

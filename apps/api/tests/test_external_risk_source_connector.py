@@ -314,3 +314,36 @@ def test_prepare_request_adds_nvd_paging_defaults() -> None:
     request = connector._prepare_request(src, src.endpoint_url, {"Accept": "application/json"})  # noqa: SLF001
     assert "resultsPerPage=150" in request.full_url
     assert "startIndex=0" in request.full_url
+
+
+def test_a_feed_failure_says_the_code_and_hint_never_the_exception_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Checkmarx Information_Exposure_Through_an_Error_Message: the message reaches POST /external-risk/sync and the
+    # source's last error, so it carries the exception's class name only; its text goes to the server log.
+    src = _source(transport_policy={"allow_system_trust_store_fallback": False, "allow_curl_tls_fallback": False})
+    monkeypatch.setattr(connector, "validate_transport_security", lambda **_kwargs: SecurityDecision(True, "ok", {}))
+    monkeypatch.setattr(connector, "build_ssl_context", lambda **_kwargs: SimpleNamespace(mode="configured"))
+
+    def _fail(*_args, **_kwargs):  # noqa: ANN002,ANN003
+        raise urllib_error.URLError(ssl.SSLCertVerificationError(1, "verify failed for internal-ca.corp.example /etc/ssl/private"))
+
+    monkeypatch.setattr(connector, "_open_source_request", _fail)
+    with pytest.raises(connector.ExternalFeedFetchError) as caught:
+        connector.fetch_source_records(src, timeout_seconds=3.0)
+    message = str(caught.value)
+    assert "Hint: provide transport_policy.ca_bundle_path" in message and "URLError" in message
+    assert "internal-ca.corp.example" not in message and "/etc/ssl" not in message
+
+
+def test_curl_stderr_goes_to_the_log_and_the_error_says_its_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    src = _source()
+    monkeypatch.setattr(connector.shutil, "which", lambda _name: "/usr/bin/curl")
+    monkeypatch.setattr(
+        connector.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(returncode=60, stdout="", stderr="curl: (60) SSL problem with proxy.corp.example"),
+    )
+    request = connector.urllib_request.Request("https://services.nvd.nist.gov/rest/json/cves/2.0")
+    policy = SimpleNamespace(validate=lambda _url, source: SimpleNamespace(approved_address="93.184.216.34", hostname="services.nvd.nist.gov", port=443))
+    with pytest.raises(connector.ExternalFeedFetchError) as caught:
+        connector._fetch_json_via_curl(source=src, request=request, timeout_seconds=3.0, destination_policy=policy)
+    assert str(caught.value).endswith(":code_60") and "proxy.corp.example" not in str(caught.value)

@@ -5,6 +5,7 @@ from typing import Optional
 
 from sqlalchemy import DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import TypeDecorator
 
 from app.db.models.base import TimestampMixin, UUIDPrimaryKeyMixin
 from app.db.session import Base
@@ -153,6 +154,24 @@ class AIAction(Base):
     metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
 
 
+class EncryptedPromptText(TypeDecorator):
+    """Prompt text at rest: encrypted on write (enc:v1:…, app/services/enforcement_payload_crypto_service.py) and
+    decrypted on read. A row written before HK-00.03.73 holds plain text and reads as it is."""
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):  # noqa: ANN001, ARG002 - SQLAlchemy's signature
+        from app.services.enforcement_payload_crypto_service import encrypt_stored_prompt
+
+        return encrypt_stored_prompt(value)
+
+    def process_result_value(self, value, dialect):  # noqa: ANN001, ARG002 - SQLAlchemy's signature
+        from app.services.enforcement_payload_crypto_service import decrypt_stored_prompt
+
+        return decrypt_stored_prompt(value)
+
+
 class PromptPayload(Base):
     __tablename__ = "prompt_payloads"
 
@@ -160,12 +179,14 @@ class PromptPayload(Base):
         ForeignKey("ai_actions.action_id", ondelete="CASCADE"),
         primary_key=True,
     )
-    raw_prompt: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Kept only when the organisation chose to keep prompt text, for its retention period; encrypted at rest.
+    raw_prompt: Mapped[Optional[str]] = mapped_column(EncryptedPromptText, nullable=True)
     redacted_prompt: Mapped[str] = mapped_column(Text, nullable=False, default="")
     pii_detected: Mapped[bool] = mapped_column(nullable=False, default=False)
     sensitive_entities: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     storage_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="redacted")
     prompt_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    prompt_length: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
