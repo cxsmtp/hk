@@ -184,6 +184,19 @@ class EndpointRevokeRequest(BaseModel):
     reason: str = Field(default="operator_revoked", min_length=1, max_length=255)
 
 
+def _require_bound_ai_system(principal: EndpointPrincipal, payload: BaseModel) -> None:
+    """An endpoint enrolled for one AI system (the Windows MSI token) may not decide for another."""
+
+    bound = str(getattr(principal.identity, "ai_system_id", None) or "")
+    if not bound:
+        return
+    claimed = getattr(payload, "ai_system_id", None)
+    if claimed is None and isinstance(getattr(payload, "model_extra", None), dict):
+        claimed = payload.model_extra.get("ai_system_id")
+    if claimed not in (None, "") and str(claimed) != bound:
+        raise HTTPException(status_code=403, detail="This endpoint is enrolled for a different AI system")
+
+
 def _endpoint_tenant_context(principal: EndpointPrincipal) -> TenantContext:
     return TenantContext(tenant=principal.tenant, role="operator", user=principal.user)
 
@@ -351,6 +364,7 @@ def issue_windows_msi_enrollment_token(
         issued_by_user_id=current_user.id,
         scopes=DEFAULT_ENDPOINT_SCOPES,
         ttl_minutes=payload.expires_in_minutes,
+        ai_system_id=ai_system.id,
     )
     write_audit_log(
         db,
@@ -500,6 +514,7 @@ def endpoint_llm_decision(
     ),
     db: Session = Depends(get_db),
 ):
+    _require_bound_ai_system(principal, payload)
     return gateway_llm_intercept(
         payload=payload,
         ctx=_endpoint_tenant_context(principal),
@@ -515,6 +530,7 @@ def endpoint_mcp_decision(
     ),
     db: Session = Depends(get_db),
 ):
+    _require_bound_ai_system(principal, payload)
     return gateway_mcp_authorize(
         payload=payload,
         ctx=_endpoint_tenant_context(principal),
@@ -530,6 +546,7 @@ def endpoint_mcp_tool_scan(
     ),
     db: Session = Depends(get_db),
 ):
+    _require_bound_ai_system(principal, payload)
     return gateway_mcp_tool_scan(
         payload=payload,
         ctx=_endpoint_tenant_context(principal),
@@ -546,6 +563,7 @@ def endpoint_data_transfer_decision(
     ),
     db: Session = Depends(get_db),
 ):
+    _require_bound_ai_system(principal, payload)
     return data_transfer_check(
         request=request,
         payload=payload,
@@ -564,6 +582,7 @@ def endpoint_interaction_decision(
     ),
     db: Session = Depends(get_db),
 ):
+    _require_bound_ai_system(principal, payload)
     return desktop_interaction_eval(
         request=request,
         payload=payload,

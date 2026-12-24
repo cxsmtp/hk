@@ -825,7 +825,13 @@ jobs:
   windows-msi:
     if: startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/endpoint-windows-msi.yml
-    secrets: inherit
+    with:
+      sign: true
+    # Only the two signing secrets, nothing else (no "inherit"); the called job runs in the protected
+    # "release-signing" environment.
+    secrets:
+      WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+      WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
   release-windows-msi:
     # After release-sboms, which creates the release: two jobs creating it at once would race.
     needs: [windows-msi, release-sboms]

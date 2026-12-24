@@ -41,6 +41,8 @@ export type WindowsAgentInfo = {
   commands: WindowsAgentCommands;
   steps: { install: string[] };
   notes: string[];
+  /** Unsigned MSI and a plain-HTTP server: nothing proves the package that reaches the device. */
+  evaluationOnly?: boolean;
   message?: string;
 };
 
@@ -65,10 +67,26 @@ export type MsiToken = {
 /** The lifetimes the API accepts (MSI_TOKEN_LIFETIMES in apps/api/app/api/routers/endpoint_agent.py). */
 export const TOKEN_LIFETIMES: { minutes: number; label: string }[] = [
   { minutes: 15, label: "15 minutes" },
-  { minutes: 60, label: "1 hour" },
-  { minutes: 240, label: "4 hours" },
-  { minutes: 1440, label: "24 hours" },
+  { minutes: 60, label: "1 hour (default)" },
+  { minutes: 240, label: "4 hours (staged rollout)" },
+  { minutes: 1440, label: "24 hours (staged rollout)" },
 ];
+
+/** The lifetime the form starts on. */
+export const DEFAULT_TOKEN_MINUTES = 60;
+
+/** Shown next to the lifetime: the install command (and the token in it) is kept by Intune and Configuration Manager. */
+export const TOKEN_LIFETIME_ADVICE =
+  "Intune and Configuration Manager keep the install command, token included, in their app definitions and logs. " +
+  "Make one token per device with a device name and 15 minutes or 1 hour; keep 4 or 24 hours for a staged rollout " +
+  "you watch.";
+
+/** The warning for a lifetime longer than an hour, or "" for the short ones. */
+export function lifetimeWarning(minutes: number): string {
+  return minutes > DEFAULT_TOKEN_MINUTES
+    ? "Long-lived: anyone who can read the deployment tool's logs can use this token until a device has used it."
+    : "";
+}
 
 const ENDPOINT_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 

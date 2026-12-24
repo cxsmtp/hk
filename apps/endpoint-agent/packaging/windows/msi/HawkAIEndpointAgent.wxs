@@ -50,8 +50,11 @@
         <Directory Id="INSTALLFOLDER" Name="EndpointAgent" />
       </Directory>
     </StandardDirectory>
-    <!-- Created and locked to SYSTEM + Administrators by the stage custom action, not by MSI components, so the
-         ProgramData defaults (Users: read) never apply to the configuration or the enrolment token. -->
+    <!-- Deliberately not created by MSI (no component or CreateFolder/PermissionEx references these): any user may
+         create folders in ProgramData before the install, and MSI's folder creation and lock would follow a junction
+         planted there. The stage custom action takes both levels over instead (windows/secure_tree.py): no-follow
+         handles, owner SYSTEM, a protected SYSTEM + Administrators DACL, a link anywhere refuses the install, and
+         anything a user created there is removed. -->
     <StandardDirectory Id="CommonAppDataFolder">
       <Directory Id="HawkDataRoot" Name="Hawk">
         <Directory Id="DATAFOLDER" Name="EndpointAgent" />

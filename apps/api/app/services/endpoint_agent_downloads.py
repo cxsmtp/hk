@@ -39,6 +39,10 @@ MISSING_MESSAGE = (
     "GitHub release in HAWK_ENDPOINT_AGENT_RELEASE_DIR, or set HAWK_ENDPOINT_AGENT_MSI_URL and "
     "HAWK_ENDPOINT_AGENT_MSI_SHA256."
 )
+EVALUATION_NOTE = (
+    "Evaluation only: this MSI is unsigned and this server is reached over plain HTTP, so nothing proves the package "
+    "on the way to the device is the one built. Use the signed release and an https:// server address for production."
+)
 UNSIGNED_NOTE = (
     "This build is not code-signed: Windows SmartScreen warns when it is opened by hand, and it installs only with "
     "SECURITY_PROFILE=development (evaluation). Production rollouts need the signed release."
@@ -147,6 +151,36 @@ def _load_url() -> AgentRelease | None:
     )
 
 
+def open_verified(release: AgentRelease):
+    """Open the MSI once and hash *that* handle against release.json; return it rewound, or None.
+
+    The download streams from the same handle, so the bytes served are the bytes checked (no cache keyed on the
+    file's time and size, which a same-size, same-time swap would fool).
+    """
+
+    if release.file is None:
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(release.file, flags)
+    except OSError:
+        return None
+    handle = os.fdopen(fd, "rb")
+    try:
+        if os.fstat(handle.fileno()).st_size > MAX_MSI_BYTES:
+            raise OSError("too large")
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+        if digest.hexdigest() != release.sha256:
+            raise OSError("digest mismatch")
+        handle.seek(0)
+        return handle
+    except OSError:
+        handle.close()
+        return None
+
+
 def load_release() -> AgentRelease | None:
     root = release_dir()
     return _load_dir(str(root), _stamp(root)) or _load_url()
@@ -195,7 +229,9 @@ def install_commands(server_url: str, token: str = TOKEN_PLACEHOLDER, *, signed:
         },
         "notes": [
             "ENROLLMENT_TOKEN is hidden from the installer's log and kept only until the device has enrolled.",
-            "The token appears in the msiexec command line while it runs: deploy with a tool that runs as SYSTEM.",
+            "The token appears in the msiexec command line, and Intune and Configuration Manager keep that command in "
+            "their app definitions and logs: make one short-lived token per device (15 or 60 minutes) and only use "
+            "the 4-hour or 24-hour lifetimes for a staged rollout you watch.",
         ],
     }
 
@@ -230,7 +266,10 @@ def download_item(release: AgentRelease | None, origin: Origin) -> dict[str, Any
             ],
         },
         "notes": [KERNEL_FLOOR_NOTE] + ([] if release and release.signed else [UNSIGNED_NOTE]),
+        "evaluationOnly": not (release and release.signed) and origin.api.lower().startswith("http://"),
     }
+    if item["evaluationOnly"]:
+        item["notes"].append(EVALUATION_NOTE)
     if release is None:
         item["message"] = MISSING_MESSAGE
         return item

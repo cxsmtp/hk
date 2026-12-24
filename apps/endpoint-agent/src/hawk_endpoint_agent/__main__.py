@@ -236,8 +236,8 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit("--config is required")
         config_path = Path(args.config)
         if args.msi_remove_data:
-            msi_bootstrap.remove_data(config_path.parent)
-            print(json.dumps({"ok": True, "removed": True}))
+            result = msi_bootstrap.remove_data(config_path.parent)
+            print(json.dumps({"ok": True, "removed": True, **result}, sort_keys=True))
             return 0
         try:
             summary = msi_bootstrap.stage(

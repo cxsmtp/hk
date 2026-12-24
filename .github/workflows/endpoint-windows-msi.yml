@@ -5,8 +5,13 @@ name: Windows endpoint agent (MSI)
 # one-time enrolment token never reaches the configuration or the MSI log, then uninstalls it and checks nothing is
 # left (scripts/windows/test_user_mode_msi.ps1). The MSI is kept with the run.
 #
-# Signing: when the repository has WINDOWS_SIGNING_PFX_BASE64 + WINDOWS_SIGNING_PFX_PASSWORD, the executables and the
-# MSI are signed; otherwise the build is unsigned and says so (release.json "signed": false), and the console shows it.
+# Signing: pull requests and manual runs always build unsigned (job "msi"): no signing secret is ever given to code
+# from a branch, since anyone who can push one could change the build script and send the key out. Only release.yml
+# (a version tag) calls this with sign: true (job "msi-signed"), which runs in the GitHub Environment
+# "release-signing" and receives just WINDOWS_SIGNING_PFX_BASE64 + WINDOWS_SIGNING_PFX_PASSWORD. Repository owner: keep
+# those two as secrets of that environment, add required reviewers to it and limit it to v* tags (Settings →
+# Environments). Without them the release build is unsigned and says so (release.json "signed": false, shown in the
+# console).
 # The kernel floor (minifilter + WFP) is not built here: it needs a Microsoft altitude and Hardware Dev Center signing.
 #
 # release.yml calls this for a version tag and attaches the MSI and its release.json to the GitHub release.
@@ -19,6 +24,16 @@ on:
       - "VERSION"
   workflow_dispatch:
   workflow_call:
+    inputs:
+      sign:
+        description: Sign the executables and the MSI (release tags only).
+        type: boolean
+        default: false
+    secrets:
+      WINDOWS_SIGNING_PFX_BASE64:
+        required: false
+      WINDOWS_SIGNING_PFX_PASSWORD:
+        required: false
 
 permissions:
   contents: read
@@ -26,6 +41,51 @@ permissions:
 jobs:
   msi:
     name: Build, install and uninstall the MSI
+    if: ${{ !inputs.sign }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/endpoint-agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install the frozen Windows build environment
+        run: |
+          python -m pip install uv==0.11.6
+          uv sync --frozen --extra windows-build --extra dev --python 3.12
+      - name: Unit tests for the MSI bootstrap
+        run: .venv\Scripts\python.exe -m pytest -q tests/test_windows_msi_bootstrap.py tests/test_windows_import_graph.py tests/test_resource_governor.py
+      - name: Build the MSI (unsigned)
+        run: ./scripts/windows/build_user_mode_msi.ps1 -OutputDirectory "$env:RUNNER_TEMP\hawk-msi" -Python "$PWD\.venv\Scripts\python.exe"
+      - name: Install silently, verify, uninstall, verify cleanup
+        run: ./scripts/windows/test_user_mode_msi.ps1 -Msi "$env:RUNNER_TEMP\hawk-msi\HawkAIEndpointAgent-x64.msi" -LogDirectory "$env:RUNNER_TEMP\hawk-msi-logs"
+      - name: Upload the MSI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-endpoint-agent-msi
+          path: |
+            ${{ runner.temp }}/hawk-msi/HawkAIEndpointAgent-x64.msi
+            ${{ runner.temp }}/hawk-msi/release.json
+          if-no-files-found: error
+      - name: Upload the install logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-endpoint-agent-msi-logs
+          path: ${{ runner.temp }}/hawk-msi-logs
+          if-no-files-found: ignore
+
+  msi-signed:
+    # Same steps as "msi", plus the signing secrets, behind the protected environment.
+    name: Build, sign, install and uninstall the MSI (release)
+    if: ${{ inputs.sign && github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v') }}
+    environment: release-signing
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:

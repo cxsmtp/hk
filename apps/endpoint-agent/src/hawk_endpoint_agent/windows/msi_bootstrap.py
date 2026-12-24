@@ -9,8 +9,9 @@ whose command line the installer does not log::
 
 Staging (``stage``):
 
-* locks ``%ProgramData%\\Hawk\\EndpointAgent`` to SYSTEM and Administrators (inheritance removed) before any
-  file is written there;
+* takes over ``%ProgramData%\\Hawk`` and ``%ProgramData%\\Hawk\\EndpointAgent`` before any file is written there
+  (secure_tree.take_over): owner SYSTEM, a protected SYSTEM + Administrators DACL, set through no-follow handles; a
+  link anywhere refuses the install and anything a user created there beforehand is removed;
 * writes the non-secret agent configuration (server, tenant, AI system, TPM/CNG key provider, the identity
   helper pinned to the digest the build recorded in ``hawk-agent-package.json``);
 * keeps the one-time enrolment token in ``state\\enrollment-pending.json``, never in the configuration.
@@ -44,6 +45,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from . import secure_tree
+
 TOKEN_PREFIX = "hawkenr1."
 PENDING_NAME = "enrollment-pending.json"
 STATUS_NAME = "enrollment-status.json"
@@ -51,9 +54,6 @@ MARKER_NAME = "msi-install.json"
 PACKAGE_MANIFEST_NAME = "hawk-agent-package.json"
 MAX_TOKEN_LENGTH = 2048
 SECURITY_PROFILES = ("bank", "development")
-# SYSTEM and BUILTIN\\Administrators, by SID so a localised Windows still matches.
-_PROTECTED_GRANTS = ("*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F")
-_ICACLS = r"C:\Windows\System32\icacls.exe"
 _ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _SECRET = re.compile(r"^[A-Za-z0-9_-]{20,256}$")
 # Reason codes from enroll._SAFE_ENROLLMENT_ERRORS / _report_enrollment_failure that will never succeed on retry.
@@ -151,21 +151,15 @@ def load_package_manifest(directory: Path) -> dict[str, Any]:
     return raw
 
 
-def protect_directory(path: Path, *, runner: Callable[[list[str]], int] | None = None) -> None:
-    """SYSTEM and Administrators only, inheritance removed (so ProgramData's Users:Read never applies)."""
+def secure_data_folder(data_dir: Path, *, ops: secure_tree.TreeOps | None = None) -> dict[str, int]:
+    """SYSTEM-owned, SYSTEM + Administrators only, no links, nothing a user planted (see secure_tree)."""
 
-    path.mkdir(parents=True, exist_ok=True)
-    if runner is None:
-        if sys.platform != "win32":
-            os.chmod(path, 0o700)
-            return
-
-        def runner(argv: list[str]) -> int:
-            return subprocess.run(argv, capture_output=True, timeout=60, check=False).returncode
-
-    argv = [_ICACLS, str(path), "/inheritance:r", "/grant:r", *_PROTECTED_GRANTS, "/T", "/C", "/Q"]
-    if runner(argv) != 0:
-        raise StageError("the data folder could not be locked to SYSTEM and Administrators")
+    try:
+        return secure_tree.take_over(data_dir, ops=ops)
+    except secure_tree.TreeError as exc:
+        raise StageError(str(exc)) from exc
+    except (OSError, AttributeError, ValueError) as exc:  # ctypes/advapi32 failures included
+        raise StageError("the data folder could not be locked to SYSTEM and Administrators") from exc
 
 
 def _write(path: Path, payload: dict[str, Any]) -> None:
@@ -229,7 +223,7 @@ def stage(
     security_profile: str,
     package_dir: Path | None = None,
     hostname: str | None = None,
-    acl_runner: Callable[[list[str]], int] | None = None,
+    tree_ops: secure_tree.TreeOps | None = None,
     now: Callable[[], float] = time.time,
 ) -> dict[str, Any]:
     """The MSI custom action. Returns a summary without secrets; raises StageError to fail the install."""
@@ -252,8 +246,10 @@ def stage(
         )
     data_dir = config_path.parent
     state_dir = data_dir / "state"
-    protect_directory(data_dir, runner=acl_runner)
-    state_dir.mkdir(parents=True, exist_ok=True)
+    takeover = secure_data_folder(data_dir, ops=tree_ops)
+    if secure_tree.is_reparse(state_dir):
+        raise StageError("the Hawk data folder contains a link; delete C:\\ProgramData\\Hawk and install again")
+    state_dir.mkdir(exist_ok=True)
     _write(data_dir / MARKER_NAME, {
         "schema": "hawk.windows-user-mode-install",
         "version": str(manifest.get("version") or ""),
@@ -266,9 +262,9 @@ def stage(
     if not text:
         if is_enrolled(config_path):
             write_status(state_dir, "enrolled", "kept_existing_identity")
-            return {"ok": True, "staged": False, "reason": "kept_existing_identity"}
+            return {"ok": True, "staged": False, "reason": "kept_existing_identity", **takeover}
         write_status(state_dir, "awaiting_token", "no_enrollment_token")
-        return {"ok": True, "staged": False, "reason": "no_enrollment_token"}
+        return {"ok": True, "staged": False, "reason": "no_enrollment_token", **takeover}
     if not url:
         raise StageError("SERVER_URL is required with ENROLLMENT_TOKEN")
     token = parse_token(text)
@@ -289,7 +285,13 @@ def stage(
     _write(config_path, config)
     _write(state_dir / PENDING_NAME, {"token": text, "staged_at": int(now())})
     write_status(state_dir, "pending", "staged", expires_at=token.expires_at, endpoint_id=config["endpoint_id"])
-    return {"ok": True, "staged": True, "endpoint_id": config["endpoint_id"], "expires_at": token.expires_at}
+    return {
+        "ok": True,
+        "staged": True,
+        "endpoint_id": config["endpoint_id"],
+        "expires_at": token.expires_at,
+        **takeover,
+    }
 
 
 def _delete(path: Path) -> None:
@@ -409,23 +411,61 @@ def wait_until_enrolled(
         delay = min(delay * 2, 600.0) if result == "pending" else 30.0
 
 
-def remove_data(data_dir: Path) -> None:
-    """Uninstall (not upgrade): remove the configuration, the token if any, and the state."""
+DEVICE_KEY_NAME = "HawkEndpointAgentDeviceKey"
 
-    pending = data_dir / "state" / PENDING_NAME
-    if pending.exists():
-        _delete(pending)
-    if not data_dir.exists():
-        return
-    for path in sorted(data_dir.rglob("*"), key=lambda item: len(item.parts), reverse=True):
-        try:
-            if path.is_dir() and not path.is_symlink():
-                path.rmdir()
-            else:
-                path.unlink()
-        except OSError:
-            pass
+
+def delete_device_key(
+    package_dir: Path | None = None,
+    *,
+    runner: Callable[[list[str]], int] | None = None,
+) -> str:
+    """Best effort: delete the TPM/CNG device key with the installed identity helper. Returns a reason code."""
+
+    directory = package_dir or install_dir()
+    helper = directory / "hawk-device-identity.exe"
     try:
-        data_dir.rmdir()
+        manifest = load_package_manifest(directory)
+    except StageError:
+        return "device_key_helper_manifest_missing"
+    if not helper.is_file() or secure_tree.is_reparse(helper):
+        return "device_key_helper_missing"
+    import hashlib
+
+    digest = hashlib.sha256(helper.read_bytes()).hexdigest()
+    if digest != str(manifest["files"]["hawk-device-identity.exe"]).lower():
+        return "device_key_helper_untrusted"
+    if runner is None:
+
+        def runner(argv: list[str]) -> int:
+            return subprocess.run(argv, capture_output=True, timeout=60, check=False).returncode
+
+    try:
+        code = runner([str(helper), "destroy", DEVICE_KEY_NAME])
+    except (OSError, subprocess.SubprocessError):
+        return "device_key_delete_failed"
+    # The helper exits 5 when there is no key (never enrolled, or already gone).
+    return {0: "device_key_deleted", 5: "device_key_absent"}.get(code, "device_key_delete_failed")
+
+
+def remove_data(data_dir: Path, *, key_runner: Callable[[list[str]], int] | None = None,
+                package_dir: Path | None = None) -> dict[str, str]:
+    """Uninstall (not upgrade): the device key, the configuration, the token if any, and the state.
+
+    Nothing is followed: a junction or symbolic link is removed as a link (secure_tree.remove_tree). The empty
+    ``Hawk`` parent goes too. The server-side identity stays until an administrator revokes it in the console.
+    """
+
+    key = delete_device_key(package_dir, runner=key_runner) if sys.platform == "win32" or key_runner else "skipped"
+    pending = data_dir / "state" / PENDING_NAME
+    if not any(secure_tree.is_reparse(path) for path in (data_dir, pending.parent, pending)) and pending.is_file():
+        _delete(pending)
+    try:
+        secure_tree.remove_tree(data_dir)
     except OSError:
         pass
+    if data_dir.parent.name.lower() == "hawk":
+        try:
+            os.rmdir(data_dir.parent)  # only when empty
+        except OSError:
+            pass
+    return {"device_key": key}

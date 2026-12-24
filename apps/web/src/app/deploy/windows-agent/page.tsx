@@ -20,6 +20,9 @@ import {
   commandBlocks,
   minutesLeft,
   signedLabel,
+  DEFAULT_TOKEN_MINUTES,
+  TOKEN_LIFETIME_ADVICE,
+  lifetimeWarning,
   tokenRequestBody,
   tokenRequestProblem,
   type CommandBlock,
@@ -49,7 +52,7 @@ export default function WindowsAgentPage() {
   const [error, setError] = useState<string | null>(null);
   const [aiSystemId, setAiSystemId] = useState("");
   const [endpointId, setEndpointId] = useState("");
-  const [minutes, setMinutes] = useState(60);
+  const [minutes, setMinutes] = useState(DEFAULT_TOKEN_MINUTES);
   const [created, setCreated] = useState<MsiToken | null>(null);
   const [busy, setBusy] = useState(false);
   const [canManage, setCanManage] = useState(true);
@@ -131,6 +134,11 @@ export default function WindowsAgentPage() {
               {signed ? (
                 <p className={`rounded-md border p-3 text-sm ${TONES[signed.tone]}`} data-ui="windows-agent-signed">{signed.text}</p>
               ) : null}
+              {info.evaluationOnly ? (
+                <p className={`rounded-md border p-3 text-sm ${TONES.warn}`} data-ui="windows-agent-evaluation-only">
+                  Evaluation only: an unsigned MSI from a server reached over plain HTTP. Use the signed release and an https:// server for production.
+                </p>
+              ) : null}
               {!info.available ? (
                 <p className="text-sm text-slate-400" data-ui="windows-agent-unavailable">{info.message}</p>
               ) : msi ? (
@@ -196,6 +204,10 @@ export default function WindowsAgentPage() {
                   {busy ? "Making…" : "Make token"}
                 </Button>
               </div>
+              <p className="text-xs text-slate-400" data-ui="windows-agent-lifetime-advice">{TOKEN_LIFETIME_ADVICE}</p>
+              {lifetimeWarning(minutes) ? (
+                <p className={`rounded-md border p-2 text-xs ${TONES.warn}`} data-ui="windows-agent-lifetime-warning">{lifetimeWarning(minutes)}</p>
+              ) : null}
               {created ? (
                 <div className="space-y-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm" data-ui="windows-agent-token">
                   <p className="font-medium text-emerald-200">

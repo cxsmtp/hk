@@ -77,3 +77,15 @@ test("the page and the Downloads card are wired to the API and the navigation", 
   assert.ok(api.includes('"/downloads/windows-endpoint-agent"') && api.includes('"/endpoint-agent/msi-enrollment-tokens"'));
   assert.ok(source("lib/navigation.ts").includes('"/deploy/windows-agent"'));
 });
+
+test("tokens default to one hour and the long lifetimes are labelled and warned about", () => {
+  assert.equal(lib.DEFAULT_TOKEN_MINUTES, 60);
+  assert.deepEqual(lib.TOKEN_LIFETIMES.map((option) => option.minutes), [15, 60, 240, 1440]);
+  for (const minutes of [240, 1440]) {
+    assert.match(lib.TOKEN_LIFETIMES.find((option) => option.minutes === minutes).label, /staged rollout/);
+    assert.match(lib.lifetimeWarning(minutes), /deployment tool's logs/);
+  }
+  assert.equal(lib.lifetimeWarning(15), "");
+  assert.equal(lib.lifetimeWarning(60), "");
+  assert.match(lib.TOKEN_LIFETIME_ADVICE, /one token per device/);
+});

@@ -283,3 +283,94 @@ def test_token_request_is_checked(client):
     assert client.post(url, headers=owner["headers"], json={"ai_system_id": owner["ai_system_id"], "tenant_id": other["tenant_id"]}).status_code == 422
     fine = client.post(url, headers=owner["headers"], json={"ai_system_id": owner["ai_system_id"]})
     assert fine.status_code == 200 and _decode(fine.json()["token"])["e"] == ""
+
+
+# ---- Security review fixes (HK-00.03.77) ---------------------------------------------------------------------------
+
+
+def test_the_enrolled_endpoint_keeps_the_ai_system_the_console_chose(client):
+    from app.db.models.endpoint_identity import EndpointDeviceIdentity, EndpointEnrollmentAuthorization
+
+    owner = _register(client, "windows-bind@example.com")
+    body = client.post("/endpoint-agent/msi-enrollment-tokens", headers=owner["headers"], json={
+        "ai_system_id": owner["ai_system_id"], "endpoint_id": "bound-laptop",
+    }).json()
+    decoded = _decode(body["token"])
+    with client.session_local() as db:  # type: ignore[attr-defined]
+        record = db.get(EndpointEnrollmentAuthorization, decoded["a"])
+        assert record.ai_system_id == owner["ai_system_id"] and record.endpoint_id == "bound-laptop"
+        expires = record.expires_at if record.expires_at.tzinfo else record.expires_at.replace(tzinfo=timezone.utc)
+    # The default lifetime is one hour.
+    assert 55 * 60 < (expires - datetime.now(timezone.utc)).total_seconds() <= 60 * 60
+    # Editing the AI system inside the token changes nothing: the server uses its own record.
+    tampered = dict(decoded, s="some-other-system")
+    assert _enroll(client, tampered, "bound-laptop").status_code == 200
+    with client.session_local() as db:  # type: ignore[attr-defined]
+        identity = db.scalar(select(EndpointDeviceIdentity).where(EndpointDeviceIdentity.endpoint_id == "bound-laptop"))
+        assert identity.ai_system_id == owner["ai_system_id"]
+
+
+def test_a_bound_endpoint_may_not_decide_for_another_ai_system():
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api.routers.endpoint_agent import _require_bound_ai_system
+    from app.api.routers.gateway import LLMInterceptRequest
+
+    def principal(bound):
+        return SimpleNamespace(identity=SimpleNamespace(ai_system_id=bound))
+
+    class Extra(LLMInterceptRequest.__base__):  # a pydantic model that allows extra fields
+        model_config = {"extra": "allow"}
+
+    ours = SimpleNamespace(ai_system_id="sys-a")
+    theirs = SimpleNamespace(ai_system_id="sys-b")
+    _require_bound_ai_system(principal("sys-a"), ours)
+    _require_bound_ai_system(principal(None), theirs)  # older enrolments carry no binding
+    _require_bound_ai_system(principal("sys-a"), SimpleNamespace())  # payloads without the field
+    with pytest.raises(HTTPException) as refused:
+        _require_bound_ai_system(principal("sys-a"), theirs)
+    assert refused.value.status_code == 403
+    with pytest.raises(HTTPException):
+        _require_bound_ai_system(principal("sys-a"), Extra(ai_system_id="sys-b"))
+
+
+def test_a_general_token_cannot_revive_a_revoked_endpoint(client):
+    owner = _register(client, "windows-revoke@example.com")
+    url = "/endpoint-agent/msi-enrollment-tokens"
+    first = _decode(client.post(url, headers=owner["headers"], json={"ai_system_id": owner["ai_system_id"]}).json()["token"])
+    assert _enroll(client, first, "victim-laptop").status_code == 200
+    revoked = client.post(
+        "/endpoint-agent/identities/victim-laptop/revoke", headers=owner["headers"], json={"reason": "lost laptop"}
+    )
+    assert revoked.status_code == 200, revoked.text
+    second = _decode(client.post(url, headers=owner["headers"], json={"ai_system_id": owner["ai_system_id"]}).json()["token"])
+    assert _enroll(client, second, "victim-laptop").status_code == 409
+    # A token issued for that endpoint (as the console's re-enrolment does) may bring it back.
+    named = _decode(client.post(url, headers=owner["headers"], json={
+        "ai_system_id": owner["ai_system_id"], "endpoint_id": "victim-laptop",
+    }).json()["token"])
+    assert _enroll(client, named, "victim-laptop").status_code == 200
+
+
+def test_the_served_msi_is_hashed_from_the_handle_it_streams(release_env):
+    _write_release(release_env)
+    client = _public()
+    assert client.get("/downloads/HawkAIEndpointAgent-x64.msi", headers=PROXY).status_code == 200
+    # Swap the file for one of the same size and the same modification time: the cached listing would not notice.
+    path = release_env / windows_agent.MSI_NAME
+    stat = path.stat()
+    path.write_bytes(bytes(len(MSI_BYTES)))
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert client.get("/downloads/HawkAIEndpointAgent-x64.msi", headers=PROXY).status_code == 404
+
+
+def test_unsigned_over_plain_http_is_evaluation_only(release_env):
+    _write_release(release_env)
+    item = _item(_public())
+    assert item["evaluationOnly"] is True and windows_agent.EVALUATION_NOTE in item["notes"]
+    _write_release(release_env, signed=True)
+    windows_agent._load_dir.cache_clear()
+    signed = _item(_public())
+    assert signed["evaluationOnly"] is False and windows_agent.EVALUATION_NOTE not in signed["notes"]

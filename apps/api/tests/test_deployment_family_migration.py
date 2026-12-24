@@ -671,8 +671,9 @@ def test_current_revision_is_the_sole_short_migration_head() -> None:
     scripts = ScriptDirectory.from_config(config)
     heads = scripts.get_heads()
 
-    assert heads == ["0136_connector_push_and_response"]
+    assert heads == ["0137_endpoint_enrollment_ai_system"]
     assert [revision.revision for revision in scripts.iterate_revisions(heads[0], "0089_provider_signal_lifecycle")] == [
+        "0137_endpoint_enrollment_ai_system",
         "0136_connector_push_and_response",
         "0135_prompt_text_privacy",
         "0134_defender_indicators",

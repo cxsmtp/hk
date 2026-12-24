@@ -24,8 +24,10 @@ Nothing secret is in any answer: the package, its public key and ID, and this se
 
 from __future__ import annotations
 
+import os
+
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from sqlalchemy.orm import Session
 
@@ -181,11 +183,27 @@ def windows_endpoint_agent_msi(request: Request):
     release = windows_agent.load_release()
     if release is None or release.file is None:
         return _refused(404, windows_agent.MISSING_MESSAGE)
-    return FileResponse(
-        release.file,
+    handle = windows_agent.open_verified(release)
+    if handle is None:
+        return _refused(404, windows_agent.MISSING_MESSAGE)
+
+    def chunks():
+        try:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                yield chunk
+        finally:
+            handle.close()
+
+    size = os.fstat(handle.fileno()).st_size
+    return StreamingResponse(
+        chunks(),
         media_type="application/x-msi",
-        filename=windows_agent.MSI_NAME,
-        headers={**NO_STORE, "X-Content-SHA256": release.sha256},
+        headers={
+            **NO_STORE,
+            "X-Content-SHA256": release.sha256,
+            "Content-Length": str(size),
+            "Content-Disposition": f'attachment; filename="{windows_agent.MSI_NAME}"',
+        },
     )
 
 
