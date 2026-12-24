@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.77 — pending
+## HK-00.03.77 — 2026-12-24 15:40 UTC
 
 **A Windows endpoint agent you can deploy.** The Hawk AI Endpoint Agent for Windows now ships as an MSI that installs silently with Intune, Configuration Manager or Group Policy and enrols itself with a one-time token. It runs in user mode: no kernel driver.
 
