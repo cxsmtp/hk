@@ -53,6 +53,9 @@ LICENCE_OPEN = frozenset(
         # The MCP proxy for Claude Desktop / Cursor and its configuration (no key in either).
         "/downloads/hawk-mcp-proxy.mjs",
         "/downloads/mcp-config",
+        # The Windows endpoint agent MSI and its install commands (no token: an administrator makes one when signed in).
+        "/downloads/windows-endpoint-agent",
+        "/downloads/HawkAIEndpointAgent-x64.msi",
     }
 )
 

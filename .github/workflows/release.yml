@@ -818,3 +818,35 @@ jobs:
           ls -l sbom
           gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --notes "Hawk AI $TAG. Images: ghcr.io/${GH_REPO,,}-appliance (Hawk AI in one container), -api, -web, -proxy, -updater (signed; SBOMs attached and attested)."
           gh release upload "$TAG" sbom/*.cdx.json --clobber
+
+  # A version tag (v*): the user-mode Windows endpoint agent MSI, built, installed and uninstalled on a clean Windows
+  # runner (endpoint-windows-msi.yml), then attached to the release with its release.json (version, size, SHA-256,
+  # signed). Servers offer it from HAWK_ENDPOINT_AGENT_MSI_URL or a release folder (app/services/endpoint_agent_downloads.py).
+  windows-msi:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/endpoint-windows-msi.yml
+    secrets: inherit
+  release-windows-msi:
+    # After release-sboms, which creates the release: two jobs creating it at once would race.
+    needs: [windows-msi, release-sboms]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-endpoint-agent-msi
+          path: msi
+      - name: Attach the MSI to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ls -l msi
+          cp msi/release.json msi/HawkAIEndpointAgent-x64.release.json
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --notes "Hawk AI $TAG."
+          gh release upload "$TAG" msi/HawkAIEndpointAgent-x64.msi msi/HawkAIEndpointAgent-x64.release.json --clobber

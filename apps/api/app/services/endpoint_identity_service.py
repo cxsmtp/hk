@@ -158,7 +158,12 @@ def create_enrollment_authorization(
     assigned_user_id: str | None,
     issued_by_user_id: str,
     scopes: list[str] | tuple[str, ...] = DEFAULT_ENDPOINT_SCOPES,
+    ttl_minutes: int = 5,
 ) -> dict[str, Any]:
+    # Five minutes for a hand-run enrolment; the Windows MSI token (endpoint_agent router) allows up to a day so a
+    # software-distribution tool can reach the device. Still single-use: consumed_at is set on first enrolment.
+    if not 1 <= int(ttl_minutes) <= 1440:
+        raise HTTPException(status_code=422, detail="Enrollment authorization lifetime is out of range")
     code = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(32)
     record = EndpointEnrollmentAuthorization(
@@ -168,7 +173,7 @@ def create_enrollment_authorization(
         code_hash=_sha256_hex(code),
         nonce_hash=_sha256_hex(nonce),
         scopes=_validate_scopes(scopes),
-        expires_at=utcnow() + timedelta(minutes=5),
+        expires_at=utcnow() + timedelta(minutes=int(ttl_minutes)),
         issued_by_user_id=issued_by_user_id,
     )
     db.add(record)

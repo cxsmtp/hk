@@ -13,6 +13,10 @@
 - GET /downloads/hawk-mcp-proxy.mjs: the MCP proxy as one file, for Claude Desktop and Cursor (404 when the image has
   none); GET /downloads/mcp-config: their configuration that runs an MCP server behind it, pointed at this server, with
   placeholders for the keys (app/services/mcp_proxy_downloads.py).
+- GET /downloads/windows-endpoint-agent: the Windows endpoint agent (user mode): version, SHA-256, signed or not, and
+  the silent install commands with a token placeholder; GET /downloads/HawkAIEndpointAgent-x64.msi: the MSI when this
+  server holds it (app/services/endpoint_agent_downloads.py). The one-time enrolment token is made by an administrator
+  (POST /endpoint-agent/msi-enrollment-tokens), never here.
 
 Nothing secret is in any answer: the package, its public key and ID, and this server's own address
 (app/services/extension_downloads.py). Each address may ask so many times a minute.
@@ -27,6 +31,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.services import extension_downloads as ext
+from app.services import endpoint_agent_downloads as windows_agent
 from app.services import mcp_proxy_downloads as mcp
 from app.services.rate_limit_service import TenantRateLimiter
 
@@ -75,6 +80,7 @@ def list_downloads(request: Request):
         origin, release = _origin_and_release(request, need_release=False)
         listing = ext.downloads(release, origin)
         listing["downloads"].append(mcp.download_item(mcp.load_release(), origin))
+        listing["downloads"].append(windows_agent.download_item(windows_agent.load_release(), origin))
         return JSONResponse(content=listing, headers=NO_STORE)
     except ext.DownloadUnavailable as error:
         return _refused(error.status, error.message)
@@ -153,6 +159,32 @@ def mcp_proxy_bundle(request: Request):
         release.file,
         media_type="text/javascript",
         filename=mcp.BUNDLE_NAME,
+        headers={**NO_STORE, "X-Content-SHA256": release.sha256},
+    )
+
+
+@router.get(windows_agent.INFO_PATH)
+def windows_endpoint_agent_info(request: Request):
+    if (refused := _limited(request, "downloads.windows_agent", LIMIT_PER_MINUTE)) is not None:
+        return refused
+    try:
+        origin = ext.request_origin(request)
+    except ext.DownloadUnavailable as error:
+        return _refused(error.status, error.message)
+    return JSONResponse(content=windows_agent.download_item(windows_agent.load_release(), origin), headers=NO_STORE)
+
+
+@router.get(windows_agent.MSI_PATH)
+def windows_endpoint_agent_msi(request: Request):
+    if (refused := _limited(request, "downloads.windows_msi", LIMIT_PER_MINUTE)) is not None:
+        return refused
+    release = windows_agent.load_release()
+    if release is None or release.file is None:
+        return _refused(404, windows_agent.MISSING_MESSAGE)
+    return FileResponse(
+        release.file,
+        media_type="application/x-msi",
+        filename=windows_agent.MSI_NAME,
         headers={**NO_STORE, "X-Content-SHA256": release.sha256},
     )
 

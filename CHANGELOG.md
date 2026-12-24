@@ -2,6 +2,29 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.77 — pending
+
+**A Windows endpoint agent you can deploy.** The Hawk AI Endpoint Agent for Windows now ships as an MSI that installs silently with Intune, Configuration Manager or Group Policy and enrols itself with a one-time token. It runs in user mode: no kernel driver.
+
+- **The MSI.** *HawkAIEndpointAgent-x64.msi* installs per machine to *Program Files\Hawk\EndpointAgent* as the *HawkEndpointAgent* service (automatic, LocalSystem, restarts after a failure). It takes `SERVER_URL`, `ENROLLMENT_TOKEN` and, for evaluation builds only, `SECURITY_PROFILE=development`:
+  - `msiexec /i HawkAIEndpointAgent-x64.msi /qn SERVER_URL="https://hawk.example.com/api" ENROLLMENT_TOKEN="…"`
+  - The configuration and state are in *ProgramData\Hawk\EndpointAgent*, readable only by SYSTEM and Administrators (inherited permissions removed).
+  - Upgrades keep the device's identity. Uninstalling (`msiexec /x … /qn`) removes the service, the program files, the configuration, any unused token and the state.
+  - The MSI refuses to install where the managed kernel-floor package is installed.
+- **One-time enrolment token.** Deployments → *Windows endpoint agent* → *Make token* (administrators who manage deployments):
+  - **Single use.** One token enrols one device. It is valid for 15 minutes, 1 hour, 4 hours or 24 hours, and it is shown once. Only its hashes are stored.
+  - **Bound by the server.** The token carries the workspace and the AI system the endpoint reports to, and optionally the device name. Nothing on the device chooses them.
+  - **Audited.** Making a token is recorded in the audit log (who made it, for which AI system and device, until when). The token itself is never recorded.
+  - **Kept out of logs.** The installer never writes the token to its log. The agent keeps it in a file only SYSTEM and Administrators can read, until the device has enrolled with its TPM-bound key, then deletes it. It also deletes a token that has expired or was refused. A token that failed for a network reason is retried until it expires. *state\enrollment-status.json* says where enrolment stands, with reason codes only.
+- **Download centre.** The MSI appears in Downloads and in Deployments → *Windows endpoint agent*. Both show its version, SHA-256 and product code, and whether it is signed.
+  - **Commands.** The page gives the install and uninstall commands for msiexec, Intune (Win32 app), Configuration Manager and Group Policy (startup script). They are filled in with a new token once one is made.
+  - **Where the server gets the MSI.** From `HAWK_ENDPOINT_AGENT_RELEASE_DIR` (*release.json* plus the MSI, offered only when the digest matches), or from a link: `HAWK_ENDPOINT_AGENT_MSI_URL` with `HAWK_ENDPOINT_AGENT_MSI_SHA256`.
+- **Signing.** The build signs the executables and the MSI when the repository has the *WINDOWS_SIGNING_PFX_BASE64* and *WINDOWS_SIGNING_PFX_PASSWORD* secrets. A build run by hand can also sign with Azure Trusted Signing (`WINDOWS_SIGNING_DLIB` and `WINDOWS_SIGNING_METADATA`); CI does not set that up.
+  - **Unsigned builds.** Without signing, the build says so: the console shows *Not signed*, and Windows SmartScreen warns when the MSI is opened by hand.
+  - **Security profile.** An unsigned MSI installs only with `SECURITY_PROFILE=development`. The bank profile needs the signed release and https.
+- **What it does not include.** The kernel floor (file and network enforcement by minifilter and WFP) is still the separate managed package. That package needs a Microsoft-allocated minifilter altitude and Hardware Dev Center signing.
+- **CI.** A new Windows job builds the MSI on every change to the endpoint agent. It installs the MSI silently on a clean runner and checks the service, its restart setting, the folder permissions, and that the token is not in the configuration or the installer log. It then uninstalls the MSI and checks nothing is left. For a version tag, the release workflow attaches the MSI and its *release.json* to the GitHub release.
+
 ## HK-00.03.76 — 2026-12-24 05:28 UTC
 
 **Microsoft Defender closes the loop; CrowdStrike at parity.** Defender response actions can now be run from Hawk AI findings, after approval. Hawk AI reads the AI apps Defender for Cloud Apps discovers. CrowdStrike gets coverage, AI alerts and custom IOCs, like Defender.

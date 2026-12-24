@@ -1,0 +1,69 @@
+name: Windows endpoint agent (MSI)
+
+# Builds the user-mode Windows endpoint agent MSI (apps/endpoint-agent/scripts/windows/build_user_mode_msi.ps1),
+# installs it silently on a clean Windows runner, checks the service, its recovery and the data folder's ACLs, that the
+# one-time enrolment token never reaches the configuration or the MSI log, then uninstalls it and checks nothing is
+# left (scripts/windows/test_user_mode_msi.ps1). The MSI is kept with the run.
+#
+# Signing: when the repository has WINDOWS_SIGNING_PFX_BASE64 + WINDOWS_SIGNING_PFX_PASSWORD, the executables and the
+# MSI are signed; otherwise the build is unsigned and says so (release.json "signed": false), and the console shows it.
+# The kernel floor (minifilter + WFP) is not built here: it needs a Microsoft altitude and Hardware Dev Center signing.
+#
+# release.yml calls this for a version tag and attaches the MSI and its release.json to the GitHub release.
+
+on:
+  pull_request:
+    paths:
+      - "apps/endpoint-agent/**"
+      - ".github/workflows/endpoint-windows-msi.yml"
+      - "VERSION"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  msi:
+    name: Build, install and uninstall the MSI
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/endpoint-agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install the frozen Windows build environment
+        run: |
+          python -m pip install uv==0.11.6
+          uv sync --frozen --extra windows-build --extra dev --python 3.12
+      - name: Unit tests for the MSI bootstrap
+        run: .venv\Scripts\python.exe -m pytest -q tests/test_windows_msi_bootstrap.py
+      - name: Build the MSI
+        env:
+          WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+        run: ./scripts/windows/build_user_mode_msi.ps1 -OutputDirectory "$env:RUNNER_TEMP\hawk-msi" -Python "$PWD\.venv\Scripts\python.exe"
+      - name: Install silently, verify, uninstall, verify cleanup
+        run: ./scripts/windows/test_user_mode_msi.ps1 -Msi "$env:RUNNER_TEMP\hawk-msi\HawkAIEndpointAgent-x64.msi" -LogDirectory "$env:RUNNER_TEMP\hawk-msi-logs"
+      - name: Upload the MSI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-endpoint-agent-msi
+          path: |
+            ${{ runner.temp }}/hawk-msi/HawkAIEndpointAgent-x64.msi
+            ${{ runner.temp }}/hawk-msi/release.json
+          if-no-files-found: error
+      - name: Upload the install logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-endpoint-agent-msi-logs
+          path: ${{ runner.temp }}/hawk-msi-logs
+          if-no-files-found: ignore
