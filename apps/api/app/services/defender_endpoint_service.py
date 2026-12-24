@@ -161,6 +161,13 @@ PERMISSION_CATALOG: tuple[dict[str, Any], ...] = (
     {"part": "hunting", "label": "AI traffic from endpoints (advanced hunting)", "api": "WindowsDefenderATP", "permission": "AdvancedQuery.Read.All", "also": (), "required": False},
     # HK-00.03.72: only when "Send Hawk AI blocks to Defender" is on (app/services/defender_indicator_service.py).
     {"part": "indicators", "label": "Send Hawk AI blocks to Defender (custom indicators)", "api": "WindowsDefenderATP", "permission": "Ti.ReadWrite.All", "also": (), "required": False},
+    # HK-00.03.76: only when "Read Defender for Cloud Apps discovery" is on (app/services/defender_cloud_apps_service.py).
+    {"part": "cloud_apps", "label": "AI apps found by Defender for Cloud Apps (Cloud Discovery)", "api": "Microsoft Graph", "permission": "CloudApp-Discovery.Read.All", "also": (), "required": False},
+    # HK-00.03.76: only for the response actions an administrator turns on (app/services/defender_response_service.py).
+    {"part": "machineactions", "label": "Response action: isolate / release device", "api": "WindowsDefenderATP", "permission": "Machine.Isolate", "also": (), "required": False},
+    {"part": "machineactions", "label": "Response action: restrict / allow app execution", "api": "WindowsDefenderATP", "permission": "Machine.RestrictExecution", "also": (), "required": False},
+    {"part": "machineactions", "label": "Response action: antivirus scan", "api": "WindowsDefenderATP", "permission": "Machine.Scan", "also": (), "required": False},
+    {"part": "machineactions", "label": "Response action: collect investigation package", "api": "WindowsDefenderATP", "permission": "Machine.CollectForensics", "also": (), "required": False},
 )
 
 

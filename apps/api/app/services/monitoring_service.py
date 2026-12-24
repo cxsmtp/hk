@@ -1104,6 +1104,24 @@ def run_connector_once(
 
         with connector_scope(tenant_id=tenant_id, connector=connector.name or provider_key, connector_id=connector.id):
             sync_after_pull(db, connector=connector, secrets=secrets, destination_policy=policy)
+        # HK-00.03.76: Defender for Cloud Apps discovery (when turned on) and the status of response actions in flight.
+        from app.services.defender_cloud_apps_service import refresh_after_pull
+        from app.services.defender_response_service import poll_open
+
+        with connector_scope(tenant_id=tenant_id, connector=connector.name or provider_key, connector_id=connector.id):
+            refresh_after_pull(db, connector=connector, secrets=secrets, destination_policy=policy)
+            try:
+                poll_open(db, connector=connector, secrets=secrets, destination_policy=policy)
+            except Exception:  # noqa: BLE001 - the pull itself succeeded; the next one reads the status again
+                logger.warning("Defender response action status read failed", exc_info=True, extra={"connector_id": connector.id})
+
+    # CrowdStrike: when "Send Hawk AI blocks to CrowdStrike" is on, bring its custom IOCs in line (approval rules as
+    # for Defender's indicators; app/services/crowdstrike_service.py).
+    if provider_key == "crowdstrike" and pull_result.status in {"success", "partial"}:
+        from app.services.crowdstrike_service import sync_after_pull as crowdstrike_sync_after_pull
+
+        with connector_scope(tenant_id=tenant_id, connector=connector.name or provider_key, connector_id=connector.id):
+            crowdstrike_sync_after_pull(db, connector=connector, secrets=secrets, destination_policy=policy)
 
     if pull_result.status in {"success", "partial"}:
         connector.status = "active"

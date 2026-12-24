@@ -14,9 +14,9 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputText).toString("base64")}`);
 }
 
-test("the Defender panel has the six tabs and lists the pull's items on three of them", async () => {
+test("the Defender panel has the eight tabs and lists the pull's items on three of them", async () => {
   const { DEFENDER_TABS, TAB_ITEM_TYPE } = await loadModule("../src/lib/defender-console.ts");
-  assert.deepEqual(DEFENDER_TABS.map((tab) => tab.key), ["status", "coverage", "indicators", "ai_apps", "cves", "alerts"]);
+  assert.deepEqual(DEFENDER_TABS.map((tab) => tab.key), ["status", "coverage", "indicators", "response", "cloud_apps", "ai_apps", "cves", "alerts"]);
   assert.deepEqual(TAB_ITEM_TYPE, { ai_apps: "ai_app", cves: "vulnerability", alerts: "endpoint_alert" });
 });
 
@@ -60,4 +60,26 @@ test("the panel is on the Defender connector, and the rollout page shows the cov
   assert.match(devices, /<DefenderCoverageLine \/>/);
   const panel = readFileSync(new URL("../src/components/integrations/defender-console.tsx", import.meta.url), "utf8");
   for (const words of ["Send Hawk AI blocks to Defender", "Approve and sync", "Export CSV", "Include servers"]) assert.ok(panel.includes(words), words);
+});
+
+test("a response action request carries only the option its action takes", async () => {
+  const { responseRequest, responseTone } = await loadModule("../src/lib/defender-console.ts");
+  const base = { deviceId: " ABCDEF ", comment: " why ", isolationType: "Full", scanType: "Quick" };
+  assert.deepEqual(responseRequest({ ...base, action: "isolate" }), { action: "isolate", device_id: "abcdef", comment: "why", isolation_type: "Full" });
+  assert.deepEqual(responseRequest({ ...base, action: "antivirus_scan" }), { action: "antivirus_scan", device_id: "abcdef", comment: "why", scan_type: "Quick" });
+  assert.deepEqual(responseRequest({ ...base, action: "collect_investigation_package" }), { action: "collect_investigation_package", device_id: "abcdef", comment: "why" });
+  assert.equal(responseTone("pending_approval"), "warn");
+  assert.equal(responseTone("succeeded"), "ok");
+  assert.equal(responseTone("timed_out"), "bad");
+  assert.equal(responseTone("rejected"), "none");
+});
+
+test("the CrowdStrike panel has coverage, custom IOCs and AI alerts", async () => {
+  const { CROWDSTRIKE_TABS, CROWDSTRIKE_AI_ALERT_ITEM_TYPE, falconCoverageTone } = await loadModule("../src/lib/crowdstrike-console.ts");
+  assert.deepEqual(CROWDSTRIKE_TABS.map((tab) => tab.key), ["coverage", "iocs", "ai_alerts"]);
+  assert.equal(CROWDSTRIKE_AI_ALERT_ITEM_TYPE, "ai_risk_signal");
+  assert.equal(falconCoverageTone({ active: 10, percent: 96 }), "ok");
+  assert.equal(falconCoverageTone({ active: 10, percent: 75 }), "warn");
+  assert.equal(falconCoverageTone({ active: 10, percent: 10 }), "bad");
+  assert.equal(falconCoverageTone(null), "none");
 });

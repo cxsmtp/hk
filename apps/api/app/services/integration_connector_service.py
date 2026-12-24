@@ -2046,10 +2046,10 @@ PROVIDERS: dict[str, ProviderDefinition] = {
         auth_mode="crowdstrike_client_credentials",
         connector_spec=_spec(
             auth_method="OAuth2 client credentials (Falcon API client) at your Falcon cloud",
-            scopes=("Alerts: Read", "Incidents: Read", "Hosts: Read"),
+            scopes=("Alerts: Read", "Incidents: Read", "Hosts: Read", "IOC Management: Read and Write (only to send Hawk AI blocks as custom IOCs)"),
             data_pulled=("Alerts (successor of detections)", "Incidents", "Hosts"),
             polling_cadence_minutes=15,
-            evidence_nodes_produced=("connector.crowdstrike.detects", "connector.crowdstrike.incidents", "connector.crowdstrike.hosts"),
+            evidence_nodes_produced=("connector.crowdstrike.detects", "connector.crowdstrike.ai_risk_signal", "connector.crowdstrike.incidents", "connector.crowdstrike.hosts"),
         ),
         signal_mappings=(
             SignalMapping(
@@ -2069,6 +2069,29 @@ PROVIDERS: dict[str, ProviderDefinition] = {
                 detail_body_key="composite_ids",
                 max_records=CROWDSTRIKE_MAX_OFFSET,
                 permission="the API client scope Alerts: Read (Falcon console → Support and resources → API clients and keys)",
+            ),
+            SignalMapping(
+                # HK-00.03.76: the same alerts read (asked once, same cursor), keeping only the alerts about AI, like
+                # Microsoft Defender's AI risk signal.
+                signal_key="ai_risk_signal",
+                signal_type="endpoint.crowdstrike.ai_risk_signal",
+                control_id="CTRL-INPUT-001",
+                severity="high",
+                evidence_signal_type="connector.crowdstrike.ai_risk_signal",
+                drift_title="CrowdStrike AI risk signal",
+                endpoint="/alerts/queries/alerts/v2?limit=500&sort=created_timestamp.asc&filter=created_timestamp:>='{{since_iso}}'",
+                cursor_field="created_timestamp",
+                cursor_order="asc",
+                list_key="resources",
+                paging="offset",
+                offset_limit=CROWDSTRIKE_MAX_OFFSET,
+                detail_endpoint="/alerts/entities/alerts/v2",
+                detail_body_key="composite_ids",
+                max_records=CROWDSTRIKE_MAX_OFFSET,
+                permission="the API client scope Alerts: Read (Falcon console → Support and resources → API clients and keys)",
+                match_any=DEFENDER_AI_ALERT_WORDS,
+                match_fields=("display_name", "name", "description", "tactic", "technique", "filename", "product"),
+                match_whole_words=True,
             ),
             SignalMapping(
                 signal_key="incidents",

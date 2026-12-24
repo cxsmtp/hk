@@ -1,5 +1,5 @@
 /* Made by scripts/gen-light-theme.mjs from the colour classes in src/: do not edit by hand. The light look of the
-   pages written for the dark one (844 classes). */
+   pages written for the dark one (845 classes). */
 :root[data-theme="light"] .accent-cyan-300 { accent-color: #0e7490; }
 :root[data-theme="light"] .accent-cyan-400 { accent-color: #0e7490; }
 :root[data-theme="light"] .bg-\[\#030612\]\/60 { background-color: rgba(15, 23, 42, 0.4); }
@@ -380,6 +380,7 @@
 :root[data-theme="light"] .border-\[\#1b2131\] { border-color: #e2e8f0; }
 :root[data-theme="light"] .border-\[\#1c2333\] { border-color: #e2e8f0; }
 :root[data-theme="light"] .border-\[\#1d2432\] { border-color: #e2e8f0; }
+:root[data-theme="light"] .border-\[\#1d2433\] { border-color: #e2e8f0; }
 :root[data-theme="light"] .border-\[\#1e2433\] { border-color: #e2e8f0; }
 :root[data-theme="light"] .border-\[\#20283a\] { border-color: #bac8e8; }
 :root[data-theme="light"] .border-\[\#202938\] { border-color: #cbd5e1; }

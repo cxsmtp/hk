@@ -608,6 +608,26 @@ def microsoft_app_registration_template(
     return MicrosoftAppRegistrationTemplateResponse.model_validate(microsoft_graph_app_registration_template())
 
 
+#: Connector settings that send decisions to a security tool or act on devices. Each has its own route that checks the
+#: values and audits them before and after; the general connector create and update refuse them.
+GUARDED_CONFIG_KEYS = {
+    "defender_indicators": "PUT /monitoring/connectors/{id}/defender/indicators/settings",
+    "defender_response": "PUT /monitoring/connectors/{id}/defender/response/settings",
+    "defender_cloud_apps": "PUT /monitoring/connectors/{id}/defender/cloud-apps/settings",
+    "crowdstrike_iocs": "PUT /monitoring/connectors/{id}/crowdstrike/iocs/settings",
+}
+
+
+def _refuse_guarded_config(config: dict | None) -> None:
+    guarded = sorted(str(key) for key in (config or {}) if str(key) in GUARDED_CONFIG_KEYS)
+    if guarded:
+        routes = "; ".join(f"{key}: {GUARDED_CONFIG_KEYS[key]}" for key in guarded)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"These settings are changed on their own page (Integrations → the connector), not here: {routes}.",
+        )
+
+
 @router.post("/connectors", response_model=ConnectorResponse)
 def create_connector(
     payload: ConnectorCreate,
@@ -616,6 +636,7 @@ def create_connector(
 ):
     if not (payload.name or "").strip():
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Enter a name for the connector.")
+    _refuse_guarded_config(payload.config)
     # A connector that cannot sign in is refused here, in plain words, not saved to fail at its first pull.
     problems = connector_setup_problems(
         (payload.provider_key or payload.connector_type or "").strip(),
@@ -1158,6 +1179,401 @@ def defender_coverage_for_rollout(
     return {"coverage": coverage_for_tenant(db, tenant_id=ctx.tenant.id, include_servers=include_servers)}
 
 
+# ── HK-00.03.76: Defender for Cloud Apps, Defender response actions, CrowdStrike parity ─────────────────────────────
+
+
+def _actor(ctx: TenantContext) -> str | None:
+    return ctx.user.id if ctx.user is not None else None
+
+
+def _connector_secrets_and_policy(row: Connector, provider_key: str) -> tuple[dict, object]:
+    from app.services.connector_secret_service import decrypt_connector_secrets
+    from app.services.integration_connector_service import validate_monitoring_connector_destination
+
+    try:
+        policy = validate_monitoring_connector_destination(provider_key=provider_key, connector_config=dict(row.config or {}))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return (decrypt_connector_secrets(row.encrypted_secrets) if row.encrypted_secrets else {}), policy
+
+
+class DefenderCloudAppsSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
+class PlanApproval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plan_hash: str = Field(min_length=8, max_length=64, pattern="^[0-9a-f]+$")
+
+
+@router.get("/connectors/{connector_id}/defender/cloud-apps")
+def defender_cloud_apps_view(
+    connector_id: str,
+    format: str | None = Query(default=None, pattern="^(json|csv)$"),
+    ctx: TenantContext = Depends(require_permission("monitoring.view")),
+    db: Session = Depends(get_db),
+):
+    """AI apps found by Defender for Cloud Apps' Cloud Discovery, Hawk AI's decision and the matching tag."""
+
+    from fastapi.responses import Response
+
+    from app.services.defender_cloud_apps_service import tag_ledger, tag_plan, tag_plan_csv
+
+    row = _defender_connector(db, ctx, connector_id)
+    plan = tag_plan(db, connector=row)
+    if format == "csv":
+        return Response(
+            content=tag_plan_csv(plan),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="defender-cloud-apps-ai-tags.csv"', "Cache-Control": "no-store"},
+        )
+    return {**plan, "ledger": tag_ledger(db, connector=row)}
+
+
+@router.put("/connectors/{connector_id}/defender/cloud-apps/settings")
+def defender_cloud_apps_settings(
+    connector_id: str,
+    payload: DefenderCloudAppsSettings,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    from app.services.defender_cloud_apps_service import clean_settings, tag_plan
+
+    row = _defender_connector(db, ctx, connector_id)
+    before = dict((row.config or {}).get("defender_cloud_apps") or {})
+    try:
+        merged = clean_settings(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    row.config = {**(row.config or {}), "defender_cloud_apps": merged}
+    write_audit_log(
+        db, tenant_id=ctx.tenant.id, actor_user_id=_actor(ctx), actor_type="human", action="defender.cloud_apps.settings",
+        resource_type="connector", resource_id=row.id, payload={"before": before, "after": merged},
+    )
+    db.commit()
+    db.refresh(row)
+    return tag_plan(db, connector=row)
+
+
+@router.post("/connectors/{connector_id}/defender/cloud-apps/refresh")
+def defender_cloud_apps_refresh(
+    connector_id: str,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    """Read Cloud Discovery now (also done after each pull while turned on)."""
+
+    from app.services.connector_activity import connector_scope
+    from app.services.defender_cloud_apps_service import refresh, settings_of
+
+    row = _defender_connector(db, ctx, connector_id)
+    if not settings_of(row.config)["enabled"]:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Reading Defender for Cloud Apps discovery is off for this connector.")
+    secrets, policy = _connector_secrets_and_policy(row, "microsoft_defender")
+    with connector_scope(tenant_id=ctx.tenant.id, connector=row.name or "microsoft_defender", connector_id=row.id):
+        result = refresh(db, connector=row, secrets=secrets, destination_policy=policy)
+    db.commit()
+    return result
+
+
+@router.post("/connectors/{connector_id}/defender/cloud-apps/tags/preview")
+def defender_cloud_apps_tag_preview(
+    connector_id: str,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    from app.services.defender_cloud_apps_service import tag_preview
+
+    row = _defender_connector(db, ctx, connector_id)
+    body = tag_preview(db, connector=row)
+    db.commit()
+    return body
+
+
+@router.post("/connectors/{connector_id}/defender/cloud-apps/tags/approve")
+def defender_cloud_apps_tag_approve(
+    connector_id: str,
+    payload: PlanApproval,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    from app.services.defender_cloud_apps_service import tag_approve
+
+    row = _defender_connector(db, ctx, connector_id)
+    result = tag_approve(db, connector=row, plan_hash=payload.plan_hash, actor_user_id=_actor(ctx))
+    if result["status"] != "approved":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=result["message"])
+    db.commit()
+    return result
+
+
+class DefenderResponseSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool | None = None
+    allow_self_approval: bool | None = None
+    allowed_actions: list[str] | None = Field(default=None, max_length=10)
+
+
+class DefenderResponseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: str = Field(max_length=48)
+    device_id: str | None = Field(default=None, max_length=64, pattern="^[0-9A-Fa-f]{40}$")
+    finding_id: str | None = Field(default=None, max_length=64, pattern="^[A-Za-z0-9-]{1,64}$")
+    comment: str = Field(min_length=3, max_length=1000)
+    isolation_type: str | None = Field(default=None, pattern="^(Selective|Full)$")
+    scan_type: str | None = Field(default=None, pattern="^(Quick|Full)$")
+
+
+class DefenderResponseDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = Field(default=None, max_length=500)
+
+
+def _response_error(exc: Exception) -> HTTPException:
+    return HTTPException(status_code=getattr(exc, "status", 400), detail=getattr(exc, "message", "Response action refused."))
+
+
+@router.get("/connectors/{connector_id}/defender/response")
+def defender_response_view(
+    connector_id: str,
+    ctx: TenantContext = Depends(require_permission("monitoring.view")),
+    db: Session = Depends(get_db),
+):
+    from app.services.defender_response_service import overview
+
+    return overview(db, connector=_defender_connector(db, ctx, connector_id))
+
+
+@router.put("/connectors/{connector_id}/defender/response/settings")
+def defender_response_settings(
+    connector_id: str,
+    payload: DefenderResponseSettings,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    from app.services.defender_response_service import clean_settings, overview
+
+    row = _defender_connector(db, ctx, connector_id)
+    before = dict((row.config or {}).get("defender_response") or {})
+    try:
+        merged = clean_settings(payload.model_dump(exclude_unset=True), before)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    row.config = {**(row.config or {}), "defender_response": merged}
+    write_audit_log(
+        db, tenant_id=ctx.tenant.id, actor_user_id=_actor(ctx), actor_type="human", action="defender.response.settings",
+        resource_type="connector", resource_id=row.id, payload={"before": before, "after": merged},
+    )
+    db.commit()
+    db.refresh(row)
+    return overview(db, connector=row)
+
+
+@router.post("/connectors/{connector_id}/defender/response/actions", status_code=status.HTTP_201_CREATED)
+def defender_response_request(
+    connector_id: str,
+    payload: DefenderResponseRequest,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    """Ask for a response action on a device; nothing is sent to Defender until an administrator approves it."""
+
+    from app.services.defender_response_service import ResponseActionError, public, request_action
+
+    row = _defender_connector(db, ctx, connector_id)
+    params = {k: v for k, v in (("isolation_type", payload.isolation_type), ("scan_type", payload.scan_type)) if v}
+    try:
+        action = request_action(
+            db, connector=row, action=payload.action, device_id=payload.device_id, finding_id=payload.finding_id,
+            comment=payload.comment, params=params, actor_user_id=_actor(ctx),
+        )
+    except ResponseActionError as exc:
+        raise _response_error(exc) from exc
+    db.commit()
+    return public(action)
+
+
+@router.post("/connectors/{connector_id}/defender/response/actions/{action_id}/approve")
+def defender_response_approve(
+    connector_id: str,
+    action_id: str,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    from app.services.connector_activity import connector_scope
+    from app.services.defender_response_service import ResponseActionError, approve_action, public
+
+    row = _defender_connector(db, ctx, connector_id)
+    secrets, policy = _connector_secrets_and_policy(row, "microsoft_defender")
+    try:
+        with connector_scope(tenant_id=ctx.tenant.id, connector=row.name or "microsoft_defender", connector_id=row.id):
+            action = approve_action(db, connector=row, action_id=action_id, actor_user_id=_actor(ctx), secrets=secrets, destination_policy=policy)
+    except ResponseActionError as exc:
+        raise _response_error(exc) from exc
+    db.commit()
+    return public(action)
+
+
+@router.post("/connectors/{connector_id}/defender/response/actions/{action_id}/reject")
+def defender_response_reject(
+    connector_id: str,
+    action_id: str,
+    payload: DefenderResponseDecision,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    from app.services.defender_response_service import ResponseActionError, public, reject_action
+
+    row = _defender_connector(db, ctx, connector_id)
+    try:
+        action = reject_action(db, connector=row, action_id=action_id, actor_user_id=_actor(ctx), reason=payload.reason or "")
+    except ResponseActionError as exc:
+        raise _response_error(exc) from exc
+    db.commit()
+    return public(action)
+
+
+@router.post("/connectors/{connector_id}/defender/response/actions/{action_id}/refresh")
+def defender_response_refresh(
+    connector_id: str,
+    action_id: str,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    """Read the action's status in Defender now (also done after each pull)."""
+
+    from app.services.connector_activity import connector_scope
+    from app.services.defender_response_service import ResponseActionError, poll_action, public
+
+    row = _defender_connector(db, ctx, connector_id)
+    secrets, policy = _connector_secrets_and_policy(row, "microsoft_defender")
+    try:
+        with connector_scope(tenant_id=ctx.tenant.id, connector=row.name or "microsoft_defender", connector_id=row.id):
+            action = poll_action(db, connector=row, action_id=action_id, secrets=secrets, destination_policy=policy)
+    except ResponseActionError as exc:
+        raise _response_error(exc) from exc
+    db.commit()
+    return public(action)
+
+
+def _crowdstrike_connector(db: Session, ctx: TenantContext, connector_id: str) -> Connector:
+    row = db.scalar(select(Connector).where(Connector.id == connector_id, Connector.tenant_id == ctx.tenant.id))
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+    if (row.provider_key or row.connector_type) != "crowdstrike":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only a CrowdStrike connector has this.")
+    return row
+
+
+class CrowdStrikeIocSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool | None = None
+    block: bool | None = None
+    warn: bool | None = None
+    block_action: str | None = Field(default=None, pattern="^(detect|prevent)$")
+    expiry_days: int | None = None
+    preview_threshold: int | None = None
+
+
+class CrowdStrikeIocSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approved_plan: str | None = Field(default=None, max_length=64)
+
+
+@router.get("/connectors/{connector_id}/crowdstrike/coverage")
+def crowdstrike_coverage_view(
+    connector_id: str,
+    include_servers: bool = False,
+    search: str | None = Query(default=None, max_length=128),
+    ctx: TenantContext = Depends(require_permission("monitoring.view")),
+    db: Session = Depends(get_db),
+):
+    """"N of M active Falcon hosts have Hawk AI", and the active Windows and macOS hosts without it."""
+
+    from app.services.crowdstrike_service import coverage
+
+    return coverage(db, connector=_crowdstrike_connector(db, ctx, connector_id), include_servers=include_servers, search=search)
+
+
+@router.get("/connectors/{connector_id}/crowdstrike/iocs")
+def crowdstrike_iocs_view(
+    connector_id: str,
+    ctx: TenantContext = Depends(require_permission("monitoring.view")),
+    db: Session = Depends(get_db),
+):
+    from app.services.crowdstrike_service import overview
+
+    return overview(db, connector=_crowdstrike_connector(db, ctx, connector_id))
+
+
+@router.put("/connectors/{connector_id}/crowdstrike/iocs/settings")
+def crowdstrike_iocs_settings(
+    connector_id: str,
+    payload: CrowdStrikeIocSettings,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    from app.services.crowdstrike_service import clean_ioc_settings, overview
+
+    row = _crowdstrike_connector(db, ctx, connector_id)
+    before = dict((row.config or {}).get("crowdstrike_iocs") or {})
+    try:
+        merged = clean_ioc_settings(payload.model_dump(exclude_unset=True), before)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    row.config = {**(row.config or {}), "crowdstrike_iocs": merged}
+    write_audit_log(
+        db, tenant_id=ctx.tenant.id, actor_user_id=_actor(ctx), actor_type="human", action="crowdstrike.iocs.settings",
+        resource_type="connector", resource_id=row.id, payload={"before": before, "after": merged},
+    )
+    db.commit()
+    db.refresh(row)
+    return overview(db, connector=row)
+
+
+@router.post("/connectors/{connector_id}/crowdstrike/iocs/preview")
+def crowdstrike_iocs_preview(
+    connector_id: str,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    from app.services.crowdstrike_service import preview
+
+    row = _crowdstrike_connector(db, ctx, connector_id)
+    body = preview(db, connector=row)
+    db.commit()
+    return body
+
+
+@router.post("/connectors/{connector_id}/crowdstrike/iocs/sync")
+def crowdstrike_iocs_sync(
+    connector_id: str,
+    payload: CrowdStrikeIocSyncRequest,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    from app.services.connector_activity import connector_scope
+    from app.services.crowdstrike_service import CrowdStrikeError, sync
+
+    row = _crowdstrike_connector(db, ctx, connector_id)
+    secrets, policy = _connector_secrets_and_policy(row, "crowdstrike")
+    try:
+        with connector_scope(tenant_id=ctx.tenant.id, connector=row.name or "crowdstrike", connector_id=row.id):
+            result = sync(db, connector=row, secrets=secrets, destination_policy=policy, approved_plan=payload.approved_plan, actor_user_id=_actor(ctx))
+    except CrowdStrikeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.message) from exc
+    db.commit()
+    return result
+
+
 @router.patch("/connectors/{connector_id}", response_model=ConnectorResponse)
 def update_connector(
     connector_id: str,
@@ -1173,6 +1589,7 @@ def update_connector(
     row = db.scalar(select(Connector).where(Connector.id == connector_id, Connector.tenant_id == ctx.tenant.id))
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+    _refuse_guarded_config(payload.config)
     changed: list[str] = []
     if payload.name is not None and payload.name.strip():
         row.name = payload.name.strip()

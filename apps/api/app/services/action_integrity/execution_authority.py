@@ -1549,6 +1549,7 @@ def install_execution_authority(
 _PRE_SEAM_FALLBACKS = frozenset(
     {
         "agui.actual_executor",
+        "defender.machine_action",
         "endpoint.platform_invocation",
         "itsm.http_post",
         "remediation.apply",

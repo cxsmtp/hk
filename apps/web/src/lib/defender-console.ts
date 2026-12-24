@@ -108,6 +108,8 @@ export const DEFENDER_TABS = [
   { key: "status", label: "Status" },
   { key: "coverage", label: "Coverage" },
   { key: "indicators", label: "Indicators" },
+  { key: "response", label: "Response actions" },
+  { key: "cloud_apps", label: "Cloud Apps" },
   { key: "ai_apps", label: "AI apps & extensions" },
   { key: "cves", label: "AI-app CVEs" },
   { key: "alerts", label: "Alerts" },
@@ -182,3 +184,106 @@ export function shortDate(value: string | null | undefined): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : date.toISOString().slice(0, 10);
 }
+
+// ── HK-00.03.76: response actions (defender_response_service.py) and Defender for Cloud Apps (defender_cloud_apps_service.py)
+
+export type ResponseActionKey =
+  | "isolate"
+  | "release_isolation"
+  | "restrict_app_execution"
+  | "remove_app_restriction"
+  | "antivirus_scan"
+  | "collect_investigation_package";
+
+export type ResponseAction = {
+  id: string;
+  action: ResponseActionKey | string;
+  label: string;
+  permission: string;
+  reverse: string | null;
+  machine_id: string;
+  device_name: string;
+  params: Record<string, string>;
+  comment: string;
+  finding_id: string | null;
+  state: string;
+  mde_action_id: string | null;
+  mde_status: string;
+  error: string;
+  requested_by: string | null;
+  allow_self_approval?: boolean;
+  requested_at: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+};
+
+export type ResponseSettings = { enabled: boolean; allow_self_approval: boolean; allowed_actions: string[] };
+
+export type ResponseOverview = {
+  settings: ResponseSettings;
+  actions: Record<string, { label: string; permission: string; reverse: string | null }>;
+  permissions: string[];
+  pending: number;
+  running: number;
+  items: ResponseAction[];
+};
+
+export type ResponseRequest = {
+  action: string;
+  device_id: string;
+  comment: string;
+  isolation_type?: "Selective" | "Full";
+  scan_type?: "Quick" | "Full";
+};
+
+/** What a response action's state means for the console: waiting, running, done or not done. */
+export function responseTone(state: string): "ok" | "warn" | "bad" | "none" {
+  if (state === "succeeded") return "ok";
+  if (state === "pending_approval" || state === "submitted" || state === "in_progress") return "warn";
+  if (state === "failed" || state === "timed_out" || state === "cancelled") return "bad";
+  return "none";
+}
+
+/** The request body: only the option the chosen action takes, and a device id as Defender writes it. */
+export function responseRequest(form: { action: string; deviceId: string; comment: string; isolationType: "Selective" | "Full"; scanType: "Quick" | "Full" }): ResponseRequest {
+  const body: ResponseRequest = { action: form.action, device_id: form.deviceId.trim().toLowerCase(), comment: form.comment.trim().slice(0, 1000) };
+  if (form.action === "isolate") body.isolation_type = form.isolationType;
+  if (form.action === "antivirus_scan") body.scan_type = form.scanType;
+  return body;
+}
+
+export type CloudAppRow = {
+  app_id: string;
+  name: string;
+  category: string;
+  users: number;
+  domains: string;
+  decision: "blocked" | "unapproved" | "approved" | "none" | string;
+  tag: "Unsanctioned" | "Monitored" | "Sanctioned" | "";
+  url: string;
+  last_seen: string;
+};
+
+export type CloudAppsView = {
+  settings: { enabled: boolean };
+  permission: string;
+  last_read: { status: string; at: string; message: string } | null;
+  counts: { apps: number; unsanctioned: number; monitored: number; sanctioned: number; undecided: number };
+  tagging: string;
+  apps: CloudAppRow[];
+  ledger: Array<{ app_id: string; app: string; tag: string; decision: string; state: string; approved_at: string | null }>;
+};
+
+export type CloudAppsTagPreview = {
+  plan_hash: string;
+  counts: { add: number; change: number; remove: number; unchanged: number };
+  add: CloudAppRow[];
+  change: Array<CloudAppRow & { from: string }>;
+  remove: Array<{ app_id: string; name: string; tag: string }>;
+};
+
+export const TAG_CLASS: Record<string, string> = {
+  Unsanctioned: "border-rose-400/40 text-rose-200",
+  Monitored: "border-amber-400/40 text-amber-200",
+  Sanctioned: "border-emerald-400/40 text-emerald-200",
+};
