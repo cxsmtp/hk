@@ -159,6 +159,8 @@ PERMISSION_CATALOG: tuple[dict[str, Any], ...] = (
     {"part": "alerts", "label": "Endpoint alerts", "api": "WindowsDefenderATP", "permission": "Alert.Read.All", "also": ("Alert.ReadWrite.All",), "required": True},
     {"part": "hunting", "label": "AI traffic from endpoints (advanced hunting)", "api": "Microsoft Graph", "permission": "ThreatHunting.Read.All", "also": ("ThreatHunting.ReadWrite.All",), "required": False},
     {"part": "hunting", "label": "AI traffic from endpoints (advanced hunting)", "api": "WindowsDefenderATP", "permission": "AdvancedQuery.Read.All", "also": (), "required": False},
+    # HK-00.03.72: only when "Send Hawk AI blocks to Defender" is on (app/services/defender_indicator_service.py).
+    {"part": "indicators", "label": "Send Hawk AI blocks to Defender (custom indicators)", "api": "WindowsDefenderATP", "permission": "Ti.ReadWrite.All", "also": (), "required": False},
 )
 
 
@@ -196,6 +198,7 @@ PERMISSIONS: dict[str, tuple[str, ...]] = {
     "vulnerabilities": ("Vulnerability.Read.All",),
     "alerts": ("Alert.Read.All", "Alert.ReadWrite.All"),
     "hunting": ("AdvancedQuery.Read.All",),
+    "indicators": ("Ti.ReadWrite.All",),
 }
 GRAPH_HUNTING_PERMISSIONS = ("ThreatHunting.Read.All", "ThreatHunting.ReadWrite.All")
 
@@ -205,6 +208,7 @@ PART_LABELS: dict[str, str] = {
     "vulnerabilities": "Vulnerabilities in AI apps",
     "alerts": "Endpoint alerts",
     "hunting": "Advanced hunting",
+    "indicators": "Custom indicators",
 }
 
 #: How often the full snapshots (devices, installed software, vulnerabilities) and the hunting query are read.
@@ -576,7 +580,17 @@ class DefenderEndpointClient:
 
     # Requests ------------------------------------------------------------------------------------------------------
 
-    def _request(self, method: str, url: str, *, part: str, json_body: Any = None, timeout: float = 60.0, headers: dict[str, str] | None = None) -> Any:
+    def _request(
+        self,
+        method: str,
+        url: str,
+        *,
+        part: str,
+        json_body: Any = None,
+        timeout: float = 60.0,
+        headers: dict[str, str] | None = None,
+        allow_empty: bool = False,
+    ) -> Any:
         refreshed = False
         while True:
             sent = dict(headers) if headers else {"Authorization": f"Bearer {self.token()}", "Accept": "application/json"}
@@ -592,6 +606,9 @@ class DefenderEndpointClient:
                 continue
             if status >= 400:
                 raise self._error(response, part=part)
+            if allow_empty and (status == 204 or not (response.content or b"").strip()):
+                # BatchDelete and DELETE answer 204 without a body.
+                return {}
             try:
                 return response.json()
             except Exception as exc:  # noqa: BLE001
@@ -631,6 +648,12 @@ class DefenderEndpointClient:
         return DefenderEndpointError(f"{label}: Defender for Endpoint answered {status}.{quoted}", status=status)
 
     _hunting_graph = False
+
+    def post(self, path: str, body: Any, *, part: str, allow_empty: bool = False) -> Any:
+        return self._request("POST", f"{self.api_url}{path}", part=part, json_body=body, allow_empty=allow_empty, headers=None)
+
+    def delete(self, path: str, *, part: str) -> Any:
+        return self._request("DELETE", f"{self.api_url}{path}", part=part, allow_empty=True)
 
     def get(self, path_or_url: str, *, part: str) -> Any:
         url = path_or_url if path_or_url.startswith("https://") else f"{self.api_url}{path_or_url}"

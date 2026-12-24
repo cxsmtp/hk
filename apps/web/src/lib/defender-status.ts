@@ -54,6 +54,11 @@ export type DefenderRowTone = "ok" | "missing" | "partial" | "off" | "unknown";
 /** One row of the status block in plain words. */
 export function defenderRowState(row: DefenderPermissionStatusRow, endpointApi: string): { tone: DefenderRowTone; text: string } {
   if (row.api === "WindowsDefenderATP" && endpointApi === "off") return { tone: "off", text: "Off (API region set to Off)" };
+  // HK-00.03.72: Ti.ReadWrite.All is only needed once "Send Hawk AI blocks to Defender" is on.
+  if (row.part === "indicators" && row.status === "off") {
+    return { tone: "off", text: row.granted === true ? "Granted; sending Hawk AI blocks to Defender is off" : "Needed only to send Hawk AI blocks to Defender (off)" };
+  }
+  if (row.part === "indicators" && row.status === "on" && row.granted === true) return { tone: "ok", text: "Granted; Hawk AI blocks are sent to Defender" };
   if (row.granted === false) return { tone: "missing", text: row.required ? "Not granted: add it and grant admin consent" : "Not granted (optional)" };
   if (row.status === "failed") return { tone: "missing", text: "Granted, but the last read failed (see the pull message)" };
   if (row.status === "partial") return { tone: "partial", text: "Read in part: the rest follows on the next pulls" };

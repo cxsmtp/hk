@@ -1,5 +1,5 @@
 /* Made by scripts/gen-light-theme.mjs from the colour classes in src/: do not edit by hand. The light look of the
-   pages written for the dark one (842 classes). */
+   pages written for the dark one (844 classes). */
 :root[data-theme="light"] .accent-cyan-300 { accent-color: #0e7490; }
 :root[data-theme="light"] .accent-cyan-400 { accent-color: #0e7490; }
 :root[data-theme="light"] .bg-\[\#030612\]\/60 { background-color: rgba(15, 23, 42, 0.4); }
@@ -378,6 +378,7 @@
 :root[data-theme="light"] .border-\[\#151b28\] { border-color: #e2e8f0; }
 :root[data-theme="light"] .border-\[\#1a1f30\] { border-color: #e2e8f0; }
 :root[data-theme="light"] .border-\[\#1b2131\] { border-color: #e2e8f0; }
+:root[data-theme="light"] .border-\[\#1c2333\] { border-color: #e2e8f0; }
 :root[data-theme="light"] .border-\[\#1d2432\] { border-color: #e2e8f0; }
 :root[data-theme="light"] .border-\[\#1e2433\] { border-color: #e2e8f0; }
 :root[data-theme="light"] .border-\[\#20283a\] { border-color: #bac8e8; }
@@ -453,6 +454,7 @@
 :root[data-theme="light"] .border-cyan-200\/5 { border-color: rgba(34, 211, 238, 0.5); }
 :root[data-theme="light"] .border-cyan-200\/60 { border-color: rgba(34, 211, 238, 0.6); }
 :root[data-theme="light"] .border-cyan-200\/70 { border-color: rgba(34, 211, 238, 0.7); }
+:root[data-theme="light"] .border-cyan-300 { border-color: #22d3ee; }
 :root[data-theme="light"] .border-cyan-300\/10 { border-color: rgba(34, 211, 238, 0.5); }
 :root[data-theme="light"] .border-cyan-300\/15 { border-color: rgba(34, 211, 238, 0.5); }
 :root[data-theme="light"] .border-cyan-300\/20 { border-color: rgba(34, 211, 238, 0.5); }

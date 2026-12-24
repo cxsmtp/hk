@@ -1096,6 +1096,15 @@ def run_connector_once(
         metadata["pull_state"] = pull_result.state
         connector.metadata_json = metadata
 
+    # Microsoft Defender: when "Send Hawk AI blocks to Defender" is on, bring Defender's custom indicators in line with
+    # Hawk AI's decisions (app/services/defender_indicator_service.py). The first sync, and any sync that changes more
+    # than the preview threshold, waits for an administrator's approval; a failure is kept on the connector.
+    if provider_key == "microsoft_defender" and pull_result.status in {"success", "partial"}:
+        from app.services.defender_indicator_service import sync_after_pull
+
+        with connector_scope(tenant_id=tenant_id, connector=connector.name or provider_key, connector_id=connector.id):
+            sync_after_pull(db, connector=connector, secrets=secrets, destination_policy=policy)
+
     if pull_result.status in {"success", "partial"}:
         connector.status = "active"
     elif pull_result.status == "stub":

@@ -989,6 +989,175 @@ def list_connector_items(
     return list_items(db, tenant_id=ctx.tenant.id, connector_id=row.id, item_type=item_type, severity=severity, limit=limit, offset=offset)
 
 
+# ── Microsoft Defender: enforcement (custom indicators) and coverage (HK-00.03.72) ────────────────────────────────
+
+
+class DefenderIndicatorSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool | None = None
+    block: bool | None = None
+    warn: bool | None = None
+    audit: bool | None = None
+    expiry_days: int | None = None
+    device_groups: list[str] | str | None = None
+    generate_alert: bool | None = None
+    preview_threshold: int | None = None
+
+
+class DefenderIndicatorSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: The plan_hash of the preview the administrator approved (needed for the first sync and for big changes).
+    approved_plan: str | None = Field(default=None, max_length=64)
+
+
+def _defender_connector(db: Session, ctx: TenantContext, connector_id: str) -> Connector:
+    row = db.scalar(select(Connector).where(Connector.id == connector_id, Connector.tenant_id == ctx.tenant.id))
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connector not found")
+    if (row.provider_key or row.connector_type) != "microsoft_defender":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only a Microsoft Defender connector has this.")
+    return row
+
+
+@router.get("/connectors/{connector_id}/defender/indicators")
+def defender_indicators_view(
+    connector_id: str,
+    ctx: TenantContext = Depends(require_permission("monitoring.view")),
+    db: Session = Depends(get_db),
+):
+    """The indicator settings, what Hawk AI has in Defender (its own indicators only), and the last sync."""
+
+    from app.services.defender_indicator_service import overview
+
+    return overview(db, connector=_defender_connector(db, ctx, connector_id))
+
+
+@router.put("/connectors/{connector_id}/defender/indicators/settings")
+def defender_indicators_settings(
+    connector_id: str,
+    payload: DefenderIndicatorSettings,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    from app.services.defender_indicator_service import clean_settings, overview
+
+    row = _defender_connector(db, ctx, connector_id)
+    current = dict((row.config or {}).get("defender_indicators") or {})
+    try:
+        merged = clean_settings(payload.model_dump(exclude_unset=True), current)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    row.config = {**(row.config or {}), "defender_indicators": merged}
+    write_audit_log(
+        db,
+        tenant_id=ctx.tenant.id,
+        actor_user_id=(ctx.user.id if ctx.user is not None else None),
+        actor_type="human",
+        action="defender.indicators.settings",
+        resource_type="connector",
+        resource_id=row.id,
+        payload={"before": current, "after": merged},
+    )
+    db.commit()
+    db.refresh(row)
+    return overview(db, connector=row)
+
+
+@router.post("/connectors/{connector_id}/defender/indicators/preview")
+def defender_indicators_preview(
+    connector_id: str,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    """What a sync would add, change and remove in Defender now. Sends nothing."""
+
+    from app.services.defender_indicator_service import preview
+
+    row = _defender_connector(db, ctx, connector_id)
+    body = preview(db, connector=row)
+    db.commit()
+    return body
+
+
+@router.post("/connectors/{connector_id}/defender/indicators/sync")
+def defender_indicators_sync(
+    connector_id: str,
+    payload: DefenderIndicatorSyncRequest,
+    ctx: TenantContext = Depends(require_permission("monitoring.manage")),
+    db: Session = Depends(get_db),
+):
+    """Send Hawk AI's decisions to Defender now. The first sync, and one that changes more than the preview threshold,
+    needs the plan_hash of the preview the administrator approved."""
+
+    from app.services.connector_activity import connector_scope
+    from app.services.connector_secret_service import decrypt_connector_secrets
+    from app.services.defender_indicator_service import IndicatorSyncError, sync
+    from app.services.integration_connector_service import validate_monitoring_connector_destination
+
+    row = _defender_connector(db, ctx, connector_id)
+    try:
+        policy = validate_monitoring_connector_destination(provider_key="microsoft_defender", connector_config=dict(row.config or {}))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    try:
+        with connector_scope(tenant_id=ctx.tenant.id, connector=row.name or "microsoft_defender", connector_id=row.id):
+            result = sync(
+                db,
+                connector=row,
+                secrets=decrypt_connector_secrets(row.encrypted_secrets),
+                destination_policy=policy,
+                approved_plan=payload.approved_plan,
+                actor_user_id=(ctx.user.id if ctx.user is not None else None),
+            )
+    except IndicatorSyncError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.message) from exc
+    db.commit()
+    return result
+
+
+@router.get("/connectors/{connector_id}/defender/coverage")
+def defender_coverage_view(
+    connector_id: str,
+    include_servers: bool = False,
+    platform: str | None = Query(default=None, pattern="^(windows|macos)$"),
+    search: str | None = Query(default=None, max_length=128),
+    format: str | None = Query(default=None, pattern="^(json|csv)$"),
+    ctx: TenantContext = Depends(require_permission("monitoring.view")),
+    db: Session = Depends(get_db),
+):
+    """"N of M active Defender devices have Hawk AI", and the active Windows and macOS devices without it
+    (?format=csv for a spreadsheet)."""
+
+    from fastapi.responses import Response
+
+    from app.services.defender_coverage_service import coverage, coverage_csv
+
+    row = _defender_connector(db, ctx, connector_id)
+    result = coverage(db, connector=row, include_servers=include_servers, platform=platform, search=search, limit=5000 if format == "csv" else 500)
+    if format == "csv":
+        return Response(
+            content=coverage_csv(result),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="defender-devices-without-hawk-ai.csv"', "Cache-Control": "no-store"},
+        )
+    return result
+
+
+@router.get("/defender/coverage")
+def defender_coverage_for_rollout(
+    include_servers: bool = False,
+    ctx: TenantContext = Depends(require_permission("monitoring.view")),
+    db: Session = Depends(get_db),
+):
+    """The rollout page's line: coverage of the first Defender connector with devices, or null without one."""
+
+    from app.services.defender_coverage_service import coverage_for_tenant
+
+    return {"coverage": coverage_for_tenant(db, tenant_id=ctx.tenant.id, include_servers=include_servers)}
+
+
 @router.patch("/connectors/{connector_id}", response_model=ConnectorResponse)
 def update_connector(
     connector_id: str,

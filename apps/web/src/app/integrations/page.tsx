@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";
 import { ConnectorControlRoom } from "@/components/integrations/connector-control-room";
+import { DefenderConsole } from "@/components/integrations/defender-console";
 import { DefenderPermissionList, DefenderPermissionStatus } from "@/components/integrations/defender-permissions";
 import { defenderStatusOf } from "@/lib/defender-status";
 import { DriveAgentAccessSection } from "@/components/integrations/drive-agent-access";
@@ -944,7 +945,7 @@ export default function IntegrationsPage() {
                   </div>
                   <div>
                     <label htmlFor="microsoft-private-key-pem" className="flex items-center gap-2 text-xs font-medium text-slate-400"><KeyRound className="h-3.5 w-3.5" /> Private key (PEM, unencrypted)</label>
-                    <textarea id="microsoft-private-key-pem" className="mt-1 h-28 w-full rounded-md border border-[#303a50] bg-[#0b1018] p-2 font-mono text-[10px] text-slate-200" value={microsoftPrivateKeyPem} onChange={(event) => setMicrosoftPrivateKeyPem(event.target.value)} placeholder="-----BEGIN PRIVATE KEY-----" spellCheck={false} autoComplete="off" />
+                    <textarea id="microsoft-private-key-pem" className="mt-1 h-28 w-full rounded-md border border-[#303a50] bg-[#0b1018] p-2 font-mono text-[10px] text-slate-200" value={microsoftPrivateKeyPem} onChange={(event) => setMicrosoftPrivateKeyPem(event.target.value)} placeholder="Paste the PEM private key (it starts with BEGIN PRIVATE KEY)" spellCheck={false} autoComplete="off" />
                     <p className="mt-1 text-[10px] leading-4 text-slate-500">Stored encrypted; Hawk AI signs a fresh ten-minute assertion with it for every sign-in and never shows it again.</p>
                   </div>
                 </div>
@@ -990,7 +991,11 @@ export default function IntegrationsPage() {
               ) : null}
               <p><span className="font-semibold text-slate-200">Microsoft Defender reads alerts and incidents through Microsoft Graph,</span> and devices, AI apps installed on them, their vulnerabilities and endpoint alerts through the Defender for Endpoint API, with the same app registration. Add these <span className="font-semibold text-slate-200">application</span> permissions, then <span className="font-semibold text-slate-200">Grant admin consent</span>. The permission profile above does not change what Defender asks for.</p>
               <DefenderPermissionList permissions={provider?.permissions} />
-              <DefenderPermissionStatus status={defenderStatusOf(microsoftRepairTarget)} />
+              {microsoftRepairTarget?.provider_key === "microsoft_defender" ? (
+                <DefenderConsole connector={microsoftRepairTarget} />
+              ) : (
+                <DefenderPermissionStatus status={defenderStatusOf(microsoftRepairTarget)} />
+              )}
             </div>
           ) : null}
           {formProblems.length ? <FormProblems problems={formProblems} /> : null}
@@ -1034,7 +1039,7 @@ export default function IntegrationsPage() {
                       onChange={(event) => setSetupValues((current) => ({ ...current, [field.key]: event.target.value }))}
                       spellCheck={false}
                       autoComplete="off"
-                      placeholder={setupRepairTarget ? "Saved; leave empty to keep" : field.placeholder || (field.key === "service_account_json" ? "{ \"type\": \"service_account\", … }" : "-----BEGIN PRIVATE KEY-----")}
+                      placeholder={setupRepairTarget ? "Saved; leave empty to keep" : field.placeholder || (field.key === "service_account_json" ? "{ \"type\": \"service_account\", … }" : "Paste the PEM private key")}
                     />
                   ) : (
                     <Input

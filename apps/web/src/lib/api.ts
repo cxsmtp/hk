@@ -10,6 +10,7 @@ import type { AiUseNoticeBody, AiUseNoticeSettings } from "@/lib/ai-use-notice";
 import type { AiConnectorAttempt, AiConnectorPolicyBody, AiConnectorPolicyView } from "@/lib/ai-connector-policy";
 import type { TopicPolicyBody, TopicPolicySettings, TopicPolicyTestResult } from "@/lib/topic-policies";
 import type { CreatedToken, DeviceListing, EnrollmentToken, RolloutInfo } from "@/lib/extension-devices";
+import type { DefenderCoverage, IndicatorOverview, IndicatorPreview, IndicatorSettings, IndicatorSyncResult } from "@/lib/defender-console";
 import type { AiSite, AiSiteInput, AiSitesView } from "@/lib/extension-ai-sites";
 import type { AppKeyCreated, AppKeyList, AppKey, ConnectionTestResult, ModelEndpoint, ModelEndpointInput, ModelEndpointResponse } from "@/lib/ai-system-connectivity";
 import type { AcmeStatus, HttpsCertificateReport, HttpsMode, HttpsStatus, UploadFile } from "@/lib/https-settings";
@@ -2778,6 +2779,19 @@ export const api = {
     params.set("offset", String(query.offset ?? 0));
     return request<ConnectorItemPage>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/items?${params.toString()}`);
   },
+  // Microsoft Defender: Hawk AI's blocks as custom indicators, and the devices without Hawk AI (lib/defender-console.ts).
+  defenderIndicators: (connectorId: string) => request<IndicatorOverview>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/indicators`),
+  saveDefenderIndicatorSettings: (connectorId: string, settings: Partial<IndicatorSettings>) =>
+    request<IndicatorOverview>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/indicators/settings`, { method: "PUT", body: JSON.stringify(settings) }),
+  previewDefenderIndicators: (connectorId: string) =>
+    request<IndicatorPreview>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/indicators/preview`, { method: "POST", body: "{}" }),
+  syncDefenderIndicators: (connectorId: string, approvedPlan?: string | null) =>
+    request<IndicatorSyncResult>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/indicators/sync`, { method: "POST", body: JSON.stringify({ approved_plan: approvedPlan ?? null }) }),
+  defenderCoverage: (connectorId: string, query = "") =>
+    request<DefenderCoverage>(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/coverage${query ? `?${query}` : ""}`),
+  exportDefenderCoverage: (connectorId: string, query: string) =>
+    requestBlob(`/monitoring/connectors/${encodeURIComponent(connectorId)}/defender/coverage?${query}`),
+  defenderRolloutCoverage: () => request<{ coverage: DefenderCoverage | null }>("/monitoring/defender/coverage"),
   updateConnector: (connectorId: string, payload: ConnectorUpdatePayload) =>
     request<Connector>(`/monitoring/connectors/${encodeURIComponent(connectorId)}`, { method: "PATCH", body: JSON.stringify(payload) }),
   /** Removes the connector and what it fetched (admins and owners; written to the audit log). */

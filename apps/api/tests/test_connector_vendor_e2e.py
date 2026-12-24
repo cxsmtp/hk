@@ -103,6 +103,13 @@ class Vendors:
         self.ms_assertions: list[str] = []  # client assertions received (certificate sign-in)
         self.mde_revoke_once = False  # the next Defender for Endpoint read answers 401 to the token it was sent
         self.mde_machines_next: str | None = None  # where /api/machines' first page says the next page is
+        # HK-00.03.72: custom indicators (POST /api/indicators/import, BatchDelete, DELETE /api/indicators/{id}).
+        self.mde_indicators: dict[str, dict[str, Any]] = {}  # Defender id -> indicator as submitted
+        self.mde_import_batches: list[list[dict[str, Any]]] = []
+        self.mde_refuse_values: dict[str, str] = {}  # indicatorValue -> failureReason Defender answers for it
+        self.mde_batch_deletes: list[list[str]] = []
+        self.mde_single_deletes: list[str] = []
+        self.mde_next_indicator_id = 1000
 
 
 VENDORS: Vendors
@@ -202,7 +209,58 @@ def _handler_factory(vendors: Vendors):
                         return self._send(403, {"error": {"code": "Forbidden", "message": "The application does not have any of the required application roles (AdvancedQuery.Read.All) to access the resource."}})
                     vendors.hunting_queries.append("mde:" + json.loads(self._raw or "{}").get("Query", ""))
                     return self._send(200, {"Schema": [], "Results": _hunting_rows()})
+                if parts.path in {"/api/indicators/import", "/api/indicators/BatchDelete"}:
+                    if "Ti.ReadWrite.All" not in roles:
+                        return self._send(403, {"error": {"code": "Forbidden", "message": "The application does not have any of the required application roles (Ti.ReadWrite.All) to access the resource."}})
+                    body = json.loads(self._raw or "{}")
+                    if parts.path == "/api/indicators/BatchDelete":
+                        ids = list(body.get("IndicatorIds") or [])
+                        if not ids or len(ids) > 500:
+                            return self._send(400, {"error": {"code": "BadRequest", "message": "IndicatorIds is empty or exceeds the size limit"}})
+                        vendors.mde_batch_deletes.append(ids)
+                        if any(i not in vendors.mde_indicators for i in ids):
+                            return self._send(404, {"error": {"code": "NotFound", "message": "Indicator not found"}})
+                        for i in ids:
+                            vendors.mde_indicators.pop(i, None)
+                        self.send_response(204)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return None
+                    batch = list(body.get("Indicators") or [])
+                    if len(batch) > 500:
+                        return self._send(400, {"error": {"code": "BadRequest", "message": "Up to 500 indicators per request"}})
+                    vendors.mde_import_batches.append(batch)
+                    answers = []
+                    for item in batch:
+                        value = item["indicatorValue"]
+                        if value in vendors.mde_refuse_values:
+                            answers.append({"id": None, "indicator": value, "isFailed": True, "failureReason": vendors.mde_refuse_values[value]})
+                            continue
+                        existing = next((k for k, v in vendors.mde_indicators.items() if v["indicatorValue"] == value and v["indicatorType"] == item["indicatorType"]), None)
+                        if existing is None:
+                            vendors.mde_next_indicator_id += 1
+                            existing = str(vendors.mde_next_indicator_id)
+                        vendors.mde_indicators[existing] = item
+                        answers.append({"id": existing, "indicator": value, "isFailed": False, "failureReason": None})
+                    return self._send(200, {"@odata.context": f"https://{host}/api/$metadata#Collection(microsoft.windowsDefenderATP.api.ImportIndicatorResult)", "value": answers})
                 return self._send(404, {"error": {"code": "NotFound", "message": "not found"}})
+            return self._send(404, {"error": "not found"})
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            host, parts = self._host(), urlsplit(self.path)
+            vendors.requests.append(("DELETE", host, parts.path))
+            roles = _roles(str(self.headers.get("Authorization") or ""), mde=vendors)
+            if _is_mde(host) and parts.path.startswith("/api/indicators/"):
+                if "Ti.ReadWrite.All" not in roles:
+                    return self._send(403, {"error": {"code": "Forbidden", "message": "Missing Ti.ReadWrite.All"}})
+                indicator_id = parts.path.rsplit("/", 1)[-1]
+                vendors.mde_single_deletes.append(indicator_id)
+                if vendors.mde_indicators.pop(indicator_id, None) is None:
+                    return self._send(404, {"error": {"code": "NotFound", "message": "Indicator not found"}})
+                self.send_response(204)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
             return self._send(404, {"error": "not found"})
 
         def do_GET(self) -> None:  # noqa: N802
