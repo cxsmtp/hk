@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.80 — pending
+## HK-00.03.80 — 2026-12-25 20:07 UTC
 
 **Install anywhere: every cloud, Kubernetes and your own hardware, not only one Linux machine.** Each option runs the same signed images; `deploy/INSTALL-OPTIONS.txt` (and docs.cyquake.com → Install options) helps you choose by size and by what your team already runs.
 
