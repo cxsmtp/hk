@@ -321,7 +321,15 @@ async def user_activity_middleware(request, call_next):
         if "json" in content_type.lower() and 0 < length <= 256 * 1024:
             fields = user_activity.body_fields(await request.body(), content_type)
     started = time.perf_counter()
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        # An unhandled error in a delegated session's request is still in both audit logs, as a 500.
+        actor = getattr(request.state, "activity_actor", None)
+        route = getattr(request.scope.get("route"), "path", "") or ""
+        if actor and actor.get("delegation_id") and route and method not in {"HEAD", "OPTIONS"}:
+            await run_in_threadpool(_record_delegated, {**actor, "method": method, "route": route, "status": 500, "fields": fields})
+        raise
     actor = getattr(request.state, "activity_actor", None)
     route = getattr(request.scope.get("route"), "path", "") or ""
     if actor and route and user_activity.should_record(method, route):

@@ -533,10 +533,21 @@ def _small(value: Any, depth: int = 0) -> bool:
     return False
 
 
+def _operator_elsewhere(db: Session, tenant_id: str, user: User) -> bool:
+    """A provider operator (HK-00.03.78) seen from a customer tenant's identity provider: that provider never renames,
+    re-addresses or turns off the account, only the membership it gave."""
+
+    if not getattr(user, "is_provider_operator", False):
+        return False
+    from app.services import provider_service
+
+    return tenant_id != provider_service.installation_tenant_id(db)
+
+
 def _sync_person(db: Session, tenant_id: str, user: User, identity: ScimIdentity) -> None:
     """The person's own name and email follow the identity provider when this tenant is their only one."""
 
-    if _other_tenants(db, tenant_id, user.id):
+    if _other_tenants(db, tenant_id, user.id) or _operator_elsewhere(db, tenant_id, user):
         return
     name = " ".join(p for p in (identity.given_name, identity.family_name) if p) or identity.display_name
     if name and name != user.full_name:
@@ -570,7 +581,7 @@ def deactivate(db: Session, tenant_id: str, user: User, identity: ScimIdentity) 
     now = utcnow()
     if membership is not None:
         try:
-            if _other_tenants(db, tenant_id, user.id):
+            if _other_tenants(db, tenant_id, user.id) or _operator_elsewhere(db, tenant_id, user):
                 iam_service.keep_an_owner(db, membership, user, remove=True)
                 identity.saved_role = membership.role
                 identity.saved_team_id = membership.team_id

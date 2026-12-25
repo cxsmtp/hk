@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.models.base import TimestampMixin, UUIDPrimaryKeyMixin
@@ -26,6 +26,14 @@ class ProviderDelegation(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __table_args__ = (
         Index("idx_provider_delegations_operator_status", "operator_user_id", "status"),
         Index("idx_provider_delegations_tenant_status", "tenant_id", "status"),
+        # One tenant at a time, even when two requests race (HK-00.03.78): one pending or active row per operator.
+        Index(
+            "uq_provider_delegations_operator_open",
+            "operator_user_id",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'active')"),
+            sqlite_where=text("status IN ('pending', 'active')"),
+        ),
     )
 
     operator_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)

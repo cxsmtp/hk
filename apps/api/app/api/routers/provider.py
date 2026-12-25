@@ -26,6 +26,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user
+from app.core.config import settings
 from app.core.rbac import require_permission
 from app.core.tenant import TenantContext
 from app.db.models.user import User
@@ -47,7 +48,17 @@ def require_provider_operator(user: Annotated[User, Depends(get_current_user)]) 
     return user
 
 
+def require_provider_operator_two_step(user: Annotated[User, Depends(require_provider_operator)]) -> User:
+    """Creating, suspending and reactivating tenants: like a delegated session, two-step sign-in is required
+    (``PROVIDER_REQUIRE_TWO_STEP``, on by default)."""
+
+    if settings.provider_require_two_step and user.mfa_enabled_at is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Turn on two-step sign-in for your account before changing tenants.")
+    return user
+
+
 Operator = Annotated[User, Depends(require_provider_operator)]
+OperatorWrite = Annotated[User, Depends(require_provider_operator_two_step)]
 TenantAdmin = Annotated[TenantContext, Depends(require_permission("settings.manage"))]
 
 
@@ -74,7 +85,7 @@ def overview(operator: Operator, db: Session = Depends(get_db)):
 
 
 @router.post("/provider/tenants")
-def create_tenant(operator: Operator, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+def create_tenant(operator: OperatorWrite, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
     allowed, retry_after = _limiter.check_and_consume(
         route_key="provider.tenants.create", tenant_id=operator.id, qps_limit=provider_service.CREATE_PER_HOUR, window_seconds=3600.0
     )
@@ -91,7 +102,7 @@ def create_tenant(operator: Operator, body: Annotated[dict[str, Any] | None, Bod
     return _ok(
         {
             "tenant": {"id": created.tenant.id, "name": created.tenant.name, "slug": created.tenant.slug},
-            "admin": {"email": created.admin.email, "existingAccount": created.existing_account},
+            "admin": {"email": created.admin.email},
             # Shown once, for the operator to hand to the customer's administrator; they must change it at first sign-in.
             "temporaryPassword": created.temporary_password,
         },
@@ -112,12 +123,12 @@ def _set_active(operator: User, tenant_id: str, body: dict[str, Any] | None, db:
 
 
 @router.post("/provider/tenants/{tenant_id}/suspend")
-def suspend(tenant_id: str, operator: Operator, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+def suspend(tenant_id: str, operator: OperatorWrite, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
     return _set_active(operator, tenant_id, body, db, False)
 
 
 @router.post("/provider/tenants/{tenant_id}/reactivate")
-def reactivate(tenant_id: str, operator: Operator, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+def reactivate(tenant_id: str, operator: OperatorWrite, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
     return _set_active(operator, tenant_id, body, db, True)
 
 

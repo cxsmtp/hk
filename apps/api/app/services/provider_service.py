@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -273,15 +274,23 @@ def request_session(db: Session, *, operator: User, tenant_id: str, reason: Any,
         audit(db, tenant_id=tenant.id, operator_id=operator.id, action="provider.request.refused", resource_type="tenant", resource_id=tenant.id, payload={"outcome": "refused", "reason": "access_never"})
         db.commit()
         raise ProviderRefusal(403, "This tenant does not allow provider access.")
+    # One request at a time per operator: the operator's row is locked where the database can (PostgreSQL), and a
+    # unique index on open rows refuses the loser of a race everywhere.
+    db.execute(select(User.id).where(User.id == operator.id).with_for_update())
     tidy(db, operator_id=operator.id)
     for other in db.scalars(
         select(ProviderDelegation).where(ProviderDelegation.operator_user_id == operator.id, ProviderDelegation.status.in_(("active", "pending")))
     ):
         _end(other, reason="replaced", by=operator.id)
         audit(db, tenant_id=other.tenant_id, operator_id=operator.id, action="provider.session.ended", resource_type="provider_delegation", resource_id=other.id, payload={"outcome": "ended", "reason": "replaced"})
+    db.flush()
     row = ProviderDelegation(operator_user_id=operator.id, tenant_id=tenant.id, reason=text, minutes=length, status="pending")
     db.add(row)
-    db.flush()
+    try:
+        with db.begin_nested():
+            db.flush()
+    except IntegrityError:
+        raise ProviderRefusal(409, "Another request of yours is being made at the same time. Try again.") from None
     if access == "always":
         _start(row, by=None)
         audit(db, tenant_id=tenant.id, operator_id=operator.id, action="provider.session.started", resource_type="provider_delegation", resource_id=row.id, payload={"outcome": "active", "reason": text, "minutes": length, "access": "always"})
@@ -473,7 +482,6 @@ class Created:
     tenant: Tenant
     admin: User
     temporary_password: str | None
-    existing_account: bool
 
 
 def create_tenant(db: Session, *, operator: User, body: dict[str, Any]) -> Created:
@@ -503,25 +511,23 @@ def create_tenant(db: Session, *, operator: User, body: dict[str, Any]) -> Creat
         raise ProviderRefusal(400, "The first administrator must be someone at the customer, not you.")
     admin_name = clean(body.get("adminName"), 120) or email.split("@")[0]
     existing = account_security.find_by_email(db, email)
-    if existing is not None and (existing.is_service_account or existing.is_provider_operator):
-        raise ProviderRefusal(409, "That address cannot be a tenant's first administrator.")
+    if existing is not None:
+        # Never someone who already has an account (a member of another tenant, an operator, an application key): they
+        # would become a new tenant's owner without agreeing to it. The tenant's own owner adds them later.
+        raise ProviderRefusal(409, "That address cannot be this tenant's first administrator. Use an address with no Hawk AI account; the tenant's owner can add others later.")
     activation_service.assert_may_add_tenant(db)
     tenant = Tenant(name=name, slug=slug, is_active=True, platform_mode=mode, provider_access="always", created_by_provider=True)
     db.add(tenant)
     db.flush()
-    temporary = None
-    if existing is None:
-        temporary = generate_password()
-        admin = User(email=email, full_name=admin_name, hashed_password=get_password_hash(temporary), is_active=True, must_change_password=True)
-        db.add(admin)
-        db.flush()
-    else:
-        admin = existing
+    temporary = generate_password()
+    admin = User(email=email, full_name=admin_name, hashed_password=get_password_hash(temporary), is_active=True, must_change_password=True)
+    db.add(admin)
+    db.flush()
     activation_service.assert_may_add_member(db, tenant.id)
     db.add(UserTenantRole(user_id=admin.id, tenant_id=tenant.id, role="owner"))
     db.flush()
-    audit(db, tenant_id=tenant.id, operator_id=operator.id, action="provider.tenant.created", resource_type="tenant", resource_id=tenant.id, payload={"name": name, "slug": slug, "protectionMode": mode, "adminEmail": email, "existingAccount": existing is not None})
-    return Created(tenant=tenant, admin=admin, temporary_password=temporary, existing_account=existing is not None)
+    audit(db, tenant_id=tenant.id, operator_id=operator.id, action="provider.tenant.created", resource_type="tenant", resource_id=tenant.id, payload={"name": name, "slug": slug, "protectionMode": mode, "adminEmail": email})
+    return Created(tenant=tenant, admin=admin, temporary_password=temporary)
 
 
 def set_active(db: Session, *, operator: User, tenant_id: str, active: bool) -> Tenant:
@@ -598,5 +604,24 @@ def record_delegated_request(db: Session, entry: dict[str, Any]) -> None:
             "status": entry.get("status"),
             "fields": list(entry.get("fields") or [])[:40],
             "outcome": "ok" if int(entry.get("status") or 0) < 400 else "refused",
+        },
+    )
+
+
+def record_delegated_intent(db: Session, entry: dict[str, Any]) -> None:
+    """A change asked for in a delegated session, written before the route runs (HK-00.03.78): if this cannot be
+    written, the change is not made (app/core/tenant.py answers 503). The outcome follows once answered."""
+
+    audit(
+        db,
+        tenant_id=str(entry.get("tenant_id") or "") or None,
+        operator_id=str(entry.get("user_id") or "") or None,
+        action="provider.delegated.intent",
+        resource_type="route",
+        resource_id=f"{entry.get('method', '')} {entry.get('route', '')}"[:128],
+        payload={
+            "delegationId": entry.get("delegation_id"),
+            "method": entry.get("method"),
+            "route": entry.get("route"),
         },
     )

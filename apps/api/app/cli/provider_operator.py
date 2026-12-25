@@ -51,6 +51,19 @@ def main(argv: list[str] | None = None, *, session_factory: Callable[[], Session
             print(f"! No account for {email}. Add the person to the server's own tenant first.", file=sys.stderr)
             return 1
         grant = args[0] == "grant"
+        from app.db.models.user import UserTenantRole
+
+        own = provider_service.installation_tenant_id(db)
+        memberships = list(db.scalars(select(UserTenantRole.tenant_id).where(UserTenantRole.user_id == user.id)))
+        if grant and (own not in memberships or any(t != own for t in memberships)):
+            # A customer tenant's admins or identity provider could otherwise manage (rename, reset) the operator's
+            # account: an operator is a member of the server's own tenant and nowhere else.
+            print(
+                f"! {email} must be a member of the server's own tenant and of no customer tenant. Remove them from"
+                " customer tenants first; they work there only through delegated sessions.",
+                file=sys.stderr,
+            )
+            return 1
         if bool(user.is_provider_operator) == grant:
             print(f"{email} is {'already' if grant else 'not'} a provider operator.")
             return 0
@@ -72,15 +85,8 @@ def main(argv: list[str] | None = None, *, session_factory: Callable[[], Session
             actor_type="system",
         )
         two_step_on = user.mfa_enabled_at is not None
-        from app.db.models.user import UserTenantRole
-
-        own = provider_service.installation_tenant_id(db)
-        elsewhere = [t for t in db.scalars(select(UserTenantRole.tenant_id).where(UserTenantRole.user_id == user.id)) if t != own]
         db.commit()
     print(f"{email} is {'now' if grant else 'no longer'} a provider operator.")
-    if grant and elsewhere:
-        print(f"  ! They are also a member of {len(elsewhere)} customer tenant(s): remove them there, so that they work in")
-        print("    customer tenants only through delegated sessions.")
     if grant and not two_step_on:
         print("  They must turn on two-step sign-in before they can work in a customer tenant.")
     return 0

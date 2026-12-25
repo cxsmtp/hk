@@ -56,11 +56,21 @@ def upgrade() -> None:
         )
         op.create_index("idx_provider_delegations_operator_status", "provider_delegations", ["operator_user_id", "status"])
         op.create_index("idx_provider_delegations_tenant_status", "provider_delegations", ["tenant_id", "status"])
+        # One tenant at a time, even when two requests race: at most one pending or active row per operator.
+        op.create_index(
+            "uq_provider_delegations_operator_open",
+            "provider_delegations",
+            ["operator_user_id"],
+            unique=True,
+            postgresql_where=sa.text("status IN ('pending', 'active')"),
+            sqlite_where=sa.text("status IN ('pending', 'active')"),
+        )
 
 
 def downgrade() -> None:
     inspector = sa.inspect(op.get_bind())
     if inspector.has_table("provider_delegations"):
+        op.drop_index("uq_provider_delegations_operator_open", table_name="provider_delegations")
         op.drop_index("idx_provider_delegations_tenant_status", table_name="provider_delegations")
         op.drop_index("idx_provider_delegations_operator_status", table_name="provider_delegations")
         op.drop_table("provider_delegations")

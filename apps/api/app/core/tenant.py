@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -109,6 +111,33 @@ DELEGATION_REFUSED: frozenset[tuple[str, str]] = frozenset(
         ("PATCH", "/settings/siem/streams/{stream_id}"),
         ("POST", "/settings/report-schedules"),
         ("PATCH", "/settings/report-schedules/{schedule_id}"),
+        # Deleting where the tenant's alerts, audit log and reports go, or how its identity provider removes leavers:
+        # a provider operator never silences the tenant's own outbound trail before working in it.
+        ("DELETE", "/settings/alerts/destinations/{destination_id}"),
+        ("DELETE", "/settings/siem/streams/{stream_id}"),
+        ("DELETE", "/settings/report-schedules/{schedule_id}"),
+        ("DELETE", "/sso/scim-tokens/{token_id}"),
+        ("DELETE", "/sso/group-mappings/{mapping_id}"),
+        # People and roles: a provider operator never adds an account (or lets one in) that would outlast the session,
+        # and never edits what a role may do (a harmless role given first, then widened).
+        ("POST", "/iam/people"),
+        ("POST", "/iam/people/{user_id}/approve"),
+        ("PUT", "/iam/roles/{role_id}"),
+        ("DELETE", "/iam/roles/{role_id}"),
+        # Other routes that hand out a credential that outlives the session: an MCP connection's app key and agent
+        # token, enrolment tokens, delegated and purpose capability tokens, workload credentials, prompt reveal rights.
+        ("POST", "/ai-systems/{ai_system_id}/mcp-connections"),
+        ("POST", "/ai-systems/{ai_system_id}/mcp-connections/{agent_id}/renew"),
+        ("POST", "/extension/enrollment-tokens"),
+        ("POST", "/ai-iam/delegate"),
+        ("POST", "/ai-iam/purpose-sessions"),
+        ("POST", "/endpoint-agent/enrollment-authorizations"),
+        ("POST", "/endpoint-agent/identities/{endpoint_id}/reenroll-authorizations"),
+        ("POST", "/endpoint-agent/msi-enrollment-tokens"),
+        ("POST", "/native-controls/integrations/{integration_id}/credentials"),
+        ("POST", "/user-visibility/access-grants"),
+        ("POST", "/user-visibility/prompts/{action_id}/reveal-grants"),
+        ("PUT", "/user-visibility/privacy-settings"),
         ("PUT", "/settings/provider-access"),
         ("POST", "/settings/provider-access/requests/{delegation_id}/approve"),
         ("POST", "/settings/provider-access/requests/{delegation_id}/deny"),
@@ -241,7 +270,38 @@ def require_tenant(
         pass
     if context.delegation is not None:
         _refuse_in_delegation(request)
+        _record_delegated_intent(request, context, current_user)
     return context
+
+
+_WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _record_delegated_intent(request: Request | None, context: TenantContext, current_user: User) -> None:
+    """A change in a delegated session is written to both audit logs before the route runs: when that write fails,
+    the change is refused (503) rather than made without a trace. Reads are recorded once answered (app/main.py)."""
+
+    if request is None or request.method.upper() not in _WRITE_METHODS:
+        return
+    from app.services import provider_service, user_activity
+
+    entry = {
+        "tenant_id": context.tenant.id,
+        "user_id": current_user.id,
+        "delegation_id": context.delegation.id,
+        "method": request.method.upper(),
+        "route": getattr(request.scope.get("route"), "path", "") or "",
+    }
+    try:
+        with user_activity.session_factory() as audit_db:
+            provider_service.record_delegated_intent(audit_db, entry)
+            audit_db.commit()
+    except Exception:  # any failure to write the trail refuses the change
+        logging.getLogger("app.provider").warning("A delegated change was refused: the audit log could not be written.", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The audit log could not be written, so this change was not made. Try again in a moment.",
+        ) from None
 
 
 def require_stream_tenant(

@@ -24,7 +24,7 @@ const message = (error: unknown) => errorMessageFrom(errorBody(error), "Somethin
 const num = (n: number | null | undefined) => (n ?? 0).toLocaleString("en");
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
 
-type Created = { tenant: { id: string; name: string; slug: string }; admin: { email: string; existingAccount: boolean }; temporaryPassword: string | null };
+type Created = { tenant: { id: string; name: string; slug: string }; admin: { email: string }; temporaryPassword: string };
 
 /**
  * The provider console (HK-00.03.78): every customer tenant with counts only (people against the licence's cap,
@@ -359,13 +359,9 @@ export default function ProviderConsolePage() {
           <div className="ftr-dialog-wrap" role="dialog" aria-modal="true" aria-label="Tenant created" data-ui="provider-created">
             <div className="ftr-dialog"><div className="db">
               <h2>{created.tenant.name} is ready</h2>
-              {created.temporaryPassword ? (
-                <p>
-                  Give {created.admin.email} this temporary password, by a channel other than email: <code>{created.temporaryPassword}</code>. It is shown once; they choose their own at the first sign-in.
-                </p>
-              ) : (
-                <p>{created.admin.email} already has an account and is now this tenant&apos;s owner.</p>
-              )}
+              <p>
+                Give {created.admin.email} this temporary password, by a channel other than email: <code>{created.temporaryPassword}</code>. It is shown once; they choose their own at the first sign-in.
+              </p>
               <div className="row">
                 <button type="button" className="btn" onClick={() => setCreated(null)}>Done</button>
               </div>
