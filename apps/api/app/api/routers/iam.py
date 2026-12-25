@@ -140,6 +140,13 @@ def manages_everywhere(db: Session, ctx: TenantContext, user: User) -> bool:
 
     if ctx.user is None:
         return False
+    # A provider operator's account (HK-00.03.78) is managed only from the server's own tenant: a customer tenant's
+    # admins never reset its password or two-step sign-in, nor change its email or access.
+    if getattr(user, "is_provider_operator", False):
+        from app.services import provider_service
+
+        if ctx.tenant.id != provider_service.installation_tenant_id(db):
+            return False
     for other in db.scalars(select(UserTenantRole).where(UserTenantRole.user_id == user.id, UserTenantRole.tenant_id != ctx.tenant.id)):
         mine = db.scalar(select(UserTenantRole).where(UserTenantRole.user_id == ctx.user.id, UserTenantRole.tenant_id == other.tenant_id))
         if mine is None:
@@ -258,6 +265,16 @@ def list_people(ctx: TenantContext = Depends(require_tenant), db: Session = Depe
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+#: A provider operator in a delegated session (HK-00.03.78) never gives a role that can let people in or change how they
+#: sign in: such a person would keep the provider's way in after the session ends.
+DELEGATION_UNGRANTABLE = frozenset({"users.manage", "roles.manage", "settings.manage", "security.sso"})
+
+
+def _delegation_may_grant(ctx: TenantContext, role: Any) -> None:
+    if ctx.delegation is not None and (role is None or role.key == "owner" or role.permissions & DELEGATION_UNGRANTABLE):
+        raise Refused(403, "A provider operator cannot give a role that manages people, roles, settings or sign-in. Ask the tenant's own admins.")
+
+
 def _check_team(db: Session, scope: Scope, team_id: Any) -> str | None:
     if team_id in (None, ""):
         return None
@@ -299,11 +316,21 @@ def add_person(
             raise Refused(400, "Choose a role.")
         if not iam_service.can_grant(ctx.permissions, ctx.role_key, role):
             raise Refused(403, "You cannot give a role with permissions you do not hold.")
+        _delegation_may_grant(ctx, role)
         team_id = _check_team(db, scope, body.get("teamId"))
         address = clean(body.get("email"), 254).lower()
         if not EMAIL.match(address):
             raise Refused(400, "Give a valid email address.")
         existing = account_security.find_by_email(db, address)
+        # A provider operator in a delegated session (HK-00.03.78) never gives themselves, or another provider
+        # operator, a membership: their access to a customer tenant is the delegated session only.
+        if ctx.delegation is not None and address == (ctx.user.email or "").lower():
+            raise Refused(403, "A provider operator cannot be added to a customer tenant. Work in it through a delegated session.")
+        if existing is not None and existing.is_provider_operator:
+            from app.services import provider_service
+
+            if ctx.tenant.id != provider_service.installation_tenant_id(db):
+                raise Refused(403, "A provider operator cannot be added to a customer tenant. Work in it through a delegated session.")
         if existing is not None and existing.is_service_account:
             raise Refused(409, "That address belongs to an application key, not a person.")
         if existing is not None and db.scalar(select(UserTenantRole.id).where(UserTenantRole.user_id == existing.id, UserTenantRole.tenant_id == ctx.tenant.id)) is not None:
@@ -357,6 +384,9 @@ def change_person(
             raise Refused(400, "Ask another Admin to change your own role or access.")
         changed: list[str] = []
         global_fields = [k for k in ("name", "email", "active") if k in body]
+        # In a delegated session (HK-00.03.78) a provider operator never changes where a person's sign-in goes.
+        if ctx.delegation is not None and "email" in body and clean(body.get("email"), 254).lower() != (user.email or "").lower():
+            raise Refused(403, "A provider operator cannot change a person's email address. Ask the tenant's own admins.")
         if global_fields:
             _everywhere(db, ctx, user)
         if body.get("role") is not None and str(body["role"]) != membership.role:
@@ -365,6 +395,7 @@ def change_person(
                 raise Refused(400, "Choose a role.")
             if not iam_service.can_grant(ctx.permissions, ctx.role_key, role):
                 raise Refused(403, "You cannot give a role with permissions you do not hold.")
+            _delegation_may_grant(ctx, role)
             iam_service.keep_an_owner(db, membership, user, new_role=role.key)
             membership.role = role.key
             changed.append("role")

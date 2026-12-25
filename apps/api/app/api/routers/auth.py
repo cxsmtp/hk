@@ -150,6 +150,8 @@ class MeResponse(BaseModel):
     version: str = APP_VERSION
     # Two-step sign-in for this person (https://docs.cyquake.com/t/people-and-access): {available, on, since, recoveryLeft, required}.
     two_step: dict[str, Any] | None = None
+    # A provider operator (HK-00.03.78): the console shows the provider console (/provider). The server decides there.
+    provider_operator: bool = False
 
 
 class SelectTenantResponse(AuthTokensResponse):
@@ -566,6 +568,7 @@ def me(current_user: Annotated[User, Depends(get_current_user)], db: Session = D
         password_from_installer=first_run_service.holds_installer_password(current_user),
         terms=terms_service.describe(db, current_user),
         two_step=two_step,
+        provider_operator=bool(getattr(current_user, "is_provider_operator", False)),
     )
 
 

@@ -23,6 +23,8 @@ export const SETTINGS_GROUPS = [
       { href: "/settings/roles", label: "Roles & permissions" },
       { href: "/settings/signin", label: "Sign-in" },
       { href: "/settings/provisioning", label: "Provisioning (SCIM)" },
+      // Whether the service provider may work in this tenant, and its sessions (apps/api/app/api/routers/provider.py).
+      { href: "/settings/provider-access", label: "Provider access" },
     ],
   },
   {
@@ -96,6 +98,8 @@ export const SETTINGS_PERMISSIONS = {
   "/settings/signin": ["security.sso"],
   // SCIM tokens and identity-provider group mappings (apps/api/app/api/routers/sso.py): as Single sign-on.
   "/settings/provisioning": ["security.sso"],
+  // Always, approval or never, and approving or ending a provider operator's session: owners and admins.
+  "/settings/provider-access": ["settings.manage"],
   "/settings/activation": ["activation.manage"],
   "/settings/audit": ["audit.view"],
   "/settings/connector-activity": ["audit.view"],

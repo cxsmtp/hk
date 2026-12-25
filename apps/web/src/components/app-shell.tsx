@@ -11,6 +11,7 @@ import { LicenceBanner } from "@/components/licence-banner";
 import { ModuleNotLicensed, useLicensedModules } from "@/components/licence-modules";
 import { BackupNotice } from "@/components/backup-notice";
 import { IntegrityNotice } from "@/components/integrity-notice";
+import { ProviderBanner } from "@/components/provider-banner";
 import { MobileLifecycleNav } from "@/components/mobile-lifecycle-nav";
 import { SettingsNav } from "@/components/settings-nav";
 import { SectionTabs } from "@/components/section-tabs";
@@ -65,6 +66,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <ResponsiveTables />
       <Sidebar />
       <main className="min-w-0 flex-1 overflow-x-clip">
+        {/* A provider operator working in a customer tenant: whose tenant, until when, and Leave (HK-00.03.78). */}
+        <ProviderBanner />
         <LicenceBanner />
         <BackupNotice />
         <IntegrityNotice />

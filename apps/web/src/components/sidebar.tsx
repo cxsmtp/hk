@@ -14,6 +14,7 @@ import {
   Plug,
   Rocket,
   Settings,
+  Building2,
   ShieldCheck,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -32,6 +33,7 @@ import { BrandLogo } from "@/components/brand-logo";
 import { useBranding } from "@/lib/settings-console";
 import { moduleForConsolePath, moduleLicensed } from "@/lib/licence";
 import { useLicensedModules } from "@/components/licence-modules";
+import { api } from "@/lib/api";
 
 const SIDEBAR_COLLAPSE_KEY = "hawk_ui_sidebar_collapsed";
 
@@ -56,6 +58,22 @@ export function Sidebar() {
   const inSettings = pathname.startsWith("/settings/");
   // Menu items of a module the licence leaves out are greyed, with "Not licensed" (https://docs.cyquake.com/t/licence).
   const modules = useLicensedModules();
+  // The provider console, for provider operators only (the API answers 404 to anyone else).
+  const [providerOperator, setProviderOperator] = useState(false);
+  const inProvider = pathname.startsWith("/provider");
+
+  useEffect(() => {
+    let live = true;
+    api
+      .me()
+      .then((me) => {
+        if (live) setProviderOperator(me?.provider_operator === true);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -204,6 +222,29 @@ export function Sidebar() {
             </div>
           );
         })}
+        {providerOperator ? (
+          <Link
+            href="/provider"
+            data-ui="sidebar-provider"
+            title={collapsed ? "Provider console" : undefined}
+            aria-current={inProvider ? "page" : undefined}
+            className={cn(
+              "group flex items-center rounded-xl transition",
+              collapsed ? "mx-auto h-11 w-11 justify-center" : "gap-3 px-3 py-2.5",
+              inProvider
+                ? "bg-orange-400/[0.11] text-orange-200 shadow-[inset_0_0_0_1px_rgba(251,146,60,0.15)]"
+                : "text-slate-400 hover:bg-white/[0.04] hover:text-slate-100",
+            )}
+          >
+            <Building2 className={cn("h-[18px] w-[18px] shrink-0", inProvider && "text-orange-300")} strokeWidth={1.8} />
+            {!collapsed ? (
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">Provider console</span>
+                <span className="mt-0.5 block truncate text-[11px] text-slate-600 group-hover:text-slate-500">Customer tenants and their health</span>
+              </span>
+            ) : null}
+          </Link>
+        ) : null}
         {/* FTR: Settings in the main menu, after the areas; open (and marked) on every Settings page. */}
         <Link
           href={SETTINGS_ENTRY.href}

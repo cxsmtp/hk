@@ -25,6 +25,7 @@ from app.api.routers import integrations_m365
 from app.api.routers import output_guardrails
 from app.api.routers import ai_connectors
 from app.api.routers import extension_devices
+from app.api.routers import provider as provider_console
 from app.api.routers import extension_ai_sites
 from app.api.routers import value_reports
 from app.api.routers import notifications
@@ -337,7 +338,23 @@ async def user_activity_middleware(request, call_next):
             "ms": (time.perf_counter() - started) * 1000,
         }
         await run_in_threadpool(_record_activity, entry)
+    # A provider operator's delegated session (HK-00.03.78): every request, reads included, in the tenant's audit log
+    # and the provider's (app/services/provider_service.py).
+    if actor and actor.get("delegation_id") and route and method not in {"HEAD", "OPTIONS"}:
+        delegated = {**actor, "method": method, "route": route, "status": response.status_code, "fields": fields}
+        await run_in_threadpool(_record_delegated, delegated)
     return response
+
+
+def _record_delegated(entry: dict) -> None:
+    from app.services import provider_service
+
+    try:
+        with user_activity.session_factory() as db:
+            provider_service.record_delegated_request(db, entry)
+            db.commit()
+    except Exception:  # logged, never fails the request that was already answered
+        logging.getLogger("app.provider").warning("A delegated request could not be written to the audit log.", exc_info=True)
 
 
 def _record_activity(entry: dict) -> None:
@@ -885,6 +902,7 @@ def health_schema():
 app.include_router(auth.router)
 app.include_router(sign_in.router)
 app.include_router(iam.router)
+app.include_router(provider_console.router)
 app.include_router(sso.router)
 app.include_router(scim.router)
 app.include_router(licence.router)

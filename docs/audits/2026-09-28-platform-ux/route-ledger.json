@@ -2591,5 +2591,43 @@
     "notes": "Settings → Provisioning (SCIM) (People): the SCIM 2.0 base URL, tokens made, shown once, revoked and with their last use, and identity provider groups mapped to teams and roles (app/api/routers/sso.py, app/api/routers/scim.py). Covered by apps/web/tests/settings-shell.test.mjs and apps/api/tests/test_scim_provisioning.py and test_sso_settings_and_groups.py; not yet observed in a browser.",
     "desktop": "not-observed",
     "mobile": "not-observed"
+  },
+  {
+    "route": "/provider",
+    "file": "apps/web/src/app/provider/page.tsx",
+    "owner": "W3",
+    "local_views": [],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-observed",
+      "unavailable": "not-observed",
+      "stale": "not-applicable"
+    },
+    "notes": "Provider console (HK-00.03.78): customer tenants with counts only (people against the licence cap, browsers, endpoints, open critical, connector errors, last activity), filters, new tenant, suspend and reactivate with confirmation, enter a tenant with a reason through a delegated session, and the provider audit log (app/api/routers/provider.py). Provider operators only: the API answers 404 to anyone else and the sidebar link is shown only to them. Covered by apps/web/tests/provider-console.test.mjs and apps/api/tests/test_provider_console.py; not yet observed in a browser.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
+  },
+  {
+    "route": "/settings/provider-access",
+    "file": "apps/web/src/app/settings/provider-access/page.tsx",
+    "owner": "W3",
+    "local_views": [],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-observed",
+      "unavailable": "not-observed",
+      "stale": "not-applicable"
+    },
+    "notes": "Settings → Provider access (People, HK-00.03.78): always, require approval or never; approve or deny requests, end sessions in force, recent sessions (app/api/routers/provider.py). Owners and admins (settings.manage); read-only to a provider operator in a delegated session. Covered by apps/web/tests/provider-console.test.mjs and apps/api/tests/test_provider_console.py; not yet observed in a browser.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
   }
 ]

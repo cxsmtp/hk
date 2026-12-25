@@ -641,6 +641,13 @@ def create_user(db: Session, token: ScimToken, body: Any, base: str) -> dict[str
     user = account_security.find_by_email(db, email)
     if user is not None and user.is_service_account:
         raise ScimError(409, "That address belongs to an application key's service principal.", "uniqueness")
+    # A provider operator (HK-00.03.78) works in a customer tenant only through a delegated session, never as a member
+    # an identity provider adds (and then manages: turns off, renames).
+    if user is not None and getattr(user, "is_provider_operator", False):
+        from app.services import provider_service
+
+        if tenant_id != provider_service.installation_tenant_id(db):
+            raise ScimError(409, "That address cannot be provisioned in this tenant.", "uniqueness")
     identity = _identity(db, tenant_id, user.id) if user is not None else None
     if user is not None and _membership(db, tenant_id, user.id) is not None and not _deleted(identity):
         raise ScimError(409, f"{mask_email(email)} is already a user of this tenant.", "uniqueness")

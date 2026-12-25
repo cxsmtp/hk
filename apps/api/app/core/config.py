@@ -224,6 +224,9 @@ class Settings(BaseSettings):
     # How long one process reuses the licence state it read (app/services/activation_service.py read_product) before
     # reading it again. A licence imported or removed in this process applies at once; in another process within this.
     licence_cache_seconds: float = 5.0
+    # The provider console (HK-00.03.78): a provider operator must have two-step sign-in on before asking for a
+    # delegated session in a customer tenant (PROVIDER_REQUIRE_TWO_STEP=false turns this off, for a lab only).
+    provider_require_two_step: bool = True
     # Requests inside the application at once (app/core/admission.py): fewer than the request threads (40) and the
     # database connections (db_pool_size + db_max_overflow), so a request inside never waits for either for long.
     max_concurrent_requests: int = 32
