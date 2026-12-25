@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.78 — pending
+## HK-00.03.78 — 2026-12-25 17:03 UTC
 
 **A provider console over customer tenants.** A service provider running one Hawk AI server for several customers can now see every tenant's health in one place, make tenants, suspend and reactivate them, and work in one customer's tenant at a time through a delegated session. The session has a reason, ends on its own, can be ended by the customer, and every request in it is recorded in the customer's audit log and the provider's.
 
