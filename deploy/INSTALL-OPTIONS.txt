@@ -23,6 +23,13 @@ Every option runs the same signed images (ghcr.io/cxsmtp/hk-*). Pick by size and
 Sizes: up to 200 people on 4 vCPU / 16 GB; above that, Kubernetes with managed PostgreSQL and Redis
 (https://docs.cyquake.com/t/sizing has the tested numbers).
 
+The same protections on every option: HTTPS only (80 only redirects and answers Let's Encrypt), no SSH from the
+internet (Session Manager, IAP, Entra ID / Run Command), encrypted disks kept when the machine is replaced, the data
+services on private addresses only, and the first administrator's password never in a central log. On Kubernetes, pods
+cannot reach the cloud's instance metadata service, the visitor's address is believed only from your proxies, the
+data services' connection strings come from files (never a command line), and updates go forward only (helm upgrade;
+restore with restore.file).
+
 Not supported, and why:
   - Serverless containers (Azure Container Apps / Container Instances, AWS Fargate / App Runner, Google Cloud Run):
     Hawk AI keeps a database, scheduled jobs, a scheduler that must run exactly once and shared files; these services

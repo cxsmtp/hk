@@ -21,6 +21,10 @@ variable "name" {
 variable "hawk_host" {
   description = "The name people use to reach Hawk AI (DNS points at the static address)."
   type        = string
+  validation {
+    condition     = can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.hawk_host))
+    error_message = "hawk_host must be a lower-case DNS name such as hawk.example.com."
+  }
 }
 
 variable "hawk_version" {
@@ -46,6 +50,7 @@ variable "allowed_cidrs" {
 }
 
 variable "public_ip" {
-  type    = bool
-  default = true
+  description = "A static public address. Without one, Hawk AI is reached on its private address (VPN, Interconnect, or a load balancer you add) and goes out through Cloud NAT."
+  type        = bool
+  default     = true
 }

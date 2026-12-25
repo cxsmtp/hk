@@ -3,8 +3,9 @@
 #   helm install hawk deploy/helm/hawk-ai -n hawk --create-namespace \
 #     --set host=hawk.example.com --set ingress.tls.secretName=hawk-tls
 #
-# The first start prints the administrator's sign-in once, in one API pod's log:
-#   kubectl -n hawk logs -l app.kubernetes.io/component=api --tail=-1 | grep -B2 -A8 '======'
+# The first administrator's password is kept in a file on the data volume, never printed in a log (cluster logs are
+# often collected centrally, and whoever reads them could sign in first):
+#   kubectl -n hawk exec deploy/hawk-hawk-ai-api -c api -- cat /data/first-admin-password.txt   (email: admin@hawk.local)
 # Update: helm upgrade hawk deploy/helm/hawk-ai -n hawk --reuse-values --set image.tag=<version>
 # (Settings → Updates cannot replace pods; it shows the versions available.)
 
@@ -36,6 +37,18 @@ ingress:
 # LoadBalancer Service with your cloud's TLS listener in front).
 proxyService:
   type: ClusterIP
+  annotations: {}
+  # With type LoadBalancer: Local keeps the visitor's own address (the sign-in limits count per address). Cluster
+  # replaces it with a node's address, so everyone would share one limit.
+  externalTrafficPolicy: Local
+
+# Who may send the pods' service account (no Kubernetes API token is ever mounted in them). Its annotations are for your
+# cloud's workload identity, e.g. azure.workload.identity/client-id when a SecretProviderClass syncs the connection
+# strings from Key Vault (deploy/azure/aks.bicep's output workloadIdentityClientId), eks.amazonaws.com/role-arn, or
+# iam.gke.io/gcp-service-account.
+serviceAccount:
+  create: true
+  name: ""
   annotations: {}
 
 # Settings for the API, worker and beat (deploy/.env.example lists them all). Do not put passwords here: use
@@ -99,6 +112,9 @@ colocate: false
 
 api:
   replicas: 2
+  # The API believes the visitor's address only from these (the proxy pods; the network policy lets nothing else reach
+  # the API). The pod network's range: private ranges by default.
+  forwardedAllowIps: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"]
   # uvicorn processes per pod (about 750 MB each): 3 serve about 200 browsers on 4 cores.
   processes: 3
   resources:
@@ -114,6 +130,13 @@ proxy:
   resources:
     requests: { cpu: 100m, memory: 128Mi }
     limits: { memory: 512Mi }
+  # Who may tell the proxy the visitor's address (X-Forwarded-For): the ingress controller's or load balancer's
+  # addresses. The proxy reads the header from the right and takes the first address not in this list (so addresses a
+  # visitor adds themselves are ignored), then sends the API that one address only. The default (private ranges) suits
+  # an ingress controller inside the cluster with visitors on public addresses. When visitors come from private
+  # addresses too (an internal load balancer, a VPN), narrow it to the ingress controller's pod or subnet range, or
+  # their own addresses would be skipped. Empty: the header is ignored and the address the proxy sees is used.
+  trustedProxies: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"]
 worker:
   replicas: 1
   concurrency: 4
@@ -137,10 +160,37 @@ networkPolicy:
   enabled: true
   # Where the ingress controller runs, to limit who reaches the proxy; empty: any pod in the cluster.
   ingressFromNamespaceLabels: {}
+  # Address ranges outside the cluster's pods that reach the proxy directly: cloud load balancers that send traffic
+  # straight to pod addresses, and their health checks. Network policies only match pods, so without these such a load
+  # balancer is refused.
+  #   Google Cloud load balancer (ingress.className gce, container-native): ["130.211.0.0/22", "35.191.0.0/16"]
+  #   AWS Load Balancer Controller in IP mode (alb, or an NLB with ip targets): the VPC's range, e.g. ["10.0.0.0/16"]
+  #   Azure Application Gateway (AGIC): the gateway's subnet, e.g. ["10.70.6.0/24"]
+  #   proxyService.type LoadBalancer: the nodes' subnet (and the load balancer's range where it is not the nodes')
+  ingressFromCIDRs: []
+  # Pods may not reach the cloud's instance metadata service (169.254.169.254): it hands out the node's own cloud
+  # credentials. Hawk AI never needs it; other outbound traffic is allowed (connectors, mail, managed databases).
+  denyMetadataEgress: true
 
 podDisruptionBudget:
   enabled: true
 
+# For every pod of the release, PostgreSQL and Redis included. With colocate, the affinity is merged with the rule that
+# keeps api, worker, beat and migrate on one node.
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# Restore a backup (a restore staged in Settings → Backups cannot be applied while api, worker and beat run: they hold
+# the installation's lock). Copy the .hkbackup file into the backups folder of the data volume, then:
+#   helm upgrade hawk deploy/helm/hawk-ai -n hawk --reuse-values --set restore.file=/backups/<file>.hkbackup
+# api, worker and beat go to none and the migrate Job restores, then migrates. Then bring them back:
+#   helm upgrade hawk deploy/helm/hawk-ai -n hawk --reuse-values --set restore.file=
+# Updates go forward only: never helm rollback across versions (an older migrate Job cannot use a newer database, and
+# the older pods would wait for it for ever); to go back, restore the backup taken before the update.
+restore:
+  file: ""
+
+# Filestore and other NFS shares may not apply fsGroup. Where the pods cannot write the shared volume, this init
+# container (running as root, with only the CHOWN and FOWNER capabilities) gives the uid 1000 the folders once at start.
+fixSharedVolumePermissions: false

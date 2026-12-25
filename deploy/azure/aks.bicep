@@ -5,12 +5,17 @@
 //   - PostgreSQL 16 Flexible Server inside the virtual network (no public access, TLS required, 14 days of backups,
 //     zone-redundant high availability when asked);
 //   - Azure Cache for Redis on a private endpoint (TLS 1.2+ only, no plain port);
-//   - a Key Vault (RBAC, purge protection) holding the four connection strings the Helm chart needs.
+//   - a Key Vault (RBAC, purge protection) holding the connection strings, on a private endpoint; reachable from the
+//     internet only from the addresses in keyVaultAllowedIpRanges (none by default);
+//   - a workload identity (federated to the release's service account) that may read the Key Vault, for a
+//     SecretProviderClass. The nodes' own identities get no access to it: any pod can obtain a node identity's token.
+// The AKS API server answers only apiServerAuthorizedIpRanges (required).
 // Then install deploy/helm/hawk-ai on it (deploy/azure/README.txt has every command).
 //
 //   az group create -n hawk-ai -l westeurope
 //   az deployment group create -g hawk-ai -f deploy/azure/aks.bicep \
-//     -p postgresAdminPassword="$(openssl rand -hex 32)" deployerObjectId="$(az ad signed-in-user show --query id -o tsv)"
+//     -p postgresAdminPassword="$(openssl rand -hex 32)" deployerObjectId="$(az ad signed-in-user show --query id -o tsv)" \
+//     -p apiServerAuthorizedIpRanges='["203.0.113.10/32"]' keyVaultAllowedIpRanges='["203.0.113.10/32"]'
 
 targetScope = 'resourceGroup'
 
@@ -52,8 +57,16 @@ param postgresHighAvailability bool = false
 ])
 param redisCapacitySku string = 'C1'
 
-@description('Address ranges allowed to reach the AKS API server. Empty: any (it still needs Entra ID sign-in).')
-param apiServerAuthorizedIpRanges array = []
+@description('Address ranges allowed to reach the AKS API server (your office or VPN, and where you run kubectl and Helm). Required: the API server is never open to every address.')
+@minLength(1)
+param apiServerAuthorizedIpRanges array
+
+@description('Address ranges that may read the Key Vault from outside the virtual network (where you run the Helm install, to copy the connection strings). Empty: private endpoint only.')
+param keyVaultAllowedIpRanges array = []
+
+@description('Namespace and service account of the Helm release (helm install hawk … -n hawk makes hawk-hawk-ai): the workload identity is federated to it.')
+param kubernetesNamespace string = 'hawk'
+param kubernetesServiceAccount string = 'hawk-hawk-ai'
 
 var suffix = uniqueString(resourceGroup().id, name)
 var kvName = take('${name}kv${suffix}', 24)
@@ -260,15 +273,78 @@ resource kv 'Microsoft.KeyVault/vaults@2024-11-01' = {
     enableSoftDelete: true
     softDeleteRetentionInDays: 90
     enablePurgeProtection: true
+    publicNetworkAccess: empty(keyVaultAllowedIpRanges) ? 'Disabled' : 'Enabled'
+    networkAcls: {
+      defaultAction: 'Deny'
+      bypass: 'None'
+      ipRules: [for range in keyVaultAllowedIpRanges: {
+        value: range
+      }]
+    }
+  }
+}
+
+resource kvDns 'Microsoft.Network/privateDnsZones@2024-06-01' = {
+  name: 'privatelink.vaultcore.azure.net'
+  location: 'global'
+}
+
+resource kvDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = {
+  parent: kvDns
+  name: 'vnet'
+  location: 'global'
+  properties: {
+    registrationEnabled: false
+    virtualNetwork: {
+      id: vnet.id
+    }
+  }
+}
+
+resource kvPe 'Microsoft.Network/privateEndpoints@2024-05-01' = {
+  name: '${kvName}-pe'
+  location: location
+  properties: {
+    subnet: {
+      id: vnet.properties.subnets[2].id
+    }
+    privateLinkServiceConnections: [
+      {
+        name: 'vault'
+        properties: {
+          privateLinkServiceId: kv.id
+          groupIds: [
+            'vault'
+          ]
+        }
+      }
+    ]
+  }
+}
+
+resource kvPeDns 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-05-01' = {
+  parent: kvPe
+  name: 'default'
+  properties: {
+    privateDnsZoneConfigs: [
+      {
+        name: 'vault'
+        properties: {
+          privateDnsZoneId: kvDns.id
+        }
+      }
+    ]
   }
 }
 
 var pgUrl = 'postgresql+psycopg2://hawk:${postgresAdminPassword}@${pg.properties.fullyQualifiedDomainName}:5432/hawk?sslmode=require'
 var redisBase = 'rediss://:${redis.listKeys().primaryKey}@${redis.properties.hostName}:6380'
 
+// The administrator's connection string: used once, to create the least-privilege role hawk_app that Hawk AI connects
+// as (deploy/azure/README.txt). Hawk AI itself never needs the administrator.
 resource kvDatabaseUrl 'Microsoft.KeyVault/vaults/secrets@2024-11-01' = {
   parent: kv
-  name: 'database-url'
+  name: 'database-admin-url'
   properties: {
     value: pgUrl
   }
@@ -401,12 +477,30 @@ resource deployerKvReader 'Microsoft.Authorization/roleAssignments@2022-04-01' =
   }
 }
 
-// The cluster's Key Vault secrets provider may read them too (for a SecretProviderClass instead of kubectl).
-resource csiKvReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(kv.id, aks.id, 'csi-kv-secrets-user')
+// A SecretProviderClass reads the Key Vault as the release's own service account (workload identity), never as a node
+// identity: every pod on a node can obtain the node's managed identity tokens from the instance metadata service.
+resource workload 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: '${name}-workload'
+  location: location
+}
+
+resource workloadFederation 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2023-01-31' = {
+  parent: workload
+  name: 'hawk-release'
+  properties: {
+    issuer: aks.properties.oidcIssuerProfile.issuerURL
+    subject: 'system:serviceaccount:${kubernetesNamespace}:${kubernetesServiceAccount}'
+    audiences: [
+      'api://AzureADTokenExchange'
+    ]
+  }
+}
+
+resource workloadKvReader 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(kv.id, workload.id, 'kv-secrets-user')
   scope: kv
   properties: {
-    principalId: aks.properties.addonProfiles.azureKeyvaultSecretsProvider.identity.objectId
+    principalId: workload.properties.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')
   }
@@ -416,5 +510,6 @@ output aksName string = aks.name
 output keyVaultName string = kv.name
 output postgresHost string = pg.properties.fullyQualifiedDomainName
 output redisHost string = redis.properties.hostName
+output workloadIdentityClientId string = workload.properties.clientId
 output ingressClassName string = 'webapprouting.kubernetes.azure.com'
 output readWriteManyStorageClass string = 'azurefile-csi-premium'

@@ -8,7 +8,9 @@ VMware vSphere, Microsoft Hyper-V, Proxmox VE, Nutanix AHV, KVM, or a physical s
   2. Either give it deploy/cloud-init/hawk-appliance.yaml as cloud-init user data (vSphere: guestinfo / the VM's
      "cloud-init" option; Hyper-V and Proxmox: a NoCloud seed ISO; Nutanix: the guest customization script) after
      replacing @@HAWK_HOST@@, @@HAWK_IMAGE@@ (ghcr.io/cxsmtp/hk-appliance:<version>) and @@DATA_DEVICE@@ (usually
-     /dev/sdb), or install by hand:
+     /dev/sdb; better a stable name from /dev/disk/by-id; several names separated by spaces are tried in turn; "none"
+     keeps the data on the system disk on purpose). If the data disk is not found within 10 minutes, Hawk AI does not
+     start (systemctl status hawk-ai says why) instead of putting its data on the system disk. Or install by hand:
        sudo apt-get install -y podman
        sudo podman run -d --name hawk-ai --restart always -p 443:8443 -p 80:8080 -v hawk-ai:/data \
          --cap-drop ALL --cap-add CHOWN,DAC_OVERRIDE,FOWNER,SETUID,SETGID,KILL --security-opt no-new-privileges \
@@ -16,7 +18,9 @@ VMware vSphere, Microsoft Hyper-V, Proxmox VE, Nutanix AHV, KVM, or a physical s
          -e HAWK_HOST=hawk.example.com ghcr.io/cxsmtp/hk-appliance:latest
        (with cloud-init, a systemd unit starts it at boot; by hand, add one: podman generate systemd --new --name hawk-ai)
   3. Open 443 (and 80 for the redirect and Let's Encrypt) on your firewall; nothing else needs to come in.
-  4. Sign-in: sudo journalctl -u hawk-ai | grep -B2 -A8 '======'   (or: sudo podman logs hawk-ai)
+  4. Sign-in: sudo journalctl -u hawk-ai | grep -B2 -A8 '======'   (or: sudo podman logs hawk-ai). The system journal is
+     readable by administrators only; if you forward it to a central log service, set FIRST_ADMIN_PASSWORD_IN_LOG=false
+     and read the password from the data volume instead (/data/first-admin-password.txt in the container).
   Larger: deploy/install.sh (each service in its own container), or Kubernetes (deploy/helm/hawk-ai) on Rancher,
   OpenShift, Tanzu or kubeadm.
   Offline (no internet): podman save the images on a connected machine, podman load them on the server, and set

@@ -108,7 +108,15 @@ def test_only_https_is_served_and_the_api_believes_forwarded_headers_from_privat
     (ingress,) = [doc for doc in docs if doc["kind"] == "Ingress"]
     assert ingress["spec"]["tls"][0]["hosts"] == ["hawk.example.com"]
     caddyfile = next(doc for doc in docs if doc["kind"] == "ConfigMap" and doc["metadata"]["name"].endswith("-proxy"))["data"]["Caddyfile"]
-    assert "trusted_proxies static private_ranges" in caddyfile
+    # The visitor's address: X-Forwarded-For believed only from the listed proxies, read from the right, and replaced
+    # (not appended to) on the way to the API, which itself believes only the proxy's network.
+    assert "trusted_proxies static 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7" in caddyfile
+    assert "trusted_proxies_strict" in caddyfile and "client_ip_headers X-Forwarded-For" in caddyfile
+    assert caddyfile.count("reverse_proxy") == caddyfile.count("header_up X-Forwarded-For {client_ip}") > 0
+    api = next(doc for doc in docs if doc["kind"] == "Deployment" and doc["metadata"]["name"].endswith("-api"))
+    command = api["spec"]["template"]["spec"]["containers"][0]["command"]
+    allowed = command[command.index("--forwarded-allow-ips") + 1]
+    assert "*" not in allowed and allowed.split(",")[0] == "10.0.0.0/8"
     assert "Strict-Transport-Security" in caddyfile
     env = next(doc for doc in docs if doc["kind"] == "ConfigMap" and doc["metadata"]["name"].endswith("-env"))["data"]
     assert env["WEB_ORIGIN"] == "https://hawk.example.com"
@@ -142,6 +150,142 @@ def test_beat_runs_once_and_the_migration_runs_in_one_job() -> None:
             assert doc["spec"]["template"]["spec"]["initContainers"][0]["command"][-1].endswith("wait_for_schema.py")
 
 
+def caddyfile_of(docs: list[dict]) -> str:
+    return next(doc for doc in docs if doc["kind"] == "ConfigMap" and doc["metadata"]["name"].endswith("-proxy"))["data"]["Caddyfile"]
+
+
+def deployment(docs: list[dict], suffix: str) -> dict:
+    return next(doc for doc in docs if doc["kind"] in {"Deployment", "StatefulSet"} and doc["metadata"]["name"].endswith(suffix))
+
+
+def test_trusted_proxies_can_be_emptied_and_the_proxy_restarts_when_its_caddyfile_changes() -> None:
+    default = render(*SHAPES["bundled"])
+    narrowed = render(*SHAPES["bundled"], "--set", "proxy.trustedProxies={10.244.0.0/16}")
+    nobody = render(*SHAPES["bundled"], "--set", "proxy.trustedProxies=null")
+    assert re.search(r"trusted_proxies static 10\.244\.0\.0/16\s*\n", caddyfile_of(narrowed))
+    assert "trusted_proxies" not in caddyfile_of(nobody)  # no proxy believed: the TCP peer is the visitor
+    assert "header_up X-Forwarded-For {client_ip}" in caddyfile_of(nobody)
+    checksums = {deployment(docs, "-proxy")["spec"]["template"]["metadata"]["annotations"]["checksum/caddyfile"] for docs in (default, narrowed, nobody)}
+    assert len(checksums) == 3
+
+
+def test_the_proxy_is_ready_on_its_serving_port_and_keeps_the_visitor_address_on_a_load_balancer() -> None:
+    docs = render(*SHAPES["bundled"], "--set", "proxyService.type=LoadBalancer")
+    proxy = deployment(docs, "-proxy")["spec"]["template"]["spec"]["containers"][0]
+    assert proxy["readinessProbe"]["httpGet"] == {"path": "/.hawk/healthz", "port": "http"}
+    assert "handle /.hawk/healthz" in caddyfile_of(docs)
+    service = next(doc for doc in docs if doc["kind"] == "Service" and doc["metadata"]["name"].endswith("-proxy"))
+    assert service["spec"]["type"] == "LoadBalancer" and service["spec"]["externalTrafficPolicy"] == "Local"
+
+
+def test_load_balancer_ranges_reach_the_proxy_only_and_no_pod_reaches_instance_metadata() -> None:
+    docs = render(*SHAPES["bundled"], "--set", "networkPolicy.ingressFromCIDRs={130.211.0.0/22,35.191.0.0/16}")
+    policies = {doc["metadata"]["name"]: doc for doc in docs if doc["kind"] == "NetworkPolicy"}
+    sources = [peer for rule in policies["hawk-hawk-ai-proxy"]["spec"]["ingress"] for peer in rule["from"]]
+    assert {"ipBlock": {"cidr": "130.211.0.0/22"}} in sources and {"ipBlock": {"cidr": "35.191.0.0/16"}} in sources
+    for name in ("hawk-hawk-ai-api", "hawk-hawk-ai-web", "hawk-hawk-ai-postgres", "hawk-hawk-ai-redis"):
+        assert "ipBlock" not in str(policies[name]["spec"].get("ingress"))
+    metadata = policies["hawk-hawk-ai-no-metadata"]["spec"]
+    assert metadata["podSelector"]["matchLabels"]["app.kubernetes.io/instance"] == "hawk" and metadata["policyTypes"] == ["Egress"]
+    blocks = [peer["ipBlock"] for rule in metadata["egress"] for peer in rule["to"] if "ipBlock" in peer]
+    assert {"cidr": "0.0.0.0/0", "except": ["169.254.169.254/32"]} in blocks
+    assert {"cidr": "::/0", "except": ["fd00:ec2::254/128"]} in blocks
+
+
+def test_every_pod_runs_as_the_release_service_account_without_a_token() -> None:
+    docs = render(*SHAPES["bundled"], "--set", "serviceAccount.annotations.azure\\.workload\\.identity/client-id=x")
+    (account,) = [doc for doc in docs if doc["kind"] == "ServiceAccount"]
+    assert account["metadata"]["name"] == "hawk-hawk-ai" and account["automountServiceAccountToken"] is False
+    assert account["metadata"]["annotations"] == {"azure.workload.identity/client-id": "x"}
+    for name, spec in pod_specs(docs):
+        assert spec["serviceAccountName"] == "hawk-hawk-ai", name
+
+
+@pytest.mark.parametrize("host", ["Hawk.Example.com", "hawk", "a b.example.com", "hawk.example.com\"x", "-hawk.example.com", "hawk.example.com/x"])
+def test_a_host_that_is_not_a_dns_name_is_refused(host: str) -> None:
+    with pytest.raises(subprocess.CalledProcessError):
+        render("--set-string", f"host={host}", "--set", "ingress.tls.secretName=hawk-tls")
+
+
+def test_restore_stops_the_application_and_restores_in_the_migrate_job() -> None:
+    docs = render(*SHAPES["bundled"], "--set", "restore.file=/backups/x.hkbackup")
+    for suffix in ("-api", "-worker", "-beat"):
+        assert deployment(docs, suffix)["spec"]["replicas"] == 0, suffix
+    assert deployment(docs, "-web")["spec"]["replicas"] >= 1
+    (job,) = [doc for doc in docs if doc["kind"] == "Job"]
+    (restore,) = job["spec"]["template"]["spec"]["initContainers"]
+    assert restore["command"] == ["python", "-m", "app.cli.restore", "/backups/x.hkbackup", "--yes"]
+    assert job["spec"]["template"]["spec"]["containers"][0]["command"] == ["python", "-m", "app.cli.prestart"]
+    normal = render(*SHAPES["bundled"])
+    assert deployment(normal, "-api")["spec"]["replicas"] == 2 and deployment(normal, "-beat")["spec"]["replicas"] == 1
+    assert "roll forward" in text("deploy/helm/hawk-ai/values.yaml").lower() or "forward only" in text("deploy/helm/hawk-ai/values.yaml").lower()
+
+
+def test_shared_volume_permissions_fix_is_opt_in_and_minimal() -> None:
+    assert not [c for _, spec in pod_specs(render(*SHAPES["bundled"])) for c in spec.get("initContainers", []) if c["name"] == "fix-permissions"]
+    docs = render(*SHAPES["bundled"], "--set", "fixSharedVolumePermissions=true")
+    fixes = [c for _, spec in pod_specs(docs) for c in spec.get("initContainers", []) if c["name"] == "fix-permissions"]
+    assert fixes
+    for container in fixes:
+        context = container["securityContext"]
+        assert context["capabilities"] == {"drop": ["ALL"], "add": ["CHOWN", "FOWNER"]}
+        assert context["allowPrivilegeEscalation"] is False and context["readOnlyRootFilesystem"] is True
+
+
+def test_scheduling_applies_to_every_pod_and_colocate_keeps_the_users_affinity() -> None:
+    docs = render(
+        *SHAPES["one-node"],
+        "--set", "tolerations[0].key=dedicated", "--set", "tolerations[0].operator=Exists",
+        "--set", "nodeSelector.pool=hawk",
+        "--set", "affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key=zone",
+        "--set", "affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].operator=Exists",
+    )
+    for name, spec in pod_specs(docs):
+        if name.endswith("-migrate"):
+            continue
+        assert spec["tolerations"] == [{"key": "dedicated", "operator": "Exists"}], name
+        assert spec["nodeSelector"] == {"pool": "hawk"}, name
+        assert "nodeAffinity" in spec["affinity"], name
+    for suffix in ("-api", "-worker", "-beat"):
+        assert deployment(docs, suffix)["spec"]["template"]["spec"]["affinity"]["podAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"], suffix
+
+
+def test_redis_password_is_in_a_file_never_on_the_command_line() -> None:
+    import base64
+
+    docs = render(*SHAPES["bundled"])
+    redis = deployment(docs, "-redis")["spec"]["template"]["spec"]
+    container = redis["containers"][0]
+    assert container["args"] == ["/etc/hawk-redis/redis.conf"]
+    assert "REDIS_PASSWORD" not in str(container.get("command", "")) + str(container["args"])
+    assert "requirepass" not in str(container.get("command", "")) + str(container["args"])
+    (volume,) = [v for v in redis["volumes"] if v["name"] == "redis-conf"]
+    assert volume["secret"]["items"] == [{"key": "redis.conf", "path": "redis.conf"}]
+    secret = next(doc for doc in docs if doc["kind"] == "Secret" and doc["metadata"]["name"].endswith("-connections"))
+    conf = base64.b64decode(secret["data"]["redis.conf"]).decode()
+    password = base64.b64decode(secret["data"]["redis_password"]).decode()
+    assert f"requirepass {password}\n" in conf and 'rename-command FLUSHALL ""' in conf
+
+
+def test_the_first_administrator_password_never_goes_to_the_cluster_log() -> None:
+    env = next(doc for doc in render(*SHAPES["bundled"]) if doc["kind"] == "ConfigMap" and doc["metadata"]["name"].endswith("-env"))["data"]
+    assert env["FIRST_ADMIN_PASSWORD_IN_LOG"] == "false"
+    for path in ("deploy/helm/hawk-ai/templates/NOTES.txt", "deploy/helm/hawk-ai/README.txt", "deploy/aws/README.txt", "deploy/gcp/README.txt", "deploy/azure/README.txt"):
+        body = text(path)
+        assert "first-admin-password.txt" in body, path
+        assert "kubectl -n hawk logs" not in body and "logs -l" not in body, path
+
+
+def test_connection_strings_are_never_on_a_command_line_and_the_database_is_verified() -> None:
+    for path in ("deploy/helm/hawk-ai/README.txt", "deploy/aws/README.txt", "deploy/gcp/README.txt", "deploy/azure/README.txt"):
+        body = text(path)
+        assert "--from-literal" not in body, path
+        assert "umask 077" in body and "mktemp -d" in body, path
+    for path in ("deploy/helm/hawk-ai/README.txt", "deploy/aws/README.txt", "deploy/azure/README.txt"):
+        assert "sslmode=verify-full" in text(path), path
+    assert "sslmode=verify-ca" in text("deploy/gcp/README.txt")
+
+
 # ---- Virtual machines (cloud-init, Azure, AWS, Google Cloud) ---------------------------------------------------------
 
 
@@ -161,6 +305,17 @@ def test_cloud_init_runs_the_appliance_hardened_and_holds_no_secret() -> None:
     assert 'blkid "$dev" >/dev/null 2>&1 || mkfs.ext4' in content
 
 
+def test_cloud_init_never_puts_the_data_on_the_system_disk_by_mistake() -> None:
+    data = yaml.safe_load(CLOUD_INIT.read_text(encoding="utf-8"))
+    files = {f["path"]: f["content"] for f in data["write_files"]}
+    prepare = files["/usr/local/sbin/hawk-prepare-disk"]
+    check = files["/usr/local/sbin/hawk-check-storage"]
+    assert "exit 1" in prepare and "ERROR" in prepare  # a missing disk is an error, not a fallback
+    assert '"none"' in prepare and "system-disk-ok" in prepare  # only on purpose
+    assert "mountpoint -q /var/lib/containers" in check and "exit 1" in check
+    assert "ExecStartPre=/usr/local/sbin/hawk-check-storage" in quadlet()
+
+
 def test_azure_vm_has_no_password_no_ssh_from_the_internet_and_trusted_launch() -> None:
     bicep = text("deploy/azure/vm.bicep")
     assert "disablePasswordAuthentication: true" in bicep
@@ -168,6 +323,9 @@ def test_azure_vm_has_no_password_no_ssh_from_the_internet_and_trusted_launch() 
     assert {m for m in re.findall(r"destinationPortRange: '(\d+)'", bicep)} == {"443", "80"}
     assert "securityType: 'TrustedLaunch'" in bicep and "secureBootEnabled: true" in bicep
     assert "deleteOption: 'Detach'" in bicep  # the data disk outlives the VM
+    assert "/dev/disk/azure/data/by-lun/0" in bicep  # the disk by its LUN, never /dev/sdc
+    assert "az vm run-command invoke" in bicep and "az vm run-command invoke" in text("deploy/azure/README.txt")
+    assert "hostChecked" in bicep  # hawkHost validated before it reaches cloud-init
 
 
 def test_azure_aks_keeps_data_private_and_tls_only() -> None:
@@ -179,6 +337,16 @@ def test_azure_aks_keeps_data_private_and_tls_only() -> None:
     assert "enablePurgeProtection: true" in bicep
     assert re.search(r"@secure\(\)\s*@minLength\(32\)\s*param postgresAdminPassword string\n", bicep)
     assert "output" not in "\n".join(line for line in bicep.splitlines() if "Password" in line or "listKeys" in line)
+    # No node identity may read the Key Vault (any pod can get a node's token); a workload identity federated to the
+    # release's service account does.
+    assert "csiKvReader" not in bicep and "azureKeyvaultSecretsProvider" not in bicep.split("resource workload")[1]
+    assert "federatedIdentityCredentials" in bicep and "system:serviceaccount:${kubernetesNamespace}:${kubernetesServiceAccount}" in bicep
+    assert "output workloadIdentityClientId" in bicep
+    # The Key Vault: a private endpoint, deny by default, public access only for the listed addresses.
+    assert "privatelink.vaultcore.azure.net" in bicep and "defaultAction: 'Deny'" in bicep
+    assert "publicNetworkAccess: empty(keyVaultAllowedIpRanges) ? 'Disabled' : 'Enabled'" in bicep
+    # The API server is never open to every address.
+    assert re.search(r"@minLength\(1\)\s*param apiServerAuthorizedIpRanges array\n", bicep)
 
 
 def has(tf: str, key: str, value: str) -> bool:
@@ -201,6 +369,10 @@ def test_aws_imdsv2_encryption_and_private_data() -> None:
     assert has(eks, "transit_encryption_enabled", "true") and has(eks, "at_rest_encryption_enabled", "true")
     assert has(eks, "resources", '["secrets"]')  # Kubernetes Secrets encrypted with KMS
     assert has(eks, "special", "false")  # generated passwords are URL-safe
+    # Internet access from the first boot, before the Elastic IP is attached; through NAT without a public address.
+    assert has(appliance, "associate_public_ip_address", "var.public_ip")
+    assert 'resource "aws_nat_gateway" "hawk"' in appliance
+    assert has(appliance, "route_table_id", "var.public_ip ? aws_route_table.public.id : aws_route_table.private[0].id")
 
 
 def test_gcp_ssh_through_iap_only_and_private_data() -> None:
@@ -212,6 +384,28 @@ def test_gcp_ssh_through_iap_only_and_private_data() -> None:
     assert has(gke, "ipv4_enabled", "false") and has(gke, "ssl_mode", '"ENCRYPTED_ONLY"')
     assert has(gke, "transit_encryption_mode", '"SERVER_AUTHENTICATION"') and has(gke, "auth_enabled", "true")
     assert has(gke, "enable_private_nodes", "true")
+    assert 'resource "google_compute_router_nat" "hawk"' in appliance and has(appliance, "count", "var.public_ip ? 0 : 1")
+
+
+def test_terraform_refuses_a_host_that_is_not_a_dns_name() -> None:
+    for path in ("deploy/aws/appliance/variables.tf", "deploy/gcp/appliance/variables.tf"):
+        tf = text(path)
+        block = tf[tf.index('variable "hawk_host"'):]
+        block = block[: block.index("\n}\n")]
+        assert "validation" in block and "can(regex(" in block, path
+        pattern = re.search(r'regex\("(.*)", var\.hawk_host\)', block).group(1).replace("\\\\", "\\")
+        assert re.fullmatch(pattern, "hawk.example.com") and not re.fullmatch(pattern, "Hawk.example.com")
+        assert not re.fullmatch(pattern, "hawk.example.com\nruncmd: x") and not re.fullmatch(pattern, "hawk")
+
+
+def test_the_workflow_installs_its_python_tools_by_hash() -> None:
+    workflow = text(".github/workflows/deploy-options.yml")
+    assert "--require-hashes" in workflow and "infra/ci/deploy-options.requirements.txt" in workflow
+    assert "pip install --quiet pyyaml" not in workflow
+    requirements = text("infra/ci/deploy-options.requirements.txt")
+    for name in ("pyyaml", "pytest", "pluggy", "iniconfig", "packaging", "pygments"):
+        assert re.search(rf"(?m)^{name}==\S+ \\\n\s+--hash=sha256:[0-9a-f]{{64}}", requirements), name
+    assert "caddy validate" in workflow
 
 
 def test_terraform_state_is_never_committed() -> None:

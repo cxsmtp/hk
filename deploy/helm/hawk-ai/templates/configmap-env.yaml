@@ -43,6 +43,9 @@ data:
   MCP_PERSISTED_SESSIONS_REQUIRED: "true"
   GATEWAY_INTERCEPT_MINIMAL_MODE: "false"
   FIRST_RUN_ACCESS: "true"
+  # The first administrator's password goes only to /data/first-admin-password.txt (0600), never to the log: cluster
+  # logs are usually collected centrally (Cloud Logging, Container Insights), and whoever reads them could sign in first.
+  FIRST_ADMIN_PASSWORD_IN_LOG: "false"
   SESSION_IDLE_MINUTES: {{ .Values.config.sessionIdleMinutes | quote }}
   ARTIFACT_DIR: /artifacts
   HAWK_DATA_DIR: /data

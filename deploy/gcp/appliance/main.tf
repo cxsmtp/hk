@@ -27,6 +27,28 @@ resource "google_compute_subnetwork" "hawk" {
   private_ip_google_access = true
 }
 
+# Without a public address (public_ip = false) the VM goes out through Cloud NAT: it installs Podman and pulls the
+# image at first boot, and reaches connectors and mail later.
+resource "google_compute_router" "hawk" {
+  count   = var.public_ip ? 0 : 1
+  name    = var.name
+  network = google_compute_network.hawk.id
+  region  = var.region
+}
+
+resource "google_compute_router_nat" "hawk" {
+  count                              = var.public_ip ? 0 : 1
+  name                               = var.name
+  router                             = google_compute_router.hawk[0].name
+  region                             = var.region
+  nat_ip_allocate_option             = "AUTO_ONLY"
+  source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
+  log_config {
+    enable = true
+    filter = "ERRORS_ONLY"
+  }
+}
+
 resource "google_compute_firewall" "web" {
   name          = "${var.name}-web"
   network       = google_compute_network.hawk.id

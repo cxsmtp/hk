@@ -8,6 +8,8 @@ When the API starts on a database with no users (settings.first_run_access, on i
   ``<HAWK_DATA_DIR>/first-admin-password.txt`` (0600) until they choose their own at first sign-in;
 - ADMIN_EMAIL + ADMIN_PASSWORD: the administrator is created from those values instead (they still choose a new
   password at first sign-in);
+- FIRST_ADMIN_PASSWORD_IN_LOG=false: the same, but the password is only in that file, never in the log (the Helm
+  chart sets this: cluster logs are usually collected centrally, and whoever reads them could sign in first);
 - FIRST_ADMIN=setup-code: nobody is created; a setup code is printed instead, and whoever has it creates the first
   administrator on the sign-in page (POST /setup), once.
 
@@ -317,14 +319,22 @@ def _prepare_access_locked(db: Session, env: Mapping[str, str], log: Callable[[s
     path = first_admin_file()
     _prepare_data_dir()
     _write_owner_only(path, f"{generated}\n")
-    _audit(db, tenant_id=tenant.id, user=admin, reason=f"First administrator {admin.email} created with a generated password (printed in the server log once).")
+    in_log = str(env.get("FIRST_ADMIN_PASSWORD_IN_LOG") or "true").strip().lower() not in {"false", "0", "no", "off"}
+    where = "printed in the server log once" if in_log else f"kept in {path} only"
+    _audit(db, tenant_id=tenant.id, user=admin, reason=f"First administrator {admin.email} created with a generated password ({where}).")
     log("")
     log(BANNER)
     log("  First start: an administrator was created. Sign in with:")
     log(f"      Email:    {admin.email}")
-    log(f"      Password: {generated}")
-    log("  You choose your own password at first sign-in. This is shown only once;")
-    log(f"  until then it is also in {path}.")
+    if in_log:
+        log(f"      Password: {generated}")
+        log("  You choose your own password at first sign-in. This is shown only once;")
+        log(f"  until then it is also in {path}.")
+    else:
+        # Kubernetes and other places whose logs are collected centrally (FIRST_ADMIN_PASSWORD_IN_LOG=false): whoever can
+        # read the logs must not be able to sign in first. The password is only in the owner-only file.
+        log(f"      Password: in {path} on the API's data volume (not printed here)")
+        log("  You choose your own password at first sign-in; the file is removed then.")
     log(f"  Lost it? Run: {reset_command(env)}")
     log(BANNER)
     log("")

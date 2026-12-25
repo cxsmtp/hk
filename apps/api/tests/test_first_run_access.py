@@ -53,7 +53,7 @@ def env(tmp_path, monkeypatch):
 
     data_dir = tmp_path / "data"
     monkeypatch.setattr(settings, "hawk_data_dir", str(data_dir))
-    for name in ("ADMIN_EMAIL", "ADMIN_PASSWORD", "FIRST_ADMIN", "ACCEPT_TERMS", "ORGANISATION_NAME"):
+    for name in ("ADMIN_EMAIL", "ADMIN_PASSWORD", "FIRST_ADMIN", "FIRST_ADMIN_PASSWORD_IN_LOG", "ACCEPT_TERMS", "ORGANISATION_NAME"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(terms_service, "_organisation_accepted_hash", None)
     app.dependency_overrides[get_db] = override_get_db
@@ -153,6 +153,21 @@ def test_first_start_creates_the_administrator_prints_it_once_and_keeps_it_in_an
     ]
     with env["db"]() as db:
         assert db.scalar(select(func.count()).select_from(User)) == 1
+
+
+def test_first_admin_password_can_be_kept_out_of_the_log(env):
+    """Kubernetes (the Helm chart sets FIRST_ADMIN_PASSWORD_IN_LOG=false): the password is only in the owner-only file."""
+
+    outcome = prepare(env, FIRST_ADMIN_PASSWORD_IN_LOG="false")
+    assert outcome.kind == "generated" and GENERATED.match(outcome.password)
+    assert not any(outcome.password in line for line in env["log"])
+    path = env["data_dir"] / "first-admin-password.txt"
+    assert any(str(path) in line and "not printed" in line for line in env["log"])
+    assert path.read_text() == f"{outcome.password}\n"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    with env["db"]() as db:
+        audit = db.scalar(select(AuditLog).where(AuditLog.action == "access.administrator"))
+        assert "kept in" in audit.payload["reason"] and outcome.password not in str(audit.payload)
 
 
 def test_the_administrator_signs_in_must_change_the_password_first_and_the_file_goes(env):

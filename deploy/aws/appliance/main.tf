@@ -2,7 +2,8 @@
 # (https://docs.cyquake.com/t/install-aws). Creates: a VPC with one public subnet, a security group that lets in only HTTPS
 # (443) and Let's Encrypt's check (80) from allowed_cidrs, the instance (IMDSv2 only, encrypted volumes, no SSH key:
 # reach it with Systems Manager Session Manager), an encrypted gp3 data volume kept when the instance is replaced, and an
-# Elastic IP.
+# Elastic IP. The instance has internet access from its first boot (a public address at launch, or with public_ip = false
+# a NAT gateway), so it can install Podman and pull the image before Terraform has attached the Elastic IP.
 #
 #   terraform -chdir=deploy/aws/appliance init
 #   terraform -chdir=deploy/aws/appliance apply -var hawk_host=hawk.example.com
@@ -44,14 +45,23 @@ resource "aws_internet_gateway" "hawk" {
   vpc_id = aws_vpc.hawk.id
 }
 
+# The instance's subnet, and (private mode only) a public subnet for the NAT gateway.
 resource "aws_subnet" "hawk" {
   vpc_id            = aws_vpc.hawk.id
-  cidr_block        = var.vpc_cidr
+  cidr_block        = cidrsubnet(var.vpc_cidr, 1, 0)
   availability_zone = local.az
   tags              = { Name = var.name }
 }
 
-resource "aws_route_table" "hawk" {
+resource "aws_subnet" "nat" {
+  count             = var.public_ip ? 0 : 1
+  vpc_id            = aws_vpc.hawk.id
+  cidr_block        = cidrsubnet(var.vpc_cidr, 1, 1)
+  availability_zone = local.az
+  tags              = { Name = "${var.name}-nat" }
+}
+
+resource "aws_route_table" "public" {
   vpc_id = aws_vpc.hawk.id
   route {
     cidr_block = "0.0.0.0/0"
@@ -59,9 +69,36 @@ resource "aws_route_table" "hawk" {
   }
 }
 
+resource "aws_eip" "nat" {
+  count  = var.public_ip ? 0 : 1
+  domain = "vpc"
+}
+
+resource "aws_nat_gateway" "hawk" {
+  count         = var.public_ip ? 0 : 1
+  allocation_id = aws_eip.nat[0].id
+  subnet_id     = aws_subnet.nat[0].id
+  depends_on    = [aws_internet_gateway.hawk]
+}
+
+resource "aws_route_table" "private" {
+  count  = var.public_ip ? 0 : 1
+  vpc_id = aws_vpc.hawk.id
+  route {
+    cidr_block     = "0.0.0.0/0"
+    nat_gateway_id = aws_nat_gateway.hawk[0].id
+  }
+}
+
+resource "aws_route_table_association" "nat" {
+  count          = var.public_ip ? 0 : 1
+  subnet_id      = aws_subnet.nat[0].id
+  route_table_id = aws_route_table.public.id
+}
+
 resource "aws_route_table_association" "hawk" {
   subnet_id      = aws_subnet.hawk.id
-  route_table_id = aws_route_table.hawk.id
+  route_table_id = var.public_ip ? aws_route_table.public.id : aws_route_table.private[0].id
 }
 
 # The VPC's default security group allows nothing.
@@ -147,8 +184,10 @@ resource "aws_instance" "hawk" {
   vpc_security_group_ids = [aws_security_group.hawk.id]
   iam_instance_profile   = aws_iam_instance_profile.hawk.name
   user_data              = local.cloud_init
-  ebs_optimized          = true
-  monitoring             = true
+  # Internet access from the first boot (the Elastic IP replaces this address once attached).
+  associate_public_ip_address = var.public_ip
+  ebs_optimized               = true
+  monitoring                  = true
 
   metadata_options {
     http_tokens                 = "required" # IMDSv2 only
@@ -169,6 +208,8 @@ resource "aws_instance" "hawk" {
   }
 }
 
+# Attached once the instance runs; the start-up script waits up to 10 minutes for it, and Hawk AI does not start
+# without it.
 resource "aws_volume_attachment" "data" {
   device_name = "/dev/sdf"
   volume_id   = aws_ebs_volume.data.id

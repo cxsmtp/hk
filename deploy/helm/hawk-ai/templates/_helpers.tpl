@@ -22,7 +22,41 @@ app.kubernetes.io/component: {{ index . 1 }}
 {{- end -}}
 
 {{- define "hawk.host" -}}
-{{- required "host is required: the name people use, e.g. --set host=hawk.example.com" .Values.host -}}
+{{- $host := required "host is required: the name people use, e.g. --set host=hawk.example.com" .Values.host -}}
+{{- if not (regexMatch "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$" $host) -}}
+{{- fail (printf "host must be a lower-case DNS name such as hawk.example.com (got %q)" $host) -}}
+{{- end -}}
+{{- $host -}}
+{{- end -}}
+
+{{/* Replicas of api, worker and beat: none while restore.file is set (the migrate Job restores alone). */}}
+{{- define "hawk.replicas" -}}
+{{- $root := index . 0 -}}
+{{- if $root.Values.restore.file -}}0{{- else -}}{{ index . 1 }}{{- end -}}
+{{- end -}}
+
+{{- define "hawk.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- default (include "hawk.fullname" .) .Values.serviceAccount.name -}}
+{{- else -}}
+{{- default "default" .Values.serviceAccount.name -}}
+{{- end -}}
+{{- end -}}
+
+{{/* nodeSelector, tolerations and the user's affinity, for pods that do not share the data volume. */}}
+{{- define "hawk.scheduling" -}}
+{{- with .Values.nodeSelector }}
+nodeSelector:
+{{ toYaml . | indent 2 }}
+{{- end }}
+{{- with .Values.tolerations }}
+tolerations:
+{{ toYaml . | indent 2 }}
+{{- end }}
+{{- with .Values.affinity }}
+affinity:
+{{ toYaml . | indent 2 }}
+{{- end }}
 {{- end -}}
 
 {{- define "hawk.tag" -}}
@@ -67,6 +101,7 @@ securityContext:
   fsGroupChangePolicy: OnRootMismatch
   seccompProfile:
     type: RuntimeDefault
+serviceAccountName: {{ include "hawk.serviceAccountName" . }}
 automountServiceAccountToken: false
 enableServiceLinks: false
 {{- with .Values.imagePullSecrets }}
@@ -96,14 +131,14 @@ securityContext:
 {{- define "hawk.affinity" -}}
 {{- $root := index . 0 -}}
 {{- if $root.Values.colocate }}
+{{- $aff := deepCopy (default dict $root.Values.affinity) -}}
+{{- $pa := default dict (get $aff "podAffinity") -}}
+{{- $req := default list (get $pa "requiredDuringSchedulingIgnoredDuringExecution") -}}
+{{- $term := dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict "matchLabels" (dict "app.kubernetes.io/instance" $root.Release.Name "hawk.cyquake.com/shares-data" "true")) -}}
+{{- $_ := set $pa "requiredDuringSchedulingIgnoredDuringExecution" (append $req $term) -}}
+{{- $_ := set $aff "podAffinity" $pa }}
 affinity:
-  podAffinity:
-    requiredDuringSchedulingIgnoredDuringExecution:
-      - topologyKey: kubernetes.io/hostname
-        labelSelector:
-          matchLabels:
-            app.kubernetes.io/instance: {{ $root.Release.Name }}
-            hawk.cyquake.com/shares-data: "true"
+{{ toYaml $aff | indent 2 }}
 {{- else if $root.Values.affinity }}
 affinity:
 {{ toYaml $root.Values.affinity | indent 2 }}
@@ -166,6 +201,29 @@ env:
 - { name: data, mountPath: /run/hawk, subPath: runtime }
 - { name: tmp, mountPath: /tmp }
 - { name: proxy-config, mountPath: /hawk-proxy }
+{{- end -}}
+
+{{/* Filestore and other NFS shares may ignore fsGroup: give uid 1000 the shared folders (fixSharedVolumePermissions). */}}
+{{- define "hawk.fixPermissions" -}}
+{{- if .Values.fixSharedVolumePermissions }}
+- name: fix-permissions
+  image: {{ include "hawk.image" (list . "api" .Values.image.apiDigest) }}
+  imagePullPolicy: {{ .Values.image.pullPolicy }}
+  command: ["sh", "-c", "for d in data artifacts backups updater runtime; do mkdir -p /shared/$d && chown 1000:1000 /shared/$d && chmod 0700 /shared/$d; done"]
+  securityContext:
+    runAsUser: 0
+    runAsNonRoot: false
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+      add: ["CHOWN", "FOWNER"]
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 64Mi }
+  volumeMounts:
+    - { name: data, mountPath: /shared }
+{{- end }}
 {{- end -}}
 
 {{- define "hawk.waitForSchema" -}}

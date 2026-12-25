@@ -6,7 +6,7 @@ metadata:
     {{- include "hawk.labels" . | nindent 4 }}
     app.kubernetes.io/component: api
 spec:
-  replicas: {{ .Values.api.replicas }}
+  replicas: {{ include "hawk.replicas" (list . .Values.api.replicas) }}
   selector:
     matchLabels:
       {{- include "hawk.selector" (list . "api") | nindent 6 }}
@@ -22,12 +22,13 @@ spec:
       {{- include "hawk.affinity" (list .) | nindent 6 }}
       terminationGracePeriodSeconds: 30
       initContainers:
+        {{- include "hawk.fixPermissions" . | nindent 8 }}
         {{- include "hawk.waitForSchema" . | nindent 8 }}
       containers:
         - name: api
           image: {{ include "hawk.image" (list . "api" .Values.image.apiDigest) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-access-log"]
+          command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", {{ join "," .Values.api.forwardedAllowIps | quote }}, "--no-access-log"]
           {{- include "hawk.appEnv" (list . "api") | nindent 10 }}
           ports:
             - { name: http, containerPort: 8000 }

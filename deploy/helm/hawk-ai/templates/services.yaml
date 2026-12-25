@@ -27,6 +27,9 @@ metadata:
   {{- end }}
 spec:
   type: {{ .Values.proxyService.type }}
+  {{- if eq .Values.proxyService.type "LoadBalancer" }}
+  externalTrafficPolicy: {{ .Values.proxyService.externalTrafficPolicy }}
+  {{- end }}
   selector:
     {{- include "hawk.selector" (list . "proxy") | nindent 4 }}
   ports:

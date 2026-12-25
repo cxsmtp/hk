@@ -2,14 +2,15 @@
 // (https://docs.cyquake.com/t/install-azure). Creates: a virtual network and subnet, a network security group that lets in
 // only HTTPS (443) and Let's Encrypt's check (80) from the addresses you give, a static public IP (optional), the VM
 // (Trusted Launch: Secure Boot and vTPM; SSH keys only, no password) and a Premium SSD data disk for everything Hawk AI
-// keeps. No SSH from the internet: reach the VM with Azure Bastion or `az ssh vm` (Entra ID sign-in, the AADSSHLoginForLinux
-// extension below).
+// keeps. No SSH from the internet: run commands on the VM with `az vm run-command invoke` (no port needed), or reach it
+// with Azure Bastion and Entra ID sign-in (the AADSSHLoginForLinux extension below).
 //
 //   az group create -n hawk-ai -l westeurope
 //   az deployment group create -g hawk-ai -f deploy/azure/vm.bicep -p hawkHost=hawk.example.com adminSshPublicKey="$(cat ~/.ssh/id_ed25519.pub)"
 //
-// Then point hawkHost's DNS at the output publicIp, and read the first administrator's sign-in:
-//   az ssh vm -g hawk-ai -n hawk-ai -- sudo journalctl -u hawk-ai --no-pager | grep -B2 -A8 '======'
+// Then point hawkHost's DNS at the output publicIp, and read the first administrator's sign-in (no SSH needed):
+//   az vm run-command invoke -g hawk-ai -n hawk-ai --command-id RunShellScript \
+//     --scripts "journalctl -u hawk-ai --no-pager | grep -B2 -A8 '======'" --query 'value[0].message' -o tsv
 
 targetScope = 'resourceGroup'
 
@@ -51,7 +52,53 @@ param encryptionAtHost bool = false
 
 param addressPrefix string = '10.60.0.0/24'
 
-var cloudInit = replace(replace(replace(loadTextContent('../cloud-init/hawk-appliance.yaml'), '@@HAWK_HOST@@', hawkHost), '@@HAWK_IMAGE@@', 'ghcr.io/cxsmtp/hk-appliance:${hawkVersion}'), '@@DATA_DEVICE@@', '/dev/disk/azure/scsi1/lun0')
+// hawkHost goes into the VM's start-up file: only a DNS name (letters, digits, dots and hyphens) is accepted.
+var hostChars = [
+  'a'
+  'b'
+  'c'
+  'd'
+  'e'
+  'f'
+  'g'
+  'h'
+  'i'
+  'j'
+  'k'
+  'l'
+  'm'
+  'n'
+  'o'
+  'p'
+  'q'
+  'r'
+  's'
+  't'
+  'u'
+  'v'
+  'w'
+  'x'
+  'y'
+  'z'
+  '0'
+  '1'
+  '2'
+  '3'
+  '4'
+  '5'
+  '6'
+  '7'
+  '8'
+  '9'
+  '.'
+  '-'
+]
+var hostLeftover = reduce(hostChars, toLower(hawkHost), (rest, c) => replace(string(rest), string(c), ''))
+var hostChecked = empty(hostLeftover) && contains(hawkHost, '.') && !startsWith(hawkHost, '.') && !startsWith(hawkHost, '-') ? toLower(hawkHost) : any(json('{"error": "hawkHost must be a DNS name such as hawk.example.com"}')).hawkHostMustBeADnsName
+
+// The data disk at LUN 0: /dev/disk/azure/data/by-lun/0 on current images (SCSI and NVMe sizes alike), the older
+// SCSI-only name as a fallback.
+var cloudInit = replace(replace(replace(loadTextContent('../cloud-init/hawk-appliance.yaml'), '@@HAWK_HOST@@', hostChecked), '@@HAWK_IMAGE@@', 'ghcr.io/cxsmtp/hk-appliance:${hawkVersion}'), '@@DATA_DEVICE@@', '/dev/disk/azure/data/by-lun/0 /dev/disk/azure/scsi1/lun0')
 
 resource nsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
   name: '${name}-nsg'
@@ -238,7 +285,7 @@ resource vm 'Microsoft.Compute/virtualMachines@2024-07-01' = {
   }
 }
 
-// Sign in to the VM with Entra ID (az ssh vm) instead of keys handed around; who may is set with the "Virtual Machine
+// Sign in to the VM with Entra ID (az ssh vm through Azure Bastion, as port 22 is closed) instead of keys handed around; who may is set with the "Virtual Machine
 // Administrator Login" role on the VM.
 resource aadSsh 'Microsoft.Compute/virtualMachines/extensions@2024-07-01' = {
   parent: vm

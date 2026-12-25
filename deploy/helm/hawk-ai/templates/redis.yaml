@@ -37,23 +37,22 @@ spec:
         runAsGroup: 999
         fsGroup: 999
         seccompProfile: { type: RuntimeDefault }
+      serviceAccountName: {{ include "hawk.serviceAccountName" . }}
       automountServiceAccountToken: false
       enableServiceLinks: false
-      {{- with .Values.nodeSelector }}
-      nodeSelector:
+      {{- include "hawk.scheduling" . | nindent 6 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
         - name: redis
           image: {{ .Values.redis.image }}
           imagePullPolicy: IfNotPresent
-          # The password is passed by Kubernetes ($(REDIS_PASSWORD)), never written to the chart's values.
-          # As deploy/compose.yaml: the commands Hawk AI never uses that would wipe, reconfigure or stall it are switched off.
-          args: ["--requirepass", "$(REDIS_PASSWORD)", "--appendonly", "yes", "--appendfsync", "everysec", "--dir", "/data", "--protected-mode", "yes",
-                 "--rename-command", "FLUSHALL", "", "--rename-command", "FLUSHDB", "", "--rename-command", "CONFIG", "",
-                 "--rename-command", "DEBUG", "", "--rename-command", "KEYS", ""]
+          # The settings, password included, come from a file in the Secret: nothing secret on the command line.
+          args: ["/etc/hawk-redis/redis.conf"]
           env:
-            - name: REDIS_PASSWORD
+            - name: REDISCLI_AUTH
               valueFrom:
                 secretKeyRef: { name: {{ $fullname }}-connections, key: redis_password }
           ports:
@@ -62,15 +61,23 @@ spec:
           resources:
             {{- toYaml .Values.redis.resources | nindent 12 }}
           readinessProbe:
-            exec: { command: ["sh", "-c", "REDISCLI_AUTH=\"$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"] }
+            exec: { command: ["sh", "-c", "redis-cli ping | grep -q PONG"] }
             periodSeconds: 10
           livenessProbe:
-            exec: { command: ["sh", "-c", "REDISCLI_AUTH=\"$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"] }
+            exec: { command: ["sh", "-c", "redis-cli ping | grep -q PONG"] }
             initialDelaySeconds: 20
             periodSeconds: 30
             failureThreshold: 5
           volumeMounts:
             - { name: redis-data, mountPath: /data }
+            - { name: redis-conf, mountPath: /etc/hawk-redis, readOnly: true }
+      volumes:
+        - name: redis-conf
+          secret:
+            secretName: {{ $fullname }}-connections
+            defaultMode: 0440
+            items:
+              - { key: redis.conf, path: redis.conf }
   volumeClaimTemplates:
     - metadata:
         name: redis-data

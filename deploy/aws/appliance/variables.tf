@@ -13,6 +13,10 @@ variable "name" {
 variable "hawk_host" {
   description = "The name people use to reach Hawk AI (DNS points at the instance's Elastic IP)."
   type        = string
+  validation {
+    condition     = can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.hawk_host))
+    error_message = "hawk_host must be a lower-case DNS name such as hawk.example.com."
+  }
 }
 
 variable "hawk_version" {
@@ -40,7 +44,7 @@ variable "allowed_cidrs" {
 }
 
 variable "public_ip" {
-  description = "An Elastic IP. Without one, Hawk AI is reached on its private address (VPN, Direct Connect, or a load balancer you add)."
+  description = "An Elastic IP. Without one, Hawk AI is reached on its private address (VPN, Direct Connect, or a load balancer you add) and goes out through a NAT gateway."
   type        = bool
   default     = true
 }

@@ -11,11 +11,11 @@ metadata:
 spec:
   {{- if eq $component "beat" }}
   # The scheduler: one, and never two at once (Recreate).
-  replicas: 1
+  replicas: {{ include "hawk.replicas" (list . 1) }}
   strategy:
     type: Recreate
   {{- else }}
-  replicas: {{ .Values.worker.replicas }}
+  replicas: {{ include "hawk.replicas" (list . .Values.worker.replicas) }}
   {{- end }}
   selector:
     matchLabels:
@@ -32,6 +32,7 @@ spec:
       {{- include "hawk.affinity" (list .) | nindent 6 }}
       terminationGracePeriodSeconds: 60
       initContainers:
+        {{- include "hawk.fixPermissions" . | nindent 8 }}
         {{- include "hawk.waitForSchema" . | nindent 8 }}
       containers:
         - name: {{ $component }}

@@ -5,9 +5,11 @@ name: Install options (Helm, Bicep, Terraform)
 #     storage), and every rendered object is valid Kubernetes 1.31 (kubeconform, strict);
 #   - the Azure Bicep files build; the AWS and Google Cloud Terraform is formatted and valid (no credentials: init
 #     without a backend);
+#   - the proxy's Caddyfile, as the chart renders it, is what Caddy 2.11 (the proxy image's version) accepts;
 #   - the cloud-init file is valid YAML and its Quadlet unit is what Podman 4.9 (Ubuntu 24.04) accepts;
 #   - infra/tests/test_deploy_options.py (the hardening each option must keep).
-# Each tool is pinned by version and checked against its SHA-256 before it runs.
+# Each tool is pinned by version and checked against its SHA-256 before it runs; the Python tools are installed with
+# pip --require-hashes from infra/ci/deploy-options.requirements.txt.
 
 on:
   pull_request:
@@ -15,6 +17,7 @@ on:
       - "deploy/**"
       - "infra/scripts/wait_for_schema.py"
       - "infra/tests/test_deploy_options.py"
+      - "infra/ci/deploy-options.requirements.txt"
       - ".github/workflows/deploy-options.yml"
   workflow_dispatch:
 
@@ -30,6 +33,8 @@ env:
   BICEP_SHA256: 07e28411c2cb3a731660a32bb735268c2d1506c564bcea613eed1323e9926712
   KUBECONFORM_VERSION: v0.7.0
   KUBECONFORM_SHA256: c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3
+  CADDY_VERSION: 2.11.9
+  CADDY_SHA256: 5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb
 
 jobs:
   validate:
@@ -56,7 +61,12 @@ jobs:
           chmod +x bicep
           get kubeconform.tgz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" "$KUBECONFORM_SHA256"
           tar xzf kubeconform.tgz kubeconform
+          get caddy.tgz "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz" "$CADDY_SHA256"
+          tar xzf caddy.tgz caddy
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Python tools (hash-checked)
+        run: |
+          python -m pip install --quiet --require-hashes --only-binary=:all: -r infra/ci/deploy-options.requirements.txt
       - name: Helm chart
         run: |
           set -euo pipefail
@@ -69,13 +79,24 @@ jobs:
             --set appSecrets.existingSecret=hawk-app > "$RUNNER_TEMP/managed.yaml"
           helm template hawk "$chart" "${base[@]}" --set persistence.accessMode=ReadWriteOnce --set colocate=true \
             --set ingress.enabled=false --set networkPolicy.ingressFromNamespaceLabels.name=ingress-nginx > "$RUNNER_TEMP/one-node.yaml"
-          kubeconform -strict -summary -kubernetes-version 1.31.0 "$RUNNER_TEMP"/bundled.yaml "$RUNNER_TEMP"/managed.yaml "$RUNNER_TEMP"/one-node.yaml
+          helm template hawk "$chart" "${base[@]}" --set restore.file=/backups/x.hkbackup --set fixSharedVolumePermissions=true \
+            --set proxyService.type=LoadBalancer --set 'networkPolicy.ingressFromCIDRs={130.211.0.0/22,35.191.0.0/16}' > "$RUNNER_TEMP/restore.yaml"
+          kubeconform -strict -summary -kubernetes-version 1.31.0 "$RUNNER_TEMP"/bundled.yaml "$RUNNER_TEMP"/managed.yaml "$RUNNER_TEMP"/one-node.yaml "$RUNNER_TEMP"/restore.yaml
+          # The proxy's Caddyfile, as rendered, is valid for Caddy (default and empty trustedProxies).
+          for f in bundled.yaml; do
+            python -c 'import sys,yaml; print(next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"]=="ConfigMap" and d["metadata"]["name"].endswith("-proxy"))["data"]["Caddyfile"])' "$RUNNER_TEMP/$f" > "$RUNNER_TEMP/Caddyfile"
+            caddy validate --config "$RUNNER_TEMP/Caddyfile" --adapter caddyfile
+          done
+          helm template hawk "$chart" "${base[@]}" --set 'proxy.trustedProxies=null' > "$RUNNER_TEMP/notrust.yaml"
+          python -c 'import sys,yaml; print(next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"]=="ConfigMap" and d["metadata"]["name"].endswith("-proxy"))["data"]["Caddyfile"])' "$RUNNER_TEMP/notrust.yaml" > "$RUNNER_TEMP/Caddyfile"
+          caddy validate --config "$RUNNER_TEMP/Caddyfile" --adapter caddyfile
           # What must be refused is refused.
           refused() { if helm template hawk "$chart" "$@" > /dev/null 2>&1; then echo "::error::accepted: $*"; exit 1; fi; }
           refused
           refused "${base[@]}" --set redis.bundled=false --set externalConnections.existingSecret=x
           refused "${base[@]}" --set persistence.accessMode=ReadWriteOnce
           refused --set host=hawk.example.com
+          refused --set host=Hawk.Example.com --set ingress.tls.secretName=hawk-tls
       - name: Azure Bicep
         run: |
           set -euo pipefail
@@ -94,11 +115,13 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq && sudo apt-get install -y -qq podman >/dev/null
-          python -m pip install --quiet pyyaml==6.0.2 pytest==8.4.2
           python infra/tests/test_deploy_options.py --write-quadlet "$RUNNER_TEMP/quadlet"
           QUADLET_UNIT_DIRS="$RUNNER_TEMP/quadlet" /usr/libexec/podman/quadlet -dryrun > "$RUNNER_TEMP/unit.txt"
           grep -q -- '--cap-drop=all' "$RUNNER_TEMP/unit.txt"
           grep -q -- '--read-only' "$RUNNER_TEMP/unit.txt"
+          grep -q 'ExecStartPre=/usr/local/sbin/hawk-check-storage' "$RUNNER_TEMP/unit.txt"
+          python -c 'import sys,yaml; d=yaml.safe_load(open("deploy/cloud-init/hawk-appliance.yaml")); [open(sys.argv[1]+f["path"].rsplit("/",1)[1],"w").write(f["content"]) for f in d["write_files"] if f["path"].startswith("/usr/local/sbin/")]' "$RUNNER_TEMP/"
+          bash -n "$RUNNER_TEMP/hawk-prepare-disk" && bash -n "$RUNNER_TEMP/hawk-check-storage"
       - name: Hardening tests
         env:
           HELM: helm
