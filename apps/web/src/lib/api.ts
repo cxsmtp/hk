@@ -714,6 +714,8 @@ export type CurrentUser = {
   version?: string;
   // Two-step sign-in for this person (https://docs.cyquake.com/t/people-and-access).
   two_step?: TwoStepState | null;
+  // A provider operator (HK-00.03.78): the provider console (/provider) is theirs. The API decides there.
+  provider_operator?: boolean;
 };
 
 // Named people need an audited grant (lib/visibility-access.mjs): calls the person is not granted are answered here.

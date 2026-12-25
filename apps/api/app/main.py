@@ -25,6 +25,7 @@ from app.api.routers import integrations_m365
 from app.api.routers import output_guardrails
 from app.api.routers import ai_connectors
 from app.api.routers import extension_devices
+from app.api.routers import provider as provider_console
 from app.api.routers import extension_ai_sites
 from app.api.routers import value_reports
 from app.api.routers import notifications
@@ -320,7 +321,15 @@ async def user_activity_middleware(request, call_next):
         if "json" in content_type.lower() and 0 < length <= 256 * 1024:
             fields = user_activity.body_fields(await request.body(), content_type)
     started = time.perf_counter()
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        # An unhandled error in a delegated session's request is still in both audit logs, as a 500.
+        actor = getattr(request.state, "activity_actor", None)
+        route = getattr(request.scope.get("route"), "path", "") or ""
+        if actor and actor.get("delegation_id") and route and method not in {"HEAD", "OPTIONS"}:
+            await run_in_threadpool(_record_delegated, {**actor, "method": method, "route": route, "status": 500, "fields": fields})
+        raise
     actor = getattr(request.state, "activity_actor", None)
     route = getattr(request.scope.get("route"), "path", "") or ""
     if actor and route and user_activity.should_record(method, route):
@@ -337,7 +346,23 @@ async def user_activity_middleware(request, call_next):
             "ms": (time.perf_counter() - started) * 1000,
         }
         await run_in_threadpool(_record_activity, entry)
+    # A provider operator's delegated session (HK-00.03.78): every request, reads included, in the tenant's audit log
+    # and the provider's (app/services/provider_service.py).
+    if actor and actor.get("delegation_id") and route and method not in {"HEAD", "OPTIONS"}:
+        delegated = {**actor, "method": method, "route": route, "status": response.status_code, "fields": fields}
+        await run_in_threadpool(_record_delegated, delegated)
     return response
+
+
+def _record_delegated(entry: dict) -> None:
+    from app.services import provider_service
+
+    try:
+        with user_activity.session_factory() as db:
+            provider_service.record_delegated_request(db, entry)
+            db.commit()
+    except Exception:  # logged, never fails the request that was already answered
+        logging.getLogger("app.provider").warning("A delegated request could not be written to the audit log.", exc_info=True)
 
 
 def _record_activity(entry: dict) -> None:
@@ -885,6 +910,7 @@ def health_schema():
 app.include_router(auth.router)
 app.include_router(sign_in.router)
 app.include_router(iam.router)
+app.include_router(provider_console.router)
 app.include_router(sso.router)
 app.include_router(scim.router)
 app.include_router(licence.router)

@@ -2,6 +2,34 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.78 — 2026-12-25 17:03 UTC
+
+**A provider console over customer tenants.** A service provider running one Hawk AI server for several customers can now see every tenant's health in one place, make tenants, suspend and reactivate them, and work in one customer's tenant at a time through a delegated session. The session has a reason, ends on its own, can be ended by the customer, and every request in it is recorded in the customer's audit log and the provider's.
+
+- **Provider operators.** A new kind of account, separate from any tenant's owners and admins. Only the server's command line grants or removes it: `python -m app.cli.provider_operator grant|revoke|list <email>` (`podman exec <api container> python -m app.cli.provider_operator …`). No page, route, sign-in or identity provider can make someone a provider operator. Removing one ends their sessions and requests at once.
+  - Their accounts are managed only from the server's own tenant. A customer tenant's admins cannot add them, reset their password or two-step sign-in, or change their email or access, and SCIM cannot provision them into a customer tenant.
+  - The command line grants the role only to a member of the server's own tenant who is a member of no customer tenant. A customer tenant's identity provider never renames, re-addresses or turns off an operator's account; it can only remove the membership it gave.
+- **Provider console (/provider).** Shown in the menu to provider operators only; the API answers 404 to anyone else.
+  - **Tenants and their health, counts only.** People against the licence's cap, browsers and endpoints enrolled, open critical alerts, connector errors, last activity, protection mode, provider access and any session in force. Filters by name, active, suspended and needing attention. Never a prompt, its text or any evidence: the 0.3.73 prompt-text privacy holds.
+  - **New tenant.** Name, short name, the first administrator's email and the protection mode (Monitor by default). At most 10 an hour per operator. A new account gets a temporary password shown once, which they change at the first sign-in. The first administrator must be an address with no Hawk AI account, so that nobody becomes a new tenant's owner without agreeing to it; the tenant's owner adds others later.
+  - Making, suspending and reactivating tenants also need the operator's two-step sign-in.
+  - **Suspend and reactivate**, each after a confirmation. Suspending ends any provider session in the tenant. The server's own tenant can be neither suspended nor entered.
+  - **Licence.** The server's one licence: its state, end, tenants used against its cap, and the people a tenant may have. The console never makes a licence; a tenant's owner or admin imports it as before.
+  - **Provider audit log**: every provider action and every request made in a delegated session, across tenants.
+- **Delegated sessions.** *Enter* asks for a reason (8 to 500 characters) and a length (15 minutes to 4 hours, 1 hour by default). One tenant at a time: asking for another ends the first, and a unique index keeps it so when two requests race. Provider operators need two-step sign-in, checked on every request (`PROVIDER_REQUIRE_TWO_STEP=false` turns this off, for a lab only).
+  - **Server-side.** The console only says which tenant it wants. The server checks its own record of the session on every request: this operator, this tenant, active, not past its end, the tenant active and its access not *Never*. Anything else is the usual 403.
+  - **An admin, not an owner.** The operator holds the tenant's built-in Admin permissions. A delegated session cannot do anything that would leave a way in, or a way out for the tenant's data, after it ends. That covers password, two-step and single sign-on resets, sign-in, join, SSO and SCIM settings, application keys and long-lived tokens, and the evidence signing and backup keys. It also covers new alert, SIEM or scheduled-report destinations, roles that manage people, roles, settings or sign-in, adding the operator themselves, changing a person's email, and the tenant's provider-access decisions. A delegated session cannot open live streams.
+  - **No account or credential that outlasts the session.** A delegated session cannot add people, approve join requests, or edit or delete roles (a harmless role given first and widened later). It cannot make MCP connections, extension or endpoint enrolment tokens, delegated or purpose capability tokens, workload credentials, or prompt-reveal grants, or change the prompt-privacy settings. It also cannot delete the tenant's alert destinations, SIEM streams, report schedules, SCIM tokens or group mappings. A test lists every route that hands out a token, key, credential, grant or enrolment and fails if one is neither refused nor reviewed.
+  - **The banner**: "You are working in *tenant* as provider operator — ends in mm:ss — Leave", on every page. When the session ends, the console goes back to the operator's own tenant.
+  - **Audit.** Every request, reads included, is written to the tenant's audit log and the provider's: route, method, status and the names of the fields sent, never their values. It is also in the tenant's user activity log as *provider_operator*.
+    - A change is written to both logs before it runs: if that write fails, the change is refused (503) and not made. A request that fails with an unexpected error is still recorded, as a 500.
+- **Settings → Provider access (People).** A tenant's owners and admins choose *Always*, *Require approval* or *Never*. Approval is the default; *Always* is the default for a tenant the provider made.
+  - The page lists requests to approve or deny (a request lapses after 24 hours), sessions in force to end, and recent sessions.
+  - *Never* ends any session at once, and the server refuses new ones.
+  - A provider operator cannot approve their own request.
+- **Upgrade.** Migration 0138 adds the operator flag, each tenant's provider access, and the delegated sessions. Existing tenants start at *Require approval*.
+- **Known follow-up.** The server's own tenant is found as the oldest active tenant. Storing it explicitly is planned, so that no other tenant can ever take its place.
+
 ## HK-00.03.77 — 2026-12-24 15:40 UTC
 
 **A Windows endpoint agent you can deploy.** The Hawk AI Endpoint Agent for Windows now ships as an MSI that installs silently with Intune, Configuration Manager or Group Policy and enrols itself with a one-time token. It runs in user mode: no kernel driver.

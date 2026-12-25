@@ -22,10 +22,11 @@ function pages(dir = appDir, prefix = "") {
 
 // Not menu destinations: sign-in, a link from an email, the home redirect, a record's own page, the Runtime
 // Intelligence pages (their own tabs, components/runtime-intelligence/module-tabs.tsx, from Activity), the
-// Microsoft 365 page (opened from Integrations) and the older dashboard (Overview's home, /dashboard).
+// Microsoft 365 page (opened from Integrations), the older dashboard (Overview's home, /dashboard) and the provider
+// console (/provider: its own sidebar entry, shown to provider operators only, components/sidebar.tsx).
 const NOT_IN_MENU = [
   /^\/$/, /^\/login/, /^\/join$/, /^\/hands-off\/confirm$/, /\[/, /^\/settings\//, /^\/settings$/,
-  /^\/runtime-intelligence(\/|$)/, /^\/integrations\/microsoft-365$/, /^\/dashboard$/,
+  /^\/runtime-intelligence(\/|$)/, /^\/integrations\/microsoft-365$/, /^\/dashboard$/, /^\/provider$/,
 ];
 
 test("every page is linked from the menu, a section's tabs or Specialist tools", () => {

@@ -47,6 +47,10 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     # (account_security.check_password, oidc_auth_service.resolve_user and app/core/auth.get_current_user refuse it),
     # so it is in no people list and counts toward no licence seat.
     is_service_account: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    # A provider operator (HK-00.03.78, app/db/models/provider.py): may see the provider console (/provider) and ask
+    # for a delegated session in a customer tenant. Granted and removed only from the server's command line
+    # (python -m app.cli.provider_operator); no route sets it.
+    is_provider_operator: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
     tenant_roles = relationship("UserTenantRole", back_populates="user", cascade="all,delete-orphan")
 

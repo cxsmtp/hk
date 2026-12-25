@@ -45,6 +45,16 @@ ACTIONS: dict[str, str] = {
     "POST /auth/me/two-step/disable": "Turned off two-step sign-in",
     "POST /auth/me/two-step/recovery-codes": "Made new recovery codes",
     "POST /auth/select-tenant": "Switched tenant",
+    # The provider console (HK-00.03.78)
+    "POST /provider/tenants": "Created a customer tenant",
+    "POST /provider/tenants/{tenant_id}/suspend": "Suspended a customer tenant",
+    "POST /provider/tenants/{tenant_id}/reactivate": "Reactivated a customer tenant",
+    "POST /provider/tenants/{tenant_id}/sessions": "Asked for a delegated session",
+    "POST /provider/session/leave": "Left a delegated session",
+    "PUT /settings/provider-access": "Changed provider access",
+    "POST /settings/provider-access/requests/{delegation_id}/approve": "Approved a provider access request",
+    "POST /settings/provider-access/requests/{delegation_id}/deny": "Denied a provider access request",
+    "POST /settings/provider-access/sessions/{delegation_id}/end": "Ended a provider session",
     "POST /terms/accept": "Accepted the terms of use",
     # Sign-in rules
     "PUT /auth/sign-in-settings": "Changed the sign-in settings",
