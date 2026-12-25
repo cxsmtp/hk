@@ -2,6 +2,21 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.79 — pending
+
+**AI replies are held back until they are checked.** On AI sites in Mask and Block mode, the browser extension now hides each reply from its first word until it has been checked, so a card number, ID, secret or blocked keyword in a reply is never on the screen before Hawk AI has dealt with it. Until now, a reply was checked once it had finished streaming and was masked in place, so the person could read it while it was being written.
+
+- **While a reply is being written**, a "Hawk AI is checking this reply before it is shown…" line stands in its place. The reply is shown as soon as it has been checked: about 0.2 s after the site marks the reply finished (ChatGPT, Claude, Gemini and the other sites in the catalogue), or 1.5 s after its text stops changing on a site without such a mark. The check runs in the browser in milliseconds; nothing is sent anywhere.
+- **Mask mode**: the reply is shown with the values masked (`[CARD-1]`) and blocked keywords replaced with `[BLOCKED-TERM]`, with a short note under it.
+- **Block mode**: a reply with a card, ID, secret or blocked keyword stays hidden, and the line says why ("Hawk AI blocked this reply: it contained 1 card number…"). The values are also removed from the page, so they cannot be read from it. Before 0.3.79, Block mode masked replies the way Mask mode does.
+- **Monitor mode** never hides or changes a reply; it records as before.
+- **Fail closed.** If a reply cannot be checked, it stays hidden ("Hawk AI could not check this reply, so it stays hidden"). A reply that keeps being written for longer than the longest hold (2 minutes by default) is checked as it stands, and hidden again if more text arrives.
+- **Harder to slip past.** Replies are checked whole, so a value split across streamed pieces or page elements is caught. Invisible characters put between digits (zero-width spaces, joiners, soft hyphens, bidi marks) and full-width digits no longer hide a value. Long replies are checked in overlapping windows, so thousands of look-alike numbers placed before a real one cannot use up the detectors.
+- **Hidden properly.** A held reply is collapsed and transparent (opacity, which nothing inside it can undo), clipped, not selectable and hidden from screen readers; the status line sits next to it, not inside it.
+- **Events.** A blocked reply is recorded as *response_blocked*, a masked one as *response_redacted*, one that could not be checked as *response_held_unchecked*; each with kinds and counts only and how long it was held. Blocked keywords found in replies are counted. The reply's text never leaves the page.
+- **Settings.** On by default. `EXTENSION_OUTPUT_HOLD_BACK_ENABLED=false` goes back to checking replies after they finish; `EXTENSION_OUTPUT_MAX_HOLD_MS` sets the longest hold (5 s to 10 min, 2 minutes by default). Both reach browsers with the next policy sync.
+- **Known limits.** A site's own *Copy* button copies the reply from the site's memory, not from the page, so it can still copy a blocked reply's original text. A reply on a site whose page layout the catalogue does not know is checked after it finishes, as before. Replies already on the screen when the extension starts (a conversation reopened before it loaded) are visible until they are checked.
+
 ## HK-00.03.78 — 2026-12-25 17:03 UTC
 
 **A provider console over customer tenants.** A service provider running one Hawk AI server for several customers can now see every tenant's health in one place, make tenants, suspend and reactivate them, and work in one customer's tenant at a time through a delegated session. The session has a reason, ends on its own, can be ended by the customer, and every request in it is recorded in the customer's audit log and the provider's.

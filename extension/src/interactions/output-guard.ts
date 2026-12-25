@@ -51,8 +51,9 @@ function messageRootFor(node: Node | null): Element | null {
 }
 
 // Answer-settled evaluation: each answer is evaluated once its text has stopped changing (a streamed answer is
-// evaluated when the stream ends, not on every token), and flagged at most once. Holding the answer back before it is
-// displayed is a separate, later control.
+// evaluated when the stream ends, not on every token), and flagged at most once. On AI sites in Mask and Block mode the
+// reply inspection (response-inspector.ts) holds each answer back until these keywords and the sensitive-data checks
+// have run, and this after-the-fact banner is not installed there.
 export function installOutputGuard(options: OutputGuardOptions): () => void {
   if (!options.policy.interaction_rules.output_checks_enabled) {
     return () => undefined;

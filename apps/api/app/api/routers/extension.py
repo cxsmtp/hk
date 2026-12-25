@@ -169,6 +169,8 @@ class ExtensionInteractionRulesResponse(BaseModel):
     unknown_content_action: Literal["allow", "warn", "block"] = "warn"
     # Redact-and-send: scoped rules with decision "redact" for the browser (empty domains: every AI destination).
     redaction: dict[str, Any] = Field(default_factory=lambda: {"enabled": False, "domains": []})
+    # Hold-back of AI replies on the page (Mask and Block mode): hidden until checked.
+    output_hold_back: dict[str, Any] = Field(default_factory=lambda: {"enabled": True, "max_hold_ms": 120000})
 
 
 class ExtensionProviderEnforcementHintResponse(BaseModel):

@@ -15,6 +15,7 @@ import {
   fileConfirmationBudgetMs,
   getSettings,
   masksAiResponsesOnPage,
+  outputHoldBackFor,
   policyForHost,
   policyProtectionMode,
   serverConfirmationBudgetMs,
@@ -3531,8 +3532,12 @@ async function reportProtectionInactive(domain: string, isTopFrame: boolean): Pr
  * The reply text never leaves the page.
  */
 function installAiResponseInspection(policy: ExtensionPolicy): () => void {
-  // Block and Mask mode mask cards, IDs and secrets in AI answers on the page; Monitor only reports them.
+  // Block and Mask mode mask cards, IDs and secrets in AI answers on the page; Monitor only reports them. With
+  // hold-back (on by default) a reply is hidden from its first word until it has been checked: Mask then shows it
+  // with the values masked, Block keeps a reply with a finding hidden. The policy's blocked keywords are checked too.
   const masking = masksAiResponsesOnPage(policy);
+  const hold = outputHoldBackFor(policy);
+  const keywords = policy.interaction_rules.output_checks_enabled ? policy.interaction_rules.blocked_keywords : [];
   const streamingSelectors = Array.from(new Set([
     ...activeAppProfile.streaming_selectors,
     ...genericSiteProfile().streaming_selectors,
@@ -3543,19 +3548,32 @@ function installAiResponseInspection(policy: ExtensionPolicy): () => void {
       : genericSiteProfile().assistant_message_selectors,
     streamingSelectors,
     mask: masking,
+    hold,
+    keywords,
     onFinding: async (finding) => {
+      const sensitive = finding.categories.length > 0;
+      const actionTaken = finding.checkFailed
+        ? "response_held_unchecked"
+        : finding.blocked
+          ? "response_blocked"
+          : finding.masked ? "response_redacted" : "response_observed";
       await emitTelemetry({
-        event_type: "ai_response_sensitive_data",
-        action_taken: finding.masked ? "response_redacted" : "response_observed",
+        event_type: sensitive ? "ai_response_sensitive_data" : "output_flagged",
+        action_taken: actionTaken,
         input_signal_types: [
-          "ai_response_sensitive_data",
+          ...(sensitive ? ["ai_response_sensitive_data"] : []),
           ...finding.categories.map((category) => `response_sensitive:${category.toLowerCase()}`),
           ...(finding.obfuscatedCount ? ["obfuscated_number"] : []),
+          ...(finding.keywordCount ? ["output_keyword_match"] : []),
+          ...(finding.checkFailed ? ["output_check_failed"] : []),
+          ...(hold ? ["output_hold_back"] : []),
         ],
         prompt_preview_redacted: "",
         response_sensitive_counts: finding.counts,
         response_message_key: finding.messageKey,
         response_text_length: finding.textLength,
+        ...(finding.keywordCount ? { output_matched_keyword_count: finding.keywordCount } : {}),
+        ...(finding.heldMs !== undefined ? { response_held_ms: finding.heldMs } : {}),
         policy_version: policy.policy_version,
         platform_mode: policy.platform_mode,
       });
@@ -3997,7 +4015,10 @@ async function bootstrap(): Promise<void> {
       });
     }
 
-    if (policy.interaction_rules.output_checks_enabled) {
+    // On AI sites with hold-back, the reply inspection also checks the blocked keywords before a reply is shown; the
+    // after-the-fact keyword banner is only for other pages.
+    const holdBackHere = policy.interaction_rules.input_checks_enabled && _isKnownAiDomain(domain) && Boolean(outputHoldBackFor(policy));
+    if (policy.interaction_rules.output_checks_enabled && !holdBackHere) {
       installOutputGuard({
         domain,
         policy,
