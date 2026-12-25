@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.79 — pending
+## HK-00.03.79 — 2026-12-25 19:26 UTC
 
 **AI replies are held back until they are checked.** On AI sites in Mask and Block mode, the browser extension now hides each reply from its first word until it has been checked, so a card number, ID, secret or blocked keyword in a reply is never on the screen before Hawk AI has dealt with it. Until now, a reply was checked once it had finished streaming and was masked in place, so the person could read it while it was being written.
 
