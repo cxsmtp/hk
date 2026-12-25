@@ -10,6 +10,8 @@
  * No policy, decision or file content is handled here.
  */
 
+import { installClipboardHook } from "./clipboard-hook";
+
 export const FILE_INPUT_ARMED_EVENT = "hawk-file-input-armed";
 const INSTALLED_FLAG = "__hawkFilePickerHookInstalled";
 /** Without an answer from the content script (not running on this page), the picker result is handed over unchanged. */
@@ -97,4 +99,6 @@ export function installFilePickerHook(scope: typeof globalThis = globalThis): vo
 
 if (typeof window !== "undefined" && typeof document !== "undefined") {
   installFilePickerHook(window);
+  // The same page-world script also routes a site's own clipboard writes past the reply check (clipboard-hook.ts).
+  installClipboardHook(window);
 }

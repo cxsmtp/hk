@@ -357,6 +357,25 @@ describe("AI answers under each mode", () => {
     }
   });
 
+  it("on a site whose profile names no reply containers, a reply in a broad container is still held and blocked", async () => {
+    vi.useFakeTimers();
+    installChrome();
+    const stop = __contentScriptTestHooks.installAiResponseInspection(policyForHost(makePolicy("block"), "chatgpt.com"));
+    try {
+      const article = document.createElement("article");
+      document.body.appendChild(article);
+      article.innerHTML = `<p>Card ${FAKE_CARD}</p>`;
+      await Promise.resolve();
+      expect(article.getAttribute("data-hawk-ai-hold")).toBe("checking");
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(article.getAttribute("data-hawk-ai-hold")).toBe("blocked");
+      expect(article.textContent || "").not.toContain("4111");
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("Block and Mask mask AI answers on the page; Monitor only reports", () => {
     expect(masksAiResponsesOnPage(policyForHost(makePolicy("block"), "chatgpt.com"))).toBe(true);
     expect(masksAiResponsesOnPage(policyForHost(makePolicy("mask"), "chatgpt.com"))).toBe(true);
