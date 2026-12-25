@@ -46,3 +46,10 @@ apps/api/artifacts/
 # Browser end-to-end test output (apps/web/e2e)
 apps/web/test-results/
 apps/web/playwright-report/
+
+# Terraform working folders and state (deploy/aws, deploy/gcp): state holds generated passwords, never commit it.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log

@@ -1,0 +1,61 @@
+{{- range $component := list "worker" "beat" }}
+{{- with $ }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "hawk.fullname" . }}-{{ $component }}
+  labels:
+    {{- include "hawk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ $component }}
+spec:
+  {{- if eq $component "beat" }}
+  # The scheduler: one, and never two at once (Recreate).
+  replicas: 1
+  strategy:
+    type: Recreate
+  {{- else }}
+  replicas: {{ .Values.worker.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "hawk.selector" (list . $component) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "hawk.selector" (list . $component) | nindent 8 }}
+        hawk.cyquake.com/shares-data: "true"
+      annotations:
+        checksum/env: {{ include (print $.Template.BasePath "/configmap-env.yaml") . | sha256sum }}
+    spec:
+      {{- include "hawk.podSecurity" . | nindent 6 }}
+      {{- include "hawk.affinity" (list .) | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      initContainers:
+        {{- include "hawk.waitForSchema" . | nindent 8 }}
+      containers:
+        - name: {{ $component }}
+          image: {{ include "hawk.image" (list . "api" .Values.image.apiDigest) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if eq $component "beat" }}
+          command: ["celery", "-A", "app.jobs.celery_app.celery_app", "beat", "--loglevel=info", "--schedule", "/tmp/celerybeat-schedule"]
+          {{- include "hawk.appEnv" (list . "celery_beat") | nindent 10 }}
+          {{- else }}
+          command: ["celery", "-A", "app.jobs.celery_app.celery_app", "worker", "--loglevel=info", "--concurrency", {{ .Values.worker.concurrency | quote }}, "--prefetch-multiplier", "1", "-Q", "default,monitoring,auditor,discovery"]
+          {{- include "hawk.appEnv" (list . "worker") | nindent 10 }}
+          {{- end }}
+          {{- include "hawk.containerSecurity" . | nindent 10 }}
+          resources:
+            {{- toYaml (index .Values $component).resources | nindent 12 }}
+          livenessProbe:
+            exec: { command: ["python", "/workspace/infra/scripts/check_component_heartbeat.py", {{ ternary "celery_beat" "worker" (eq $component "beat") | quote }}] }
+            initialDelaySeconds: 300
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          volumeMounts:
+            {{- include "hawk.appMounts" . | nindent 12 }}
+      volumes:
+        {{- include "hawk.appSecretVolumes" . | nindent 8 }}
+{{- end }}
+{{- end }}

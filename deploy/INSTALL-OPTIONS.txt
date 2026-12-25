@@ -1,0 +1,33 @@
+Hawk AI: where it can run (https://docs.cyquake.com/t/install-options)
+=====================================================================
+
+Every option runs the same signed images (ghcr.io/cxsmtp/hk-*). Pick by size and by what your team already runs.
+
+  Option                                   Folder                      People      What you manage
+  ---------------------------------------  --------------------------  ----------  ----------------------------------
+  One container on any Linux machine       deploy/appliance            20-200      the machine
+  Split services on one Linux machine      deploy/compose.yaml         20-300      the machine
+  Azure VM (Bicep)                         deploy/azure/vm.bicep       20-200      the VM
+  AWS EC2 (Terraform)                      deploy/aws/appliance        20-200      the instance
+  Google Compute Engine (Terraform)        deploy/gcp/appliance        20-200      the VM
+  VMware, Hyper-V, Proxmox, Nutanix, bare  deploy/cloud-init +         20-200      the VM
+    metal (Ubuntu 24.04 + cloud-init)        deploy/on-premises.txt
+  Windows Server: a Hyper-V Ubuntu VM      deploy/on-premises.txt      20-200      the VM
+  Windows 11 / Server, Podman on WSL 2     deploy/on-premises.txt      evaluation  that one machine
+  Any Kubernetes 1.27+ (Helm)              deploy/helm/hawk-ai         200-1000+   the cluster
+  Azure AKS + PostgreSQL + Redis (Bicep)   deploy/azure/aks.bicep      200-1000+   the cluster; Azure runs the data
+  AWS EKS + RDS + ElastiCache (Terraform)  deploy/aws/eks              200-1000+   the cluster; AWS runs the data
+  GKE Autopilot + Cloud SQL + Memorystore  deploy/gcp/gke              200-1000+   Google runs nodes and data
+  OpenShift 4.14+ (Helm)                   deploy/helm/hawk-ai         200-1000+   the cluster
+
+Sizes: up to 200 people on 4 vCPU / 16 GB; above that, Kubernetes with managed PostgreSQL and Redis
+(https://docs.cyquake.com/t/sizing has the tested numbers).
+
+Not supported, and why:
+  - Serverless containers (Azure Container Apps / Container Instances, AWS Fargate / App Runner, Google Cloud Run):
+    Hawk AI keeps a database, scheduled jobs, a scheduler that must run exactly once and shared files; these services
+    scale to zero, move files to network shares PostgreSQL must not run on, or cap request time. Use a VM or Kubernetes.
+  - PostgreSQL on SMB/CIFS or object storage (Azure Files SMB, S3 mounts): corrupts databases. Use block storage
+    (managed disks, EBS, persistent disks) or a managed PostgreSQL.
+  - Windows containers: the images are Linux containers (on Windows, they run in a Linux VM or WSL 2).
+  - Self-update from Settings → Updates on Kubernetes: update with helm upgrade (the page shows the versions).

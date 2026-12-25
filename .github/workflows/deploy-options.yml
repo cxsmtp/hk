@@ -1,0 +1,105 @@
+name: Install options (Helm, Bicep, Terraform)
+
+# Checks every install option under deploy/ (deploy/INSTALL-OPTIONS.txt) without touching any cloud:
+#   - the Helm chart lints and renders for its main shapes (bundled or managed PostgreSQL/Redis, shared or one-node
+#     storage), and every rendered object is valid Kubernetes 1.31 (kubeconform, strict);
+#   - the Azure Bicep files build; the AWS and Google Cloud Terraform is formatted and valid (no credentials: init
+#     without a backend);
+#   - the cloud-init file is valid YAML and its Quadlet unit is what Podman 4.9 (Ubuntu 24.04) accepts;
+#   - infra/tests/test_deploy_options.py (the hardening each option must keep).
+# Each tool is pinned by version and checked against its SHA-256 before it runs.
+
+on:
+  pull_request:
+    paths:
+      - "deploy/**"
+      - "infra/scripts/wait_for_schema.py"
+      - "infra/tests/test_deploy_options.py"
+      - ".github/workflows/deploy-options.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  HELM_VERSION: v3.19.0
+  HELM_SHA256: a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496
+  TERRAFORM_VERSION: 1.13.4
+  TERRAFORM_SHA256: 98aa516201e948306698efd9954ab4cc0d1227c2578ba56245898b5f679e590b
+  BICEP_VERSION: v0.38.33
+  BICEP_SHA256: 07e28411c2cb3a731660a32bb735268c2d1506c564bcea613eed1323e9926712
+  KUBECONFORM_VERSION: v0.7.0
+  KUBECONFORM_SHA256: c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3
+
+jobs:
+  validate:
+    name: Validate the install options
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install the pinned tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP/bin"
+          get() { curl -fsSL --retry 3 -o "$1" "$2" && echo "$3  $1" | sha256sum -c -; }
+          get helm.tgz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" "$HELM_SHA256"
+          tar xzf helm.tgz && mv linux-amd64/helm .
+          get terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip" "$TERRAFORM_SHA256"
+          unzip -q terraform.zip terraform
+          get bicep "https://github.com/Azure/bicep/releases/download/${BICEP_VERSION}/bicep-linux-x64" "$BICEP_SHA256"
+          chmod +x bicep
+          get kubeconform.tgz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" "$KUBECONFORM_SHA256"
+          tar xzf kubeconform.tgz kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Helm chart
+        run: |
+          set -euo pipefail
+          chart=deploy/helm/hawk-ai
+          base=(--set host=hawk.example.com --set ingress.tls.secretName=hawk-tls)
+          helm lint "$chart" "${base[@]}"
+          helm template hawk "$chart" "${base[@]}" > "$RUNNER_TEMP/bundled.yaml"
+          helm template hawk "$chart" "${base[@]}" --set postgresql.bundled=false --set redis.bundled=false \
+            --set externalConnections.existingSecret=hawk-connections --set 'externalConnections.extraKeys={redis_ca.pem}' \
+            --set appSecrets.existingSecret=hawk-app > "$RUNNER_TEMP/managed.yaml"
+          helm template hawk "$chart" "${base[@]}" --set persistence.accessMode=ReadWriteOnce --set colocate=true \
+            --set ingress.enabled=false --set networkPolicy.ingressFromNamespaceLabels.name=ingress-nginx > "$RUNNER_TEMP/one-node.yaml"
+          kubeconform -strict -summary -kubernetes-version 1.31.0 "$RUNNER_TEMP"/bundled.yaml "$RUNNER_TEMP"/managed.yaml "$RUNNER_TEMP"/one-node.yaml
+          # What must be refused is refused.
+          refused() { if helm template hawk "$chart" "$@" > /dev/null 2>&1; then echo "::error::accepted: $*"; exit 1; fi; }
+          refused
+          refused "${base[@]}" --set redis.bundled=false --set externalConnections.existingSecret=x
+          refused "${base[@]}" --set persistence.accessMode=ReadWriteOnce
+          refused --set host=hawk.example.com
+      - name: Azure Bicep
+        run: |
+          set -euo pipefail
+          for f in deploy/azure/*.bicep; do bicep build "$f" --stdout > /dev/null; bicep lint "$f"; done
+      - name: AWS and Google Cloud Terraform
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive deploy
+          for dir in deploy/aws/appliance deploy/aws/eks deploy/gcp/appliance deploy/gcp/gke; do
+            echo "::group::$dir"
+            terraform -chdir="$dir" init -backend=false -input=false -lockfile=readonly
+            terraform -chdir="$dir" validate
+            echo "::endgroup::"
+          done
+      - name: Cloud-init and its Quadlet unit
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq podman >/dev/null
+          python -m pip install --quiet pyyaml==6.0.2 pytest==8.4.2
+          python infra/tests/test_deploy_options.py --write-quadlet "$RUNNER_TEMP/quadlet"
+          QUADLET_UNIT_DIRS="$RUNNER_TEMP/quadlet" /usr/libexec/podman/quadlet -dryrun > "$RUNNER_TEMP/unit.txt"
+          grep -q -- '--cap-drop=all' "$RUNNER_TEMP/unit.txt"
+          grep -q -- '--read-only' "$RUNNER_TEMP/unit.txt"
+      - name: Hardening tests
+        env:
+          HELM: helm
+        run: python -m pytest -q -p no:cacheprovider infra/tests/test_deploy_options.py

@@ -1,0 +1,9 @@
+{{- if ne .Values.postgresql.bundled .Values.redis.bundled }}
+{{- fail "postgresql.bundled and redis.bundled must be the same: both in this release, or both yours (externalConnections.existingSecret)" }}
+{{- end }}
+{{- if and (eq .Values.persistence.accessMode "ReadWriteOnce") (not .Values.colocate) }}
+{{- fail "persistence.accessMode ReadWriteOnce needs colocate: true (api, worker, beat and migrate share the volume)" }}
+{{- end }}
+{{- if and .Values.ingress.enabled (not .Values.ingress.tls.secretName) (not (hasKey .Values.ingress.annotations "cert-manager.io/cluster-issuer")) (not (hasKey .Values.ingress.annotations "cert-manager.io/issuer")) }}
+{{- fail "ingress.tls.secretName is required (or a cert-manager issuer annotation): Hawk AI is served over HTTPS only" }}
+{{- end }}

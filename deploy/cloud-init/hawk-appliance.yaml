@@ -1,0 +1,67 @@
+#cloud-config
+# Hawk AI in one container on a new Ubuntu 24.04 LTS virtual machine (Azure, AWS, Google Cloud, VMware, Hyper-V, Proxmox,
+# or any cloud that reads cloud-init). Used by deploy/azure/vm.bicep, deploy/aws/appliance and deploy/gcp/appliance,
+# which fill in the three @@…@@ values; elsewhere, replace them yourself before giving the file to the machine:
+#   @@HAWK_HOST@@     the name people use (hawk.example.com)
+#   @@HAWK_IMAGE@@    ghcr.io/cxsmtp/hk-appliance:<version>
+#   @@DATA_DEVICE@@   the data disk (/dev/disk/azure/scsi1/lun0, /dev/nvme1n1, /dev/disk/by-id/google-hawk-data, /dev/sdb)
+# Everything Hawk AI keeps (database, settings, backups, certificates) is in the Podman volume hawk-ai, on the data disk
+# (mounted at /var/lib/containers), so the system disk can be replaced without losing it. The first start prints the
+# administrator's sign-in once:   sudo journalctl -u hawk-ai | grep -B2 -A8 '======'
+# No password, key or token is in this file.
+package_update: true
+package_upgrade: true
+packages:
+  - podman
+write_files:
+  - path: /usr/local/sbin/hawk-prepare-disk
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # Formats the data disk the first time only (never one with a file system) and mounts it for Podman's storage.
+      set -euo pipefail
+      dev="@@DATA_DEVICE@@"
+      for _ in $(seq 1 60); do [ -e "$dev" ] && break; sleep 2; done
+      [ -e "$dev" ] || { echo "hawk: data disk $dev not found; Hawk AI's data stays on the system disk" >&2; exit 0; }
+      dev="$(readlink -f "$dev")"
+      blkid "$dev" >/dev/null 2>&1 || mkfs.ext4 -q -L hawk-data "$dev"
+      mkdir -p /var/lib/containers
+      grep -q 'LABEL=hawk-data' /etc/fstab || echo 'LABEL=hawk-data /var/lib/containers ext4 defaults,nofail,x-systemd.device-timeout=30s 0 2' >> /etc/fstab
+      systemctl daemon-reload
+      mountpoint -q /var/lib/containers || mount /var/lib/containers
+  # A Podman Quadlet: systemd starts Hawk AI at boot and restarts it if it stops. The same hardening as
+  # deploy/appliance/compose.yaml: only the capabilities s6 needs to give each service its own user, no privilege
+  # escalation, a read-only root file system.
+  - path: /etc/containers/systemd/hawk-ai.container
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Hawk AI (https://docs.cyquake.com/t/install)
+      Wants=network-online.target
+      After=network-online.target var-lib-containers.mount
+      RequiresMountsFor=/var/lib/containers
+
+      [Container]
+      Image=@@HAWK_IMAGE@@
+      ContainerName=hawk-ai
+      PublishPort=443:8443
+      PublishPort=80:8080
+      Volume=hawk-ai:/data
+      Environment=HAWK_HOST=@@HAWK_HOST@@
+      DropCapability=ALL
+      AddCapability=CHOWN DAC_OVERRIDE FOWNER SETUID SETGID KILL
+      NoNewPrivileges=true
+      ReadOnly=true
+      PodmanArgs=--read-only-tmpfs=false --tmpfs /run:exec,mode=0755 --tmpfs /tmp --shm-size 256m --pids-limit 1024
+
+      [Service]
+      Restart=always
+      TimeoutStartSec=900
+      TimeoutStopSec=90
+
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - [/usr/local/sbin/hawk-prepare-disk]
+  - [systemctl, daemon-reload]
+  - [systemctl, start, hawk-ai.service]

@@ -1,0 +1,29 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "hawk.fullname" . }}
+  labels:
+    {{- include "hawk.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  tls:
+    - hosts: [{{ include "hawk.host" . | quote }}]
+      secretName: {{ default (printf "%s-tls" (include "hawk.fullname" .)) .Values.ingress.tls.secretName | quote }}
+  rules:
+    - host: {{ include "hawk.host" . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "hawk.fullname" . }}-proxy
+                port: { name: http }
+{{- end }}

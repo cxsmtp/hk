@@ -1,0 +1,68 @@
+{{- $host := include "hawk.host" . -}}
+{{- $origin := printf "https://%s" $host -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "hawk.fullname" . }}-env
+  labels:
+    {{- include "hawk.labels" . | nindent 4 }}
+data:
+  # As deploy/compose.yaml's x-hawk-environment; the secrets are files under /run/secrets (*_FILE).
+  ENV: production
+  PYTHONPATH: /workspace/apps/api
+  LOG_FORMAT: json
+  LOG_LEVEL: INFO
+  TZ: {{ .Values.config.timezone | quote }}
+  DEMO_MODE: "false"
+  PILOT_MODE: "false"
+  SELF_REGISTRATION_ENABLED: "false"
+  DEPLOYMENT_ID: {{ .Values.config.deploymentId | quote }}
+  DEPLOYMENT_REGION: {{ .Values.config.deploymentRegion | quote }}
+  DEPLOYMENT_DATA_LOCATION: {{ .Values.config.dataLocation | quote }}
+  # The production preflight's one supported topology (app/services/production_hardening.py): one installation, one
+  # database; here its services run as pods.
+  DEPLOYMENT_TOPOLOGY: single_node_compose
+  HAWK_INSTALLED_WITH: helm
+  COMPONENT_VERSION: "0.1.0"
+  COMPONENT_PROTOCOL_VERSION: "1.0"
+  MINIMUM_COMPONENT_VERSIONS_JSON: '{"api":"0.1.0","worker":"0.1.0","celery_beat":"0.1.0","web":"0.1.0"}'
+  WEB_ORIGIN: {{ $origin | quote }}
+  API_BASE_URL: {{ printf "%s/api" $origin | quote }}
+  CORS_ORIGINS: {{ $origin | quote }}
+  TRUSTED_HOSTS: {{ printf "%s,localhost,127.0.0.1" $host | quote }}
+  HAWK_HOST: {{ $host | quote }}
+  PUBLIC_URL: {{ $origin | quote }}
+  HTTPS_PUBLIC_PORT: "443"
+  # HTTPS ends at the ingress: the API does not manage a certificate here (Settings → HTTPS says so).
+  HTTPS: "off"
+  MAX_REQUEST_BODY_BYTES: "2097152"
+  CONTROL_PLANE_STRICT_DEPENDENCY_CHECKS: "true"
+  CONTROL_PLANE_HEARTBEAT_MAX_AGE_SECONDS: "120"
+  FAIL_SECURE_MODE: "true"
+  GOVERNANCE_STRICT_MODE: "true"
+  MCP_PERSISTED_SESSIONS_REQUIRED: "true"
+  GATEWAY_INTERCEPT_MINIMAL_MODE: "false"
+  FIRST_RUN_ACCESS: "true"
+  SESSION_IDLE_MINUTES: {{ .Values.config.sessionIdleMinutes | quote }}
+  ARTIFACT_DIR: /artifacts
+  HAWK_DATA_DIR: /data
+  HAWK_PROXY_DIR: /hawk-proxy
+  BACKUP_DIR: /backups
+  UPDATER_DIR: /updater
+  UPDATE_IMAGE: {{ .Values.image.repository | quote }}
+  WEB_CONCURRENCY: {{ .Values.api.processes | quote }}
+  SECRET_KEY_LOCK_ENABLED: "true"
+  SECRET_KEY_LOCK_FILE: /run/hawk/secret_key.lock
+  DATABASE_URL_FILE: /run/secrets/database_url
+  REDIS_URL_FILE: /run/secrets/redis_url
+  CELERY_BROKER_URL_FILE: /run/secrets/celery_broker_url
+  CELERY_RESULT_BACKEND_FILE: /run/secrets/celery_result_backend
+  SECRET_KEY_FILE: /run/secrets/secret_key
+  SECRET_KEY_LOCK_PEPPER_FILE: /run/secrets/secret_key_lock_pepper
+  CONNECTOR_SECRETS_KEY_FILE: /run/secrets/connector_secrets_key
+  CONNECTOR_SECRETS_KDF_SALT_FILE: /run/secrets/connector_secrets_kdf_salt
+  ENFORCEMENT_PAYLOADS_KEY_FILE: /run/secrets/enforcement_payloads_key
+  ONPREM_BUNDLE_SIGNING_SECRET_FILE: /run/secrets/onprem_bundle_signing_secret
+  {{- range $name, $value := .Values.config.extraEnv }}
+  {{ $name }}: {{ $value | toString | quote }}
+  {{- end }}

@@ -1,0 +1,101 @@
+{{- $fullname := include "hawk.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}-proxy
+  labels:
+    {{- include "hawk.labels" . | nindent 4 }}
+data:
+  # One origin for the console and the API, as app/services/https_proxy.py writes it for compose, behind the
+  # ingress's HTTPS: X-Forwarded-* are believed from private addresses only (the ingress controller).
+  Caddyfile: |
+    {
+    	admin off
+    	auto_https off
+    	skip_install_trust
+    	persist_config off
+    	servers :8080 {
+    		protocols h1 h2c
+    		trusted_proxies static private_ranges
+    	}
+    }
+
+    http://:8080 {
+    	handle /.well-known/hawk-evidence-keys.json {
+    		reverse_proxy {{ $fullname }}-api:8000
+    	}
+    	handle_path /api/* {
+    		reverse_proxy {{ $fullname }}-api:8000 {
+    			header_up X-Forwarded-Prefix /api
+    		}
+    	}
+    	handle {
+    		reverse_proxy {{ $fullname }}-web:3000
+    	}
+    	header {
+    		Strict-Transport-Security "max-age=31536000"
+    		X-Content-Type-Options nosniff
+    		X-Frame-Options DENY
+    		Referrer-Policy no-referrer
+    		Permissions-Policy "accelerometer=(), autoplay=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), xr-spatial-tracking=(), interest-cohort=(), browsing-topics=()"
+    		-Server
+    	}
+    }
+
+    http://:8081 {
+    	respond "ok" 200
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-proxy
+  labels:
+    {{- include "hawk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: proxy
+spec:
+  replicas: {{ .Values.proxy.replicas }}
+  selector:
+    matchLabels:
+      {{- include "hawk.selector" (list . "proxy") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "hawk.selector" (list . "proxy") | nindent 8 }}
+      annotations:
+        checksum/caddyfile: {{ .Values.host | sha256sum }}
+    spec:
+      {{- include "hawk.podSecurity" . | nindent 6 }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: proxy
+          image: {{ include "hawk.image" (list . "proxy" .Values.image.proxyDigest) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: health, containerPort: 8081 }
+          {{- include "hawk.containerSecurity" . | nindent 10 }}
+          resources:
+            {{- toYaml .Values.proxy.resources | nindent 12 }}
+          readinessProbe:
+            httpGet: { path: /, port: health }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /, port: health }
+            periodSeconds: 30
+            failureThreshold: 5
+          volumeMounts:
+            - { name: caddyfile, mountPath: /hawk-proxy, readOnly: true }
+            - { name: caddy-data, mountPath: /data }
+            - { name: caddy-config, mountPath: /config }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: caddyfile
+          configMap:
+            name: {{ $fullname }}-proxy
+        - { name: caddy-data, emptyDir: {} }
+        - { name: caddy-config, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }

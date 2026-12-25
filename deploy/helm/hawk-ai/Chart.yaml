@@ -1,0 +1,10 @@
+apiVersion: v2
+name: hawk-ai
+description: Hawk AI on Kubernetes (AKS, EKS, GKE, OpenShift, on-premises), each service in its own pods.
+type: application
+# The chart's own version follows Hawk AI's (VERSION); appVersion is the image tag it runs by default.
+version: 0.3.80
+appVersion: "0.3.80"
+home: https://docs.cyquake.com/t/install-kubernetes
+kubeVersion: ">=1.27.0-0"
+keywords: [hawk-ai, ai-governance, cyquake]

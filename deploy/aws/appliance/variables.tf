@@ -1,0 +1,51 @@
+variable "region" {
+  description = "AWS region."
+  type        = string
+  default     = "eu-west-1"
+}
+
+variable "name" {
+  description = "Name prefix of the resources."
+  type        = string
+  default     = "hawk-ai"
+}
+
+variable "hawk_host" {
+  description = "The name people use to reach Hawk AI (DNS points at the instance's Elastic IP)."
+  type        = string
+}
+
+variable "hawk_version" {
+  description = "Hawk AI version (a tag of ghcr.io/cxsmtp/hk-appliance)."
+  type        = string
+  default     = "0.3.80"
+}
+
+variable "instance_type" {
+  description = "m7i.xlarge (4 vCPU, 16 GB) for up to 200 people; m7i.large for a 20-50 person pilot."
+  type        = string
+  default     = "m7i.xlarge"
+}
+
+variable "data_volume_gb" {
+  description = "Data volume (database, backups, evidence), gp3, encrypted."
+  type        = number
+  default     = 256
+}
+
+variable "allowed_cidrs" {
+  description = "Address ranges allowed to reach HTTPS (443) and the HTTP-to-HTTPS redirect (80). Narrow to your offices and VPN when you can."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}
+
+variable "public_ip" {
+  description = "An Elastic IP. Without one, Hawk AI is reached on its private address (VPN, Direct Connect, or a load balancer you add)."
+  type        = bool
+  default     = true
+}
+
+variable "vpc_cidr" {
+  type    = string
+  default = "10.60.0.0/24"
+}
