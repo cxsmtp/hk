@@ -795,6 +795,7 @@ def test_extension_policy_sync_shape(test_env) -> None:
         "hold_for_backend_on_ambiguous",
         "input_checks_enabled",
         "output_checks_enabled",
+        "output_hold_back",
         "redaction",
         "sensitive_patterns",
         "unknown_content_action",
@@ -804,6 +805,8 @@ def test_extension_policy_sync_shape(test_env) -> None:
     assert payload["interaction_rules"]["backend_confirmation_timeout_ms"] == 1500
     assert payload["interaction_rules"]["file_confirmation_timeout_ms"] == 10000
     assert payload["interaction_rules"]["unknown_content_action"] == "warn"
+    # AI replies on the page are held back until checked (Mask and Block mode), for at most 2 minutes while written.
+    assert payload["interaction_rules"]["output_hold_back"] == {"enabled": True, "max_hold_ms": 120000}
 
 
 def test_browser_interaction_eval_applies_business_purpose_boundary(test_env) -> None:

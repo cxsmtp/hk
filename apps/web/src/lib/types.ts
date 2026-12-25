@@ -923,6 +923,7 @@ export type ExtensionPolicySync = {
     high_risk_terms: string[];
     hold_for_backend_on_ambiguous: boolean;
     backend_allow_confirmation_enabled?: boolean;
+    output_hold_back?: { enabled: boolean; max_hold_ms: number };
   };
   browser_automation_control?: {
     policy_id: string;

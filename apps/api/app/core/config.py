@@ -522,6 +522,13 @@ class Settings(BaseSettings):
     # What the extension does when the server cannot read the text of an image or PDF (no OCR text, too large to
     # send): "warn" (default, the person may continue), "block" or "allow".
     extension_unknown_content_action: str = "warn"
+    # Hold-back of AI replies on AI sites (Mask and Block mode, never Monitor): the extension hides a reply from its
+    # first word until it has been checked, so a card, ID, secret or blocked keyword is never seen before it is masked
+    # (Mask) or the reply is blocked (Block). Turn off only to go back to checking replies after they have finished.
+    extension_output_hold_back_enabled: bool = True
+    # Longest a reply that is still being written stays hidden before it is checked as it stands (5 s to 10 min);
+    # it is hidden again if more text arrives. The check itself runs in the browser in milliseconds.
+    extension_output_max_hold_ms: int = 120000
     prompt_logging_medium_sensitivity_threshold: float = 0.35
     prompt_logging_high_sensitivity_threshold: float = 0.75
     prompt_logging_allow_sensitive_raw: bool = False

@@ -2,8 +2,9 @@ import "./content-script-instance";
 import { installInputGuard, type InputGuardAction } from "./interactions/input-guard";
 import { installEarlyUploadHold } from "./interactions/early-upload-hold";
 import { installDataTransferHooks } from "./interactions/data-transfer-hooks";
-import { installOutputGuard } from "./interactions/output-guard";
-import { installResponseInspector } from "./interactions/response-inspector";
+import { OUTPUT_MESSAGE_ROOT_SELECTORS, installOutputGuard } from "./interactions/output-guard";
+import { installResponseInspector, type ResponseInspection } from "./interactions/response-inspector";
+import { CLIPBOARD_CHECK_EVENT, CLIPBOARD_REPLY_ATTRIBUTE, CLIPBOARD_REQUEST_ATTRIBUTE } from "./page-world/clipboard-hook";
 import { aiUseNoticeFor, applyNoticeToField, stripNotice } from "./ai-use-notice";
 import { classifyDiscoveryEligibility, discoveryOptionsFromPolicy } from "./discovery-heuristics";
 import {
@@ -15,6 +16,7 @@ import {
   fileConfirmationBudgetMs,
   getSettings,
   masksAiResponsesOnPage,
+  outputHoldBackFor,
   policyForHost,
   policyProtectionMode,
   serverConfirmationBudgetMs,
@@ -3531,35 +3533,105 @@ async function reportProtectionInactive(domain: string, isTopFrame: boolean): Pr
  * The reply text never leaves the page.
  */
 function installAiResponseInspection(policy: ExtensionPolicy): () => void {
-  // Block and Mask mode mask cards, IDs and secrets in AI answers on the page; Monitor only reports them.
+  // Block and Mask mode mask cards, IDs and secrets in AI answers on the page; Monitor only reports them. With
+  // hold-back (on by default) a reply is hidden from its first word until it has been checked: Mask then shows it
+  // with the values masked, Block keeps a reply with a finding hidden. The policy's blocked keywords are checked too.
   const masking = masksAiResponsesOnPage(policy);
+  const hold = outputHoldBackFor(policy);
+  const keywords = policy.interaction_rules.output_checks_enabled ? policy.interaction_rules.blocked_keywords : [];
   const streamingSelectors = Array.from(new Set([
     ...activeAppProfile.streaming_selectors,
     ...genericSiteProfile().streaming_selectors,
   ]));
-  return installResponseInspector({
-    selectors: activeAppProfile.assistant_message_selectors.length
-      ? activeAppProfile.assistant_message_selectors
-      : genericSiteProfile().assistant_message_selectors,
+  // A site profile that names its reply containers is used as it is; otherwise the generic containers and the output
+  // guard's reply containers (a broad set, never a place the person types in) so hold-back works on any layout.
+  const named = siteNamesReplyContainers();
+  const inspection = installResponseInspector({
+    selectors: named ? activeAppProfile.assistant_message_selectors : genericSiteProfile().assistant_message_selectors,
+    fallbackSelectors: named ? [] : OUTPUT_MESSAGE_ROOT_SELECTORS,
     streamingSelectors,
     mask: masking,
+    hold,
+    keywords,
     onFinding: async (finding) => {
+      const sensitive = finding.categories.length > 0;
+      const actionTaken = finding.checkFailed
+        ? "response_held_unchecked"
+        : finding.blocked
+          ? "response_blocked"
+          : finding.masked ? "response_redacted" : "response_observed";
       await emitTelemetry({
-        event_type: "ai_response_sensitive_data",
-        action_taken: finding.masked ? "response_redacted" : "response_observed",
+        event_type: sensitive ? "ai_response_sensitive_data" : "output_flagged",
+        action_taken: actionTaken,
         input_signal_types: [
-          "ai_response_sensitive_data",
+          ...(sensitive ? ["ai_response_sensitive_data"] : []),
           ...finding.categories.map((category) => `response_sensitive:${category.toLowerCase()}`),
           ...(finding.obfuscatedCount ? ["obfuscated_number"] : []),
+          ...(finding.keywordCount ? ["output_keyword_match"] : []),
+          ...(finding.checkFailed ? ["output_check_failed"] : []),
+          ...(hold ? ["output_hold_back"] : []),
         ],
         prompt_preview_redacted: "",
         response_sensitive_counts: finding.counts,
         response_message_key: finding.messageKey,
         response_text_length: finding.textLength,
+        ...(finding.keywordCount ? { output_matched_keyword_count: finding.keywordCount } : {}),
+        ...(finding.heldMs !== undefined ? { response_held_ms: finding.heldMs } : {}),
         policy_version: policy.policy_version,
         platform_mode: policy.platform_mode,
       });
     },
+  });
+  installReplyCopyCheck(inspection);
+  return inspection;
+}
+
+/** The active site profile names its own reply containers (not the generic catalogue entry, not an empty list). */
+function siteNamesReplyContainers(): boolean {
+  return activeAppProfile.app_id !== GENERIC_APP_ID && activeAppProfile.assistant_message_selectors.length > 0;
+}
+
+let replyCopyInspection: ResponseInspection | null = null;
+let replyCopyInstalled = false;
+
+/**
+ * Copies of a masked or blocked reply: a selection copied from the page (the copy event, after the site's own
+ * handlers) and the site's own copy button (navigator.clipboard, through the page-world hook) get the masked text, or
+ * a notice for a blocked reply, instead of the original.
+ */
+function installReplyCopyCheck(inspection: ResponseInspection): void {
+  replyCopyInspection = inspection;
+  if (replyCopyInstalled) return;
+  replyCopyInstalled = true;
+  const onCopy = (event: ClipboardEvent): void => {
+    const inspectionNow = replyCopyInspection;
+    const data = event.clipboardData;
+    if (!inspectionNow || !data) return;
+    let text = "";
+    try {
+      text = data.getData("text/plain") || String(window.getSelection?.()?.toString() || "");
+    } catch {
+      text = String(window.getSelection?.()?.toString() || "");
+    }
+    const replacement = inspectionNow.sanitizeCopiedText(text);
+    if (replacement === null) return;
+    try {
+      data.clearData();
+      data.setData("text/plain", replacement);
+      event.preventDefault();
+    } catch {
+      // The copy goes ahead as the site set it.
+    }
+  };
+  // On window, bubbling: after the page's own copy handlers have put their text in.
+  window.addEventListener("copy", onCopy);
+  window.addEventListener("cut", onCopy);
+  document.addEventListener(CLIPBOARD_CHECK_EVENT, () => {
+    const root = document.documentElement;
+    const text = root.getAttribute(CLIPBOARD_REQUEST_ATTRIBUTE);
+    if (text === null || !replyCopyInspection) return;
+    const replacement = replyCopyInspection.sanitizeCopiedText(text);
+    if (replacement !== null) root.setAttribute(CLIPBOARD_REPLY_ATTRIBUTE, replacement);
   });
 }
 
@@ -3997,7 +4069,13 @@ async function bootstrap(): Promise<void> {
       });
     }
 
-    if (policy.interaction_rules.output_checks_enabled) {
+    // On AI sites with hold-back, the reply inspection also checks the blocked keywords before a reply is shown; the
+    // after-the-fact keyword banner is for other pages and AI sites whose profile does not name its reply containers.
+    // Only where the site profile names its reply containers: elsewhere the output guard stays as well, its fallback
+    // finds a reply on any layout.
+    const holdBackHere = policy.interaction_rules.input_checks_enabled && _isKnownAiDomain(domain)
+      && Boolean(outputHoldBackFor(policy)) && siteNamesReplyContainers();
+    if (policy.interaction_rules.output_checks_enabled && !holdBackHere) {
       installOutputGuard({
         domain,
         policy,

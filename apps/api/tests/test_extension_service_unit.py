@@ -283,3 +283,17 @@ def test_interaction_blocks_mail_domain_when_explicitly_blocked() -> None:
     assert decision == "block"
     assert "domain_blocked" in reason_codes
     assert "domain_policy_mismatch" in input_signals
+
+
+def test_output_hold_back_setting_is_clamped(monkeypatch) -> None:
+    from app.services import browser_extension_service as service
+
+    monkeypatch.setattr(service.settings, "extension_output_hold_back_enabled", True)
+    monkeypatch.setattr(service.settings, "extension_output_max_hold_ms", 1)
+    assert service._output_hold_back() == {"enabled": True, "max_hold_ms": 5000}
+    monkeypatch.setattr(service.settings, "extension_output_max_hold_ms", 10**9)
+    assert service._output_hold_back()["max_hold_ms"] == 600000
+    monkeypatch.setattr(service.settings, "extension_output_max_hold_ms", "not a number")
+    assert service._output_hold_back()["max_hold_ms"] == 120000
+    monkeypatch.setattr(service.settings, "extension_output_hold_back_enabled", False)
+    assert service._output_hold_back()["enabled"] is False

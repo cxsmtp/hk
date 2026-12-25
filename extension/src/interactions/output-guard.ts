@@ -19,7 +19,7 @@ type OutputGuardOptions = {
 };
 
 // Containers of one assistant answer on the common AI apps; anything else falls back to the nearest block element.
-const MESSAGE_ROOT_SELECTOR = [
+export const OUTPUT_MESSAGE_ROOT_SELECTORS = [
   "[data-message-author-role='assistant']",
   "[data-message-id]",
   "[data-testid^='conversation-turn']",
@@ -29,7 +29,8 @@ const MESSAGE_ROOT_SELECTOR = [
   "model-response",
   "message-content",
   "article",
-].join(", ");
+];
+const MESSAGE_ROOT_SELECTOR = OUTPUT_MESSAGE_ROOT_SELECTORS.join(", ");
 // The extension's own banners and dialogs.
 const OWN_UI_SELECTOR = "[id^='ai-control-plane-']";
 export const DEFAULT_OUTPUT_SETTLE_MS = 1200;
@@ -51,8 +52,10 @@ function messageRootFor(node: Node | null): Element | null {
 }
 
 // Answer-settled evaluation: each answer is evaluated once its text has stopped changing (a streamed answer is
-// evaluated when the stream ends, not on every token), and flagged at most once. Holding the answer back before it is
-// displayed is a separate, later control.
+// evaluated when the stream ends, not on every token), and flagged at most once. On AI sites whose site profile names
+// its reply containers, in Mask and Block mode, the reply inspection (response-inspector.ts) holds each answer back
+// until these keywords and the sensitive-data checks have run, and this after-the-fact banner is not installed there.
+// On other AI sites it stays as the keyword check of last resort (its fallback finds a reply on any page layout).
 export function installOutputGuard(options: OutputGuardOptions): () => void {
   if (!options.policy.interaction_rules.output_checks_enabled) {
     return () => undefined;
