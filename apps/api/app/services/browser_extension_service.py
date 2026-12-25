@@ -1066,6 +1066,19 @@ def _file_confirmation_timeout_ms() -> int:
     return max(_backend_confirmation_timeout_ms(), min(10_000, value))
 
 
+def _output_hold_back() -> dict[str, Any]:
+    """Hold-back of AI replies on the page: on by default; the longest hold for a reply still being written, 5 s to 10 min."""
+
+    try:
+        max_hold_ms = int(settings.extension_output_max_hold_ms)
+    except (TypeError, ValueError):
+        max_hold_ms = 120_000
+    return {
+        "enabled": bool(settings.extension_output_hold_back_enabled),
+        "max_hold_ms": max(5_000, min(600_000, max_hold_ms)),
+    }
+
+
 def _unknown_content_action() -> str:
     """What the extension does with an image or PDF whose text the server could not read (default warn)."""
 
@@ -1244,6 +1257,7 @@ def build_extension_policy_sync(db: Session, *, tenant_id: str) -> PolicySyncPay
             "file_confirmation_timeout_ms": _file_confirmation_timeout_ms(),
             "unknown_content_action": _unknown_content_action(),
             "redaction": redaction_scope,
+            "output_hold_back": _output_hold_back(),
         },
         browser_automation_control=browser_automation_control,
         intent_aware_action_control=intent_aware_action_control,

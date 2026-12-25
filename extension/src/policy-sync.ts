@@ -114,7 +114,42 @@ export type InteractionRules = {
   unknown_content_action?: "allow" | "warn" | "block";
   /** Redact-and-send: scoped policy rules with decision "redact" for the browser (empty domains: every AI app). */
   redaction?: BrowserRedactionPolicy;
+  /** Hold-back of AI replies on the page (Mask and Block mode): hidden until checked. On unless the server turns it off. */
+  output_hold_back?: OutputHoldBackPolicy;
 };
+
+export type OutputHoldBackPolicy = {
+  enabled: boolean;
+  /** Longest a reply that is still being written stays hidden before it is checked as it stands. */
+  max_hold_ms: number;
+};
+
+export const DEFAULT_OUTPUT_MAX_HOLD_MS = 120_000;
+const MIN_OUTPUT_MAX_HOLD_MS = 5_000;
+const MAX_OUTPUT_MAX_HOLD_MS = 600_000;
+
+export function normalizeOutputHoldBack(value: unknown): OutputHoldBackPolicy {
+  const raw = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  const requested = Number(raw.max_hold_ms);
+  return {
+    // Fail safe: anything but an explicit false keeps hold-back on.
+    enabled: raw.enabled !== false,
+    max_hold_ms: Number.isFinite(requested)
+      ? Math.min(MAX_OUTPUT_MAX_HOLD_MS, Math.max(MIN_OUTPUT_MAX_HOLD_MS, Math.round(requested)))
+      : DEFAULT_OUTPUT_MAX_HOLD_MS,
+  };
+}
+
+/**
+ * How AI replies on this page are held back: null in Monitor (never hidden) or when the server turned hold-back off;
+ * otherwise whether a reply with a finding is blocked whole (Block) or masked and shown (Mask).
+ */
+export function outputHoldBackFor(policy: ExtensionPolicy): { block: boolean; maxHoldMs: number } | null {
+  if (!masksAiResponsesOnPage(policy)) return null;
+  const hold = normalizeOutputHoldBack(policy.interaction_rules?.output_hold_back);
+  if (!hold.enabled) return null;
+  return { block: policyProtectionMode(policy) === "block", maxHoldMs: hold.max_hold_ms };
+}
 
 export type IntentAwareActionControlPolicy = {
   policy_id: string;
@@ -461,6 +496,7 @@ function normalizePolicyPayload(payload: ExtensionPolicy): ExtensionPolicy {
       file_confirmation_timeout_ms: clampBudgetMs((rules as any).file_confirmation_timeout_ms, DEFAULT_FILE_CONFIRMATION_BUDGET_MS),
       unknown_content_action: normalizeUnknownContentAction((rules as any).unknown_content_action),
       redaction: normalizeRedactionPolicy((rules as any).redaction),
+      output_hold_back: normalizeOutputHoldBack((rules as any).output_hold_back),
     },
     protection_mode: normalizeProtectionMode((payload as any)?.protection_mode, payload?.platform_mode),
     app_protection_modes: normalizeAppOverrides((payload as any)?.app_protection_modes),

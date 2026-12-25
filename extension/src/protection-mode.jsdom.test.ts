@@ -6,6 +6,8 @@ import { __contentScriptTestHooks } from "./content-script";
 import {
   decisionUnderMode,
   masksAiResponsesOnPage,
+  normalizeOutputHoldBack,
+  outputHoldBackFor,
   normalizeProtectionMode,
   policyForHost,
   policyProtectionMode,
@@ -321,6 +323,59 @@ describe("when the server cannot be reached", () => {
 });
 
 describe("AI answers under each mode", () => {
+  it("hold-back: on in Mask and Block (Block blocks the whole reply), never in Monitor, off when the server says so", () => {
+    expect(outputHoldBackFor(policyForHost(makePolicy("block"), "chatgpt.com"))).toEqual({ block: true, maxHoldMs: 120000 });
+    expect(outputHoldBackFor(policyForHost(makePolicy("mask"), "chatgpt.com"))).toEqual({ block: false, maxHoldMs: 120000 });
+    expect(outputHoldBackFor(policyForHost(makePolicy("monitor"), "chatgpt.com"))).toBeNull();
+    const off = makePolicy("block");
+    off.interaction_rules.output_hold_back = { enabled: false, max_hold_ms: 120000 };
+    expect(outputHoldBackFor(policyForHost(off, "chatgpt.com"))).toBeNull();
+    expect(normalizeOutputHoldBack({ max_hold_ms: 1 })).toEqual({ enabled: true, max_hold_ms: 5000 });
+    expect(normalizeOutputHoldBack({ enabled: "no", max_hold_ms: 10 ** 9 })).toEqual({ enabled: true, max_hold_ms: 600000 });
+    expect(normalizeOutputHoldBack(null)).toEqual({ enabled: true, max_hold_ms: 120000 });
+  });
+
+  it("a card in an AI answer on the page in Block mode blocks the whole reply before it is shown", async () => {
+    vi.useFakeTimers();
+    installChrome();
+    const stop = __contentScriptTestHooks.installAiResponseInspection(policyForHost(makePolicy("block"), "chatgpt.com"));
+    try {
+      const turn = document.createElement("article");
+      turn.innerHTML = `<div data-message-author-role="assistant" data-message-id="m-9"><div class="markdown"><p>Card <strong>${FAKE_CARD}</strong></p></div></div>`;
+      document.body.appendChild(turn);
+      await Promise.resolve();
+      const message = turn.querySelector<HTMLElement>("[data-message-author-role]")!;
+      expect(message.style.getPropertyValue("visibility")).toBe("hidden");
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(message.getAttribute("data-hawk-ai-hold")).toBe("blocked");
+      expect(turn.textContent || "").not.toContain("4111");
+      expect(turn.textContent || "").toContain("Hawk AI blocked this reply");
+      expect(message.style.getPropertyValue("opacity")).toBe("0");
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("on a site whose profile names no reply containers, a reply in a broad container is still held and blocked", async () => {
+    vi.useFakeTimers();
+    installChrome();
+    const stop = __contentScriptTestHooks.installAiResponseInspection(policyForHost(makePolicy("block"), "chatgpt.com"));
+    try {
+      const article = document.createElement("article");
+      document.body.appendChild(article);
+      article.innerHTML = `<p>Card ${FAKE_CARD}</p>`;
+      await Promise.resolve();
+      expect(article.getAttribute("data-hawk-ai-hold")).toBe("checking");
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(article.getAttribute("data-hawk-ai-hold")).toBe("blocked");
+      expect(article.textContent || "").not.toContain("4111");
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("Block and Mask mask AI answers on the page; Monitor only reports", () => {
     expect(masksAiResponsesOnPage(policyForHost(makePolicy("block"), "chatgpt.com"))).toBe(true);
     expect(masksAiResponsesOnPage(policyForHost(makePolicy("mask"), "chatgpt.com"))).toBe(true);
