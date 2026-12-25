@@ -1,0 +1,39 @@
+Hawk AI on your own hardware or hypervisor (https://docs.cyquake.com/t/install-on-premises)
+=========================================================================================
+
+VMware vSphere, Microsoft Hyper-V, Proxmox VE, Nutanix AHV, KVM, or a physical server
+  1. Create an Ubuntu Server 24.04 LTS VM: 4 vCPU, 16 GB RAM, a 40 GB system disk and a second disk of 256 GB or more
+     (up to about 200 people; 2 vCPU / 8 GB for a 20-50 person pilot). Any Linux with Podman 4.4+ or Docker works the
+     same way with deploy/install.sh (RHEL, Rocky, Alma, Debian, SUSE).
+  2. Either give it deploy/cloud-init/hawk-appliance.yaml as cloud-init user data (vSphere: guestinfo / the VM's
+     "cloud-init" option; Hyper-V and Proxmox: a NoCloud seed ISO; Nutanix: the guest customization script) after
+     replacing @@HAWK_HOST@@, @@HAWK_IMAGE@@ (ghcr.io/cxsmtp/hk-appliance:<version>) and @@DATA_DEVICE@@ (usually
+     /dev/sdb; better a stable name from /dev/disk/by-id; several names separated by spaces are tried in turn; "none"
+     keeps the data on the system disk on purpose). If the data disk is not found within 10 minutes, Hawk AI does not
+     start (systemctl status hawk-ai says why) instead of putting its data on the system disk. Or install by hand:
+       sudo apt-get install -y podman
+       sudo podman run -d --name hawk-ai --restart always -p 443:8443 -p 80:8080 -v hawk-ai:/data \
+         --cap-drop ALL --cap-add CHOWN,DAC_OVERRIDE,FOWNER,SETUID,SETGID,KILL --security-opt no-new-privileges \
+         --read-only --read-only-tmpfs=false --tmpfs /run:exec,mode=0755 --tmpfs /tmp --shm-size 256m \
+         -e HAWK_HOST=hawk.example.com ghcr.io/cxsmtp/hk-appliance:latest
+       (with cloud-init, a systemd unit starts it at boot; by hand, add one: podman generate systemd --new --name hawk-ai)
+  3. Open 443 (and 80 for the redirect and Let's Encrypt) on your firewall; nothing else needs to come in.
+  4. Sign-in: sudo journalctl -u hawk-ai | grep -B2 -A8 '======'   (or: sudo podman logs hawk-ai). The system journal is
+     readable by administrators only; if you forward it to a central log service, set FIRST_ADMIN_PASSWORD_IN_LOG=false
+     and read the password from the data volume instead (/data/first-admin-password.txt in the container).
+  Larger: deploy/install.sh (each service in its own container), or Kubernetes (deploy/helm/hawk-ai) on Rancher,
+  OpenShift, Tanzu or kubeadm.
+  Offline (no internet): podman save the images on a connected machine, podman load them on the server, and set
+  INTEGRITY_OFFLINE=true (https://docs.cyquake.com/t/updates).
+
+Windows Server 2022/2025 or Windows 11 (evaluation and small pilots)
+  Hawk AI's images are Linux. On Windows Server the recommended way is a Hyper-V virtual machine with Ubuntu 24.04, as
+  above. To try it on a Windows machine itself, Podman runs them in its Linux machine on WSL 2 (a VM needs nested
+  virtualization):
+       winget install RedHat.Podman
+       podman machine init --cpus 4 --memory 8192 --disk-size 200
+       podman machine set --rootful
+       podman machine start
+       podman run --rm -it --pull=always --security-opt label=disable -v /run/podman/podman.sock:/var/run/docker.sock -v hawk-ai:/hawk ghcr.io/cxsmtp/hk-installer
+  Hawk AI then answers at https://localhost:3000 on that machine only. The Linux machine does not start by itself
+  after a reboot (add a scheduled task that runs "podman machine start"). For people on other machines, use a VM.

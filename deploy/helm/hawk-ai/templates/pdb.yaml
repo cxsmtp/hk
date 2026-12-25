@@ -1,0 +1,19 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- $root := . -}}
+{{- range $component, $replicas := dict "api" .Values.api.replicas "web" .Values.web.replicas "proxy" .Values.proxy.replicas }}
+{{- if gt (int $replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "hawk.fullname" $root }}-{{ $component }}
+  labels:
+    {{- include "hawk.labels" $root | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "hawk.selector" (list $root $component) | nindent 6 }}
+{{- end }}
+{{- end }}
+{{- end }}

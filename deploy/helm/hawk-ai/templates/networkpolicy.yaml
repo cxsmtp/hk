@@ -1,0 +1,119 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $root := . -}}
+{{- $fullname := include "hawk.fullname" . -}}
+# Nothing reaches a Hawk AI pod unless allowed here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-default-deny
+  labels:
+    {{- include "hawk.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/name: hawk-ai
+  policyTypes: [Ingress]
+{{- if .Values.networkPolicy.denyMetadataEgress }}
+---
+# Out: anything except the cloud's instance metadata service (it hands out the node's own credentials; Hawk AI never
+# needs it). Pods in the cluster (DNS, PostgreSQL, Redis) and every other address stay reachable.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-no-metadata
+  labels:
+    {{- include "hawk.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/name: hawk-ai
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [169.254.169.254/32]
+        - ipBlock:
+            cidr: ::/0
+            except: [fd00:ec2::254/128]
+{{- end }}
+---
+# The proxy: from the ingress controller (or any pod in the cluster when no namespace is given).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-proxy
+  labels:
+    {{- include "hawk.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "hawk.selector" (list . "proxy") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: 8080 }]
+      from:
+        {{- if .Values.networkPolicy.ingressFromNamespaceLabels }}
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.ingressFromNamespaceLabels | nindent 14 }}
+        {{- else }}
+        - namespaceSelector: {}
+        {{- end }}
+        {{- range .Values.networkPolicy.ingressFromCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+---
+# api and web: from the proxy only.
+{{- range $component, $port := dict "api" 8000 "web" 3000 }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-{{ $component }}
+  labels:
+    {{- include "hawk.labels" $root | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "hawk.selector" (list $root $component) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: {{ $port }} }]
+      from:
+        - podSelector:
+            matchLabels:
+              {{- include "hawk.selector" (list $root "proxy") | nindent 14 }}
+---
+{{- end }}
+{{- if .Values.postgresql.bundled }}
+# PostgreSQL and Redis: from Hawk AI's api, worker, beat and migrate pods only.
+{{- range $component, $port := dict "postgres" 5432 "redis" 6379 }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-{{ $component }}
+  labels:
+    {{- include "hawk.labels" $root | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "hawk.selector" (list $root $component) | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{ port: {{ $port }} }]
+      from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $root.Release.Name }}
+              hawk.cyquake.com/shares-data: "true"
+  # No way out at all.
+  egress: []
+---
+{{- end }}
+{{- end }}
+{{- end }}

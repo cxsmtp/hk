@@ -1,0 +1,196 @@
+# Hawk AI on Kubernetes (https://docs.cyquake.com/t/install-kubernetes). Install:
+#
+#   helm install hawk deploy/helm/hawk-ai -n hawk --create-namespace \
+#     --set host=hawk.example.com --set ingress.tls.secretName=hawk-tls
+#
+# The first administrator's password is kept in a file on the data volume, never printed in a log (cluster logs are
+# often collected centrally, and whoever reads them could sign in first):
+#   kubectl -n hawk exec deploy/hawk-hawk-ai-api -c api -- cat /data/first-admin-password.txt   (email: admin@hawk.local)
+# Update: helm upgrade hawk deploy/helm/hawk-ai -n hawk --reuse-values --set image.tag=<version>
+# (Settings → Updates cannot replace pods; it shows the versions available.)
+
+# The name people use (https://<host>): the console, and the API under /api on the same origin. Required.
+host: ""
+
+image:
+  # <repository>-api, -web and -proxy (ghcr.io/cxsmtp/hk-api, …). A private copy: your registry and imagePullSecrets.
+  repository: ghcr.io/cxsmtp/hk
+  # Defaults to the chart's appVersion. A digest pins all three exactly: tag: "0.3.80@sha256:…" is not allowed by
+  # Kubernetes for three images, so pin with apiDigest/webDigest/proxyDigest instead.
+  tag: ""
+  apiDigest: ""
+  webDigest: ""
+  proxyDigest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# HTTPS ends at the ingress (or the cloud load balancer in front of it); the pods behind it speak plain http inside the
+# cluster, and the network policies below keep everything else out.
+ingress:
+  enabled: true
+  className: ""            # e.g. nginx, azure-application-gateway, alb, gce, openshift-default
+  annotations: {}          # e.g. cert-manager.io/cluster-issuer: letsencrypt
+  tls:
+    # A kubernetes.io/tls Secret for the host (made by cert-manager, or: kubectl create secret tls hawk-tls …).
+    secretName: ""
+# With ingress.enabled=false: the proxy Service is what you expose (an OpenShift Route, a Gateway API HTTPRoute, or a
+# LoadBalancer Service with your cloud's TLS listener in front).
+proxyService:
+  type: ClusterIP
+  annotations: {}
+  # With type LoadBalancer: Local keeps the visitor's own address (the sign-in limits count per address). Cluster
+  # replaces it with a node's address, so everyone would share one limit.
+  externalTrafficPolicy: Local
+
+# Who may send the pods' service account (no Kubernetes API token is ever mounted in them). Its annotations are for your
+# cloud's workload identity, e.g. azure.workload.identity/client-id when a SecretProviderClass syncs the connection
+# strings from Key Vault (deploy/azure/aks.bicep's output workloadIdentityClientId), eks.amazonaws.com/role-arn, or
+# iam.gke.io/gcp-service-account.
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Settings for the API, worker and beat (deploy/.env.example lists them all). Do not put passwords here: use
+# extraEnvFromSecret.
+config:
+  timezone: UTC
+  deploymentId: hawk
+  deploymentRegion: kubernetes
+  dataLocation: kubernetes
+  sessionIdleMinutes: 480
+  extraEnv: {}
+  # A Secret whose keys become environment variables (SMTP_PASS, JIRA_API_TOKEN, BACKUP_PASSPHRASE, OIDC secrets…).
+  extraEnvFromSecret: ""
+
+# The application's own keys (secret_key, connector_secrets_key, …). Left empty, the chart makes them once with random
+# values and keeps them (helm.sh/resource-policy: keep): uninstalling does not delete them, as data encrypted with them
+# could not be read again. Back the Secret up with the database. Or give a Secret you manage (Key Vault, Secrets
+# Manager or Secret Manager through the Secrets Store CSI driver or External Secrets) with the same keys.
+# GitOps (Argo CD, Flux) renders without reading the cluster, so it would make new keys at every sync: there, always
+# give appSecrets.existingSecret (and, with bundled PostgreSQL/Redis, create hawk-hawk-ai-connections yourself once).
+appSecrets:
+  existingSecret: ""
+
+# PostgreSQL: bundled (a StatefulSet in this release) or yours (Azure Database for PostgreSQL, Amazon RDS, Cloud SQL…).
+postgresql:
+  bundled: true
+  image: postgres:16.16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+  storage: 50Gi
+  storageClass: ""
+  resources:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { memory: 4Gi }
+# Redis: bundled, or yours (Azure Cache for Redis, ElastiCache, Memorystore). rediss:// is used as given.
+redis:
+  bundled: true
+  image: redis:7.4.12@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669
+  storage: 8Gi
+  storageClass: ""
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+# Not bundled: a Secret with database_url (postgresql+psycopg2://user:password@host:5432/hawk?sslmode=require),
+# redis_url, celery_broker_url and celery_result_backend (rediss://:password@host:6380/0?ssl_cert_reqs=required, /1, /2).
+externalConnections:
+  existingSecret: ""
+  # More keys of that Secret to put next to them under /run/secrets, e.g. a private CA to verify the server with:
+  # [redis_ca.pem] and ?ssl_cert_reqs=required&ssl_ca_certs=/run/secrets/redis_ca.pem (Memorystore), or
+  # [postgres_ca.pem] and ?sslmode=verify-full&sslrootcert=/run/secrets/postgres_ca.pem (RDS, Cloud SQL, Azure).
+  extraKeys: []
+
+# Shared files of the api, worker, beat and migrate pods (the compose file's data, artifacts and backups volumes):
+# settings, the evidence-signing key, certificates and backups. ReadWriteMany (Azure Files, Amazon EFS, Filestore,
+# NFS, OpenShift Data Foundation) lets them run on different nodes. ReadWriteOnce works only if they all run on one
+# node: set colocate: true.
+persistence:
+  existingClaim: ""
+  storageClass: ""
+  accessMode: ReadWriteMany
+  size: 50Gi
+colocate: false
+
+api:
+  replicas: 2
+  # The API believes the visitor's address only from these (the proxy pods; the network policy lets nothing else reach
+  # the API). The pod network's range: private ranges by default.
+  forwardedAllowIps: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"]
+  # uvicorn processes per pod (about 750 MB each): 3 serve about 200 browsers on 4 cores.
+  processes: 3
+  resources:
+    requests: { cpu: "1", memory: 2Gi }
+    limits: { memory: 3Gi }
+web:
+  replicas: 2
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 1Gi }
+proxy:
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  # Who may tell the proxy the visitor's address (X-Forwarded-For): the ingress controller's or load balancer's
+  # addresses. The proxy reads the header from the right and takes the first address not in this list (so addresses a
+  # visitor adds themselves are ignored), then sends the API that one address only. The default (private ranges) suits
+  # an ingress controller inside the cluster with visitors on public addresses. When visitors come from private
+  # addresses too (an internal load balancer, a VPN), narrow it to the ingress controller's pod or subnet range, or
+  # their own addresses would be skipped. Empty: the header is ignored and the address the proxy sees is used.
+  trustedProxies: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"]
+worker:
+  replicas: 1
+  concurrency: 4
+  resources:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { memory: 3Gi }
+# The scheduler: exactly one, always.
+beat:
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 512Mi }
+migrate:
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 2Gi }
+
+# Only the proxy accepts connections from outside its pods' own set; PostgreSQL and Redis only from Hawk AI's pods.
+# Needs a CNI that enforces NetworkPolicy (Azure CNI with Azure/Calico/Cilium policy, VPC CNI with network policy,
+# GKE Dataplane V2, OpenShift SDN/OVN).
+networkPolicy:
+  enabled: true
+  # Where the ingress controller runs, to limit who reaches the proxy; empty: any pod in the cluster.
+  ingressFromNamespaceLabels: {}
+  # Address ranges outside the cluster's pods that reach the proxy directly: cloud load balancers that send traffic
+  # straight to pod addresses, and their health checks. Network policies only match pods, so without these such a load
+  # balancer is refused.
+  #   Google Cloud load balancer (ingress.className gce, container-native): ["130.211.0.0/22", "35.191.0.0/16"]
+  #   AWS Load Balancer Controller in IP mode (alb, or an NLB with ip targets): the VPC's range, e.g. ["10.0.0.0/16"]
+  #   Azure Application Gateway (AGIC): the gateway's subnet, e.g. ["10.70.6.0/24"]
+  #   proxyService.type LoadBalancer: the nodes' subnet (and the load balancer's range where it is not the nodes')
+  ingressFromCIDRs: []
+  # Pods may not reach the cloud's instance metadata service (169.254.169.254): it hands out the node's own cloud
+  # credentials. Hawk AI never needs it; other outbound traffic is allowed (connectors, mail, managed databases).
+  denyMetadataEgress: true
+
+podDisruptionBudget:
+  enabled: true
+
+# For every pod of the release, PostgreSQL and Redis included. With colocate, the affinity is merged with the rule that
+# keeps api, worker, beat and migrate on one node.
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Restore a backup (a restore staged in Settings → Backups cannot be applied while api, worker and beat run: they hold
+# the installation's lock). Copy the .hkbackup file into the backups folder of the data volume, then:
+#   helm upgrade hawk deploy/helm/hawk-ai -n hawk --reuse-values --set restore.file=/backups/<file>.hkbackup
+# api, worker and beat go to none and the migrate Job restores, then migrates. Then bring them back:
+#   helm upgrade hawk deploy/helm/hawk-ai -n hawk --reuse-values --set restore.file=
+# Updates go forward only: never helm rollback across versions (an older migrate Job cannot use a newer database, and
+# the older pods would wait for it for ever); to go back, restore the backup taken before the update.
+restore:
+  file: ""
+
+# Filestore and other NFS shares may not apply fsGroup. Where the pods cannot write the shared volume, this init
+# container (running as root, with only the CHOWN and FOWNER capabilities) gives the uid 1000 the folders once at start.
+fixSharedVolumePermissions: false

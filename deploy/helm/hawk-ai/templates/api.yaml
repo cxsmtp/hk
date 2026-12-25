@@ -1,0 +1,57 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "hawk.fullname" . }}-api
+  labels:
+    {{- include "hawk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  replicas: {{ include "hawk.replicas" (list . .Values.api.replicas) }}
+  selector:
+    matchLabels:
+      {{- include "hawk.selector" (list . "api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "hawk.selector" (list . "api") | nindent 8 }}
+        hawk.cyquake.com/shares-data: "true"
+      annotations:
+        checksum/env: {{ include (print $.Template.BasePath "/configmap-env.yaml") . | sha256sum }}
+    spec:
+      {{- include "hawk.podSecurity" . | nindent 6 }}
+      {{- include "hawk.affinity" (list .) | nindent 6 }}
+      terminationGracePeriodSeconds: 30
+      initContainers:
+        {{- include "hawk.fixPermissions" . | nindent 8 }}
+        {{- include "hawk.waitForSchema" . | nindent 8 }}
+      containers:
+        - name: api
+          image: {{ include "hawk.image" (list . "api" .Values.image.apiDigest) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", {{ join "," .Values.api.forwardedAllowIps | quote }}, "--no-access-log"]
+          {{- include "hawk.appEnv" (list . "api") | nindent 10 }}
+          ports:
+            - { name: http, containerPort: 8000 }
+          {{- include "hawk.containerSecurity" . | nindent 10 }}
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          # exec, not httpGet: the API answers only the names in TRUSTED_HOSTS, and the kubelet asks by the pod's IP.
+          startupProbe:
+            exec: { command: ["python", "-m", "app.cli.healthcheck", "/health/live"] }
+            periodSeconds: 10
+            timeoutSeconds: 6
+            failureThreshold: 30
+          readinessProbe:
+            exec: { command: ["python", "-m", "app.cli.healthcheck", "/health/ready"] }
+            periodSeconds: 15
+            timeoutSeconds: 6
+            failureThreshold: 3
+          livenessProbe:
+            exec: { command: ["python", "-m", "app.cli.healthcheck", "/health/live"] }
+            periodSeconds: 30
+            timeoutSeconds: 6
+            failureThreshold: 5
+          volumeMounts:
+            {{- include "hawk.appMounts" . | nindent 12 }}
+      volumes:
+        {{- include "hawk.appSecretVolumes" . | nindent 8 }}

@@ -1,0 +1,18 @@
+Hawk AI {{ include "hawk.tag" . }} is starting at https://{{ include "hawk.host" . }}
+
+1. Wait for the pods (the migrate Job brings the database to this version first):
+     kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }} -w
+2. The first administrator (admin@hawk.local) signs in with the password in a file on the data volume (it is never
+   printed in a log; they choose their own at first sign-in, and the file goes):
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "hawk.fullname" . }}-api -c api -- cat /data/first-admin-password.txt
+3. Point {{ include "hawk.host" . }} at the ingress's address:
+     kubectl -n {{ .Release.Namespace }} get ingress {{ include "hawk.fullname" . }}
+
+Keep a copy of the Secret {{ include "hawk.appSecretName" . }} with your database backups: data encrypted with its keys
+cannot be read without it. Update with: helm upgrade {{ .Release.Name }} <chart> --reuse-values --set image.tag=<version>
+Updates go forward only (never helm rollback across versions); restore a backup with restore.file (values.yaml).
+{{- if .Values.restore.file }}
+
+RESTORING {{ .Values.restore.file }}: api, worker and beat are at 0 until you run
+  helm upgrade {{ .Release.Name }} <chart> --reuse-values --set restore.file=
+{{- end }}

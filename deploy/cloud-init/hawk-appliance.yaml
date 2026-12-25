@@ -1,0 +1,95 @@
+#cloud-config
+# Hawk AI in one container on a new Ubuntu 24.04 LTS virtual machine (Azure, AWS, Google Cloud, VMware, Hyper-V, Proxmox,
+# or any cloud that reads cloud-init). Used by deploy/azure/vm.bicep, deploy/aws/appliance and deploy/gcp/appliance,
+# which fill in the three @@…@@ values; elsewhere, replace them yourself before giving the file to the machine:
+#   @@HAWK_HOST@@     the name people use (hawk.example.com)
+#   @@HAWK_IMAGE@@    ghcr.io/cxsmtp/hk-appliance:<version>
+#   @@DATA_DEVICE@@   the data disk, or several names to try in turn separated by spaces
+#                     (/dev/disk/azure/data/by-lun/0, /dev/nvme1n1, /dev/disk/by-id/google-hawk-data, /dev/sdb). Only if
+#                     you really want Hawk AI's data on the system disk: none.
+# Everything Hawk AI keeps (database, settings, backups, certificates) is in the Podman volume hawk-ai, on the data disk
+# (mounted at /var/lib/containers), so the system disk can be replaced without losing it. The first start prints the
+# administrator's sign-in once:   sudo journalctl -u hawk-ai | grep -B2 -A8 '======'
+# If the data disk is missing, Hawk AI does not start (systemctl status hawk-ai says why) rather than keep its data on
+# a system disk that is lost when the machine is replaced.
+# No password, key or token is in this file.
+package_update: true
+package_upgrade: true
+packages:
+  - podman
+write_files:
+  - path: /usr/local/sbin/hawk-prepare-disk
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # Formats the data disk the first time only (never one with a file system) and mounts it for Podman's storage.
+      # A missing disk is an error: Hawk AI then does not start (hawk-check-storage), so nothing is written to the system
+      # disk by mistake. The disk can be attached a few minutes after the machine starts (AWS, Terraform): wait 10 minutes.
+      set -euo pipefail
+      candidates="@@DATA_DEVICE@@"
+      if [ "$candidates" = "none" ]; then
+        mkdir -p /etc/hawk && touch /etc/hawk/system-disk-ok
+        echo "hawk: no data disk (none): Hawk AI's data is on the system disk" >&2
+        exit 0
+      fi
+      dev=""
+      for _ in $(seq 1 300); do
+        for c in $candidates; do [ -e "$c" ] && { dev="$c"; break 2; }; done
+        sleep 2
+      done
+      if [ -z "$dev" ]; then
+        echo "hawk: ERROR: data disk not found ($candidates). Hawk AI will not start until it is attached; then run: sudo /usr/local/sbin/hawk-prepare-disk && sudo systemctl start hawk-ai" >&2
+        exit 1
+      fi
+      dev="$(readlink -f "$dev")"
+      blkid "$dev" >/dev/null 2>&1 || mkfs.ext4 -q -L hawk-data "$dev"
+      mkdir -p /var/lib/containers
+      grep -q 'LABEL=hawk-data' /etc/fstab || echo 'LABEL=hawk-data /var/lib/containers ext4 defaults,nofail,x-systemd.device-timeout=30s 0 2' >> /etc/fstab
+      systemctl daemon-reload
+      mountpoint -q /var/lib/containers || mount /var/lib/containers
+  - path: /usr/local/sbin/hawk-check-storage
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # Run before Hawk AI starts: its data must be on the data disk (or the system disk was chosen with none).
+      mountpoint -q /var/lib/containers && exit 0
+      [ -e /etc/hawk/system-disk-ok ] && exit 0
+      echo "hawk: ERROR: the data disk is not mounted at /var/lib/containers; not starting (see /usr/local/sbin/hawk-prepare-disk)" >&2
+      exit 1
+  # A Podman Quadlet: systemd starts Hawk AI at boot and restarts it if it stops. The same hardening as
+  # deploy/appliance/compose.yaml: only the capabilities s6 needs to give each service its own user, no privilege
+  # escalation, a read-only root file system.
+  - path: /etc/containers/systemd/hawk-ai.container
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Hawk AI (https://docs.cyquake.com/t/install)
+      Wants=network-online.target
+      After=network-online.target var-lib-containers.mount
+      RequiresMountsFor=/var/lib/containers
+
+      [Container]
+      Image=@@HAWK_IMAGE@@
+      ContainerName=hawk-ai
+      PublishPort=443:8443
+      PublishPort=80:8080
+      Volume=hawk-ai:/data
+      Environment=HAWK_HOST=@@HAWK_HOST@@
+      DropCapability=ALL
+      AddCapability=CHOWN DAC_OVERRIDE FOWNER SETUID SETGID KILL
+      NoNewPrivileges=true
+      ReadOnly=true
+      PodmanArgs=--read-only-tmpfs=false --tmpfs /run:exec,mode=0755 --tmpfs /tmp --shm-size 256m --pids-limit 1024
+
+      [Service]
+      ExecStartPre=/usr/local/sbin/hawk-check-storage
+      Restart=always
+      TimeoutStartSec=900
+      TimeoutStopSec=90
+
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - [/usr/local/sbin/hawk-prepare-disk]
+  - [systemctl, daemon-reload]
+  - [systemctl, start, hawk-ai.service]

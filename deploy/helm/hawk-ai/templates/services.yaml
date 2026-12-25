@@ -1,0 +1,36 @@
+{{- $root := . -}}
+{{- range $component, $port := dict "api" 8000 "web" 3000 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "hawk.fullname" $root }}-{{ $component }}
+  labels:
+    {{- include "hawk.labels" $root | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "hawk.selector" (list $root $component) | nindent 4 }}
+  ports:
+    - { name: http, port: {{ $port }}, targetPort: http }
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "hawk.fullname" . }}-proxy
+  labels:
+    {{- include "hawk.labels" . | nindent 4 }}
+  {{- with .Values.proxyService.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.proxyService.type }}
+  {{- if eq .Values.proxyService.type "LoadBalancer" }}
+  externalTrafficPolicy: {{ .Values.proxyService.externalTrafficPolicy }}
+  {{- end }}
+  selector:
+    {{- include "hawk.selector" (list . "proxy") | nindent 4 }}
+  ports:
+    - { name: http, port: 80, targetPort: http }

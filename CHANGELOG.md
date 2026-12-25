@@ -2,6 +2,37 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.80 — 2026-12-25 20:07 UTC
+
+**Install anywhere: every cloud, Kubernetes and your own hardware, not only one Linux machine.** Each option runs the same signed images; `deploy/INSTALL-OPTIONS.txt` (and docs.cyquake.com → Install options) helps you choose by size and by what your team already runs.
+
+- **Kubernetes (Helm chart, `deploy/helm/hawk-ai`).** AKS, EKS, GKE, OpenShift, Rancher or kubeadm, 1.27 and later. Each service in its own pods (proxy, web, api, worker, exactly one beat), one migrate Job per release that api, worker and beat wait for (`infra/scripts/wait_for_schema.py`), and PostgreSQL and Redis either bundled or yours (Azure Database for PostgreSQL, RDS, Cloud SQL; Azure Cache for Redis, ElastiCache, Memorystore, over TLS, with a private CA where needed).
+  - Hardened like the compose install: non-root (uid 1000), read-only root file system, no capabilities, no privilege escalation, seccomp, no service-account token; network policies let only the ingress reach the proxy, only the proxy reach api and web, and only Hawk AI's pods reach PostgreSQL and Redis, which reach nothing.
+  - HTTPS ends at the ingress; the chart refuses to install without a certificate. The application's keys are made once and kept on uninstall, or come from a Secret you manage (Key Vault, Secrets Manager, Secret Manager).
+  - Updates are `helm upgrade` (Settings → Updates shows the versions but does not replace pods).
+- **Azure (`deploy/azure`).** `vm.bicep`: one VM (Trusted Launch, SSH keys only and no SSH from the internet: Run Command, or Azure Bastion with Entra ID sign-in; a kept Premium SSD data disk, a network security group with 443 and 80 only). `aks.bicep`: AKS (Entra ID with Azure RBAC and no local accounts, Cilium network policy, workload identity, managed NGINX ingress), PostgreSQL 16 Flexible Server and Azure Cache for Redis on private addresses only, and a Key Vault with the connection strings.
+- **AWS (`deploy/aws`).** `appliance`: one EC2 instance (IMDSv2 only, encrypted volumes, no SSH: Session Manager, a kept data volume, 443 and 80 only). `eks`: EKS with KMS-encrypted Secrets and VPC CNI network policy, RDS PostgreSQL 16 (private, TLS forced, 14 days of backups), ElastiCache with TLS and AUTH, encrypted EFS for the shared files, and the connection strings in Secrets Manager.
+- **Google Cloud (`deploy/gcp`).** `appliance`: one Compute Engine Shielded VM (OS Login, SSH through IAP only, a kept data disk, a service account with no roles). `gke`: GKE Autopilot with private nodes, Cloud SQL PostgreSQL 16 on a private address only (TLS only, point-in-time recovery), Memorystore with AUTH and TLS, Filestore, and the connection strings in Secret Manager.
+- **VMware, Hyper-V, Proxmox, Nutanix and bare metal (`deploy/cloud-init`, `deploy/on-premises.txt`).** One cloud-init file installs Podman on Ubuntu 24.04, puts Hawk AI's data on its own disk (formatted only if empty) and starts the one-container image as a systemd service (a Podman Quadlet) with the same hardening. Windows Server: a Hyper-V Ubuntu VM; Windows 11 with Podman on WSL 2 for evaluation on that machine.
+- **Not supported, said plainly:** serverless containers (Container Apps, Fargate, Cloud Run), PostgreSQL on SMB or object storage, and Windows containers, with the reasons.
+- **Checked on every change to `deploy/`** (`.github/workflows/deploy-options.yml`, tools pinned by SHA-256): the chart lints and renders valid Kubernetes for its main shapes and refuses unsafe ones, the Bicep builds and lints clean, the Terraform is formatted and valid, the Quadlet unit is what Podman 4.9 accepts, and `infra/tests/test_deploy_options.py` keeps the hardening above.
+- **Security review fixes (before release).**
+  - The visitor's address can no longer be forged: the chart's proxy believes `X-Forwarded-For` only from `proxy.trustedProxies` (private ranges by default, strict right-to-left), replaces it with the one address it worked out, and the API believes only the proxy's network (`api.forwardedAllowIps`, never `*`). A `LoadBalancer` proxy Service keeps the address (`externalTrafficPolicy: Local`); the READMEs say how for ingress-nginx, NLB and AKS.
+  - Load balancers that reach pods directly (Google Cloud, ALB in IP mode, Application Gateway) are allowed to the proxy only (`networkPolicy.ingressFromCIDRs`, with each cloud's ranges documented), and their health check has a path on the serving port (`/.hawk/healthz`, the readiness probe).
+  - No pod can reach the cloud's instance metadata service (`networkPolicy.denyMetadataEgress`). Every pod runs as the release's own service account, with no token. On AKS the nodes' identities no longer read the Key Vault: a workload identity federated to that service account does (output `workloadIdentityClientId`). The Key Vault is on a private endpoint and refuses the internet except `keyVaultAllowedIpRanges`. `apiServerAuthorizedIpRanges` is required. Hawk AI connects to PostgreSQL as its own `hawk_app` role, not the administrator (README step).
+  - The one-VM options reach the internet from the first boot: an AWS public address at launch, or a NAT gateway on AWS and Cloud NAT on Google Cloud when there is no public address. A missing data disk is now an error that stops Hawk AI from starting (`hawk-check-storage`), never a silent fallback to the system disk. On Azure the disk is found by its LUN, and the first sign-in is read with `az vm run-command invoke` (no SSH).
+  - Smaller items:
+    - the first administrator's password never goes to the cluster's logs (`FIRST_ADMIN_PASSWORD_IN_LOG=false`; read it with `kubectl exec … cat /data/first-admin-password.txt`);
+    - Redis's password is in a mounted config file, not on its command line;
+    - the READMEs write connection strings to `umask 077` files and use `--from-file`, never `--from-literal`, and verify the database's certificate (`verify-full` with the provider's CA; `verify-ca` on Cloud SQL);
+    - the host name is validated by the chart, the Bicep and the Terraform;
+    - `tolerations` and `affinity` apply to PostgreSQL and Redis too, and `colocate` merges with your affinity;
+    - the proxy restarts when anything in its Caddyfile changes;
+    - restoring is documented, and works on Kubernetes (`restore.file`: the application stops and the migrate Job restores), with updates forward only;
+    - `fixSharedVolumePermissions` covers Filestore and other NFS shares that ignore fsGroup;
+    - the workflow installs its Python tools with `pip --require-hashes` and validates the rendered Caddyfile with Caddy itself.
+- Not yet: the cloud templates were validated, not deployed in a live subscription; the chart was rendered and schema-checked, not installed on a live cluster. Terraform state holds the generated database passwords: keep it in an encrypted backend.
+
 ## HK-00.03.79 — 2026-12-25 19:26 UTC
 
 **AI replies are held back until they are checked.** On AI sites in Mask and Block mode, the browser extension now hides each reply from its first word until it has been checked, so a card number, ID, secret or blocked keyword in a reply is never on the screen before Hawk AI has dealt with it. Until now, a reply was checked once it had finished streaming and was masked in place, so the person could read it while it was being written.
