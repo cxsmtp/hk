@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.83 — pending
+## HK-00.03.83 — 2026-12-28 18:32 UTC
 
 **Private access: an installation only your own devices can reach.** With `HAWK_PRIVATE_GATE=on` (off by default), the server answers nothing but a bare "private access" page until the device asking has been approved, before Hawk AI's own sign-in, so a server on the internet (a test host, a proof of value) shows nothing to anyone else: no product name, no version, no sign-in page.
 
