@@ -117,13 +117,18 @@ SCOPES = frozenset({"product", "tenants"})
 #: Without a licence with the tenants scope in force: one tenant, and no cap on its users.
 DEFAULT_MAX_TENANTS = 1
 
-#: The five modules a v3 licence turns on or off, each on its own (app/core/module_gate.py maps routes to them):
+#: The modules a v3 licence turns on or off, each on its own (app/core/module_gate.py maps routes to them):
 #: discover (shadow AI discovery, inventory, QuickScan, AI tools usage), browser (the browser extension's protection),
 #: govern (policies, compliance packs, evidence, reports), gateway (LLM gateway, output guardrails, MCP and agent
-#: controls, application keys), redteam (red team, simulations, assurance).
-MODULES: tuple[str, ...] = ("discover", "browser", "govern", "gateway", "redteam")
+#: controls, application keys), redteam (red team, simulations, assurance), deceive (Hawk AI Deceive, HK-00.03.81:
+#: decoy MCP tools and decoy AI credentials).
+MODULES: tuple[str, ...] = ("discover", "browser", "govern", "gateway", "redteam", "deceive")
 ALL_MODULES: dict[str, bool] = {module: True for module in MODULES}
 NO_MODULES: dict[str, bool] = {module: False for module in MODULES}
+#: Modules a licence must name to get: a v2 licence ("every module on") predates them and does not include them.
+NEW_PAID_MODULES: frozenset[str] = frozenset({"deceive"})
+#: What a v2 licence turns on: every module it knew about, not the paid modules added after it.
+V2_MODULES: dict[str, bool] = {module: module not in NEW_PAID_MODULES for module in MODULES}
 
 #: The test key is trusted only under pytest, and never in production (see trusted_keys()).
 TEST_KEY_ENV = "HAWK_ACTIVATION_TEST_KEY"
@@ -318,7 +323,7 @@ def check_licence(
         _is_int(p.get("maxTenants")) and p["maxTenants"] >= 1 and (max_users is None or (_is_int(max_users) and max_users >= 1))
     ):
         well_formed = False
-    modules = dict(ALL_MODULES)
+    modules = dict(V2_MODULES)
     if well_formed and v3:
         # v3: the number of licensed users is required, and each module is named on or off (one left out is off).
         raw_modules = p.get("modules")
@@ -611,7 +616,8 @@ class ActivationStore:
             "maxUsers": lic["maxUsers"],
             "licensedUsers": lic.get("licensedUsers"),
             "memberCap": lic.get("memberCap"),
-            "modules": dict(lic.get("modules") or ALL_MODULES),
+            # A licence sealed before a module existed does not have it (and a v2 licence never gets the new paid ones).
+            "modules": {module: bool((lic.get("modules") or V2_MODULES).get(module, False)) for module in MODULES},
             "issued": lic["issued"],
             "expires": lic["expires"],
             "at": lic.get("at"),
@@ -817,7 +823,7 @@ def licence_active(now: float | None = None) -> bool:
 
 def licensed_modules(now: float | None = None) -> dict[str, bool]:
     """The modules in force for every process (app/core/module_gate.py): {discover, browser, govern, gateway,
-    redteam}. All on with a v2 licence; the licence's own with a v3 one; none without a licence in force."""
+    redteam, deceive}. All but deceive on with a v2 licence; the licence's own with a v3 one; none without a licence in force."""
     modules = read_product(now).get("modules")
     if not isinstance(modules, dict):
         return dict(NO_MODULES)

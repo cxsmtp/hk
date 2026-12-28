@@ -105,6 +105,9 @@ PERMISSIONS: tuple[Permission, ...] = (
     _p("integrations.operate", "Gateway & integrations", "Use Checkmarx One", "Enforce policy and generate reports with Checkmarx One.", OPERATE),
     _p("integrations.review", "Gateway & integrations", "Review the Checkmarx One trail", "The Checkmarx One audit trail (owners, admins and auditors).", REVIEW),
     _p("integrations.manage", "Gateway & integrations", "Manage Checkmarx One", "Trigger scans, remediate and pull all data.", MANAGE),
+    # ---- Deceive (HK-00.03.82) --------------------------------------------------------------------------------------
+    _p("deception.view", "Deceive", "See decoys and their hits", "Decoy MCP tools and credentials, every touch with the identities it was tied to, and the allowlist.", INSPECT),
+    _p("deception.manage", "Deceive", "Manage decoys", "Create, change, place, rotate and retire decoys, and change the allowlist of authorised testers.", MANAGE),
     # ---- Evidence ---------------------------------------------------------------------------------------------------
     _p("evidence.view", "Evidence", "See evidence", "Evidence overview, the trust center and continuous assurance.", VIEW),
     _p("evidence.export", "Evidence", "Verify and export evidence", "The automated auditor: snapshots, exports, conflicts and challenges; the trust center's maturity and audit logs.", REVIEW),

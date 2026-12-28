@@ -54,7 +54,7 @@ VERSION = 3
 FILE_FORMAT = "hawkai-licence"
 REQUEST_FORMAT = "hawkai-licence-request"
 FILE_EXTENSION = ".hawkai"
-MODULES = ("discover", "browser", "govern", "gateway", "redteam")
+MODULES = ("discover", "browser", "govern", "gateway", "redteam", "deceive")
 MAX_FILE_BYTES = 16 * 1024
 #: The kinds of licence (signed as "licenceType"): a proof of value, or production. A licence without it is production.
 LICENCE_TYPES = ("pov", "production")

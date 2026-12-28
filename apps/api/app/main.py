@@ -26,6 +26,8 @@ from app.api.routers import output_guardrails
 from app.api.routers import ai_connectors
 from app.api.routers import extension_devices
 from app.api.routers import provider as provider_console
+from app.api.routers import deception as deception_router
+from app.services import deception_service
 from app.api.routers import extension_ai_sites
 from app.api.routers import value_reports
 from app.api.routers import notifications
@@ -532,6 +534,13 @@ async def correlation_and_request_logging_middleware(request, call_next):
     )
     token = set_correlation_id(correlation_id)
     log_token = bind_log_context(request_id=correlation_id)
+    # Where the request came from, kept only should it touch a decoy (Hawk AI Deceive, app/services/deception_service.py).
+    source_token = deception_service.bind_request_source(
+        ip=request.client.host if request.client else "",
+        user_agent=request.headers.get("user-agent", ""),
+        method=request.method,
+        route=request.url.path,
+    )
     request.state.correlation_id = correlation_id
     started = time.perf_counter()
     status_code = 500
@@ -690,6 +699,7 @@ async def correlation_and_request_logging_middleware(request, call_next):
             latency_tracker.observe(path, latency_ms)
         _log_access(request, status_code=status_code, latency_ms=latency_ms)
         reset_log_context(log_token)
+        deception_service.reset_request_source(source_token)
         reset_correlation_id(token)
     return response
 
@@ -912,6 +922,7 @@ app.include_router(auth.router)
 app.include_router(sign_in.router)
 app.include_router(iam.router)
 app.include_router(provider_console.router)
+app.include_router(deception_router.router)
 app.include_router(sso.router)
 app.include_router(scim.router)
 app.include_router(licence.router)

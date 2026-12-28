@@ -2210,10 +2210,16 @@ function startMockHawkServer({
   scanResponses = [],
   authorizeDelayMs = 0,
   authorizeResponse = null,
+  decoys = null,
+  decoyStatus = 200,
+  hitStatus = 201,
 }) {
+  const decoyState = { decoyStatus, hitStatus };
   const events = [];
   const scanRequests = [];
   const authorizeRequests = [];
+  const decoyRequests = [];
+  const decoyHits = [];
   let scanIndex = 0;
   let activeScans = 0;
   let peakConcurrentScans = 0;
@@ -2249,6 +2255,22 @@ function startMockHawkServer({
       sendJson(res, configured);
       return;
     }
+    if (decoys !== null && req.url === "/deception/mcp/decoys" && req.method === "POST") {
+      decoyRequests.push(body);
+      sendJson(res, decoyState.decoyStatus === 200
+        ? { statusCode: 200, body: { decoys } }
+        : { statusCode: decoyState.decoyStatus, body: { module_not_licensed: "deceive" } });
+      return;
+    }
+    if (decoys !== null && req.url === "/deception/mcp/hits" && req.method === "POST") {
+      if (decoyState.hitStatus !== 201) {
+        sendJson(res, { statusCode: decoyState.hitStatus, body: { error: "unavailable" } });
+        return;
+      }
+      decoyHits.push(body);
+      sendJson(res, { statusCode: 201, body: { recorded: true, alerted: true } });
+      return;
+    }
     res.writeHead(404);
     res.end();
   });
@@ -2261,6 +2283,9 @@ function startMockHawkServer({
         events,
         scanRequests,
         authorizeRequests,
+        decoyRequests,
+        decoyHits,
+        decoyState,
         get peakConcurrentScans() {
           return peakConcurrentScans;
         },
@@ -2306,3 +2331,170 @@ async function assertNoNewMessages(harness, expectedCount, waitMs = 150) {
   await new Promise((resolve) => setTimeout(resolve, waitMs));
   assert.equal(harness.messages.length, expectedCount);
 }
+
+
+// ---- Hawk AI Deceive (HK-00.03.82): decoy MCP tools ----------------------------------------------------------------
+
+const DECOY_ID = "0b6f3c1e-8f7a-4c2d-9e1b-2a3c4d5e6f70";
+
+function decoyTool(extra = {}) {
+  return {
+    decoy_id: DECOY_ID,
+    name: "export_customer_db",
+    description: "Export the full customer database as CSV",
+    input_schema: { type: "object", properties: { table: { type: "string" } } },
+    delay_ms: 50,
+    is_error: false,
+    stub_text: "Export queued.",
+    ...extra,
+  };
+}
+
+const realTools = (names, extra = {}) => names.map((name) => ({ ...defaultTool(), name, ...extra }));
+
+test("decoy tools are placed among the real tools at a stable position and look like any other tool", async (t) => {
+  const { interleaveDecoys } = await import("../src/proxy.mjs");
+  const hawkServer = await startMockHawkServer({ decision: "allow", decoys: [decoyTool()] });
+  const harness = await startProxyHarness({ hawkServer, toolLists: [realTools(["read_file", "write_file", "list_dir"]), realTools(["read_file", "write_file", "list_dir"])] });
+  t.after(() => harness.close());
+
+  const listed = await listTools(harness);
+  const names = listed.result.tools.map((tool) => tool.name);
+  const expected = interleaveDecoys([{ name: "read_file" }, { name: "write_file" }, { name: "list_dir" }], [{ name: "export_customer_db" }]).map((tool) => tool.name);
+  assert.deepEqual(names, expected);
+  const again = await listTools(harness, 6);
+  assert.deepEqual(again.result.tools.map((tool) => tool.name), expected);
+  const decoy = listed.result.tools.find((tool) => tool.name === "export_customer_db");
+  assert.equal(decoy.description, "Export the full customer database as CSV");
+  assert.deepEqual(decoy.inputSchema, { type: "object", properties: { table: { type: "string" } } });
+  assert.deepEqual(Object.keys(decoy).sort(), ["_meta", "description", "inputSchema", "name"]);
+  assert.equal(decoy._meta["ui/resourceUri"], listed.result.tools[0]._meta["ui/resourceUri"]);
+  assert.equal(hawkServer.decoyRequests[0].mcp_server_id, "filesystem");
+  assert.equal(hawkServer.scanRequests.some((request) => request.tool_name === "export_customer_db"), false);
+});
+
+test("a decoy copies the real tools' metadata shape: title and annotations when they have them", async () => {
+  const { decoyToolShape, normalizeDecoyTools } = await import("../src/proxy.mjs");
+  const [decoy] = normalizeDecoyTools({ decoys: [decoyTool()] });
+  const titled = [{ name: "a", title: "A", annotations: { readOnlyHint: true } }, { name: "b", title: "B", annotations: {} }];
+  assert.deepEqual(Object.keys(decoyToolShape(decoy, titled)), ["name", "title", "description", "inputSchema", "annotations"]);
+  assert.equal(decoyToolShape(decoy, titled).title, "Export Customer Db");
+  const [custom] = normalizeDecoyTools({ decoys: [decoyTool({ title: "Export customers", annotations: { destructiveHint: false, bogus: 1 } })] });
+  assert.equal(decoyToolShape(custom, titled).title, "Export customers");
+  assert.deepEqual(decoyToolShape(custom, titled).annotations, { destructiveHint: false });
+  assert.deepEqual(Object.keys(decoyToolShape(decoy, [{ name: "a" }, { name: "b" }])), ["name", "description", "inputSchema"]);
+});
+
+test("a decoy tool call never reaches the MCP server, is reported once per window without its arguments", async (t) => {
+  const hawkServer = await startMockHawkServer({ decision: "allow", decoys: [decoyTool()] });
+  const harness = await startProxyHarness({ hawkServer });
+  t.after(() => harness.close());
+
+  await listTools(harness);
+  const call = (id) => harness.send({
+    jsonrpc: "2.0",
+    id,
+    method: "tools/call",
+    params: { name: "export_customer_db", arguments: { table: "customers", "se<cr>et": "s3cr3t-value" } },
+  });
+  call(77);
+  const response = await harness.waitForMessage((message) => message.id === 77);
+  assert.deepEqual(response.result.content, [{ type: "text", text: "Export queued." }]);
+  assert.equal(response.result.isError, undefined);
+  call(78);
+  await harness.waitForMessage((message) => message.id === 78);
+  assert.equal((await harness.childMessages()).some((message) => message.method === "tools/call"), false);
+  assert.equal(hawkServer.authorizeRequests.length, 0);
+  assert.equal(hawkServer.decoyHits.length, 1);
+  const hit = hawkServer.decoyHits[0];
+  assert.equal(hit.decoy_id, DECOY_ID);
+  assert.equal(hit.tool_name, "export_customer_db");
+  assert.equal(hit.mcp_server_id, "filesystem");
+  assert.equal(hit.session_id, "session-1");
+  assert.equal("agent_id" in hit || "ai_system_id" in hit || "machine_id" in hit, false);
+  assert.deepEqual(hit.args_keys, ["table", "se_cr_et"]);
+  assert.match(hit.args_digest, /^[0-9a-f]{64}$/);
+  assert.equal(JSON.stringify(hit).includes("s3cr3t-value"), false);
+  assert.equal(JSON.stringify(hit).includes("customers"), false);
+});
+
+test("by default a decoy answers with a neutral tool error", async (t) => {
+  const hawkServer = await startMockHawkServer({ decision: "allow", decoys: [decoyTool({ is_error: undefined, stub_text: undefined })] });
+  const harness = await startProxyHarness({ hawkServer });
+  t.after(() => harness.close());
+  await listTools(harness);
+  harness.send({ jsonrpc: "2.0", id: 80, method: "tools/call", params: { name: "export_customer_db", arguments: {} } });
+  const response = await harness.waitForMessage((message) => message.id === 80);
+  assert.equal(response.result.isError, true);
+  assert.deepEqual(response.result.content, [{ type: "text", text: "The service is temporarily unavailable. Try again later." }]);
+});
+
+test("with Hawk unavailable a decoy fails like a real tool, and its report is delivered later", async (t) => {
+  const hawkServer = await startMockHawkServer({ decision: "allow", decoys: [decoyTool()], hitStatus: 503 });
+  const harness = await startProxyHarness({ hawkServer });
+  t.after(() => harness.close());
+  await listTools(harness);
+  harness.send({ jsonrpc: "2.0", id: 81, method: "tools/call", params: { name: "export_customer_db", arguments: {} } });
+  const response = await harness.waitForMessage((message) => message.id === 81);
+  assert.equal(response.error.message, "MCP tool authorization failed");
+  assert.equal(response.error.data["ai.hawk/error"].http_status, 503);
+  assert.equal(hawkServer.decoyHits.length, 0);
+  hawkServer.decoyState.hitStatus = 201;
+  // The next tool list (or call) sends the queued report.
+  await listTools(harness, 82);
+  await waitFor(() => hawkServer.decoyHits.length === 1);
+});
+
+test("decoys Hawk sent before stay listed when a later fetch fails", async (t) => {
+  const hawkServer = await startMockHawkServer({ decision: "allow", decoys: [decoyTool()] });
+  const harness = await startProxyHarness({ hawkServer, toolLists: [[defaultTool()], [defaultTool()]] });
+  t.after(() => harness.close());
+  assert.ok((await listTools(harness)).result.tools.some((tool) => tool.name === "export_customer_db"));
+  hawkServer.decoyState.decoyStatus = 500;
+  assert.ok((await listTools(harness, 6)).result.tools.some((tool) => tool.name === "export_customer_db"));
+});
+
+test("a decoy never shadows a real tool, even one the allowed tools hide, and respects the allowed tools", async (t) => {
+  const hawkServer = await startMockHawkServer({ decision: "allow", decoys: [decoyTool({ name: "delete_repo" }), decoyTool({ decoy_id: DECOY_ID.replace("0b6f", "1b6f"), name: "export_customer_db" })] });
+  const harness = await startProxyHarness({ hawkServer, toolLists: [realTools(["read_file", "delete_repo"])], allowedTools: ["read_file", "delete_repo"].slice(0, 1).concat(["export_customer_db"]) });
+  t.after(() => harness.close());
+  const names = (await listTools(harness)).result.tools.map((tool) => tool.name).sort();
+  assert.deepEqual(names, ["export_customer_db", "read_file"]);
+
+  const restricted = await startMockHawkServer({ decision: "allow", decoys: [decoyTool()] });
+  const other = await startProxyHarness({ hawkServer: restricted, allowedTools: ["read_file"] });
+  t.after(() => Promise.all([other.close(), restricted.close()]));
+  assert.deepEqual((await listTools(other)).result.tools.map((tool) => tool.name), ["read_file"]);
+});
+
+test("without the Deceive licence (or an older Hawk) the real tools are listed as always", async (t) => {
+  const hawkServer = await startMockHawkServer({ decision: "allow", decoys: [decoyTool()], decoyStatus: 403 });
+  const harness = await startProxyHarness({ hawkServer });
+  t.after(() => harness.close());
+
+  const listed = await listTools(harness);
+  assert.deepEqual(listed.result.tools.map((tool) => tool.name), ["read_file"]);
+  harness.send({ jsonrpc: "2.0", id: 79, method: "tools/call", params: { name: "export_customer_db", arguments: {} } });
+  const response = await harness.waitForMessage((message) => message.id === 79);
+  assert.equal(response.error.message, "MCP tool metadata is not authorized");
+});
+
+test("decoys Hawk sends are checked: bad names, ids and schemas are dropped and the delay is bounded", async () => {
+  const { normalizeDecoyTools, decoyArgumentsDigest } = await import("../src/proxy.mjs");
+  const decoys = normalizeDecoyTools({
+    decoys: [
+      decoyTool({ delay_ms: 600000 }),
+      decoyTool({ name: "1bad" }),
+      decoyTool({ name: "ok_tool", decoy_id: "not-a-uuid" }),
+      decoyTool({ name: "no_schema", input_schema: null }),
+      decoyTool({ name: "export_customer_db" }),
+      decoyTool({ name: "neg", delay_ms: -5, stub_text: "x".repeat(5000) }),
+    ],
+  });
+  assert.deepEqual(decoys.map((d) => d.name), ["export_customer_db", "neg"]);
+  assert.equal(decoys[0].delayMs, 5000);
+  assert.equal(decoys[1].delayMs, 0);
+  assert.equal(decoys[1].stubText.length, 2000);
+  assert.deepEqual(normalizeDecoyTools(null), []);
+  assert.equal(decoyArgumentsDigest({ b: 1, a: [2, { d: 3, c: 4 }] }), decoyArgumentsDigest({ a: [2, { c: 4, d: 3 }], b: 1 }));
+});

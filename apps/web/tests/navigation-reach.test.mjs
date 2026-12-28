@@ -23,11 +23,12 @@ function pages(dir = appDir, prefix = "") {
 // Not menu destinations: sign-in, a link from an email, the home redirect, a record's own page, the Runtime
 // Intelligence pages (their own tabs, components/runtime-intelligence/module-tabs.tsx, from Activity), the
 // Microsoft 365 page (opened from Integrations), the older dashboard (Overview's home, /dashboard) and the provider
-// console (/provider: its own sidebar entry, shown to provider operators only, components/sidebar.tsx) and Logs
-// (/logs: its own entry at the bottom of the sidebar, shown to those who hold logs.download).
+// console (/provider: its own sidebar entry, shown to provider operators only, components/sidebar.tsx), Deceive
+// (/deception: its own sidebar entry, shown only when the licence includes it) and Logs (/logs: its own entry at the
+// bottom of the sidebar, shown to those who hold logs.download).
 const NOT_IN_MENU = [
   /^\/$/, /^\/login/, /^\/join$/, /^\/hands-off\/confirm$/, /\[/, /^\/settings\//, /^\/settings$/,
-  /^\/runtime-intelligence(\/|$)/, /^\/integrations\/microsoft-365$/, /^\/dashboard$/, /^\/provider$/, /^\/logs$/,
+  /^\/runtime-intelligence(\/|$)/, /^\/integrations\/microsoft-365$/, /^\/dashboard$/, /^\/provider$/, /^\/deception$/, /^\/logs$/,
 ];
 
 test("every page is linked from the menu, a section's tabs or Specialist tools", () => {

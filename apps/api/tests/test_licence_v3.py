@@ -1,4 +1,4 @@
-"""Licence v3 (https://docs.cyquake.com/t/licence): licensed users, the five modules, the grace period and the owner's generator.
+"""Licence v3 (https://docs.cyquake.com/t/licence): licensed users, the six modules, the grace period and the owner's generator.
 
 Real licences, module gate and licensed-user cap (the ``real_licence`` marker keeps conftest from patching them out),
 signed with a keypair made for each test and trusted through HAWK_ACTIVATION_TEST_KEY under pytest only. The
@@ -47,8 +47,10 @@ from test_activation_licence import (  # noqa: F401 - fixtures
 
 pytestmark = pytest.mark.real_licence
 
-ALL = {"discover": True, "browser": True, "govern": True, "gateway": True, "redteam": True}
+ALL = {"discover": True, "browser": True, "govern": True, "gateway": True, "redteam": True, "deceive": True}
 NONE = {module: False for module in ALL}
+#: A v2 licence ("every module on") predates Deceive (HK-00.03.82) and does not include it.
+V2 = {**ALL, "deceive": False}
 
 
 def v3(private_key, installation: str, **payload) -> str:
@@ -96,7 +98,7 @@ def test_malformed_v3_payloads_are_not_valid(key):
         assert check_licence(v3(key, "HK-A", **payload), now=0)["valid"] is False, payload
     # A module left out is off.
     assert check_licence(v3(key, "HK-A", modules={"discover": True}), now=0)["modules"] == {
-        "discover": True, "browser": False, "govern": False, "gateway": False, "redteam": False,
+        "discover": True, "browser": False, "govern": False, "gateway": False, "redteam": False, "deceive": False,
     }
 
 
@@ -119,7 +121,7 @@ def test_v2_licences_still_load_with_every_module_and_no_user_cap(key):
     code = make_licence(key, "HK-A", scopes=["product", "tenants"], maxTenants=3, maxUsers=25)
     result = check_licence(code, now=0)
     assert result["valid"] is True and result["version"] == 2
-    assert result["modules"] == ALL
+    assert result["modules"] == V2
     assert result["licensedUsers"] is None
     # The v2 cap on each tenant's console users still applies.
     assert result["memberCap"] == 25
@@ -217,6 +219,7 @@ def test_a_module_not_licensed_answers_403_and_core_stays_open(env, module):
         "govern": "/policies",
         "gateway": "/llm-gateway/config",
         "redteam": "/simulations",
+        "deceive": "/deception/summary",
     }[module]
     refused = client.get(probe, headers=headers)
     assert refused.status_code == 403
@@ -227,7 +230,7 @@ def test_a_module_not_licensed_answers_403_and_core_stays_open(env, module):
     assert me["modules"][module] is False
     # The other modules answer as usual (whatever the route then says, it is not the gate's 403).
     other = next(m for m in activation_service.MODULES if m != module)
-    other_probe = {"discover": "/quickscan/runs", "browser": "/extension/health", "govern": "/policies", "gateway": "/llm-gateway/config", "redteam": "/simulations"}[other]
+    other_probe = {"discover": "/quickscan/runs", "browser": "/extension/health", "govern": "/policies", "gateway": "/llm-gateway/config", "redteam": "/simulations", "deceive": "/deception/summary"}[other]
     assert "module_not_licensed" not in (client.get(other_probe, headers=headers).text or "")
 
 
@@ -251,13 +254,16 @@ def test_no_module_is_on_without_a_licence(env):
 
 
 def test_every_module_is_on_with_a_v2_licence(env):
+    """Every module a v2 licence knew about; Deceive (a paid module added after v2) needs a v3 licence that names it."""
     client = env["client"]
     headers = owner_headers(env)
     assert upload(client, headers, licence_file(make_licence(env["key"], installation_id(env)))).status_code == 200
-    assert client.get("/auth/me", headers=headers).json()["modules"] == ALL
+    assert client.get("/auth/me", headers=headers).json()["modules"] == V2
     assert client.get("/extension/policy-sync", headers=headers).json()["licence"] == {
-        "licensed": True, "reason": None, "message": None, "inert": False, "modules": ALL,
+        "licensed": True, "reason": None, "message": None, "inert": False, "modules": V2,
     }
+    refused = client.get("/deception/summary", headers=headers)
+    assert refused.status_code == 403 and refused.json()["module_not_licensed"] == "deceive"
 
 
 # ---- Counting the licensed users ---------------------------------------------------------------------------------
@@ -496,7 +502,7 @@ def test_the_generator_makes_a_licence_hawk_ai_accepts(tool, pem, tmp_path, key)
     result = check_licence(code, now=ms("2027-06-01T00:00:00"), installation_id="HK-ABCD-EFGH-JKLM-NPQR")
     assert result["valid"] is True and result["version"] == 3
     assert result["org"] == "Acme Corp" and result["licensedUsers"] == 250
-    assert result["modules"] == {"discover": True, "browser": True, "govern": False, "gateway": False, "redteam": False}
+    assert result["modules"] == {"discover": True, "browser": True, "govern": False, "gateway": False, "redteam": False, "deceive": False}
     # It works through the expiry day (UTC).
     assert result["expires"] == "2028-01-01T00:00:00.000Z"
     assert "Licensed users:   250" in printed.getvalue()
@@ -504,7 +510,7 @@ def test_the_generator_makes_a_licence_hawk_ai_accepts(tool, pem, tmp_path, key)
     assert "PRIVATE" not in out.read_text()
     inspected = io.StringIO()
     assert tool.run(["--inspect", str(out)], now=NOW, out=inspected) == 0
-    assert "Modules:          discover on, browser on, govern off, gateway off, redteam off" in inspected.getvalue()
+    assert "Modules:          discover on, browser on, govern off, gateway off, redteam off, deceive off" in inspected.getvalue()
 
 
 def test_the_generator_refuses_another_key_bad_input_and_overwriting(tool, pem, tmp_path):

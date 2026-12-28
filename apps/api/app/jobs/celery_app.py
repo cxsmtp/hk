@@ -346,6 +346,14 @@ celery_app.conf.beat_schedule["prompt-text-retention"] = {
 }
 from app.jobs import prompt_text_jobs  # noqa: E402,F401
 
+# Decoy hits past the activity retention period (app/jobs/deception_jobs.py): every hour.
+celery_app.conf.beat_schedule["deception-hit-retention"] = {
+    "task": "app.jobs.deception_jobs.purge_expired_decoy_hits",
+    "schedule": 3600.0,
+    "options": {"queue": "auditor"},
+}
+from app.jobs import deception_jobs  # noqa: E402,F401
+
 # Drive agent access (Google Drive, Zoho WorkDrive; app/jobs/agent_access_jobs.py): hourly, each connection on its own
 # interval.
 from app.jobs import agent_access_jobs  # noqa: E402

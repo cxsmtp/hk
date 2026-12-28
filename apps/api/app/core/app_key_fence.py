@@ -10,12 +10,16 @@ against the database.
 from __future__ import annotations
 
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.services.gateway_app_key_service import ROUTE_NOT_ALLOWED_MESSAGE, credential_from_request, route_scope
 
 
 async def app_key_route_fence(request, call_next):
-    if credential_from_request(request) and route_scope(request.method, request.url.path) is None:
+    raw = credential_from_request(request)
+    if raw and route_scope(request.method, request.url.path) is None:
+        # A decoy application key tried on any other route (Hawk AI Deceive): recorded, then refused as before.
+        await run_in_threadpool(_note_decoy, raw)
         return JSONResponse(
             status_code=403,
             content={
@@ -26,3 +30,17 @@ async def app_key_route_fence(request, call_next):
             },
         )
     return await call_next(request)
+
+
+def _note_decoy(raw: str) -> None:
+    # A SHA-256 and a set lookup (deception_service._ActiveHashes): only a decoy key queues any work.
+    from app.db.session import SessionLocal
+    from app.services import deception_service
+
+    db = SessionLocal()
+    try:
+        deception_service.note_credential_attempt(db, kind="gateway_app_key", raw_secret=raw, channel="gateway_app_key.fence")
+    except Exception:  # noqa: BLE001 - never stands in the way of the refusal
+        pass
+    finally:
+        db.close()

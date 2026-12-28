@@ -137,6 +137,8 @@ try {
     // The MCP server gets only a minimal environment (src/proxy.mjs CHILD_ENVIRONMENT_ALLOWLIST) and the variables
     // named here, such as the API key it needs. Hawk's own tokens can never be named.
     passEnv: [parsed.options["pass-env"], process.env.HAWK_MCP_PASS_ENV].filter(Boolean).join(","),
+    // Hawk AI Deceive: the decoy tools Hawk sends are added unless turned off here.
+    decoysEnabled: String(process.env.HAWK_MCP_DECOYS || "").toLowerCase() !== "off",
   });
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
