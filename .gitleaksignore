@@ -84,3 +84,5 @@ d29f5cc84b92df1e0e98f3917497d68c3350bdf2:apps/api/tests/test_sensitive_data_dete
 de3c8b6449d2159cd65e2855731d82d4fc617aa9:apps/api/tests/test_sensitive_data_detection_service.py:generic-api-key:93
 f170777a73999684bdfb16209a8f6877fbe7fdc7:apps/api/tests/test_file_text_extraction.py:stripe-access-token:107
 f170777a73999684bdfb16209a8f6877fbe7fdc7:apps/api/tests/test_file_text_extraction.py:stripe-access-token:121
+91d86c89c044210b23f335e911e2f885bde6c7dd:apps/api/tests/test_log_redaction_081.py:private-key:14
+91d86c89c044210b23f335e911e2f885bde6c7dd:apps/api/tests/test_log_redaction_081.py:generic-api-key:33
