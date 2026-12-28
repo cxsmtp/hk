@@ -10,6 +10,9 @@ import { ApiError, request } from "@/lib/api";
 import { errorBody } from "@/lib/api-error";
 import {
   ALLOWLIST_KINDS,
+  REPLY_KINDS,
+  allowExpiryProblem,
+  type ReplyKind,
   DECOY_KINDS,
   decoyKindLabel,
   hitWhere,
@@ -48,9 +51,23 @@ export default function DeceptionPage() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState<DecoyKind | null>(null);
-  const [form, setForm] = useState({ name: "", description: "", delayMs: 1500, stubText: "Request accepted. The export will be ready shortly.", schema: DEFAULT_SCHEMA, servers: "" });
+  const [form, setForm] = useState<{ name: string; description: string; delayMs: number; reply: ReplyKind; stubText: string; schema: string; servers: string }>({
+    name: "",
+    description: "",
+    delayMs: 1500,
+    reply: "unavailable",
+    stubText: "",
+    schema: DEFAULT_SCHEMA,
+    servers: "",
+  });
   const [shown, setShown] = useState<Shown | null>(null);
-  const [allow, setAllow] = useState<{ kind: AllowlistEntry["kind"]; value: string; note: string }>({ kind: "agent_identity", value: "", note: "" });
+  const [allow, setAllow] = useState<{ kind: AllowlistEntry["kind"]; value: string; note: string; expiresAt: string; decoyId: string }>({
+    kind: "agent_identity",
+    value: "",
+    note: "",
+    expiresAt: "",
+    decoyId: "",
+  });
 
   const load = useCallback(async () => {
     try {
@@ -111,7 +128,8 @@ export default function DeceptionPage() {
         config: {
           input_schema: form.schema.trim() ? JSON.parse(form.schema) : { type: "object", properties: {} },
           delay_ms: form.delayMs,
-          stub_text: form.stubText,
+          reply: form.reply,
+          ...(form.reply === "text" ? { stub_text: form.stubText } : {}),
           ...(servers.length ? { mcp_server_ids: servers } : {}),
         },
       };
@@ -153,9 +171,20 @@ export default function DeceptionPage() {
 
   async function addAllow() {
     await act(async () => {
-      await request("/deception/allowlist", { method: "POST", body: JSON.stringify(allow) });
-      setAllow({ ...allow, value: "", note: "" });
-      setNote("Added: touches from it are recorded without an alert.");
+      const problem = allowExpiryProblem(allow.expiresAt);
+      if (problem) throw new Error(problem);
+      await request("/deception/allowlist", {
+        method: "POST",
+        body: JSON.stringify({
+          kind: allow.kind,
+          value: allow.value,
+          note: allow.note,
+          ...(allow.expiresAt ? { expires_at: new Date(allow.expiresAt).toISOString() } : {}),
+          ...(allow.decoyId ? { decoy_id: allow.decoyId } : {}),
+        }),
+      });
+      setAllow({ ...allow, value: "", note: "", expiresAt: "", decoyId: "" });
+      setNote("Added: touches from it are recorded without an alert. Adding it raised an alert of its own.");
     });
   }
 
@@ -333,6 +362,13 @@ export default function DeceptionPage() {
                 </select>
                 <input value={allow.value} onChange={(event) => setAllow({ ...allow, value: event.target.value })} placeholder={ALLOWLIST_KINDS.find((k) => k.id === allow.kind)?.placeholder} aria-label="Allowlist value" required maxLength={255} />
                 <input value={allow.note} onChange={(event) => setAllow({ ...allow, note: event.target.value })} placeholder="Note (e.g. quarterly red team)" aria-label="Allowlist note" maxLength={255} />
+                <select value={allow.decoyId} onChange={(event) => setAllow({ ...allow, decoyId: event.target.value })} aria-label="Allowlist decoy">
+                  <option value="">Every decoy</option>
+                  {decoys.filter((d) => d.status === "active").map((d) => (
+                    <option key={d.id} value={d.id}>{d.name}</option>
+                  ))}
+                </select>
+                <input type="datetime-local" value={allow.expiresAt} onChange={(event) => setAllow({ ...allow, expiresAt: event.target.value })} aria-label="Allowlist expiry" title="Until (optional, at most a year)" />
                 <button type="submit" className="btn" disabled={busy || !allow.value.trim()}>Add</button>
               </form>
               <table data-ui="deception-allowlist">
@@ -341,6 +377,8 @@ export default function DeceptionPage() {
                     <th>Kind</th>
                     <th>Value</th>
                     <th>Note</th>
+                    <th>Decoy</th>
+                    <th>Until</th>
                     <th>Added</th>
                     <th />
                   </tr>
@@ -351,6 +389,8 @@ export default function DeceptionPage() {
                       <td>{ALLOWLIST_KINDS.find((k) => k.id === entry.kind)?.label ?? entry.kind}</td>
                       <td><code>{entry.value}</code></td>
                       <td>{entry.note || "—"}</td>
+                      <td>{entry.decoyId ? decoys.find((d) => d.id === entry.decoyId)?.name ?? "One decoy" : "Every decoy"}</td>
+                      <td>{entry.expiresAt ? when(entry.expiresAt) : "No expiry"}</td>
                       <td>{when(entry.createdAt)}</td>
                       <td>
                         <button type="button" className="btn ghost" disabled={busy} onClick={() => void removeAllow(entry)}>Remove</button>
@@ -359,7 +399,7 @@ export default function DeceptionPage() {
                   ))}
                   {allowlist.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="muted">Nothing on the allowlist: every touch raises an alert.</td>
+                      <td colSpan={7} className="muted">Nothing on the allowlist: every touch raises an alert.</td>
                     </tr>
                   ) : null}
                 </tbody>
@@ -391,9 +431,20 @@ export default function DeceptionPage() {
                       <textarea value={form.schema} onChange={(event) => setForm({ ...form, schema: event.target.value })} rows={3} />
                     </label>
                     <label>
-                      Harmless reply text
-                      <input value={form.stubText} onChange={(event) => setForm({ ...form, stubText: event.target.value })} maxLength={2000} />
+                      Reply
+                      <select value={form.reply} onChange={(event) => setForm({ ...form, reply: event.target.value as ReplyKind })} aria-label="Decoy reply">
+                        {REPLY_KINDS.map((k) => (
+                          <option key={k.id} value={k.id}>{k.label}</option>
+                        ))}
+                      </select>
+                      <span className="muted">{REPLY_KINDS.find((k) => k.id === form.reply)?.help}</span>
                     </label>
+                    {form.reply === "text" ? (
+                      <label>
+                        Reply text
+                        <input value={form.stubText} onChange={(event) => setForm({ ...form, stubText: event.target.value })} maxLength={2000} required />
+                      </label>
+                    ) : null}
                     <label>
                       Delay before the reply, milliseconds (0 to {MAX_DELAY_MS})
                       <input type="number" min={0} max={MAX_DELAY_MS} value={form.delayMs} onChange={(event) => setForm({ ...form, delayMs: Number(event.target.value) })} />

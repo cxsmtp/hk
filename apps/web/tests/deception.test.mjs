@@ -47,3 +47,25 @@ test("the page shows a credential once, and the menu offers Deceive only when it
   assert.match(sidebar, /const deceive = modules\?\.deceive === true;/);
   assert.match(sidebar, /\{deceive \? \(\s*<Link\s+href="\/deception"/);
 });
+
+test("a decoy tool's reply defaults to a neutral 'temporarily unavailable' error, never a fake success", async () => {
+  const { REPLY_KINDS, DEFAULT_REPLY_TEXT } = await loadLib();
+  assert.equal(REPLY_KINDS[0].id, "unavailable");
+  assert.match(DEFAULT_REPLY_TEXT, /temporarily unavailable/);
+  const page = source("app/deception/page.tsx");
+  assert.match(page, /reply: "unavailable"/);
+  assert.doesNotMatch(page, /Request accepted/);
+});
+
+test("an allowlist entry's expiry is checked: optional, in the future, at most a year ahead", async () => {
+  const { allowExpiryProblem, MAX_ALLOWLIST_DAYS } = await loadLib();
+  const now = new Date("2026-06-01T00:00:00Z");
+  assert.equal(allowExpiryProblem("", now), "");
+  assert.equal(allowExpiryProblem("2026-07-01T00:00:00Z", now), "");
+  assert.match(allowExpiryProblem("2026-05-01T00:00:00Z", now), /past/);
+  assert.match(allowExpiryProblem("2028-01-01T00:00:00Z", now), new RegExp(String(MAX_ALLOWLIST_DAYS)));
+  assert.match(allowExpiryProblem("not a date", now), /valid/);
+  const page = source("app/deception/page.tsx");
+  assert.match(page, /expires_at/);
+  assert.match(page, /decoy_id/);
+});

@@ -23,7 +23,16 @@ export type Decoy = {
   retiredAt: string | null;
   rotatedAt: string | null;
   rotationCount: number;
-  config?: { input_schema?: Record<string, unknown>; delay_ms?: number; stub_text?: string; mcp_server_ids?: string[] };
+  config?: {
+    input_schema?: Record<string, unknown>;
+    delay_ms?: number;
+    reply?: ReplyKind;
+    stub_text?: string;
+    title?: string;
+    annotations?: Record<string, boolean>;
+    mcp_server_ids?: string[];
+    ai_system_ids?: string[];
+  };
   placements?: { id: string; location: string; note: string; placedBy: string | null; placedAt: string | null }[];
 };
 
@@ -54,12 +63,43 @@ export type DecoyHit = {
   evidenceNodeId: string | null;
 };
 
-export type AllowlistEntry = { id: string; kind: "agent_identity" | "gateway_app_key" | "ip_cidr"; value: string; note: string; createdAt: string | null };
+export type AllowlistEntry = {
+  id: string;
+  kind: "agent_identity" | "gateway_app_key" | "ip_cidr";
+  value: string;
+  note: string;
+  createdAt: string | null;
+  decoyId?: string | null;
+  expiresAt?: string | null;
+};
+
+/** What a decoy tool answers: a neutral "temporarily unavailable" tool error (the default), or your own text. */
+export type ReplyKind = "unavailable" | "text";
+
+export const REPLY_KINDS: ReadonlyArray<{ id: ReplyKind; label: string; help: string }> = [
+  { id: "unavailable", label: "Temporarily unavailable (recommended)", help: "A tool error: \"The service is temporarily unavailable. Try again later.\" It claims nothing happened, so no one acts on a fake success." },
+  { id: "text", label: "My own text", help: "A reply you write. It must not pretend work was done that someone could act on." },
+];
+
+export const DEFAULT_REPLY_TEXT = "The service is temporarily unavailable. Try again later.";
+
+/** At most a year ahead; an empty value means the entry does not expire. */
+export const MAX_ALLOWLIST_DAYS = 366;
+
+/** What is wrong with an allowlist entry's expiry ("" when fine). `now` is for tests. */
+export function allowExpiryProblem(value: string, now: Date = new Date()): string {
+  if (!value.trim()) return "";
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) return "The expiry is not a valid date.";
+  if (at.getTime() <= now.getTime()) return "The expiry is in the past.";
+  if (at.getTime() - now.getTime() > MAX_ALLOWLIST_DAYS * 86_400_000) return `The expiry is at most ${MAX_ALLOWLIST_DAYS} days ahead.`;
+  return "";
+}
 
 export type DeceptionSummary = { activeDecoys: number; hits7d: number; alerts7d: number };
 
 export const DECOY_KINDS: ReadonlyArray<{ id: DecoyKind; label: string; help: string }> = [
-  { id: "mcp_tool", label: "Decoy MCP tool", help: "Added to the tools agents see through the Hawk MCP proxy. A call never reaches the MCP server: it gets harmless text after a short delay." },
+  { id: "mcp_tool", label: "Decoy MCP tool", help: "Added to the tools agents see through the Hawk MCP proxy, for servers the proxy has registered. A call never reaches the MCP server: by default it gets a \"temporarily unavailable\" error after a short delay." },
   { id: "gateway_app_key", label: "Decoy application key", help: "Looks like a Hawk application key. Refused like any unknown key; its use is recorded. Place it where only an intruder would look." },
   { id: "capability_token", label: "Decoy agent token", help: "Looks like an agent capability token. Refused like any unknown token; its use is recorded." },
 ];
@@ -67,7 +107,7 @@ export const DECOY_KINDS: ReadonlyArray<{ id: DecoyKind; label: string; help: st
 export const ALLOWLIST_KINDS: ReadonlyArray<{ id: AllowlistEntry["kind"]; label: string; placeholder: string }> = [
   { id: "agent_identity", label: "Agent", placeholder: "Agent identity id (e.g. your red-team agent)" },
   { id: "gateway_app_key", label: "Application key", placeholder: "Key prefix, hk_app_ and 12 characters" },
-  { id: "ip_cidr", label: "Address range", placeholder: "10.0.0.0/24" },
+  { id: "ip_cidr", label: "Address range", placeholder: "10.0.0.0/24 (no wider than /16, or /48 for IPv6)" },
 ];
 
 export const MAX_DELAY_MS = 5000;
