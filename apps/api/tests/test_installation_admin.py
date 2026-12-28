@@ -27,7 +27,7 @@ PASSWORD = "correct-Horse-2026"
 #: Every route that changes a setting kept once for the whole server (no tenant_id): the sign-in rules
 #: (sign_in_policy), the compliance settings (compliance_policy), the licence (activation_state), and what is kept
 #: in the server's data folder (email server, branding, HTTPS, network and trusted certificates, updates, backups,
-#: hands-off, the evidence signing key).
+#: hands-off, the evidence signing key, the private access gate's devices).
 GATED = {
     ("PUT", "/auth/sign-in-settings"),
     ("POST", "/auth/sign-in-settings/test-email"),
@@ -49,6 +49,15 @@ GATED = {
     ("POST", "/https/acme"),
     ("POST", "/https/acme/renew"),
     ("DELETE", "/https/acme"),
+    # Private access (HK-00.03.83): which devices may reach the whole server at all.
+    ("GET", "/settings/private-access"),
+    ("POST", "/settings/private-access/requests/{request_id}/approve"),
+    ("POST", "/settings/private-access/requests/{request_id}/deny"),
+    ("POST", "/settings/private-access/devices/{device_id}/revoke"),
+    ("POST", "/settings/private-access/devices/revoke-all"),
+    ("PATCH", "/settings/private-access/devices/{device_id}"),
+    ("POST", "/settings/private-access/rotate-key"),
+    ("POST", "/settings/private-access/enrolment"),
     ("PUT", "/network"),
     ("DELETE", "/network"),
     ("POST", "/trust/presented"),
