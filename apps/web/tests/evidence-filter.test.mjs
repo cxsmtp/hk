@@ -47,3 +47,15 @@ test("the workspace uses the true total, pages, filters and shows the error", ()
   assert.match(workspace, /data-ui="evidence-node"/);
   assert.match(workspace, /evidenceLoadError/);
 });
+
+test("without Govern the Evidence page opens linked evidence only and never links to the auditor", async () => {
+  const { canListAllEvidence, evidenceWorkspaceLinks, GOVERN_LEDGER_TEXT } = await load("lib/evidence-filter.ts");
+  assert.equal(canListAllEvidence(false, {}), false);
+  assert.equal(canListAllEvidence(false, { finding_id: "f-1" }), true);
+  assert.equal(canListAllEvidence(true, {}), true);
+  assert.ok(!evidenceWorkspaceLinks(false).some((link) => link.href.startsWith("/auditor")));
+  assert.ok(evidenceWorkspaceLinks(true).some((link) => link.href === "/auditor"));
+  assert.match(GOVERN_LEDGER_TEXT, /Govern/);
+  const page = source("components/lifecycle/evidence-workspace.tsx");
+  assert.ok(!page.includes('href="/auditor"'), "the auditor link is shown only with Govern");
+});

@@ -77,3 +77,25 @@ export function evidenceLoadError(error: unknown): string {
   const message = error instanceof Error ? error.message : "";
   return message ? `Evidence could not be loaded: ${message}` : "Evidence could not be loaded.";
 }
+
+/** The full evidence ledger (the unfiltered list, the graph) and the auditor are Govern; opening linked evidence is core. */
+export const GOVERN_LEDGER_TEXT =
+  "The full evidence ledger is part of Govern, which this licence does not include. Open evidence from a finding or a notification to see what is linked to it.";
+
+export function canListAllEvidence(govern: boolean, filter: EvidenceFilter): boolean {
+  return govern || hasEvidenceFilter(filter);
+}
+
+export type EvidenceWorkspaceLink = { href: string; label: string; description: string };
+
+export function evidenceWorkspaceLinks(govern: boolean): EvidenceWorkspaceLink[] {
+  const links: EvidenceWorkspaceLink[] = [];
+  if (govern) {
+    links.push(
+      { href: "/auditor", label: "Automated auditor", description: "Review control posture and export evidence packs." },
+      { href: "/auditor/conflicts", label: "Resolve conflicts", description: "Handle contradictions in evidence and assertions." },
+    );
+  }
+  links.push({ href: "/runtime-intelligence/activity-map", label: "Action traces", description: "Follow evidence back to the observed execution path." });
+  return links;
+}

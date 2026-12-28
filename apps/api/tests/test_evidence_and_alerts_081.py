@@ -20,10 +20,18 @@ def _row(action: str, payload: dict) -> SimpleNamespace:
     return SimpleNamespace(action=action, payload=payload, resource_type="finding", resource_id="f-1", tenant_id="t-1", created_at=datetime.now(UTC), id="a-1")
 
 
-def test_evidence_reads_are_core_and_the_rest_of_the_trust_center_is_govern() -> None:
-    assert module_for_path("/trust-center/evidence/nodes") is None
-    assert module_for_path("/trust-center/evidence/nodes/abc") is None
-    assert module_for_path("/trust-center/evidence/edges") is None
+def test_opening_linked_evidence_is_core_and_the_graph_stays_govern() -> None:
+    assert module_for_path("/trust-center/evidence/nodes/abc", "GET") is None
+    assert module_for_path("/trust-center/evidence/nodes", "GET", {"finding_id": "f-1"}) is None
+    assert module_for_path("/trust-center/evidence/nodes", "GET", {"ids": "a,b"}) is None
+    assert module_for_path("/trust-center/evidence/nodes", "GET", {"correlation_id": "c-1"}) is None
+    # the whole graph, the edges, an empty filter and any write stay Govern
+    assert module_for_path("/trust-center/evidence/nodes", "GET") == "govern"
+    assert module_for_path("/trust-center/evidence/nodes", "GET", {"finding_id": ""}) == "govern"
+    assert module_for_path("/trust-center/evidence/edges", "GET") == "govern"
+    assert module_for_path("/trust-center/evidence/edges", "GET", {"finding_id": "f-1"}) == "govern"
+    assert module_for_path("/trust-center/evidence/nodes/abc", "DELETE") == "govern"
+    assert module_for_path("/trust-center/evidence/nodes", "POST", {"finding_id": "f-1"}) == "govern"
     assert module_for_path("/trust-center/summary") == "govern"
 
 

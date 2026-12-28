@@ -14,6 +14,7 @@ the extension's policy sync says the extension should go inert when the browser 
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -87,12 +88,12 @@ MODULE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^/ai-systems/[^/]+/app-keys(?:/.*)?$"), "gateway"),
 )
 
-#: Paths under a module's prefix that are core all the same, by pattern. Reading the evidence nodes is core: the
-#: notifications and the Overview (core) link to them, so a licence without Govern must not turn those links into a
-#: refusal. Exporting, signing and auditing evidence stay Govern.
-CORE_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"^/trust-center/evidence/(?:nodes|edges)(?:/[^/]+)?$"),
-)
+#: Reads under a module's prefix that are core all the same. Opening the evidence a notification or the Overview (core)
+#: links to is core, so a licence without Govern does not turn those links into a refusal: GET one evidence node, and
+#: GET the node list narrowed to a finding, a set of ids or a correlation id. The whole graph (the unfiltered list, the
+#: edges), exporting, signing and auditing evidence stay Govern.
+CORE_GET_PATTERNS: tuple[re.Pattern[str], ...] = (re.compile(r"^/trust-center/evidence/nodes/[^/]+$"),)
+CORE_GET_FILTERED: dict[str, tuple[str, ...]] = {"/trust-center/evidence/nodes": ("finding_id", "ids", "correlation_id")}
 
 #: Paths under a module's prefix that stay open whatever the licence.
 ALWAYS_OPEN: frozenset[str] = frozenset(
@@ -128,12 +129,28 @@ def _under(path: str, prefix: str) -> bool:
     return path == prefix or path.startswith(prefix + "/")
 
 
-def module_for_path(path: str) -> str | None:
-    """The module that owns an API path, or None for a core path (always open)."""
+def _core_read(clean: str, method: str, query: Any) -> bool:
+    if str(method or "").upper() not in ("GET", "HEAD"):
+        return False
+    if any(pattern.match(clean) for pattern in CORE_GET_PATTERNS):
+        return True
+    filters = CORE_GET_FILTERED.get(clean)
+    if not filters or query is None:
+        return False
+    getter = getattr(query, "getlist", None)
+    for name in filters:
+        values = getter(name) if getter else ([query.get(name)] if hasattr(query, "get") else [])
+        if any(str(value or "").strip() for value in values):
+            return True
+    return False
+
+
+def module_for_path(path: str, method: str = "GET", query: Any = None) -> str | None:
+    """The module that owns an API request, or None for a core one (always open)."""
     clean = "/" + str(path or "").strip("/") if path and path != "/" else "/"
     if clean in ALWAYS_OPEN:
         return None
-    if any(pattern.match(clean) for pattern in CORE_PATTERNS):
+    if _core_read(clean, method, query):
         return None
     for pattern, module in MODULE_PATTERNS:
         if pattern.match(clean):
@@ -160,7 +177,7 @@ def module_not_licensed_response(module: str) -> JSONResponse:
 async def module_gate(request, call_next):
     if request.method == "OPTIONS":
         return await call_next(request)
-    module = module_for_path(request.url.path)
+    module = module_for_path(request.url.path, request.method, request.query_params)
     if module is None:
         return await call_next(request)
     modules = await run_in_threadpool(activation_service.licensed_modules)
