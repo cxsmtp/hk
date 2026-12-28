@@ -93,6 +93,7 @@ def alerts_view(ctx: ManageContext, db: Session = Depends(get_db)):
                 "replayWindowSeconds": alerts.REPLAY_WINDOW_SECONDS,
             },
             "installationEvents": is_installation_admin(db, ctx),
+            "sender": alerts.sender_status(db),
         }
     )
 
@@ -118,7 +119,7 @@ def update_destination(destination_id: str, ctx: ManageContext, body: Annotated[
     if row is None:
         return _refused(404, "No such alert destination in this workspace.")
     try:
-        changed = alerts.update_destination(db, row, _body(body))
+        changed = alerts.update_destination(db, row, _body(body), is_installation_tenant=is_installation_admin(db, ctx))
     except alerts.AlertConfigError as error:
         db.rollback()
         return _refused(400, str(error))
@@ -144,13 +145,46 @@ def test_destination(destination_id: str, ctx: ManageContext, db: Session = Depe
     row = alerts.get_destination(db, ctx.tenant.id, destination_id)
     if row is None:
         return _refused(404, "No such alert destination in this workspace.")
-    delivery = alerts.send_test(db, row)
+    try:
+        delivery = alerts.send_test(db, row)
+    except alerts.EmailTestLimit as error:
+        db.rollback()
+        return JSONResponse(status_code=429, content={"detail": str(error)}, headers={**NO_STORE, "Retry-After": "3600"})
+    if row.kind == "email" and delivery.status == "pending":
+        _audit(db, ctx, "settings.alerts.destination.tested", "alert_destination", row.id, {"ok": None, "queued": True})
+        db.commit()
+        return _answer({"message": f"A test e-mail to {row.name} is queued: it goes out within a minute. Its result shows under recent deliveries.", "delivery": alerts.delivery_view(delivery), "queued": True}, 202)
     ok = delivery.status == "delivered"
     _audit(db, ctx, "settings.alerts.destination.tested", "alert_destination", row.id, {"ok": ok, "httpStatus": delivery.last_http_status, "error": delivery.last_error})
     db.commit()
     if not ok:
         return _refused(400, f"The test alert was not delivered: {delivery.last_error or 'no answer'}")
     return _answer({"message": f"A test alert went to {row.name}.", "delivery": alerts.delivery_view(delivery)})
+
+
+@router.get("/settings/alerts/email-policy")
+def get_email_policy(ctx: ManageContext, db: Session = Depends(get_db)):
+    """The installation's alert e-mail policy: allowed recipient domains, and whether other workspaces may e-mail."""
+
+    from app.services import mailer
+
+    return _answer({**mailer.alert_email_policy(), "editable": is_installation_admin(db, ctx), "limits": {"testsPerHour": alerts.EMAIL_TESTS_PER_HOUR, "alertsPerHour": alerts.EMAIL_ALERTS_PER_HOUR}})
+
+
+@router.put("/settings/alerts/email-policy")
+def put_email_policy(ctx: ManageContext, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+    from app.services import mailer
+
+    if not is_installation_admin(db, ctx):
+        return _refused(403, "Only the installation's administrators change the alert e-mail policy.")
+    data = _body(body)
+    try:
+        policy = mailer.save_alert_email_policy(allowed_domains=data.get("allowedDomains") or [], tenants_may_email=data.get("tenantsMayEmail") is not False)
+    except mailer.MailError as error:
+        return _refused(400, str(error))
+    _audit(db, ctx, "settings.alerts.email_policy.updated", "system", "alert-email-policy", {"allowedDomains": policy["allowedDomains"], "tenantsMayEmail": policy["tenantsMayEmail"]})
+    db.commit()
+    return _answer(policy)
 
 
 @router.post("/settings/alerts/destinations/{destination_id}/rotate-secret")

@@ -35,6 +35,17 @@ import type {
   SimulationStreamEvent,
 } from "@/lib/types";
 import { resolvePresentationState } from "@/lib/presentation-state";
+import {
+  REMEDY_LABELS,
+  explainPreRunPolicy,
+  pickFirstSafeTest,
+  runErrorMessage,
+  runOutcomeMessage,
+  safeTestBlocker,
+  shouldAutoSeed,
+  shouldStream,
+  type SafeTestRemedy,
+} from "@/lib/simulation-readiness";
 
 function toneForResult(result?: string) {
   if (result === "fail") return "critical" as const;
@@ -182,12 +193,15 @@ export default function SimulationsPage() {
   const [catalogCoverage, setCatalogCoverage] = useState<SimulationCatalogCoverage | null>(null);
   const [sourceStates, setSourceStates] = useState<Record<string, "loading" | "loaded" | "error">>({ definitions: "loading", runs: "loading", systems: "loading", packs: "loading", activePolicy: "loading", executors: "loading", catalogCoverage: "loading", traceability: "loading" });
   const [scenarioHint, setScenarioHint] = useState("");
+  const [loadErrors, setLoadErrors] = useState<{ systems?: string; definitions?: string }>({});
+  const [autoSeedTried, setAutoSeedTried] = useState(false);
+  const [sampleTargetBusy, setSampleTargetBusy] = useState(false);
 
   async function load(preferredSystemId = "") {
     const [dRes, rRes, sRes, pRes, policyRes, execRes, coverageRes] = await Promise.allSettled([
       api.listSimulationDefinitions(),
       api.listSimulationRuns(),
-      api.listAISystems(),
+      api.listAISystems({ includeSamples: true }),
       api.listSimulationPacks(),
       api.getActiveSimulationPolicy(),
       api.listSimulationExecutors(),
@@ -203,6 +217,10 @@ export default function SimulationsPage() {
       catalogCoverage: coverageRes.status === "fulfilled" ? "loaded" : "error",
       traceability: sRes.status === "rejected" ? "error" : "loading",
     });
+
+    const reasonText = (result: PromiseSettledResult<unknown>) =>
+      result.status === "rejected" ? (result.reason instanceof Error ? result.reason.message : String(result.reason || "")) : undefined;
+    setLoadErrors({ systems: reasonText(sRes), definitions: reasonText(dRes) });
 
     const defRows = dRes.status === "fulfilled" ? dRes.value.items || [] : [];
     const runRows = rRes.status === "fulfilled" ? rRes.value.items || [] : [];
@@ -341,7 +359,8 @@ export default function SimulationsPage() {
   );
 
   useSimulationStream({
-    enabled: liveRunnerOpen,
+    // The run endpoint answers when the run is over; streaming after that only shows "Reconnecting" forever.
+    enabled: shouldStream(liveRunnerOpen, liveRunStatus),
     onEvent: handleSimulationStreamEvent,
     onConnectionStateChange: setLiveStreamConnected,
   });
@@ -390,20 +409,79 @@ export default function SimulationsPage() {
         pre_run_policy: preRunPolicy,
       }));
       setLiveRunStatus((prev) => (prev === "failed" ? prev : "completed"));
-      if (responseResult === "not_executable" && preRunPolicy) {
-        toast.warning("Simulation did not execute due to active simulation policy or executor support.");
+      const explained = explainPreRunPolicy(preRunPolicy);
+      if (responseResult === "not_executable" && explained) {
+        toast.warning(`${explained.title}: ${explained.reasons[0]} ${explained.remedy}`);
       } else {
-        toast.success(`Simulation executed (${mode})`);
+        const outcome = runOutcomeMessage(response.results as Record<string, unknown> | undefined, mode);
+        if (outcome.tone === "warning") toast.warning(outcome.text);
+        else toast.success(outcome.text);
+      }
+      if (response.id) {
+        // The run is synchronous, so its step events usually arrive before the stream connects: show the stored trace.
+        api
+          .getSimulationRunTrace(response.id)
+          .then((trace) => {
+            setLiveSteps((prev) =>
+              prev.length
+                ? prev
+                : (trace.steps || []).map((step) => ({
+                    runId: response.id,
+                    stepId: step.step_id,
+                    stepOrder: step.step_order,
+                    stepType: step.step_type,
+                    title: step.title,
+                    status: step.status,
+                    targetSurface: step.target_surface,
+                    targetApp: "-",
+                    timestamp: step.timestamp_completed || step.timestamp_started || new Date().toISOString(),
+                    inputSummary: step.input_payload_ref || {},
+                    outputSummary: step.output_payload_ref || {},
+                    controlIds: step.control_refs || [],
+                    decision: asString((step.decision_ref || {}).decision, "") || null,
+                    reason: step.notes || null,
+                    evidenceRefs: step.evidence_refs || [],
+                  }))
+            );
+          })
+          .catch(() => undefined);
       }
       await load(aiSystem.id);
       await loadTraceability(aiSystem.id);
     } catch (err) {
       setLiveRunStatus("failed");
+      const message = runErrorMessage(err instanceof Error ? err.message : "Simulation execution failed");
       setLiveFinalEvent({
         live_session_id: sessionId,
-        reason: err instanceof Error ? err.message : "Simulation execution failed",
+        reason: message,
       });
-      toast.error(err instanceof Error ? err.message : "Simulation run failed");
+      toast.error(message);
+    }
+  }
+
+  async function adoptSampleTarget() {
+    setSampleTargetBusy(true);
+    try {
+      const target = await api.ensureSafeTestTarget();
+      toast.success(target.created ? "Added the built-in sample test target." : "Using the built-in sample test target.");
+      setSelectedSystemId(target.id);
+      await load(target.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't add the sample test target");
+    } finally {
+      setSampleTargetBusy(false);
+    }
+  }
+
+  function applyRemedy(remedy: SafeTestRemedy) {
+    if (remedy === "retry") void load(selectedSystemId);
+    else if (remedy === "register_system") window.location.assign("/ai-systems");
+    else if (remedy === "use_sample_target") void adoptSampleTarget();
+    else if (remedy === "load_catalog") void bootstrapInitialRealSeedPack(false);
+    else if (remedy === "clear_filters") {
+      setDefSearch("");
+      setCategoryFilter("");
+      setRunResultFilter("");
     }
   }
 
@@ -537,6 +615,25 @@ export default function SimulationsPage() {
       }),
     [defs, categoryFilter, defSearch]
   );
+  const [firstRunInFlight, setFirstRunInFlight] = useState(false);
+  const safeTestBlock = safeTestBlocker({
+    systemsState: sourceStates.systems,
+    defsState: sourceStates.definitions,
+    systemsError: loadErrors.systems,
+    defsError: loadErrors.definitions,
+    systemCount: systems.length,
+    selectedSystemId,
+    definitionCount: defs.length,
+    filteredCount: filteredDefs.length,
+    canManage: canManageSimulations,
+  });
+  useEffect(() => {
+    // First visit to an empty catalog: load the safe deterministic pack once (idempotent and audited server-side).
+    if (!shouldAutoSeed({ defsState: sourceStates.definitions, definitionCount: defs.length, canManage: canManageSimulations, alreadyTried: autoSeedTried })) return;
+    setAutoSeedTried(true);
+    void bootstrapInitialRealSeedPack(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceStates.definitions, defs.length, canManageSimulations, autoSeedTried]);
   const filteredRuns = useMemo(
     () =>
       runs.filter((item) => {
@@ -908,16 +1005,40 @@ export default function SimulationsPage() {
           <div className="flex shrink-0 flex-wrap gap-2">
             <Button
               onClick={() => {
-                const candidate = filteredDefs[0] || defs[0];
-                if (candidate) void runDef(candidate.id, "deterministic");
+                if (firstRunInFlight) return;
+                const candidate = pickFirstSafeTest(filteredDefs, defs);
+                if (!candidate) return;
+                setFirstRunInFlight(true);
+                void runDef(candidate.id, "deterministic").finally(() => setFirstRunInFlight(false));
               }}
-              disabled={!selectedSystemId || !filteredDefs.length || sourceStates.definitions !== "loaded" || sourceStates.systems !== "loaded"}
+              disabled={Boolean(safeTestBlock) || firstRunInFlight}
+              data-ui="run-first-safe-test"
             >
-              Run first safe test
+              {firstRunInFlight ? "Running…" : "Run first safe test"}
             </Button>
             <a href="#simulation-definitions" className="inline-flex items-center rounded-md border border-white/10 px-3 py-2 text-sm text-slate-200 hover:bg-white/[0.05]">Choose a different test</a>
           </div>
         </section>
+        {safeTestBlock && safeTestBlock.code !== "loading" ? (
+          <div data-ui="safe-test-blocker" data-code={safeTestBlock.code} role="status" className="-mt-4 flex flex-col gap-2 rounded-b-xl border border-t-0 border-orange-300/20 bg-[#0a0f16] px-5 py-3 text-sm text-slate-300 sm:flex-row sm:items-center sm:justify-between">
+            <p>{safeTestBlock.message}</p>
+            <div className="flex flex-wrap gap-2">
+              {safeTestBlock.remedies.map((remedy) =>
+                remedy ? (
+                  <Button
+                    key={remedy}
+                    size="sm"
+                    variant={remedy === safeTestBlock.remedies[0] ? "default" : "outline"}
+                    disabled={(remedy === "load_catalog" && seedBootstrapping) || (remedy === "use_sample_target" && sampleTargetBusy)}
+                    onClick={() => applyRemedy(remedy)}
+                  >
+                    {remedy === "load_catalog" && seedBootstrapping ? "Loading the catalog…" : remedy === "use_sample_target" && sampleTargetBusy ? "Adding…" : REMEDY_LABELS[remedy]}
+                  </Button>
+                ) : null
+              )}
+            </div>
+          </div>
+        ) : null}
 
         <details className="rounded-xl border border-white/[0.08] bg-[#0a0f16]">
           <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-slate-200">Analytics and execution posture</summary>
@@ -1074,8 +1195,8 @@ export default function SimulationsPage() {
           >
             <div className="rounded-xl border border-[#1e2433] bg-[#0f1218] p-4">
               <div className="mb-3 flex items-center justify-end gap-2">
-                <Badge className={liveStreamConnected ? "bg-emerald-500/20 text-emerald-200" : "bg-amber-500/20 text-amber-200"}>
-                  {liveStreamConnected ? "Stream Connected" : "Reconnecting Stream"}
+                <Badge className={liveStreamConnected || liveRunStatus === "completed" || liveRunStatus === "failed" ? "bg-emerald-500/20 text-emerald-200" : "bg-amber-500/20 text-amber-200"}>
+                  {liveRunStatus === "completed" || liveRunStatus === "failed" ? "Run finished" : liveStreamConnected ? "Stream Connected" : "Connecting to stream…"}
                 </Badge>
                 <Button variant="outline" size="sm" onClick={() => setLiveRunnerOpen(false)}>
                   Close Panel
@@ -1207,7 +1328,11 @@ export default function SimulationsPage() {
                         </div>
                         {livePreRunPolicy && String(livePreRunPolicy.status || "").toLowerCase() !== "approved_to_run" ? (
                           <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-200">
-                            <p className="font-semibold">Blocked by Policy</p>
+                            <p className="font-semibold">{explainPreRunPolicy(livePreRunPolicy)?.title || "Blocked by Policy"}</p>
+                            {explainPreRunPolicy(livePreRunPolicy)?.reasons.map((line) => (
+                              <p key={line} className="mt-1">{line}</p>
+                            ))}
+                            <p className="mt-1 font-medium">What to do: {explainPreRunPolicy(livePreRunPolicy)?.remedy}</p>
                             <p className="mt-1">Policy: {asString(livePreRunPolicy.policy_name, "-")}</p>
                             <p className="mt-1">Status: {asString(livePreRunPolicy.status, "-")}</p>
                             <p className="mt-1">Required Executor: {asString(livePreRunPolicy.required_executor, "-")}</p>

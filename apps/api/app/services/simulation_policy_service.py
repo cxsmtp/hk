@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.db.models.simulation import SimulationDefinition, SimulationPolicy, SimulationRun
+from app.db.models.simulation import (
+    SimulationDefinition,
+    SimulationPolicy,
+    SimulationRun,
+)
 from app.services.simulation_executor_registry import (
     ALL_CATEGORIES,
     ALL_SURFACES,
@@ -17,6 +21,176 @@ from app.services.simulation_executor_registry import (
     resolve_executor_for_simulation,
 )
 from app.services.simulation_orchestrator import publish_simulation_update
+
+#: Runs at once per tenant before the next waits. A console run is synchronous and over in seconds; 4 leaves room for
+#: a scheduled run and a person clicking while it goes.
+DEFAULT_MAX_PARALLEL_RUNS = 4
+#: A run with no sign of life (its heartbeat, else its start) for this long was cut off (a crash, a restart, a dropped
+#: request): it is closed as abandoned and no longer holds a slot. A long run (browser steps) beats at every step.
+STALE_RUN_SECONDS = 15 * 60
+#: Where a run's heartbeat is kept (in its results, no new column): an ISO 8601 UTC time.
+HEARTBEAT_KEY = "heartbeat_at"
+
+
+def _parse_time(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    try:
+        parsed = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))  # noqa: FURB162 - Python 3.10 parsers
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def reap_stale_runs(db: Session, *, tenant_id: str | None = None, now: datetime | None = None) -> int:
+    """Close the runs with no sign of life for STALE_RUN_SECONDS (heartbeat, else start) as abandoned, result "error".
+    Returns how many. The caller commits (``reap_and_commit`` does it in a short transaction of its own)."""
+
+    from datetime import timedelta
+
+    moment = now or datetime.now(UTC)
+    cutoff = moment - timedelta(seconds=STALE_RUN_SECONDS)
+    query = select(SimulationRun).where(SimulationRun.finished_at.is_(None), SimulationRun.started_at < cutoff)
+    if tenant_id:
+        query = query.where(SimulationRun.tenant_id == tenant_id)
+    closed = 0
+    for row in list(db.scalars(query.limit(500))):
+        results = dict(row.results or {})
+        beat = _parse_time(results.get(HEARTBEAT_KEY))
+        if beat is not None and beat >= cutoff:
+            continue
+        results["result"] = "error"
+        results["final_outcome"] = "abandoned"
+        results["abandoned_reason"] = "The run showed no sign of life for 15 minutes (a restart or a dropped request) and was closed."
+        row.results = results
+        row.finished_at = moment
+        closed += 1
+    if closed:
+        db.flush()
+    return closed
+
+
+def _side_session(db: Session) -> Session | None:
+    """A session of its own on the same database, for the short committed steps of a run (the slot, the heartbeat,
+    the close after an error) that other API processes must see while the run's own transaction is still open.
+    PostgreSQL only: SQLite (tests, a single-process trial) has one writer, so there it stays in ``db``."""
+
+    try:
+        bind = db.get_bind()
+    except Exception:  # noqa: BLE001 - no bind: stay in the caller's session
+        return None
+    if getattr(getattr(bind, "dialect", None), "name", "") != "postgresql":
+        return None
+    return Session(bind=bind, autoflush=False, expire_on_commit=False)
+
+
+def reap_and_commit(db: Session, *, tenant_id: str | None = None) -> int:
+    side = _side_session(db)
+    if side is None:
+        return reap_stale_runs(db, tenant_id=tenant_id)
+    try:
+        closed = reap_stale_runs(side, tenant_id=tenant_id)
+        side.commit()
+        return closed
+    except Exception:
+        side.rollback()
+        raise
+    finally:
+        side.close()
+
+
+def _lock_tenant_slots(db: Session, *, tenant_id: str) -> None:
+    """Serialize slot reservations of one tenant: SELECT … FOR UPDATE on its active policy row (ignored by SQLite,
+    which has one writer anyway)."""
+
+    db.execute(
+        select(SimulationPolicy.id)
+        .where(SimulationPolicy.tenant_id == tenant_id, SimulationPolicy.active.is_(True))
+        .with_for_update()
+    ).all()
+
+
+def reserve_run_slot(db: Session, *, tenant_id: str, limit: int, make_run: Any) -> tuple[SimulationRun | None, int]:
+    """Take one of the tenant's parallel slots by writing the run (unfinished) under the tenant's lock, committed at
+    once so every API process counts it. Returns (the run, loaded in ``db``, or None when every slot is taken, and
+    the runs in flight). No waiting: a full tenant gets a plain refusal straight away."""
+
+    side = _side_session(db)
+    work = side or db
+    try:
+        _lock_tenant_slots(work, tenant_id=tenant_id)
+        in_flight = runs_in_flight(work, tenant_id=tenant_id)
+        if in_flight >= max(1, int(limit)):
+            if side is not None:
+                side.rollback()
+            return None, in_flight
+        run = make_run()
+        results = dict(run.results or {})
+        results[HEARTBEAT_KEY] = datetime.now(UTC).isoformat()
+        run.results = results
+        work.add(run)
+        work.flush()
+        if side is None:
+            return run, in_flight
+        side.commit()
+        run_id = run.id
+    except Exception:
+        if side is not None:
+            side.rollback()
+        raise
+    finally:
+        if side is not None:
+            side.close()
+    return db.get(SimulationRun, run_id), in_flight
+
+
+def beat_run(db: Session, *, run_id: str) -> None:
+    """The run is alive: its heartbeat, committed on its own (PostgreSQL), so the reaper of another process sees it."""
+
+    side = _side_session(db)
+    if side is None:
+        return
+    try:
+        row = side.get(SimulationRun, run_id)
+        if row is not None and row.finished_at is None:
+            results = dict(row.results or {})
+            results[HEARTBEAT_KEY] = datetime.now(UTC).isoformat()
+            row.results = results
+            side.commit()
+    except Exception:  # noqa: BLE001 - a missed heartbeat is not worth failing the run for
+        side.rollback()
+    finally:
+        side.close()
+
+
+def close_run_after_error(db: Session, *, run: SimulationRun, error: BaseException) -> None:
+    """Never leave a run open after an error: closed (result "error") in a transaction of its own when the run's own
+    one is about to be rolled back, else in ``db``."""
+
+    side = _side_session(db)
+    target = side.get(SimulationRun, run.id) if side is not None else run
+    try:
+        if target is not None:
+            target.finished_at = datetime.now(UTC)
+            target.results = {**dict(target.results or {}), "result": "error", "final_outcome": "error", "error": type(error).__name__}
+        (side or db).flush()
+        if side is not None:
+            side.commit()
+    except Exception:  # noqa: BLE001 - the original error is the one to raise; the reaper closes it otherwise
+        if side is not None:
+            side.rollback()
+    finally:
+        if side is not None:
+            side.close()
+
+
+def runs_in_flight(db: Session, *, tenant_id: str) -> int:
+    return int(
+        db.scalar(
+            select(func.count()).select_from(SimulationRun).where(SimulationRun.tenant_id == tenant_id, SimulationRun.finished_at.is_(None))
+        )
+        or 0
+    )
 
 
 SEVERITY_ORDER = {"low": 0, "med": 1, "medium": 1, "high": 2, "critical": 3}
@@ -59,7 +233,7 @@ def _default_policy_payload(name: str | None = None) -> dict[str, Any]:
         "environment_scope": list(DEFAULT_ENV_SCOPE),
         "tenant_isolation_required": True,
         "evidence_retention_days": 90,
-        "max_parallel_runs": 2,
+        "max_parallel_runs": DEFAULT_MAX_PARALLEL_RUNS,
         "notify_on_fail": True,
         "framework_filters": [],
         "control_filters": [],
@@ -94,9 +268,9 @@ def _hydrate_policy_values(payload: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         hydrated["evidence_retention_days"] = 90
     try:
-        hydrated["max_parallel_runs"] = max(1, int(hydrated.get("max_parallel_runs", 2)))
+        hydrated["max_parallel_runs"] = max(1, int(hydrated.get("max_parallel_runs", DEFAULT_MAX_PARALLEL_RUNS)))
     except (TypeError, ValueError):
-        hydrated["max_parallel_runs"] = 2
+        hydrated["max_parallel_runs"] = DEFAULT_MAX_PARALLEL_RUNS
 
     hydrated["notify_on_fail"] = bool(hydrated.get("notify_on_fail", True))
     hydrated["framework_filters"] = _normalize_str_list(hydrated.get("framework_filters"))
@@ -326,6 +500,59 @@ def get_active_policy(db: Session, *, tenant_id: str) -> SimulationPolicy:
     return ensure_default_policy(db, tenant_id=tenant_id)
 
 
+#: The built-in policy's earlier limit. Two slots plus runs that never closed blocked every click after the first
+#: burst; the untouched built-in policy moves to the new default once, at start-up (app/cli/prestart.py), audited.
+_OLD_DEFAULT_MAX_PARALLEL_RUNS = 2
+#: The seeded built-in policy is recognised by its name and by never having been edited (updated_at = created_at):
+#: SimulationPolicy has no metadata column to mark it in, and a migration for one is not worth this one-off step.
+SEEDED_NAME = "Default Simulation Policy"
+LIFT_ACTION = "simulation_policy.default_limit_raised"
+
+
+def _is_untouched_seed(policy: SimulationPolicy) -> bool:
+    created, updated = _parse_time(policy.created_at), _parse_time(policy.updated_at)
+    return (
+        str(policy.name or "") == SEEDED_NAME
+        and created is not None
+        and updated is not None
+        and abs((updated - created).total_seconds()) < 1
+        and int(policy.max_parallel_runs or 0) == _OLD_DEFAULT_MAX_PARALLEL_RUNS
+    )
+
+
+def lift_old_default_limits(db: Session) -> int:
+    """Once, at start-up: the seeded built-in policies still on the old limit of 2 move to DEFAULT_MAX_PARALLEL_RUNS,
+    each in the tenant's audit log. A policy someone edited is never touched. Returns how many; the caller commits."""
+
+    from app.services.audit_service import write_audit_log
+
+    lifted = 0
+    query = select(SimulationPolicy).where(SimulationPolicy.max_parallel_runs == _OLD_DEFAULT_MAX_PARALLEL_RUNS)
+    for policy in list(db.scalars(query.limit(10_000))):
+        if not _is_untouched_seed(policy):
+            continue
+        policy.max_parallel_runs = DEFAULT_MAX_PARALLEL_RUNS
+        write_audit_log(
+            db,
+            tenant_id=policy.tenant_id,
+            actor_user_id=None,
+            actor_type="system",
+            action=LIFT_ACTION,
+            resource_type="simulation_policy",
+            resource_id=policy.id,
+            payload={
+                "outcome": "info",
+                "reason": f"Upgrade: the built-in simulation policy's parallel runs went from {_OLD_DEFAULT_MAX_PARALLEL_RUNS} to {DEFAULT_MAX_PARALLEL_RUNS} (it had never been edited).",
+                "from": _OLD_DEFAULT_MAX_PARALLEL_RUNS,
+                "to": DEFAULT_MAX_PARALLEL_RUNS,
+            },
+        )
+        lifted += 1
+    if lifted:
+        db.flush()
+    return lifted
+
+
 def _approval_required(policy: SimulationPolicy, *, category: str, severity: str, simulation_key: str, surface: str) -> bool:
     requirements = _normalize_str_list(policy.require_approval_for)
     if not requirements:
@@ -356,6 +583,7 @@ def pre_run_check(
     execution_mode: str,
     execution_environment: str,
     approval_granted: bool = False,
+    wait_for_slot: bool = False,  # kept for callers; a full tenant is refused at once (no waiting in a transaction)
 ) -> dict[str, Any]:
     policy = get_active_policy(db, tenant_id=tenant_id)
     ensure_executor_registry(db, tenant_id=tenant_id)
@@ -450,15 +678,13 @@ def pre_run_check(
         output["reasons"].append("framework_filter_excluded")
         return output
 
-    in_flight = db.scalar(
-        select(func.count())
-        .select_from(SimulationRun)
-        .where(
-            SimulationRun.tenant_id == tenant_id,
-            SimulationRun.finished_at.is_(None),
-        )
-    )
-    if int(in_flight or 0) >= int(policy.max_parallel_runs):
+    reap_and_commit(db, tenant_id=tenant_id)
+    limit = int(policy.max_parallel_runs or DEFAULT_MAX_PARALLEL_RUNS)
+    output["max_parallel_runs"] = limit
+    # A first look (the slot itself is taken by reserve_run_slot under the tenant's lock when the run starts).
+    in_flight = runs_in_flight(db, tenant_id=tenant_id)
+    output["runs_in_flight"] = in_flight
+    if in_flight >= limit:
         output["status"] = "blocked_by_policy"
         output["reasons"].append("max_parallel_runs_exceeded")
         return output
@@ -471,6 +697,20 @@ def pre_run_check(
     if support_status == "not_yet_executable":
         output["status"] = "not_executable"
         output["reasons"].append(str(resolution.get("reason") or "executor_missing_or_unsupported"))
+        return output
+
+    # An executor that stands in still cannot run a step only the browser runner (Playwright) runs: when no step of the
+    # test can run here, say so before the run instead of "executed" with every step skipped.
+    from app.services.simulation_orchestrator import (
+        build_execution_support_matrix as _support_matrix,
+    )
+
+    matrix = _support_matrix(dict(simulation.dsl_json or {}))
+    if matrix and all(str(item.get("support_status") or "") == "not_yet_executable" for item in matrix):
+        first = next((str(item.get("support_reason") or "") for item in matrix if item.get("support_reason")), "")
+        output["status"] = "not_executable"
+        output["reasons"].append(f"no_step_can_run_here: {first}".rstrip(": "))
+        output["executor_resolution"] = {**resolution, "support_status": "not_yet_executable"}
         return output
 
     if _approval_required(

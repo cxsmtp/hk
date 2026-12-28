@@ -332,17 +332,14 @@ def test_non_executable_simulation_returns_not_executable(test_env) -> None:
         simulation_id = simulation.id
 
     run = _run_simulation(client, headers=headers, simulation_id=simulation_id, ai_system_id=ai_system_id)
+    # Every step needs the browser runner, which is off here: refused before the run, in plain words, with the
+    # runner's own reason (never "executed" with every step skipped).
     assert run["results"]["final_outcome"] == "not_executable"
-    assert run["results"]["result"] == "fail"
-    assert len(run["results"]["non_executable_steps"]) == 1
-
-    trace_response = client.get(f"/simulations/runs/{run['id']}/trace", headers=headers)
-    assert trace_response.status_code == 200, trace_response.text
-    trace = trace_response.json()
-    assert trace["execution_status"] == "not_yet_executable"
-    assert len(trace["steps"]) == 1
-    assert trace["steps"][0]["status"] == "skipped"
-    assert "automation runner" in str(trace["steps"][0]["notes"]).lower()
+    assert run["finished_at"]
+    pre = run["results"]["pre_run_policy"]
+    assert pre["status"] == "not_executable"
+    reason = next(str(item) for item in pre["reasons"] if str(item).startswith("no_step_can_run_here"))
+    assert "automation runner" in reason.lower()
 
 
 def test_pass_requires_observed_block_decision(test_env) -> None:

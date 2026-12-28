@@ -149,7 +149,7 @@ class SimulationPolicy(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     environment_scope: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     tenant_isolation_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     evidence_retention_days: Mapped[int] = mapped_column(Integer, nullable=False, default=90)
-    max_parallel_runs: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    max_parallel_runs: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
     notify_on_fail: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     framework_filters: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     control_filters: Mapped[list] = mapped_column(JSON, default=list, nullable=False)

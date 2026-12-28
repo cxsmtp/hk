@@ -579,7 +579,9 @@ def _empty_command_center_payload(
 
 
 def _load_ai_systems(db: Session, *, tenant_id: str) -> list[AISystem]:
-    return db.scalars(select(AISystem).where(AISystem.tenant_id == tenant_id)).all()
+    from app.services.sample_target import without_samples
+
+    return db.scalars(without_samples(select(AISystem).where(AISystem.tenant_id == tenant_id), AISystem)).all()
 
 
 def _load_runtime_events(
@@ -2891,7 +2893,7 @@ def _notification_drilldowns(
         quoted = finding_id.replace("/", "%2F")
         add("finding_detail", "Finding Detail", f"/discovery/findings/{quoted}")
         add("traceability", "Traceability", f"/discovery/findings/{quoted}#traceability")
-        add("evidence", "Evidence", f"/discovery/findings/{quoted}#evidence")
+        add("evidence", "Evidence", f"/evidence?finding_id={quoted}")
     if link:
         add("default", "Open Alert", link)
     return drilldowns

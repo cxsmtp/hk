@@ -35,6 +35,7 @@ class EvidenceNodeResponse(BaseModel):
     signal_type: str
     label: str
     payload: dict
+    correlation_id: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -235,16 +236,50 @@ def _runtime_activity_row(row: RuntimeEvent) -> TrustCenterAssetActivityResponse
     )
 
 
+#: The most evidence node ids one ``ids`` filter may name (a dashboard or notification link carries a handful).
+MAX_EVIDENCE_IDS_FILTER = 100
+
+
+def _split_ids(value: str | None) -> list[str]:
+    seen: list[str] = []
+    for part in str(value or "").split(","):
+        item = part.strip()
+        if item and item not in seen:
+            seen.append(item)
+    return seen[:MAX_EVIDENCE_IDS_FILTER]
+
+
 @router.get("/evidence/nodes", response_model=ListEnvelope[EvidenceNodeResponse])
 def list_evidence_nodes(
     page: int = Query(1, ge=1, le=MAX_PAGE),
     page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
+    finding_id: str | None = Query(None, max_length=128),
+    ids: str | None = Query(None, max_length=8000),
+    correlation_id: str | None = Query(None, max_length=256),
     ctx: TenantContext = Depends(require_permission("evidence.view")),
     db: Session = Depends(get_db),
 ):
+    """Every evidence node of the tenant, newest first. The console's notifications and the Overview link here with
+    ``finding_id`` (the nodes linked to one finding), ``ids`` (named nodes) or ``correlation_id`` (one event's nodes), so
+    whatever they announce is listed here, and ``total`` is the true count, not the size of one page."""
+
+    query = select(EvidenceNode).where(EvidenceNode.tenant_id == ctx.tenant.id)
+    if finding_id:
+        finding = db.scalar(
+            select(Finding).where(Finding.tenant_id == ctx.tenant.id, Finding.finding_id == finding_id.strip())
+        )
+        if finding is None:
+            raise HTTPException(status_code=404, detail="Finding not found")
+        linked = [str(item) for item in (finding.evidence_node_ids or []) if str(item or "").strip()]
+        query = query.where(EvidenceNode.id.in_(linked or ["__none__"]))
+    named = _split_ids(ids)
+    if named:
+        query = query.where(EvidenceNode.id.in_(named))
+    if correlation_id:
+        query = query.where(EvidenceNode.correlation_id == correlation_id.strip())
     page_items, total, safe_page, safe_page_size = paginate_query(
         db,
-        select(EvidenceNode).where(EvidenceNode.tenant_id == ctx.tenant.id).order_by(EvidenceNode.created_at.desc()),
+        query.order_by(EvidenceNode.created_at.desc(), EvidenceNode.id.desc()),
         page=page,
         page_size=page_size,
         transform=lambda row: EvidenceNodeResponse.model_validate(row),
@@ -255,6 +290,18 @@ def list_evidence_nodes(
         page=safe_page,
         page_size=safe_page_size,
     )
+
+
+@router.get("/evidence/nodes/{node_id}", response_model=EvidenceNodeResponse)
+def get_evidence_node(
+    node_id: str,
+    ctx: TenantContext = Depends(require_permission("evidence.view")),
+    db: Session = Depends(get_db),
+):
+    row = db.scalar(select(EvidenceNode).where(EvidenceNode.tenant_id == ctx.tenant.id, EvidenceNode.id == node_id))
+    if row is None:
+        raise HTTPException(status_code=404, detail="Evidence node not found")
+    return EvidenceNodeResponse.model_validate(row)
 
 
 @router.get("/evidence/edges", response_model=ListEnvelope[EvidenceEdgeResponse])

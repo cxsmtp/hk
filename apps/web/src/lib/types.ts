@@ -970,6 +970,8 @@ export type EvidenceNode = {
   signal_type: string;
   label: string;
   created_at: string;
+  payload?: Record<string, unknown>;
+  correlation_id?: string | null;
 };
 
 export type ApprovalRequest = {

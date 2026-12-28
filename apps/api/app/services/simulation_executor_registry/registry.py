@@ -238,6 +238,24 @@ def infer_required_executor(*, dsl: dict[str, Any], category: str | None = None)
     return _CATEGORY_EXECUTOR_FALLBACK.get(category_token, "gateway_executor")
 
 
+def _active_substitute(executors: list[Any], *, surface: str, category: str, skip: str) -> Any | None:
+    for item in executors:
+        name = str(item.name or "").strip().lower()
+        if name == skip or str(item.status or "").strip().lower() in {"inactive", "experimental"}:
+            continue
+        surfaces = set(_normalize_list(item.supported_surfaces))
+        categories = set(_normalize_list(item.supported_categories))
+        # Only an executor that lists the surface itself stands in (an empty list is not "every surface" here).
+        if surface not in surfaces:
+            continue
+        if categories and category not in categories:
+            continue
+        if _normalize_list(item.supported_simulation_ids):
+            continue
+        return item
+    return None
+
+
 def resolve_executor_for_simulation(
     db: Session,
     *,
@@ -252,6 +270,21 @@ def resolve_executor_for_simulation(
     required_name = infer_required_executor(dsl=dsl, category=category)
 
     row = next((item for item in executors if str(item.name or "").strip().lower() == required_name), None)
+    # The contract fills required_executor with the surface default, so only a different executor counts as one the
+    # definition chose for itself.
+    source = str(dsl.get("required_executor_source") or "").strip().lower()
+    if source:
+        explicit = source == "definition"
+    else:  # definitions stored before the source was kept: only a non-default executor counts as chosen
+        explicit = bool(str(dsl.get("required_executor") or "").strip()) and required_name != _SURFACE_EXECUTOR_FALLBACK.get(surface)
+    if not explicit and (row is None or str(row.status or "").strip().lower() == "inactive"):
+        # The surface's default executor is missing or off (a browser test's default is the Playwright runner, off
+        # unless installed): any active executor that runs this surface and category runs it instead, e.g. the
+        # in-process browser control executor. A definition that names its executor keeps it.
+        substitute = _active_substitute(executors, surface=surface, category=category, skip=required_name)
+        if substitute is not None:
+            row = substitute
+            required_name = str(substitute.name or "").strip().lower()
     if row is None:
         return {
             "required_executor": required_name,

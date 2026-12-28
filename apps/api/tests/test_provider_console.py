@@ -561,3 +561,17 @@ def test_migration_0138_adds_the_one_open_session_index(tmp_path):
             migration.downgrade()
             assert "provider_delegations" not in inspect(connection).get_table_names()
     engine.dispose()
+
+
+def test_a_delegated_session_never_downloads_the_tenants_logs(env):
+    """Logs → Download (HK-00.03.81) takes the tenant's logs off the server: never in a delegated session."""
+
+    client, people = env["client"], env["people"]
+    _active_in_alpha(env)
+    h = _h(people["provider"], people["alpha"]["tenant"])
+    assert client.get("/logs/options", headers=h).status_code == 200
+    refused = client.get("/logs/download", headers=h)
+    assert refused.status_code == 403, refused.text
+    assert "provider operator" in refused.text
+    # The tenant's own owner still can.
+    assert client.get("/logs/download?days=1", headers=_h(people["alpha"])).status_code == 200

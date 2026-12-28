@@ -47,7 +47,7 @@ class SimulationPolicyPayload(BaseModel):
     environment_scope: list[str] = Field(default_factory=list)
     tenant_isolation_required: bool = True
     evidence_retention_days: int = 90
-    max_parallel_runs: int = 2
+    max_parallel_runs: int = 4
     notify_on_fail: bool = True
     framework_filters: list[str] = Field(default_factory=list)
     control_filters: list[str] = Field(default_factory=list)

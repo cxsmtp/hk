@@ -192,6 +192,16 @@ export default function DiscoveryFindingDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [findingId]);
 
+  // The page renders after its data loads, so the browser's own jump to #traceability / #evidence finds nothing: jump
+  // once the sections exist.
+  useEffect(() => {
+    if (!traceability || typeof window === "undefined") return;
+    const anchor = window.location.hash.replace(/^#/, "");
+    if (anchor === "traceability" || anchor === "evidence") {
+      window.requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: "start" }));
+    }
+  }, [traceability]);
+
   useEffect(() => {
     if (!traceability?.evidence_nodes?.length) {
       setSelectedEvidenceId(null);
@@ -448,7 +458,7 @@ export default function DiscoveryFindingDetailPage() {
               ]}
             />
 
-            <PageSection title="Traceability Flow" description="Visual chain from signal detection to governance and proof outcomes.">
+            <PageSection id="traceability" title="Traceability Flow" description="Visual chain from signal detection to governance and proof outcomes.">
               <div className="grid gap-3 md:grid-cols-5">
                 <div className="rounded-lg border border-[#2a3348] bg-[#101524] p-3">
                   <p className="text-xs uppercase tracking-[0.08em] text-slate-500">Signal</p>
@@ -722,7 +732,7 @@ export default function DiscoveryFindingDetailPage() {
               )}
             </PageSection>
 
-            <PageSection title="Evidence Explorer" description="Select evidence to inspect normalized payload fields and correlation metadata.">
+            <PageSection id="evidence" title="Evidence Explorer" description="Select evidence to inspect normalized payload fields and correlation metadata.">
               <div className="grid items-start gap-4 xl:grid-cols-[360px_1fr]">
                 <div className="max-h-[34rem] space-y-2 overflow-y-auto pr-1">
                   {traceability.evidence_nodes.length ? (
