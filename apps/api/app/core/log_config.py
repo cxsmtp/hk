@@ -109,6 +109,8 @@ _URL_SECRET_PARAM_RE = re.compile(
 _KNOWN_KEY_RE = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9_-]{8,})"
 )
+#: A Hawk AI licence (``HK3.<payload>.<signature>``, app/services/activation_service.py).
+_LICENCE_RE = re.compile(r"\bHK\d\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 _SECRET_KEY_PARTS = (
     "password",
     "passwd",
@@ -145,6 +147,7 @@ def redact_text(value: Any, *, max_len: int = MAX_MESSAGE_CHARS) -> str:
     text = _JWT_RE.sub("[jwt]", text)
     text = _URL_SECRET_PARAM_RE.sub(lambda m: f"{m.group(1)}{REDACTED}", text)
     text = _KNOWN_KEY_RE.sub("[secret]", text)
+    text = _LICENCE_RE.sub("[licence]", text)
     text = SECRET_ASSIGNMENT_RE.sub("[secret]", text)
     # A card number is never written to a log line in full (PCI DSS 3.4, 10): [card ending 1111].
     text = scrub_pan(text, boundary="logs")
@@ -474,6 +477,92 @@ class ErrorJournalHandler(logging.Handler):
             pass
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# The activity log files: every line the service writes on stdout, also on the data volume, one file a day, kept 15
+# days, for the console's Logs download (app/services/log_export.py). The root filesystem is read-only; the data folder
+# is the one place every service can write.
+# ---------------------------------------------------------------------------------------------------------------------
+
+ACTIVITY_KEEP_DAYS = 15
+#: One day's file stops growing here (a loop that logs without end cannot fill the disk); the line that would cross it
+#: is replaced by one note that the day's file is full.
+ACTIVITY_DAY_MAX_BYTES = 100_000_000
+_ACTIVITY_NAME = re.compile(r"^(?P<service>[a-z0-9_-]+)-(?P<day>\d{4}-\d{2}-\d{2})\.jsonl$")
+
+
+def activity_file_day(name: str) -> tuple[str, str] | None:
+    """(service, YYYY-MM-DD) for an activity log file's name, None for any other file."""
+
+    match = _ACTIVITY_NAME.fullmatch(name)
+    return (match.group("service"), match.group("day")) if match else None
+
+
+class ActivityFileHandler(logging.Handler):
+    """The JSON line of every record (the same, already redacted, line as stdout's) in
+    ``<data>/logs/<service>-<YYYY-MM-DD>.jsonl``. A new file each UTC day; files older than ACTIVITY_KEEP_DAYS are
+    deleted when the day turns; a day's file stops at ACTIVITY_DAY_MAX_BYTES. Never breaks logging: a file that cannot
+    be written is skipped."""
+
+    _hawk_handler = True
+
+    def __init__(self, *, service: str, data_dir: Any = None, keep_days: int = ACTIVITY_KEEP_DAYS, day_max_bytes: int = ACTIVITY_DAY_MAX_BYTES) -> None:
+        super().__init__(level=logging.INFO)
+        self.service = re.sub(r"[^a-z0-9_-]", "", str(service or "api").lower()) or "api"
+        self.directory = journal_dir(data_dir)
+        self.keep_days = max(1, int(keep_days))
+        self.day_max_bytes = int(day_max_bytes)
+        self.setFormatter(JsonFormatter(service=self.service))
+        self._file_lock = threading.Lock()
+        self._day = ""
+        self._full_noted = False
+
+    def file_for(self, day: str) -> Any:
+        return self.directory / f"{self.service}-{day}.jsonl"
+
+    def prune(self, today: str) -> None:
+        from datetime import date, timedelta
+
+        cutoff = (date.fromisoformat(today) - timedelta(days=self.keep_days - 1)).isoformat()
+        try:
+            names = list(self.directory.iterdir())
+        except OSError:
+            return
+        for path in names:
+            parsed = activity_file_day(path.name)
+            if parsed and parsed[0] == self.service and parsed[1] < cutoff:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.levelno < self.level:
+            return
+        try:
+            text = self.format(record) + "\n"
+            day = datetime.fromtimestamp(record.created, tz=timezone.utc).strftime("%Y-%m-%d")
+            with self._file_lock:
+                self.directory.mkdir(parents=True, exist_ok=True)
+                if day != self._day:
+                    self._day = day
+                    self._full_noted = False
+                    self.prune(day)
+                target = self.file_for(day)
+                try:
+                    size = target.stat().st_size
+                except OSError:
+                    size = 0
+                if size + len(text) > self.day_max_bytes:
+                    if self._full_noted:
+                        return
+                    self._full_noted = True
+                    text = json.dumps({"timestamp": _utc_iso(record.created), "level": "WARNING", "logger": "app.logs", "service": self.service, "message": f"Today's log file is full ({self.day_max_bytes} bytes); later lines today are on stdout only."}) + "\n"
+                with open(target, "a", encoding="utf-8") as out:
+                    out.write(text)
+        except Exception:  # noqa: BLE001 - the log file never breaks logging
+            pass
+
+
 def read_error_journal(data_dir: Any = None, *, since: datetime | None = None, limit: int = 500) -> list[dict[str, Any]]:
     """The journal's lines, every service's, oldest first: at most ``limit``, the newest kept, none before ``since``."""
 
@@ -564,6 +653,9 @@ def configure_logging(*, service: str | None = None, level: str | None = None, f
         # The error journal on disk (self-recovery and the diagnostics bundle read it); never when it cannot be written.
         if str(os.environ.get("ERROR_JOURNAL") or "on").strip().lower() != "off":
             root.addHandler(ErrorJournalHandler(service=service))
+        # Every line also in a daily file on the data volume, kept 15 days (Logs → Download); LOG_FILES=off turns it off.
+        if str(os.environ.get("LOG_FILES") or "on").strip().lower() != "off":
+            root.addHandler(ActivityFileHandler(service=service))
         root.setLevel(getattr(logging, level_name, logging.INFO))
 
         # Uvicorn: its lines through the same handler, and its own access line off (app/main.py writes one per

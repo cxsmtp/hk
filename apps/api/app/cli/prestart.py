@@ -15,9 +15,12 @@ order (src/server.js, before anything loads):
 
 from __future__ import annotations
 
+import logging
+import os
 import runpy
 import sys
 from pathlib import Path
+from typing import Any
 
 from app.services import backup_archive as archive
 from app.services import backup_service, pg_tools
@@ -26,8 +29,28 @@ from app.services.backup_key import BackupKeyStore, env_secret
 MIGRATIONS = Path(__file__).resolve().parents[4] / "infra" / "scripts" / "run_migrations.py"
 
 
+_file_log: Any = None
+
+
+def _to_file(line: str) -> None:
+    """The same line in ``<data>/logs/migrations-<day>.jsonl`` (Logs → Download), never under the tests."""
+
+    global _file_log
+    from app.core.log_config import ActivityFileHandler, _under_tests
+
+    if _under_tests() or str(os.environ.get("LOG_FILES") or "on").strip().lower() == "off":
+        return
+    if _file_log is None:
+        _file_log = ActivityFileHandler(service="migrations")
+    _file_log.emit(logging.LogRecord("app.migrations", logging.INFO, __file__, 0, line, None, None))
+
+
 def say(line: str) -> None:
     print(line, flush=True)
+    try:
+        _to_file(line)
+    except Exception:  # noqa: BLE001 - the file is a copy; stdout has the line
+        pass
 
 
 def run_migrations() -> None:

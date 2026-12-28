@@ -119,6 +119,7 @@ PERMISSIONS: tuple[Permission, ...] = (
     _p("teams.manage", "Administration", "Manage teams", "Create, rename, move and remove teams and choose their leaders.", MANAGE),
     _p("scope.all", "Administration", "See every team", "Every team and the people in it, whatever team they are in.", MANAGE),
     _p("audit.view", "Administration", "See the audit log", "Who signed in, who changed what, the user activity log and the connector API activity.", REVIEW),
+    _p("logs.download", "Administration", "Download logs", "Download the last 1 to 15 days of Hawk AI's logs (API, worker, migrations, errors, updater, watchdog) and the audit log as one .zip, for troubleshooting. Secrets are removed. Owners, admins and any role given it.", MANAGE),
     _p("audit.export", "Administration", "Export the audit log", "Download the audit log, the activity log and the connector API activity (CSV, JSON Lines).", REVIEW),
     _p("quickscan.run", "Administration", "Run the AI Exposure QuickScan", "Run the QuickScan of the tenant's AI exposure and apply its \"Fix now\" actions (each fix also needs the permission of what it changes: discovery.manage to block an app, policies.manage to enforce a data policy).", MANAGE),
     _p("quickscan.read", "Administration", "Read QuickScan reports", "See QuickScan runs, their scores and findings, compare runs and export the report (owners, admins and auditors).", REVIEW),
