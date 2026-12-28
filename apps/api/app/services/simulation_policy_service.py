@@ -18,6 +18,48 @@ from app.services.simulation_executor_registry import (
 )
 from app.services.simulation_orchestrator import publish_simulation_update
 
+#: Runs at once per tenant before the next waits. A console run is synchronous and over in seconds; 4 leaves room for
+#: a scheduled run and a person clicking while it goes.
+DEFAULT_MAX_PARALLEL_RUNS = 4
+#: A run with no finish this long after it started was cut off (a crash, a restart, a dropped request): it is closed
+#: as abandoned and no longer holds a slot.
+STALE_RUN_SECONDS = 15 * 60
+#: How long a run waits for a free slot before it is refused (runs are short: the slot is usually free in seconds).
+PARALLEL_WAIT_SECONDS = 10.0
+PARALLEL_WAIT_STEP = 0.5
+
+
+def reap_stale_runs(db: Session, *, tenant_id: str | None = None, now: datetime | None = None) -> int:
+    """Close the runs that never finished (finished_at empty long after they started) as abandoned. Returns how many."""
+
+    from datetime import timedelta
+
+    moment = now or datetime.now(timezone.utc)
+    cutoff = moment - timedelta(seconds=STALE_RUN_SECONDS)
+    query = select(SimulationRun).where(SimulationRun.finished_at.is_(None), SimulationRun.started_at < cutoff)
+    if tenant_id:
+        query = query.where(SimulationRun.tenant_id == tenant_id)
+    rows = list(db.scalars(query.limit(500)))
+    for row in rows:
+        results = dict(row.results or {})
+        results.setdefault("result", "error")
+        results["final_outcome"] = "abandoned"
+        results["abandoned_reason"] = "The run did not finish within 15 minutes (a restart or a dropped request) and was closed."
+        row.results = results
+        row.finished_at = moment
+    if rows:
+        db.flush()
+    return len(rows)
+
+
+def runs_in_flight(db: Session, *, tenant_id: str) -> int:
+    return int(
+        db.scalar(
+            select(func.count()).select_from(SimulationRun).where(SimulationRun.tenant_id == tenant_id, SimulationRun.finished_at.is_(None))
+        )
+        or 0
+    )
+
 
 SEVERITY_ORDER = {"low": 0, "med": 1, "medium": 1, "high": 2, "critical": 3}
 ALLOWED_EXECUTION_MODES = {"manual", "scheduled", "batch"}
@@ -59,7 +101,7 @@ def _default_policy_payload(name: str | None = None) -> dict[str, Any]:
         "environment_scope": list(DEFAULT_ENV_SCOPE),
         "tenant_isolation_required": True,
         "evidence_retention_days": 90,
-        "max_parallel_runs": 2,
+        "max_parallel_runs": DEFAULT_MAX_PARALLEL_RUNS,
         "notify_on_fail": True,
         "framework_filters": [],
         "control_filters": [],
@@ -94,9 +136,9 @@ def _hydrate_policy_values(payload: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         hydrated["evidence_retention_days"] = 90
     try:
-        hydrated["max_parallel_runs"] = max(1, int(hydrated.get("max_parallel_runs", 2)))
+        hydrated["max_parallel_runs"] = max(1, int(hydrated.get("max_parallel_runs", DEFAULT_MAX_PARALLEL_RUNS)))
     except (TypeError, ValueError):
-        hydrated["max_parallel_runs"] = 2
+        hydrated["max_parallel_runs"] = DEFAULT_MAX_PARALLEL_RUNS
 
     hydrated["notify_on_fail"] = bool(hydrated.get("notify_on_fail", True))
     hydrated["framework_filters"] = _normalize_str_list(hydrated.get("framework_filters"))
@@ -322,8 +364,26 @@ def get_active_policy(db: Session, *, tenant_id: str) -> SimulationPolicy:
         )
     )
     if active is not None:
+        _lift_old_default_limit(db, active)
         return active
     return ensure_default_policy(db, tenant_id=tenant_id)
+
+
+#: The built-in policy's earlier limit. Two slots plus runs that never closed blocked every click after the first
+#: burst; the untouched built-in policy moves to the new default once (a limit someone chose is left alone).
+_OLD_DEFAULT_MAX_PARALLEL_RUNS = 2
+
+
+def _lift_old_default_limit(db: Session, policy: SimulationPolicy) -> None:
+    if (
+        int(policy.max_parallel_runs or 0) == _OLD_DEFAULT_MAX_PARALLEL_RUNS
+        and str(policy.name or "") == "Default Simulation Policy"
+        and policy.created_at is not None
+        and policy.updated_at is not None
+        and abs((policy.updated_at - policy.created_at).total_seconds()) < 1
+    ):
+        policy.max_parallel_runs = DEFAULT_MAX_PARALLEL_RUNS
+        db.flush()
 
 
 def _approval_required(policy: SimulationPolicy, *, category: str, severity: str, simulation_key: str, surface: str) -> bool:
@@ -356,6 +416,7 @@ def pre_run_check(
     execution_mode: str,
     execution_environment: str,
     approval_granted: bool = False,
+    wait_for_slot: bool = False,
 ) -> dict[str, Any]:
     policy = get_active_policy(db, tenant_id=tenant_id)
     ensure_executor_registry(db, tenant_id=tenant_id)
@@ -450,15 +511,21 @@ def pre_run_check(
         output["reasons"].append("framework_filter_excluded")
         return output
 
-    in_flight = db.scalar(
-        select(func.count())
-        .select_from(SimulationRun)
-        .where(
-            SimulationRun.tenant_id == tenant_id,
-            SimulationRun.finished_at.is_(None),
-        )
-    )
-    if int(in_flight or 0) >= int(policy.max_parallel_runs):
+    reap_stale_runs(db, tenant_id=tenant_id)
+    limit = int(policy.max_parallel_runs or DEFAULT_MAX_PARALLEL_RUNS)
+    in_flight = runs_in_flight(db, tenant_id=tenant_id)
+    if in_flight >= limit and wait_for_slot:
+        # Queued, not refused: runs are short, so wait a little for one to finish.
+        import time
+
+        waited = 0.0
+        while in_flight >= limit and waited < PARALLEL_WAIT_SECONDS:
+            time.sleep(PARALLEL_WAIT_STEP)
+            waited += PARALLEL_WAIT_STEP
+            db.expire_all()
+            in_flight = runs_in_flight(db, tenant_id=tenant_id)
+    output["runs_in_flight"] = in_flight
+    if in_flight >= limit:
         output["status"] = "blocked_by_policy"
         output["reasons"].append("max_parallel_runs_exceeded")
         return output

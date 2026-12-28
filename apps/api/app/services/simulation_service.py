@@ -1904,6 +1904,7 @@ def run_simulation(
         execution_mode=execution_mode_normalized,
         execution_environment=execution_environment_normalized,
         approval_granted=approval_granted,
+        wait_for_slot=execution_mode_normalized == "manual",
     )
     if str(pre_run_policy.get("status") or "").strip().lower() != "approved_to_run":
         return create_pre_run_blocked_result(
@@ -2009,6 +2010,14 @@ def run_simulation(
                     "reason": str(exc),
                 },
             )
+            # Never leave a run open: an open run holds one of the tenant's parallel slots (the reaper closes any
+            # that slip through after 15 minutes).
+            run.finished_at = datetime.now(timezone.utc)
+            run.results = {**dict(run.results or {}), "result": "error", "final_outcome": "error", "error": type(exc).__name__}
+            try:
+                db.flush()
+            except Exception:  # noqa: BLE001 - the original error is the one to raise
+                pass
             raise
         iteration_outputs.append(
             {

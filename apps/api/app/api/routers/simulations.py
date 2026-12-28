@@ -563,6 +563,65 @@ def bootstrap_initial_real_seed_pack(
     return summary
 
 
+#: The built-in sample AI system the "Run first safe test" button can use when no AI system is registered yet. It is
+#: marked as a sample everywhere it is shown and only ever receives the deterministic, in-process safe tests.
+SAFE_TEST_TARGET_NAME = "Hawk AI sample test target (sample)"
+
+
+@router.post("/safe-test-target")
+def ensure_safe_test_target(
+    ctx: TenantContext = Depends(require_permission("simulations.manage")),
+    db: Session = Depends(get_db),
+):
+    """The tenant's sample AI system for safe tests: made once (idempotent), audited, and clearly a sample."""
+
+    from app.db.models.ai_system import AISystem
+
+    existing = next(
+        (
+            row
+            for row in db.scalars(select(AISystem).where(AISystem.tenant_id == ctx.tenant.id, AISystem.name == SAFE_TEST_TARGET_NAME))
+            if (row.metadata_json or {}).get("sample_target") is True
+        ),
+        None,
+    )
+    if existing is not None:
+        return {"id": existing.id, "name": existing.name, "created": False, "sample": True}
+    owner = str(ctx.user.id) if ctx.user else "system"
+    row = AISystem(
+        tenant_id=ctx.tenant.id,
+        name=SAFE_TEST_TARGET_NAME,
+        description="A built-in sample AI system for Hawk AI's deterministic safe tests. It is not a real system: delete it once you register your own.",
+        risk_tier="low",
+        status="active",
+        metadata_json={
+            "sample_target": True,
+            "asset_type": "sample",
+            "governance_state": "APPROVED",
+            "lifecycle_state": "ACTIVE",
+            "ownership_state": "ASSIGNED",
+            "owner_user_id": owner,
+            "business_owner_user_id": owner,
+            "technical_owner_user_id": owner,
+            "compliance_state": "COMPLIANT",
+        },
+    )
+    db.add(row)
+    db.flush()
+    write_audit_log(
+        db,
+        tenant_id=ctx.tenant.id,
+        actor_user_id=ctx.user.id if ctx.user else None,
+        actor_type="human",
+        action="simulation.safe_test_target.created",
+        resource_type="ai_system",
+        resource_id=row.id,
+        payload={"name": row.name, "sample": True},
+    )
+    db.commit()
+    return {"id": row.id, "name": row.name, "created": True, "sample": True}
+
+
 @router.get("/packs", response_model=ListEnvelope[SimulationPackResponse])
 def list_simulation_packs(
     page: int = Query(1, ge=1, le=MAX_PAGE),
