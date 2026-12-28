@@ -17,8 +17,11 @@ targetScope = 'resourceGroup'
 @description('The name people use to reach Hawk AI (DNS points at the VM).')
 param hawkHost string
 
+@description('Only devices you approve reach Hawk AI at all (the private access gate, before its own sign-in).')
+param privateGate bool = false
+
 @description('Hawk AI version to run (a tag of ghcr.io/cxsmtp/hk-appliance).')
-param hawkVersion string = '0.3.82'
+param hawkVersion string = '0.3.83'
 
 @description('Azure region.')
 param location string = resourceGroup().location
@@ -98,7 +101,7 @@ var hostChecked = empty(hostLeftover) && contains(hawkHost, '.') && !startsWith(
 
 // The data disk at LUN 0: /dev/disk/azure/data/by-lun/0 on current images (SCSI and NVMe sizes alike), the older
 // SCSI-only name as a fallback.
-var cloudInit = replace(replace(replace(loadTextContent('../cloud-init/hawk-appliance.yaml'), '@@HAWK_HOST@@', hostChecked), '@@HAWK_IMAGE@@', 'ghcr.io/cxsmtp/hk-appliance:${hawkVersion}'), '@@DATA_DEVICE@@', '/dev/disk/azure/data/by-lun/0 /dev/disk/azure/scsi1/lun0')
+var cloudInit = replace(replace(replace(replace(loadTextContent('../cloud-init/hawk-appliance.yaml'), '@@HAWK_HOST@@', hostChecked), '@@PRIVATE_GATE@@', privateGate ? 'on' : 'off'), '@@HAWK_IMAGE@@', 'ghcr.io/cxsmtp/hk-appliance:${hawkVersion}'), '@@DATA_DEVICE@@', '/dev/disk/azure/data/by-lun/0 /dev/disk/azure/scsi1/lun0')
 
 resource nsg 'Microsoft.Network/networkSecurityGroups@2024-05-01' = {
   name: '${name}-nsg'

@@ -369,6 +369,8 @@ DELEGATION_REVIEWED = {
     ("POST", "/integrations/m365/grants/{grant_id}/actions/preview"): "previews a response action",
     ("POST", "/backups/key/confirm"): "installation admins only, which a delegated session never is",
     ("POST", "/settings/connector-keys/rotate"): "installation admins only, which a delegated session never is",
+    ("POST", "/settings/private-access/rotate-key"): "installation admins only, which a delegated session never is",
+    ("POST", "/settings/private-access/enrolment"): "installation admins only, which a delegated session never is",
     ("POST", "/endpoint-agent/auth/token"): "a device's own credential exchange; no person's session",
     ("POST", "/endpoint-agent/enroll"): "a device enrolling with a token it already holds; no person's session",
     ("POST", "/extension/enroll"): "a browser enrolling with a token it already holds; no person's session",

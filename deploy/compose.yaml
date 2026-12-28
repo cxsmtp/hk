@@ -115,6 +115,9 @@ x-hawk-environment: &hawk-environment
   GATEWAY_INTERCEPT_MINIMAL_MODE: "false"
   ARTIFACT_DIR: /artifacts
   HAWK_DATA_DIR: /data
+  # on: only devices you approve reach Hawk AI at all (the private access gate, in front of the sign-in). Read by the
+  # API, which writes the proxy's configuration: https://docs.cyquake.com/t/private-access
+  HAWK_PRIVATE_GATE: ${HAWK_PRIVATE_GATE:-off}
   # Get help (https://docs.cyquake.com/t/self-check-and-help): SUPPORT_MODE=email with SUPPORT_EMAIL opens an email instead of the portal.
   SUPPORT_MODE: ${SUPPORT_MODE:-}
   SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}

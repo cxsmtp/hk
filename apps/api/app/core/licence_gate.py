@@ -63,13 +63,16 @@ LICENCE_OPEN = frozenset(
 #: The POV / value report (app/api/routers/value_reports.py): admin-only and tenant-scoped, and open after the licence
 #: has ended so the POV's report, its snapshots and exports can still be read and handed over.
 REPORT_OPEN_PREFIXES: tuple[str, ...] = ("/reports/value",)
+#: The private access gate (app/services/private_gate.py): asked by the front proxy before every request, and the gate
+#: page itself. It must answer whatever the licence says, or nobody could reach the deactivation page behind it.
+GATE_OPEN_PREFIXES: tuple[str, ...] = ("/private-gate",)
 
 
 def licence_open(path: str) -> bool:
     """Whether a path is answered while Hawk AI is deactivated."""
     if path in LICENCE_OPEN or path.startswith("/.well-known/acme-challenge/"):
         return True
-    return any(path == prefix or path.startswith(prefix + "/") for prefix in REPORT_OPEN_PREFIXES)
+    return any(path == prefix or path.startswith(prefix + "/") for prefix in REPORT_OPEN_PREFIXES + GATE_OPEN_PREFIXES)
 
 
 def deactivated_response(product: dict | None = None) -> JSONResponse:

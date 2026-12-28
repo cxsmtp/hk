@@ -299,7 +299,7 @@ def test_cloud_init_runs_the_appliance_hardened_and_holds_no_secret() -> None:
     unit = quadlet()
     assert "DropCapability=ALL" in unit and "NoNewPrivileges=true" in unit and "ReadOnly=true" in unit
     assert set(re.findall(r"AddCapability=(.*)", unit)[0].split()) == {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "KILL"}
-    assert set(re.findall(r"@@[A-Z_]+@@", content)) == {"@@HAWK_HOST@@", "@@HAWK_IMAGE@@", "@@DATA_DEVICE@@"}
+    assert set(re.findall(r"@@[A-Z_]+@@", content)) == {"@@HAWK_HOST@@", "@@HAWK_IMAGE@@", "@@DATA_DEVICE@@", "@@PRIVATE_GATE@@"}
     assert not re.search(r"(?i)(password|token|secret)\s*[=:]\s*\S", content.split("# No password")[0].split("write_files")[-1])
     # A disk with a file system is never formatted.
     assert 'blkid "$dev" >/dev/null 2>&1 || mkfs.ext4' in content
@@ -314,6 +314,37 @@ def test_cloud_init_never_puts_the_data_on_the_system_disk_by_mistake() -> None:
     assert '"none"' in prepare and "system-disk-ok" in prepare  # only on purpose
     assert "mountpoint -q /var/lib/containers" in check and "exit 1" in check
     assert "ExecStartPre=/usr/local/sbin/hawk-check-storage" in quadlet()
+
+
+def test_the_private_gate_is_a_choice_every_template_fills_in_off_by_default() -> None:
+    assert "Environment=HAWK_PRIVATE_GATE=@@PRIVATE_GATE@@" in quadlet()
+    bicep = text("deploy/azure/vm.bicep")
+    assert "param privateGate bool = false" in bicep and "'@@PRIVATE_GATE@@', privateGate ? 'on' : 'off'" in bicep
+    for cloud in ("aws", "gcp"):
+        main = text(f"deploy/{cloud}/appliance/main.tf")
+        variables = text(f"deploy/{cloud}/appliance/variables.tf")
+        assert '"@@PRIVATE_GATE@@", var.private_gate ? "on" : "off"' in main
+        assert re.search(r'variable "private_gate" \{[^}]*type\s+= bool[^}]*default\s+= false', variables, re.DOTALL)
+    assert "HAWK_PRIVATE_GATE: ${HAWK_PRIVATE_GATE:-off}" in text("deploy/compose.yaml")
+    assert "- HAWK_PRIVATE_GATE" in text("deploy/appliance/compose.yaml")
+    assert '"HAWK_PRIVATE_GATE"' in text("infra/appliance/rootfs/usr/local/bin/hawk-appliance")
+
+
+def test_cloud_init_opens_web_ports_only_where_the_image_rejects_them_and_knows_oracle() -> None:
+    data = yaml.safe_load(CLOUD_INIT.read_text(encoding="utf-8"))
+    files = {f["path"]: f["content"] for f in data["write_files"]}
+    script = files["/usr/local/sbin/hawk-open-web-ports"]
+    # Left alone unless a reject rule is there (Oracle Cloud's Ubuntu); then 80 and 443 only, kept across restarts.
+    # Per family: ip6tables rules only where ip6tables itself rejects. The rules are read into a variable (no pipe into
+    # grep -q, which could kill the writer with SIGPIPE under pipefail).
+    assert "for family in iptables ip6tables; do" in script and 'rejects "$family" || continue' in script
+    assert "| grep" not in script and "pipefail" not in script
+    assert set(re.findall(r"for port in ([0-9 ]+);", script)[0].split()) == {"80", "443"}
+    assert "netfilter-persistent save" in script
+    assert "/usr/local/sbin/hawk-open-web-ports" in [c[0] if isinstance(c, list) else c for c in data["runcmd"]]
+    assert "iptables-persistent" not in data.get("packages", [])  # it would remove ufw elsewhere
+    assert "/dev/oracleoci/oraclevdb" in CLOUD_INIT.read_text(encoding="utf-8")
+    assert "Oracle" in text("deploy/INSTALL-OPTIONS.txt")
 
 
 def test_azure_vm_has_no_password_no_ssh_from_the_internet_and_trusted_launch() -> None:
@@ -451,7 +482,41 @@ if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--write-quadlet":
         out = Path(sys.argv[2])
         out.mkdir(parents=True, exist_ok=True)
-        unit = quadlet().replace("@@HAWK_IMAGE@@", "ghcr.io/cxsmtp/hk-appliance:0.0.0").replace("@@HAWK_HOST@@", "hawk.example.com")
+        unit = quadlet().replace("@@HAWK_IMAGE@@", "ghcr.io/cxsmtp/hk-appliance:0.0.0").replace("@@HAWK_HOST@@", "hawk.example.com").replace("@@PRIVATE_GATE@@", "off")
         (out / "hawk-ai.container").write_text(unit, encoding="utf-8")
     else:
         raise SystemExit(__doc__)
+
+
+def test_the_port_script_opens_80_and_443_only_in_the_families_that_reject(tmp_path) -> None:
+    """Run with stand-in iptables / ip6tables: IPv4 rejects (as on Oracle Cloud's Ubuntu), IPv6 does not."""
+
+    data = yaml.safe_load(CLOUD_INIT.read_text(encoding="utf-8"))
+    script = tmp_path / "hawk-open-web-ports"
+    script.write_text({f["path"]: f["content"] for f in data["write_files"]}["/usr/local/sbin/hawk-open-web-ports"])
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    fakes = {
+        "iptables": 'case "$1" in -S) printf -- "-P INPUT ACCEPT\\n-A INPUT -j REJECT --reject-with icmp-host-prohibited\\n";; -C) exit 1;; esac',
+        "ip6tables": 'case "$1" in -S) printf -- "-P INPUT ACCEPT\\n";; -C) exit 1;; esac',
+        "netfilter-persistent": "true",
+    }
+    for name, body in fakes.items():
+        path = bin_dir / name
+        path.write_text(f'#!/bin/bash\necho "{name} $*" >> "$LOG"\n{body}\n')
+        path.chmod(0o755)
+    result = subprocess.run(["bash", str(script)], env={"PATH": f"{bin_dir}:/usr/bin:/bin", "LOG": str(log)}, capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text().splitlines()
+    inserted = [c for c in calls if " -I INPUT 1 " in c]
+    assert inserted == [
+        "iptables -I INPUT 1 -p tcp -m state --state NEW --dport 80 -j ACCEPT",
+        "iptables -I INPUT 1 -p tcp -m state --state NEW --dport 443 -j ACCEPT",
+    ]
+    assert "netfilter-persistent save" in calls
+    # Nothing rejects: nothing is touched, nothing saved.
+    (bin_dir / "iptables").write_text('#!/bin/bash\necho "iptables $*" >> "$LOG"\ncase "$1" in -S) echo "-P INPUT ACCEPT";; esac\n')
+    log.write_text("")
+    subprocess.run(["bash", str(script)], env={"PATH": f"{bin_dir}:/usr/bin:/bin", "LOG": str(log)}, check=True, timeout=30)
+    assert [c for c in log.read_text().splitlines() if "-S" not in c] == []

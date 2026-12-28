@@ -27,9 +27,15 @@ variable "hawk_host" {
   }
 }
 
+variable "private_gate" {
+  description = "Only devices you approve reach Hawk AI at all (the private access gate, before its own sign-in). For an installation only its administrators should reach."
+  type        = bool
+  default     = false
+}
+
 variable "hawk_version" {
   type    = string
-  default = "0.3.82"
+  default = "0.3.83"
 }
 
 variable "machine_type" {

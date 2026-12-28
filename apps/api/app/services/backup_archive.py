@@ -76,6 +76,10 @@ KEEP_OUT = {
     "backup-last.json",
     "restored-secrets",
     "evidence-signing.lock",  # only a lock (app/services/evidence_signing.py); evidence-signing.json itself is backed up
+    # The private access gate (app/services/private_gate.py): this server's own access control, never in a backup and
+    # left as it is by a restore, so a restore cannot bring back a revoked device, an old cookie key or a used code.
+    "private-gate",
+    "private-gate-setup-code.txt",
 }
 _PART = re.compile(r"^[\w.-]+$")
 

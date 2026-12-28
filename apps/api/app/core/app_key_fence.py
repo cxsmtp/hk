@@ -15,9 +15,14 @@ from starlette.concurrency import run_in_threadpool
 from app.services.gateway_app_key_service import ROUTE_NOT_ALLOWED_MESSAGE, credential_from_request, route_scope
 
 
+#: The private access gate's check (app/api/routers/private_gate.py): the front proxy forwards the client's headers to
+#: it, credentials included, so the check can tell whether a machine's credential is valid. It never acts on them.
+GATE_CHECK_PATH = "/private-gate/check"
+
+
 async def app_key_route_fence(request, call_next):
     raw = credential_from_request(request)
-    if raw and route_scope(request.method, request.url.path) is None:
+    if request.url.path != GATE_CHECK_PATH and raw and route_scope(request.method, request.url.path) is None:
         # A decoy application key tried on any other route (Hawk AI Deceive): recorded, then refused as before.
         await run_in_threadpool(_note_decoy, raw)
         return JSONResponse(
