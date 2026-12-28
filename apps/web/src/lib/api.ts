@@ -1059,6 +1059,16 @@ export const api = {
     });
     return { blob, disposition: disposition as string | null };
   },
+  // Logs → Download (app/api/routers/logs.py): the last 1, 3, 7 or 15 days as one .zip
+  getLogOptions: () =>
+    request<{ days: number[]; defaultDays: number; maxDays: number; scope: "installation" | "tenant"; components: string[]; stdoutOnly: Record<string, string>; limit: { downloads: number; minutes: number } }>("/logs/options"),
+  downloadLogs: async (days: number) => {
+    let disposition: string | null = null;
+    const blob = await requestBlob(`/logs/download?days=${encodeURIComponent(String(days))}`, undefined, true, (res) => {
+      disposition = res.headers.get("Content-Disposition");
+    });
+    return { blob, disposition: disposition as string | null };
+  },
   checkIntegrity: () => request<Integrity>("/integrity/check", { method: "POST", body: "{}" }),
   getIntegrityNotice: () => request<{ notice: { state: IntegrityState; summary: string } | null }>("/integrity/notice"),
   getPlatformMode: () => request<PlatformModeResponse>("/system/platform-mode"),

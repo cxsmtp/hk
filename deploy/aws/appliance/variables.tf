@@ -22,7 +22,7 @@ variable "hawk_host" {
 variable "hawk_version" {
   description = "Hawk AI version (a tag of ghcr.io/cxsmtp/hk-appliance)."
   type        = string
-  default     = "0.3.80"
+  default     = "0.3.81"
 }
 
 variable "instance_type" {
