@@ -26,7 +26,7 @@ import sys
 import threading
 from collections import deque
 from contextvars import ContextVar, Token
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 from app.services.privacy_sanitizer import (
@@ -104,11 +104,29 @@ _QUOTED_SECRET_RE = re.compile(
 )
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}")
 _URL_SECRET_PARAM_RE = re.compile(
-    r"(?i)([?&](?:token|access_token|refresh_token|id_token|code|key|api_key|apikey|password|secret|sig|signature|ticket)=)[^&\s\"']+"
+    r"(?i)([?&](?:token|access_token|refresh_token|id_token|code|key|api_key|apikey|password|secret|client_secret|sig|sv|se|signature|ticket"
+    r"|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential)=)[^&\s\"']+"
 )
+#: user:password@ in any URL (postgresql://u:p@host, redis://:pw@host, https://u:p@host): the password goes.
+_URL_USERINFO_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]{1,20}://)([^/@\s:'\"]*):([^/@\s'\"]+)@")
+#: A PEM private key block, whole (or cut off at the end of the text).
+_PEM_RE = re.compile(r"-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----.*?(?:-----END \1-----|$)", re.DOTALL)
+#: key=value / "key": "value" where the key ends in a secret word, also after an underscore or a dash
+#: (db_password, AWS_SECRET_ACCESS_KEY, client_secret, x_api_token): the \b of the older rules misses these.
+_SUFFIX_SECRET_RE = re.compile(
+    r"(?i)(\b[a-z0-9][a-z0-9_-]*[_-](?:password|passwd|pwd|secret|token|key|apikey|credential|credentials)\b|\bclient_secret\b|\baccountkey\b|\bsharedaccesskey\b)"
+    r"([\"']?\s*[:=]\s*)([\"']?)([^\s\"',;&}]+)"
+)
+#: Azure connection strings: AccountKey=…; SharedAccessKey=…; (the value is base64 and may end in =).
+_AZURE_KEY_RE = re.compile(r"(?i)\b(AccountKey|SharedAccessKey|SharedAccessSignature)=([^;\s\"']+)")
+#: A long run of base64 / hex with letters and digits mixed (40+ characters) is treated as a secret: ids (uuids,
+#: sha-256 hex digests of 64 lowercase hex) are left alone.
+_LONG_SECRET_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])(?=[A-Za-z0-9+/_-]*[A-Z])(?=[A-Za-z0-9+/_-]*[a-z])(?=[A-Za-z0-9+/_-]*\d)[A-Za-z0-9+/_-]{40,}={0,2}(?![A-Za-z0-9+/=_-])")
 _KNOWN_KEY_RE = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9_-]{8,})"
 )
+#: A Hawk AI licence (``HK3.<payload>.<signature>``, app/services/activation_service.py).
+_LICENCE_RE = re.compile(r"\bHK\d\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 _SECRET_KEY_PARTS = (
     "password",
     "passwd",
@@ -139,13 +157,19 @@ def redact_text(value: Any, *, max_len: int = MAX_MESSAGE_CHARS) -> str:
     text = str(value if value is not None else "")
     if not text:
         return text
+    text = _PEM_RE.sub("[private key]", text)
     text = _HEADER_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
+    text = _URL_USERINFO_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}:{REDACTED}@", text)
+    text = _AZURE_KEY_RE.sub(lambda m: f"{m.group(1)}={REDACTED}", text)
+    text = _SUFFIX_SECRET_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}{REDACTED}", text)
     text = _QUOTED_SECRET_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}{m.group(2)}", text)
     text = BEARER_RE.sub("Bearer [token]", text)
     text = _JWT_RE.sub("[jwt]", text)
     text = _URL_SECRET_PARAM_RE.sub(lambda m: f"{m.group(1)}{REDACTED}", text)
     text = _KNOWN_KEY_RE.sub("[secret]", text)
+    text = _LICENCE_RE.sub("[licence]", text)
     text = SECRET_ASSIGNMENT_RE.sub("[secret]", text)
+    text = _LONG_SECRET_RE.sub("[secret]", text)
     # A card number is never written to a log line in full (PCI DSS 3.4, 10): [card ending 1111].
     text = scrub_pan(text, boundary="logs")
     if len(text) > max_len:
@@ -227,6 +251,8 @@ _STANDARD_ATTRS = frozenset(
     vars(logging.LogRecord("x", logging.INFO, "x", 0, "x", None, None)).keys()
     | {"message", "asctime", "hawk_context", "taskName"}
 )
+#: Fields only the bound context may set (see ``bind_log_context``/``update_log_context``).
+_CONTEXT_OWNED = ("tenant_id", "user_id", "request_id", "task_id")
 _RESERVED = {"timestamp", "level", "logger", "message", "service", "exc_type", "exc_info", "stack_info"}
 
 
@@ -249,6 +275,7 @@ def _record_fields(record: logging.LogRecord) -> tuple[str, dict[str, Any]]:
         if key not in _STANDARD_ATTRS and not key.startswith("_"):
             fields[key] = value
     # app/core/observability.py's log_structured writes one JSON object as the message: its fields become the line's.
+    structured_line = False
     if record.name == "app.request" and message.startswith("{") and message.endswith("}"):
         try:
             structured = json.loads(message)
@@ -260,7 +287,17 @@ def _record_fields(record: logging.LogRecord) -> tuple[str, dict[str, Any]]:
             if structured.get("correlation_id") and "request_id" not in fields:
                 fields["request_id"] = structured["correlation_id"]
             fields.update(structured)
+            structured_line = True
             message = str(event or "")
+    # The context is the server's own (the tenant and user resolved from the session, the request and task ids): a
+    # field of the same name from ``extra=`` or a structured message never overrides it (it could come from a header).
+    # A structured request line (app.request) carries only the tenant and user the context holds, never its own.
+    context = context if isinstance(context, dict) else {}
+    for key in _CONTEXT_OWNED:
+        if key in context:
+            fields[key] = context[key]
+        elif structured_line and key in ("tenant_id", "user_id"):
+            fields.pop(key, None)
     safe_fields = {}
     for key, value in redact_fields(fields).items():
         safe_fields[f"field_{key}" if key in _RESERVED else key] = value
@@ -474,6 +511,243 @@ class ErrorJournalHandler(logging.Handler):
             pass
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# The activity log files: every line the service writes on stdout, also on the data volume, for the console's Logs
+# download (app/services/log_export.py). The root filesystem is read-only; the data folder is the one place every
+# service can write.
+#
+#   <service>-<day>[.<n>].jsonl          the service's lines, in numbered segments of ACTIVITY_SEGMENT_BYTES
+#   <service>-access-<day>[.<n>].jsonl   its access lines (one per request) below WARNING, on a budget of their own,
+#                                        so a flood of unauthenticated requests never pushes the service's own lines out
+#
+# Budgets: each stream keeps at most its cap (oldest segments deleted first); INFO lines of the service's own stream stop
+# for the day at ACTIVITY_INFO_DAY_BYTES (one ERROR line says so), WARNING and above are always written; the whole
+# folder stays under ACTIVITY_TOTAL_BYTES (oldest segments of any service first, including services that stopped
+# writing), and nothing is kept past ACTIVITY_KEEP_DAYS. Each line is one os.write on an O_APPEND descriptor, so lines
+# from several processes never interleave; files are opened with O_NOFOLLOW and must be regular files.
+# ---------------------------------------------------------------------------------------------------------------------
+
+ACTIVITY_KEEP_DAYS = 15
+ACTIVITY_SEGMENT_BYTES = 16_000_000
+ACTIVITY_STREAM_CAP = {"main": 400_000_000, "access": 200_000_000}
+ACTIVITY_INFO_DAY_BYTES = 150_000_000
+ACTIVITY_TOTAL_BYTES = 2_000_000_000
+ACCESS_LOGGER = "app.access"
+_ACTIVITY_NAME = re.compile(r"^(?P<service>[a-z0-9_-]+?)-(?P<day>\d{4}-\d{2}-\d{2})(?:\.(?P<seg>\d{1,4}))?\.jsonl$")
+_OPEN_FLAGS = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+
+
+def activity_file_parts(name: str) -> tuple[str, str, int] | None:
+    """(stream, YYYY-MM-DD, segment) for an activity log file's name, None for any other file."""
+
+    match = _ACTIVITY_NAME.fullmatch(name)
+    return (match.group("service"), match.group("day"), int(match.group("seg") or 0)) if match else None
+
+
+def activity_file_day(name: str) -> tuple[str, str] | None:
+    parts = activity_file_parts(name)
+    return (parts[0], parts[1]) if parts else None
+
+
+def open_regular_for_append(path: Any) -> int:
+    """An O_APPEND descriptor on a regular file (never through a symbolic link, never a fifo or device)."""
+
+    import stat
+
+    fd = os.open(str(path), _OPEN_FLAGS, 0o640)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"not a regular file: {path}")
+    except Exception:
+        os.close(fd)
+        raise
+    return fd
+
+
+class _Stream:
+    __slots__ = ("day", "day_base", "fd", "segment")
+
+    def __init__(self) -> None:
+        self.day = ""
+        self.segment = 0
+        self.fd: int | None = None
+        self.day_base = 0
+
+
+class ActivityFileHandler(logging.Handler):
+    """Every record's JSON line (the same, already redacted, line as stdout's) in the files described above."""
+
+    _hawk_handler = True
+
+    def __init__(
+        self,
+        *,
+        service: str,
+        data_dir: Any = None,
+        keep_days: int = ACTIVITY_KEEP_DAYS,
+        segment_bytes: int = ACTIVITY_SEGMENT_BYTES,
+        stream_caps: dict[str, int] | None = None,
+        info_day_bytes: int = ACTIVITY_INFO_DAY_BYTES,
+        total_bytes: int = ACTIVITY_TOTAL_BYTES,
+    ) -> None:
+        super().__init__(level=logging.INFO)
+        self.service = re.sub(r"[^a-z0-9_]", "", str(service or "api").lower()) or "api"
+        self.directory = journal_dir(data_dir)
+        self.keep_days = max(1, int(keep_days))
+        self.segment_bytes = max(1024, int(segment_bytes))
+        self.stream_caps = dict(stream_caps or ACTIVITY_STREAM_CAP)
+        self.info_day_bytes = int(info_day_bytes)
+        self.total_bytes = int(total_bytes)
+        self.setFormatter(JsonFormatter(service=self.service))
+        self._file_lock = threading.Lock()
+        self._streams = {"main": _Stream(), "access": _Stream()}
+        self._budget_noted_day = ""
+
+    def stream_name(self, kind: str) -> str:
+        return self.service if kind == "main" else f"{self.service}-access"
+
+    def file_for(self, kind: str, day: str, segment: int = 0) -> Any:
+        suffix = f".{segment}" if segment else ""
+        return self.directory / f"{self.stream_name(kind)}-{day}{suffix}.jsonl"
+
+    # -- housekeeping ---------------------------------------------------------------------------------------------
+
+    def _files(self) -> list[tuple[str, str, int, Any, int]]:
+        found = []
+        try:
+            entries = list(os.scandir(self.directory))
+        except OSError:
+            return found
+        for entry in entries:
+            parts = activity_file_parts(entry.name)
+            if not parts:
+                continue
+            try:
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                size = entry.stat(follow_symlinks=False).st_size
+            except OSError:
+                continue
+            found.append((parts[0], parts[1], parts[2], entry.path, size))
+        return found
+
+    def prune(self, today: str) -> None:
+        """Days past keep_days (every service's, so one that stopped writing goes too), then the stream caps, then the
+        folder's total cap: oldest segments first, never a segment this handler is writing."""
+
+        from datetime import date, timedelta
+
+        cutoff = (date.fromisoformat(today) - timedelta(days=self.keep_days - 1)).isoformat()
+        current = {str(self.file_for(kind, s.day, s.segment)) for kind, s in self._streams.items() if s.day}
+        files = self._files()
+        kept = []
+        for item in files:
+            if item[1] < cutoff and item[3] not in current:
+                self._unlink(item[3])
+            else:
+                kept.append(item)
+        for kind, cap in self.stream_caps.items():
+            name = self.stream_name(kind)
+            mine = sorted((f for f in kept if f[0] == name), key=lambda f: (f[1], f[2]))
+            total = sum(f[4] for f in mine)
+            for item in mine:
+                if total <= cap:
+                    break
+                if item[3] in current:
+                    continue
+                self._unlink(item[3])
+                total -= item[4]
+                kept.remove(item)
+        total = sum(f[4] for f in kept)
+        for item in sorted(kept, key=lambda f: (f[1], f[2])):
+            if total <= self.total_bytes:
+                break
+            if item[3] in current:
+                continue
+            self._unlink(item[3])
+            total -= item[4]
+
+    @staticmethod
+    def _unlink(path: str) -> None:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+    # -- writing --------------------------------------------------------------------------------------------------
+
+    def _close(self, stream: _Stream) -> None:
+        if stream.fd is not None:
+            try:
+                os.close(stream.fd)
+            except OSError:
+                pass
+            stream.fd = None
+
+    def _open(self, kind: str, stream: _Stream, day: str) -> None:
+        """The newest segment of today that still has room (another process may have started it), else the next."""
+
+        self._close(stream)
+        name = self.stream_name(kind)
+        segments = sorted((f for f in self._files() if f[0] == name and f[1] == day), key=lambda f: f[2])
+        segment = 0
+        base = 0
+        if segments:
+            last = segments[-1]
+            segment = last[2] if last[4] < self.segment_bytes else last[2] + 1
+            base = sum(f[4] for f in segments if f[2] < segment)
+        stream.fd = open_regular_for_append(self.file_for(kind, day, segment))
+        stream.day = day
+        stream.segment = segment
+        stream.day_base = base
+
+    def _write(self, kind: str, data: bytes, day: str) -> int:
+        stream = self._streams[kind]
+        if stream.fd is None or stream.day != day:
+            day_changed = stream.day != day
+            self._open(kind, stream, day)
+            if day_changed:
+                self.prune(day)
+        os.write(stream.fd, data)
+        size = os.fstat(stream.fd).st_size
+        if size >= self.segment_bytes:
+            stream.day_base += size
+            self._close(stream)
+            stream.segment += 1
+            stream.fd = open_regular_for_append(self.file_for(kind, day, stream.segment))
+            self.prune(day)
+            size = 0
+        return stream.day_base + size
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.levelno < self.level:
+            return
+        try:
+            data = (self.format(record) + "\n").encode("utf-8", "replace")
+            day = datetime.fromtimestamp(record.created, tz=UTC).strftime("%Y-%m-%d")
+            kind = "access" if record.name == ACCESS_LOGGER and record.levelno < logging.WARNING else "main"
+            with self._file_lock:
+                self.directory.mkdir(parents=True, exist_ok=True)
+                stream = self._streams["main"]
+                if kind == "main" and record.levelno < logging.WARNING and stream.day == day and stream.fd is not None:
+                    used = stream.day_base + os.fstat(stream.fd).st_size
+                    if used >= self.info_day_bytes:
+                        if self._budget_noted_day != day:
+                            self._budget_noted_day = day
+                            note = {"timestamp": _utc_iso(record.created), "level": "ERROR", "logger": "app.logs", "service": self.service, "message": f"Today's log budget for {self.service} is used up ({self.info_day_bytes} bytes): INFO lines stop in the log files until tomorrow; WARNING and worse are still written, and stdout has every line."}
+                            self._write("main", (json.dumps(note) + "\n").encode("utf-8"), day)
+                        return
+                self._write(kind, data, day)
+        except Exception:  # noqa: BLE001, S110 - the log file never breaks logging
+            pass
+
+    def close(self) -> None:
+        with self._file_lock:
+            for stream in self._streams.values():
+                self._close(stream)
+        super().close()
+
+
 def read_error_journal(data_dir: Any = None, *, since: datetime | None = None, limit: int = 500) -> list[dict[str, Any]]:
     """The journal's lines, every service's, oldest first: at most ``limit``, the newest kept, none before ``since``."""
 
@@ -564,6 +838,9 @@ def configure_logging(*, service: str | None = None, level: str | None = None, f
         # The error journal on disk (self-recovery and the diagnostics bundle read it); never when it cannot be written.
         if str(os.environ.get("ERROR_JOURNAL") or "on").strip().lower() != "off":
             root.addHandler(ErrorJournalHandler(service=service))
+        # Every line also in a daily file on the data volume, kept 15 days (Logs → Download); LOG_FILES=off turns it off.
+        if str(os.environ.get("LOG_FILES") or "on").strip().lower() != "off":
+            root.addHandler(ActivityFileHandler(service=service))
         root.setLevel(getattr(logging, level_name, logging.INFO))
 
         # Uvicorn: its lines through the same handler, and its own access line off (app/main.py writes one per

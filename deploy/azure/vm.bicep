@@ -18,7 +18,7 @@ targetScope = 'resourceGroup'
 param hawkHost string
 
 @description('Hawk AI version to run (a tag of ghcr.io/cxsmtp/hk-appliance).')
-param hawkVersion string = '0.3.80'
+param hawkVersion string = '0.3.81'
 
 @description('Azure region.')
 param location string = resourceGroup().location

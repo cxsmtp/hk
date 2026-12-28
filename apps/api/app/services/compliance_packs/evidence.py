@@ -156,7 +156,9 @@ def records(db: Session, tenant_id: str, *, since: dt.datetime, until: dt.dateti
         select(AISystemApprovalGrant)
         .where(AISystemApprovalGrant.tenant_id == tenant_id, or_(AISystemApprovalGrant.created_at.between(since, until), AISystemApprovalGrant.ended_at.between(since, until), AISystemApprovalGrant.state == "ACTIVE"))
     ).all()
-    systems = db.scalars(select(AISystem).where(AISystem.tenant_id == tenant_id).order_by(AISystem.name)).all()
+    from app.services.sample_target import without_samples
+
+    systems = db.scalars(without_samples(select(AISystem).where(AISystem.tenant_id == tenant_id), AISystem).order_by(AISystem.name)).all()
     recorded = compliance_packs.attestations(db, tenant_id, pack_id)
     now = dt.datetime.now(dt.timezone.utc)
     try:

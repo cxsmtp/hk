@@ -1,4 +1,5 @@
 import { clearSession, getSession, sessionHeaders } from "@/lib/auth";
+import { evidenceQuery, type EvidenceFilter } from "@/lib/evidence-filter";
 import { API_BASE_URL } from "@/lib/api-url";
 import { ApiError } from "@/lib/api-error";
 import { createVisibilityGate, VISIBILITY_REFUSAL } from "@/lib/visibility-access.mjs";
@@ -1058,6 +1059,16 @@ export const api = {
     });
     return { blob, disposition: disposition as string | null };
   },
+  // Logs → Download (app/api/routers/logs.py): the last 1, 3, 7 or 15 days as one .zip
+  getLogOptions: () =>
+    request<{ days: number[]; defaultDays: number; maxDays: number; scope: "installation" | "tenant"; components: string[]; stdoutOnly: Record<string, string>; limit: { downloads: number; minutes: number } }>("/logs/options"),
+  downloadLogs: async (days: number) => {
+    let disposition: string | null = null;
+    const blob = await requestBlob(`/logs/download?days=${encodeURIComponent(String(days))}`, undefined, true, (res) => {
+      disposition = res.headers.get("Content-Disposition");
+    });
+    return { blob, disposition: disposition as string | null };
+  },
   checkIntegrity: () => request<Integrity>("/integrity/check", { method: "POST", body: "{}" }),
   getIntegrityNotice: () => request<{ notice: { state: IntegrityState; summary: string } | null }>("/integrity/notice"),
   getPlatformMode: () => request<PlatformModeResponse>("/system/platform-mode"),
@@ -1079,7 +1090,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  listAISystems: () => request<ListEnvelope<AISystem>>("/ai-systems"),
+  listAISystems: (options: { includeSamples?: boolean } = {}) => request<ListEnvelope<AISystem>>(options.includeSamples ? "/ai-systems?include_samples=true" : "/ai-systems"),
   createAISystem: (payload: Record<string, unknown>) => request("/ai-systems", { method: "POST", body: JSON.stringify(payload) }),
   updateAISystem: (aiSystemId: string, payload: Record<string, unknown>) =>
     request(`/ai-systems/${aiSystemId}`, { method: "PATCH", body: JSON.stringify(payload) }),
@@ -2182,6 +2193,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload || {}),
     }),
+  ensureSafeTestTarget: () =>
+    request<{ id: string; name: string; created: boolean; sample: boolean }>("/simulations/safe-test-target", { method: "POST" }),
   listSimulationPacks: () => request<ListEnvelope<SimulationPack>>("/simulations/packs"),
   runSimulationPack: (
     packId: string,
@@ -2388,7 +2401,9 @@ export const api = {
   listMaturity: () => request<ListEnvelope<MaturityRow>>("/trust-center/maturity"),
   maturityScoreExplanation: (aiSystemId: string, controlId: string) =>
     request(`/trust-center/maturity/${encodeURIComponent(aiSystemId)}/controls/${encodeURIComponent(controlId)}/explanation`),
-  listEvidenceNodes: () => request<ListEnvelope<EvidenceNode>>("/trust-center/evidence/nodes"),
+  listEvidenceNodes: (filter: EvidenceFilter = {}, page = 1, pageSize = 50) =>
+    request<ListEnvelope<EvidenceNode>>(`/trust-center/evidence/nodes?${evidenceQuery(filter, page, pageSize)}`),
+  getEvidenceNode: (nodeId: string) => request<EvidenceNode>(`/trust-center/evidence/nodes/${encodeURIComponent(nodeId)}`),
   listJobStatus: (limitPerJob = 5) =>
     request<ListEnvelope<JobStatusItem>>(`/ops/jobs/status?limit_per_job=${encodeURIComponent(String(limitPerJob))}`),
   dashboard: () => request("/auditor/dashboard"),

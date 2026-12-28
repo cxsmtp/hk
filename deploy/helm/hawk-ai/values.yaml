@@ -15,7 +15,7 @@ host: ""
 image:
   # <repository>-api, -web and -proxy (ghcr.io/cxsmtp/hk-api, …). A private copy: your registry and imagePullSecrets.
   repository: ghcr.io/cxsmtp/hk
-  # Defaults to the chart's appVersion. A digest pins all three exactly: tag: "0.3.80@sha256:…" is not allowed by
+  # Defaults to the chart's appVersion. A digest pins all three exactly: tag: "0.3.81@sha256:…" is not allowed by
   # Kubernetes for three images, so pin with apiDigest/webDigest/proxyDigest instead.
   tag: ""
   apiDigest: ""

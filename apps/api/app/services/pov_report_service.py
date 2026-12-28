@@ -772,7 +772,9 @@ def build_report(
     unsanctioned_seats = sum(r["people"] for r in tool_rows if r["key"] in unsanctioned_keys)
 
     def _ai_systems() -> dict[str, Any]:
-        rows = list(db.scalars(select(AISystem).where(AISystem.tenant_id == tenant_id)).all())
+        from app.services.sample_target import without_samples
+
+        rows = list(db.scalars(without_samples(select(AISystem).where(AISystem.tenant_id == tenant_id), AISystem)).all())
         by_status = Counter(str(r.status or "draft") for r in rows)
         new = sum(1 for r in rows if (_utc(r.created_at) or start) >= start and (_utc(r.created_at) or end) < end)
         existing = [r for r in rows if (_utc(r.created_at) or start) < end]

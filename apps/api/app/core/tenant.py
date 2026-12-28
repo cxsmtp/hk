@@ -138,6 +138,8 @@ DELEGATION_REFUSED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/user-visibility/access-grants"),
         ("POST", "/user-visibility/prompts/{action_id}/reveal-grants"),
         ("PUT", "/user-visibility/privacy-settings"),
+        # The installation's and the tenant's logs leave the server as a file: never in a delegated session.
+        ("GET", "/logs/download"),
         ("PUT", "/settings/provider-access"),
         ("POST", "/settings/provider-access/requests/{delegation_id}/approve"),
         ("POST", "/settings/provider-access/requests/{delegation_id}/deny"),

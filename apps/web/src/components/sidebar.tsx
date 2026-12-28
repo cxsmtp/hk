@@ -13,6 +13,7 @@ import {
   PanelLeftOpen,
   Plug,
   Rocket,
+  ScrollText,
   Settings,
   Building2,
   ShieldCheck,
@@ -30,7 +31,8 @@ import {
   SPECIALIST_WORKSPACES,
 } from "@/lib/navigation";
 import { BrandLogo } from "@/components/brand-logo";
-import { useBranding } from "@/lib/settings-console";
+import { useBranding, useMyPermissions } from "@/lib/settings-console";
+import { canDownloadLogs } from "@/lib/logs-download";
 import { moduleForConsolePath, moduleLicensed } from "@/lib/licence";
 import { useLicensedModules } from "@/components/licence-modules";
 import { api } from "@/lib/api";
@@ -56,6 +58,9 @@ export function Sidebar() {
   // Settings → Branding: the name, the line under it and the logo (FTR brandHtml()).
   const brand = useBranding();
   const inSettings = pathname.startsWith("/settings/");
+  // Logs → Download at the very bottom of the menu, for those who hold logs.download.
+  const showLogs = canDownloadLogs(useMyPermissions());
+  const inLogs = pathname === "/logs";
   // Menu items of a module the licence leaves out are greyed, with "Not licensed" (https://docs.cyquake.com/t/licence).
   const modules = useLicensedModules();
   // The provider console, for provider operators only (the API answers 404 to anyone else).
@@ -303,6 +308,22 @@ export function Sidebar() {
             <div ref={specialistRef} data-ui="specialist-tools" className="mt-2 rounded-xl border border-white/[0.07] bg-[#0d1118] p-2 shadow-2xl">
               {specialistLinks}
             </div>
+          ) : null}
+          {showLogs ? (
+            <Link
+              href="/logs"
+              data-ui="sidebar-logs"
+              title={collapsed ? "Logs: download for troubleshooting" : undefined}
+              aria-current={inLogs ? "page" : undefined}
+              className={cn(
+                "mt-1 flex items-center rounded-xl transition",
+                collapsed ? "mx-auto h-11 w-11 justify-center" : "gap-3 px-3 py-2.5",
+                inLogs ? "bg-orange-400/[0.11] text-orange-200" : "text-slate-400 hover:bg-white/[0.04] hover:text-white",
+              )}
+            >
+              <ScrollText className="h-[18px] w-[18px] shrink-0" strokeWidth={1.8} />
+              {!collapsed ? <span className="text-sm font-medium">Logs</span> : null}
+            </Link>
           ) : null}
         </div>
       </div>
