@@ -13,12 +13,12 @@
     "test:e2e:live": "EXT_E2E_LIVE_BACKEND=1 playwright test tests/e2e/browser-extension.live.spec.ts"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@types/chrome": "^0.3.10",
     "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
     "jsdom": "^31.3.0",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }
