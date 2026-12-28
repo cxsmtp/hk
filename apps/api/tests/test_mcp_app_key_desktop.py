@@ -33,7 +33,14 @@ from tests.test_llm_gateway_integration import _create_ai_system, _headers, _reg
 from tests.test_model_endpoints_app_keys import _api_routes
 
 READ_TOOLS = ["read_text_file", "list_directory"]
-MCP_ROUTES = {"/gateway/mcp/sessions/open", "/gateway/mcp/tools/scan", "/gateway/mcp/authorize"}
+MCP_ROUTES = {
+    "/gateway/mcp/sessions/open",
+    "/gateway/mcp/tools/scan",
+    "/gateway/mcp/authorize",
+    # Hawk AI Deceive (HK-00.03.82): the proxy fetches decoy tools and reports calls to them.
+    "/deception/mcp/decoys",
+    "/deception/mcp/hits",
+}
 
 
 @pytest.fixture()
@@ -126,7 +133,7 @@ def _authorize(tool: str, path: str, *, token: str, session_id: str, actor: str,
 # ---- The "mcp" scope ---------------------------------------------------------------------------------------------------
 
 
-def test_the_mcp_scope_covers_exactly_the_proxys_three_routes():
+def test_the_mcp_scope_covers_exactly_the_proxys_routes():
     mcp_routes = {path for path, scope in gateway_app_key_service.APP_KEY_ROUTE_SCOPES.items() if scope == "mcp"}
     assert mcp_routes == MCP_ROUTES
     assert "mcp" in gateway_app_key_service.APP_KEY_SCOPES

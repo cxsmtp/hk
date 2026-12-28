@@ -2814,6 +2814,10 @@ def validate_capability_token(
         )
     )
     if not token:
+        # A decoy capability token (Hawk AI Deceive) is refused like any unknown token; its use is recorded.
+        from app.services import deception_service
+
+        deception_service.note_credential_attempt(db, kind="capability_token", raw_secret=raw_token, channel="capability_token.ai_iam", tenant_id=tenant_id)
         return False, "token_not_found", None, None, []
 
     if token.revoked_at is not None:

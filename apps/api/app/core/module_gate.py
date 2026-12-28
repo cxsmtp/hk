@@ -1,10 +1,10 @@
 """The module gate (app/services/activation_service.py MODULES, https://docs.cyquake.com/t/licence).
 
-A v3 licence turns each of Hawk AI's five modules on or off. A request to a route of a module the licence does not
+A v3 licence turns each of Hawk AI's six modules on or off. A request to a route of a module the licence does not
 include is refused here with 403 ``{"module_not_licensed": "<module>", "detail": "..."}``, before any route runs.
 Everything else stays open whatever the licence: signing in, people and settings, the licence itself, health, the
 audit log, the shared inventory of AI systems, findings and the dashboards (see CORE below: a path that matches no
-module is core). With a v2 licence every module is on; without a licence in force none is (app/core/licence_gate.py refuses everything then). Nothing is deleted when a module is off.
+module is core). With a v2 licence every module is on except the paid modules added after v2 (deceive); without a licence in force none is (app/core/licence_gate.py refuses everything then). Nothing is deleted when a module is off.
 
 MODULE_ROUTES maps each module to the API paths it owns (a prefix: the path itself or anything under it). A few paths
 are listed in ALWAYS_OPEN although they sit under a module's prefix, because something outside the module needs them:
@@ -80,6 +80,10 @@ MODULE_ROUTES: dict[str, tuple[str, ...]] = {
         "/validation",
         "/continuous-assurance",
     ),
+    # Hawk AI Deceive (HK-00.03.81): decoy MCP tools and decoy AI credentials, their hits and the allowlist.
+    "deceive": (
+        "/deception",
+    ),
 }
 
 #: Paths matched by a pattern rather than a prefix: an AI system's application keys belong to the gateway.
@@ -114,6 +118,7 @@ MODULE_LABELS: dict[str, str] = {
     "govern": "Govern",
     "gateway": "AI gateway",
     "redteam": "Red team & assurance",
+    "deceive": "Deceive",
 }
 
 

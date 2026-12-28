@@ -35,7 +35,7 @@ pytestmark = pytest.mark.real_licence
 PASSWORD = "Password123!"
 DEACTIVATED = "The product has been deactivated. Please contact us at cyquake.com."
 NO_LICENCE = activation_service.NO_LICENCE_MESSAGE
-NO_MODULES = {"discover": False, "browser": False, "govern": False, "gateway": False, "redteam": False}
+NO_MODULES = {"discover": False, "browser": False, "govern": False, "gateway": False, "redteam": False, "deceive": False}
 ALL_MODULES = {"discover": True, "browser": True, "govern": True, "gateway": True, "redteam": True}
 HOUR = 60 * 60 * 1000
 START = "2026-11-25T12:00:00"
@@ -347,7 +347,8 @@ def test_a_licence_works_until_its_end_and_then_has_expired(key):
     assert licensed["until"] == "2026-12-15T00:00:00.000Z" and licensed["daysLeft"] == 14
     # Within its last 30 days, admins are warned.
     assert licensed["warn"] is True
-    assert licensed["modules"] == ALL_MODULES and licensed["activation"]["org"] == "Acme Corp"
+    # A v2 licence: every module it knew about, not Deceive (added after v2, HK-00.03.82).
+    assert licensed["modules"] == {**ALL_MODULES, "deceive": False} and licensed["activation"]["org"] == "Acme Corp"
     assert store.product(ms("2026-12-14T23:59:59"))["active"] is True
     ended = store.product(ms("2026-12-15T00:00:00"))
     assert ended["active"] is False and ended["reason"] == "expired" and ended["message"] == DEACTIVATED

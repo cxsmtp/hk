@@ -243,6 +243,13 @@ def open_mcp_session(
         )
     )
     if token is None:
+        # A decoy capability token (Hawk AI Deceive) is refused like any unknown token; its use is recorded.
+        from app.services import deception_service
+
+        deception_service.note_credential_attempt(
+            db, kind="capability_token", raw_secret=raw_capability_token, channel="capability_token.mcp_session",
+            tenant_id=tenant_id, agent_identity_id=str(agent_id or "")[:64] or None,
+        )
         raise MCPSessionAuthorityError("mcp_session_token_not_found")
     if token.revoked_at is not None:
         raise MCPSessionAuthorityError("mcp_session_token_revoked")

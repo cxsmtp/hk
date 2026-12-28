@@ -39,6 +39,7 @@ EVENT_TYPES: dict[str, dict[str, str]] = {
     "protection.lost": {"label": "Browser protection lost", "severity": "critical", "help": "The browser extension was turned off or removed on a device without an administrator's authorisation."},
     "ai_app.first_seen": {"label": "New AI app seen", "severity": "medium", "help": "An AI application was seen in use in this organisation for the first time."},
     "account.personal_used": {"label": "Personal AI account used", "severity": "medium", "help": "Someone used a personal (not company) account on an AI app, the first time for that account and app."},
+    "deception.triggered": {"label": "Decoy touched", "severity": "critical", "help": "Hawk AI Deceive: an agent or a person used a decoy MCP tool or a decoy credential that nobody has a reason to touch."},
 }
 
 _BLOCKED = {"block", "blocked", "deny", "denied", "refuse", "refused", "reject", "rejected", "safe_fallback"}
@@ -227,6 +228,26 @@ def classify(row: Any) -> Alert | None:
     if action == "account_identity.personal_account.first_seen":
         app = safe_code(payload.get("app_label") or payload.get("app"))
         return make("account.personal_used", "A personal account was used" + (f" on {app}" if app else ""), facts=[("App", app), ("Account domain", safe_host(payload.get("email_domain") or "")), ("Action", safe_code(payload.get("policy_action")))], group=f"{payload.get('app')}:{resource_id}")
+    if action == "deception.triggered":
+        kind = safe_code(payload.get("decoy_kind"))
+        name = safe_text(payload.get("decoy_name") or "", 80)
+        what = {"mcp_tool": "decoy MCP tool", "gateway_app_key": "decoy application key", "capability_token": "decoy agent token"}.get(kind, "decoy")
+        source = safe_code(payload.get("agent_identity_id")) or safe_code(payload.get("app_key_prefix")) or safe_code(payload.get("source_ip"))
+        return make(
+            "deception.triggered",
+            f"A {what} was used" + (f": {name}" if name else ""),
+            facts=[
+                ("Decoy", name),
+                ("Kind", kind),
+                ("Where", safe_code(payload.get("channel"))),
+                ("Agent", safe_code(payload.get("agent_identity_id"))),
+                ("AI system", safe_code(payload.get("ai_system_id"))),
+                ("Application key", safe_code(payload.get("app_key_prefix"))),
+                ("Source address", safe_code(payload.get("source_ip"))),
+                ("Confidence", safe_code(payload.get("confidence"))),
+            ],
+            group=f"{resource_id}:{source}",
+        )
     if action in _EXPLICIT_BLOCKS:
         return make("prompt.blocked", f"{_EXPLICIT_BLOCKS[action]} blocked a request", facts=[("Decision", decision or "blocked"), ("Where", _EXPLICIT_BLOCKS[action])], group=action)
     if action == "telemetry.browser.ingest":
