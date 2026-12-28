@@ -4,7 +4,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 import hashlib
 import json
-from datetime import UTC, datetime, timezone
+from datetime import datetime, timezone
 from math import floor
 from typing import Any
 from urllib.parse import urlparse

@@ -7,7 +7,11 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.db.models.simulation import SimulationDefinition, SimulationPolicy, SimulationRun
+from app.db.models.simulation import (
+    SimulationDefinition,
+    SimulationPolicy,
+    SimulationRun,
+)
 from app.services.simulation_executor_registry import (
     ALL_CATEGORIES,
     ALL_SURFACES,
@@ -32,7 +36,7 @@ def _parse_time(value: Any) -> datetime | None:
     if isinstance(value, datetime):
         return value if value.tzinfo else value.replace(tzinfo=UTC)
     try:
-        parsed = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))  # noqa: FURB162 - Python 3.10 parsers
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
@@ -172,7 +176,7 @@ def close_run_after_error(db: Session, *, run: SimulationRun, error: BaseExcepti
         (side or db).flush()
         if side is not None:
             side.commit()
-    except Exception:  # noqa: BLE001, S110 - the original error is the one to raise; the reaper closes it otherwise
+    except Exception:  # noqa: BLE001 - the original error is the one to raise; the reaper closes it otherwise
         if side is not None:
             side.rollback()
     finally:
@@ -697,7 +701,9 @@ def pre_run_check(
 
     # An executor that stands in still cannot run a step only the browser runner (Playwright) runs: when no step of the
     # test can run here, say so before the run instead of "executed" with every step skipped.
-    from app.services.simulation_orchestrator import build_execution_support_matrix as _support_matrix
+    from app.services.simulation_orchestrator import (
+        build_execution_support_matrix as _support_matrix,
+    )
 
     matrix = _support_matrix(dict(simulation.dsl_json or {}))
     if matrix and all(str(item.get("support_status") or "") == "not_yet_executable" for item in matrix):

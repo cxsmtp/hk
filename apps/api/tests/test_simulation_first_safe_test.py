@@ -5,9 +5,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
-
 import pytest
+from sqlalchemy import select
 
 from app.db.models.ai_system import AISystem
 from app.db.models.audit import AuditLog
@@ -183,7 +182,7 @@ def test_stale_runs_are_reaped_and_free_their_slot(test_env, monkeypatch) -> Non
 
 def test_a_long_run_with_a_recent_heartbeat_is_not_reaped(test_env) -> None:  # noqa: F811 - the shared fixture
     client = test_env["client"]
-    owner, headers, target, defs = _fresh(client, "heartbeat@acme.ai")
+    owner, _, target, defs = _fresh(client, "heartbeat@acme.ai")
     gateway = next(item for item in defs if (item.get("dsl_json") or {}).get("target_surface") == "gateway")
     old = datetime.now(UTC) - timedelta(hours=2)
     with test_env["SessionLocal"]() as db:

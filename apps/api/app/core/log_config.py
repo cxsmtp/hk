@@ -110,7 +110,7 @@ _URL_SECRET_PARAM_RE = re.compile(
 #: user:password@ in any URL (postgresql://u:p@host, redis://:pw@host, https://u:p@host): the password goes.
 _URL_USERINFO_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]{1,20}://)([^/@\s:'\"]*):([^/@\s'\"]+)@")
 #: A PEM private key block, whole (or cut off at the end of the text).
-_PEM_RE = re.compile(r"-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----.*?(?:-----END \1-----|$)", re.S)
+_PEM_RE = re.compile(r"-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----.*?(?:-----END \1-----|$)", re.DOTALL)
 #: key=value / "key": "value" where the key ends in a secret word, also after an underscore or a dash
 #: (db_password, AWS_SECRET_ACCESS_KEY, client_secret, x_api_token): the \b of the older rules misses these.
 _SUFFIX_SECRET_RE = re.compile(
@@ -565,7 +565,7 @@ def open_regular_for_append(path: Any) -> int:
 
 
 class _Stream:
-    __slots__ = ("day", "segment", "fd", "day_base")
+    __slots__ = ("day", "day_base", "fd", "segment")
 
     def __init__(self) -> None:
         self.day = ""
