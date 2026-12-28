@@ -17,7 +17,7 @@ test("the Settings menu has FTR's groups and items, in FTR's order, with Licensi
     ["Workflow", ["AI system approvals"]],
     ["Data protection", ["Exact data match", "Prompt text"]],
     ["Alerts & reports", ["Alert destinations", "SIEM streaming", "Scheduled reports"]],
-    ["System", ["General", "Branding", "Email (SMTP)", "Single sign-on", "HTTPS", "Updates", "Backups & health", "Hands-off", "Network & proxy", "Get help", "Knowledge Center", "About"]],
+    ["System", ["General", "Branding", "Email (SMTP)", "Single sign-on", "HTTPS", "Private access", "Updates", "Backups & health", "Hands-off", "Network & proxy", "Get help", "Knowledge Center", "About"]],
   ]);
   // Every item is a page, but the Knowledge Center: a link to docs.cyquake.com that opens in a new tab.
   for (const group of SETTINGS_GROUPS) {

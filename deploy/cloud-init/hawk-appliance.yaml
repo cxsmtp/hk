@@ -1,15 +1,20 @@
 #cloud-config
-# Hawk AI in one container on a new Ubuntu 24.04 LTS virtual machine (Azure, AWS, Google Cloud, VMware, Hyper-V, Proxmox,
-# or any cloud that reads cloud-init). Used by deploy/azure/vm.bicep, deploy/aws/appliance and deploy/gcp/appliance,
-# which fill in the three @@…@@ values; elsewhere, replace them yourself before giving the file to the machine:
+# Hawk AI in one container on a new Ubuntu 24.04 LTS virtual machine, x86-64 or ARM (Azure, AWS, Google Cloud, Oracle
+# Cloud, VMware, Hyper-V, Proxmox, or any cloud that reads cloud-init). Used by deploy/azure/vm.bicep, deploy/aws/appliance
+# and deploy/gcp/appliance, which fill in the @@…@@ values; elsewhere (Oracle Cloud: deploy/INSTALL-OPTIONS.txt),
+# replace them yourself before giving the file to the machine:
 #   @@HAWK_HOST@@     the name people use (hawk.example.com)
 #   @@HAWK_IMAGE@@    ghcr.io/cxsmtp/hk-appliance:<version>
 #   @@DATA_DEVICE@@   the data disk, or several names to try in turn separated by spaces
-#                     (/dev/disk/azure/data/by-lun/0, /dev/nvme1n1, /dev/disk/by-id/google-hawk-data, /dev/sdb). Only if
-#                     you really want Hawk AI's data on the system disk: none.
+#                     (/dev/disk/azure/data/by-lun/0, /dev/nvme1n1, /dev/disk/by-id/google-hawk-data, on Oracle Cloud
+#                     /dev/oracleoci/oraclevdb, /dev/sdb). Only if you really want Hawk AI's data on the system disk: none.
+#   @@PRIVATE_GATE@@  on: only devices you approve reach Hawk AI at all (the private access gate, in front of its own
+#                     sign-in: https://docs.cyquake.com/t/private-access). off: the usual sign-in page for everyone.
 # Everything Hawk AI keeps (database, settings, backups, certificates) is in the Podman volume hawk-ai, on the data disk
 # (mounted at /var/lib/containers), so the system disk can be replaced without losing it. The first start prints the
-# administrator's sign-in once:   sudo journalctl -u hawk-ai | grep -B2 -A8 '======'
+# administrator's sign-in once (and, with the private access gate on, its one-time setup code):
+#   sudo journalctl -u hawk-ai | grep -B2 -A8 '======'
+#   or: sudo podman exec hawk-ai sh -c 'cat /data/hawk/first-admin-password.txt /data/hawk/private-gate-setup-code.txt'
 # If the data disk is missing, Hawk AI does not start (systemctl status hawk-ai says why) rather than keep its data on
 # a system disk that is lost when the machine is replaced.
 # No password, key or token is in this file.
@@ -75,6 +80,7 @@ write_files:
       PublishPort=80:8080
       Volume=hawk-ai:/data
       Environment=HAWK_HOST=@@HAWK_HOST@@
+      Environment=HAWK_PRIVATE_GATE=@@PRIVATE_GATE@@
       DropCapability=ALL
       AddCapability=CHOWN DAC_OVERRIDE FOWNER SETUID SETGID KILL
       NoNewPrivileges=true
@@ -89,7 +95,28 @@ write_files:
 
       [Install]
       WantedBy=multi-user.target
+  - path: /usr/local/sbin/hawk-open-web-ports
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # Some cloud images (Oracle Cloud's Ubuntu among them) ship iptables rules that reject everything but SSH, even
+      # when the cloud's own firewall allows more. Hawk AI answers on 80 (Let's Encrypt and the redirect) and 443: let
+      # those two in, ahead of the reject rule, and keep the rules across restarts (those images already save them
+      # with netfilter-persistent). Images without such a rule are left exactly as they are. Nothing else is opened.
+      set -euo pipefail
+      command -v iptables >/dev/null 2>&1 || exit 0
+      iptables -S INPUT 2>/dev/null | grep -q -- '-j REJECT' || exit 0
+      for port in 80 443; do
+        iptables -C INPUT -p tcp -m state --state NEW --dport "$port" -j ACCEPT 2>/dev/null \
+          || iptables -I INPUT 1 -p tcp -m state --state NEW --dport "$port" -j ACCEPT
+        if command -v ip6tables >/dev/null 2>&1; then
+          ip6tables -C INPUT -p tcp -m state --state NEW --dport "$port" -j ACCEPT 2>/dev/null \
+            || ip6tables -I INPUT 1 -p tcp -m state --state NEW --dport "$port" -j ACCEPT || true
+        fi
+      done
+      if command -v netfilter-persistent >/dev/null 2>&1; then netfilter-persistent save || true; fi
 runcmd:
+  - [/usr/local/sbin/hawk-open-web-ports]
   - [/usr/local/sbin/hawk-prepare-disk]
   - [systemctl, daemon-reload]
   - [systemctl, start, hawk-ai.service]

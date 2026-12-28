@@ -29,8 +29,9 @@ data "aws_ami" "ubuntu" {
 
 locals {
   az = data.aws_availability_zones.available.names[0]
-  cloud_init = replace(replace(replace(file("${path.module}/../../cloud-init/hawk-appliance.yaml"),
+  cloud_init = replace(replace(replace(replace(file("${path.module}/../../cloud-init/hawk-appliance.yaml"),
     "@@HAWK_HOST@@", var.hawk_host),
+    "@@PRIVATE_GATE@@", var.private_gate ? "on" : "off"),
     "@@HAWK_IMAGE@@", "ghcr.io/cxsmtp/hk-appliance:${var.hawk_version}"),
   "@@DATA_DEVICE@@", "/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${replace(aws_ebs_volume.data.id, "-", "")}")
 }

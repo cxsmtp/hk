@@ -299,7 +299,7 @@ def test_cloud_init_runs_the_appliance_hardened_and_holds_no_secret() -> None:
     unit = quadlet()
     assert "DropCapability=ALL" in unit and "NoNewPrivileges=true" in unit and "ReadOnly=true" in unit
     assert set(re.findall(r"AddCapability=(.*)", unit)[0].split()) == {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "KILL"}
-    assert set(re.findall(r"@@[A-Z_]+@@", content)) == {"@@HAWK_HOST@@", "@@HAWK_IMAGE@@", "@@DATA_DEVICE@@"}
+    assert set(re.findall(r"@@[A-Z_]+@@", content)) == {"@@HAWK_HOST@@", "@@HAWK_IMAGE@@", "@@DATA_DEVICE@@", "@@PRIVATE_GATE@@"}
     assert not re.search(r"(?i)(password|token|secret)\s*[=:]\s*\S", content.split("# No password")[0].split("write_files")[-1])
     # A disk with a file system is never formatted.
     assert 'blkid "$dev" >/dev/null 2>&1 || mkfs.ext4' in content
@@ -314,6 +314,34 @@ def test_cloud_init_never_puts_the_data_on_the_system_disk_by_mistake() -> None:
     assert '"none"' in prepare and "system-disk-ok" in prepare  # only on purpose
     assert "mountpoint -q /var/lib/containers" in check and "exit 1" in check
     assert "ExecStartPre=/usr/local/sbin/hawk-check-storage" in quadlet()
+
+
+def test_the_private_gate_is_a_choice_every_template_fills_in_off_by_default() -> None:
+    assert "Environment=HAWK_PRIVATE_GATE=@@PRIVATE_GATE@@" in quadlet()
+    bicep = text("deploy/azure/vm.bicep")
+    assert "param privateGate bool = false" in bicep and "'@@PRIVATE_GATE@@', privateGate ? 'on' : 'off'" in bicep
+    for cloud in ("aws", "gcp"):
+        main = text(f"deploy/{cloud}/appliance/main.tf")
+        variables = text(f"deploy/{cloud}/appliance/variables.tf")
+        assert '"@@PRIVATE_GATE@@", var.private_gate ? "on" : "off"' in main
+        assert re.search(r'variable "private_gate" \{[^}]*type\s+= bool[^}]*default\s+= false', variables, re.DOTALL)
+    assert "HAWK_PRIVATE_GATE: ${HAWK_PRIVATE_GATE:-off}" in text("deploy/compose.yaml")
+    assert "- HAWK_PRIVATE_GATE" in text("deploy/appliance/compose.yaml")
+    assert '"HAWK_PRIVATE_GATE"' in text("infra/appliance/rootfs/usr/local/bin/hawk-appliance")
+
+
+def test_cloud_init_opens_web_ports_only_where_the_image_rejects_them_and_knows_oracle() -> None:
+    data = yaml.safe_load(CLOUD_INIT.read_text(encoding="utf-8"))
+    files = {f["path"]: f["content"] for f in data["write_files"]}
+    script = files["/usr/local/sbin/hawk-open-web-ports"]
+    # Left alone unless a reject rule is there (Oracle Cloud's Ubuntu); then 80 and 443 only, kept across restarts.
+    assert "grep -q -- '-j REJECT' || exit 0" in script
+    assert set(re.findall(r"for port in ([0-9 ]+);", script)[0].split()) == {"80", "443"}
+    assert "netfilter-persistent save" in script
+    assert "/usr/local/sbin/hawk-open-web-ports" in [c[0] if isinstance(c, list) else c for c in data["runcmd"]]
+    assert "iptables-persistent" not in data.get("packages", [])  # it would remove ufw elsewhere
+    assert "/dev/oracleoci/oraclevdb" in CLOUD_INIT.read_text(encoding="utf-8")
+    assert "Oracle" in text("deploy/INSTALL-OPTIONS.txt")
 
 
 def test_azure_vm_has_no_password_no_ssh_from_the_internet_and_trusted_launch() -> None:
@@ -451,7 +479,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--write-quadlet":
         out = Path(sys.argv[2])
         out.mkdir(parents=True, exist_ok=True)
-        unit = quadlet().replace("@@HAWK_IMAGE@@", "ghcr.io/cxsmtp/hk-appliance:0.0.0").replace("@@HAWK_HOST@@", "hawk.example.com")
+        unit = quadlet().replace("@@HAWK_IMAGE@@", "ghcr.io/cxsmtp/hk-appliance:0.0.0").replace("@@HAWK_HOST@@", "hawk.example.com").replace("@@PRIVATE_GATE@@", "off")
         (out / "hawk-ai.container").write_text(unit, encoding="utf-8")
     else:
         raise SystemExit(__doc__)

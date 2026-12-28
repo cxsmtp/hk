@@ -10,6 +10,7 @@ Every option runs the same signed images (ghcr.io/cxsmtp/hk-*). Pick by size and
   Azure VM (Bicep)                         deploy/azure/vm.bicep       20-200      the VM
   AWS EC2 (Terraform)                      deploy/aws/appliance        20-200      the instance
   Google Compute Engine (Terraform)        deploy/gcp/appliance        20-200      the VM
+  Oracle Cloud VM, incl. Always Free ARM   deploy/cloud-init           20-200      the VM
   VMware, Hyper-V, Proxmox, Nutanix, bare  deploy/cloud-init +         20-200      the VM
     metal (Ubuntu 24.04 + cloud-init)        deploy/on-premises.txt
   Windows Server: a Hyper-V Ubuntu VM      deploy/on-premises.txt      20-200      the VM
@@ -29,6 +30,21 @@ services on private addresses only, and the first administrator's password never
 cannot reach the cloud's instance metadata service, the visitor's address is believed only from your proxies, the
 data services' connection strings come from files (never a command line), and updates go forward only (helm upgrade;
 restore with restore.file).
+
+Oracle Cloud (Always Free works: Ampere A1, up to 4 OCPU / 24 GB, ARM; the images are built for ARM too):
+  1. Compute → Instances → Create instance: image Canonical Ubuntu 24.04 (aarch64), shape VM.Standard.A1.Flex
+     (2-4 OCPU, 12-24 GB), a public IPv4 address, your SSH public key. Boot volume 50 GB.
+  2. Under Advanced options → Management → cloud-init script, paste deploy/cloud-init/hawk-appliance.yaml with
+     @@HAWK_HOST@@ (the name people type), @@HAWK_IMAGE@@ (ghcr.io/cxsmtp/hk-appliance:<version>), @@PRIVATE_GATE@@
+     (on for an installation only you should reach) and @@DATA_DEVICE@@ replaced. For the data: a block volume
+     (Storage → Block volumes, 50-150 GB; Always Free has 200 GB in all) attached to the instance as Paravirtualized with
+     the device path /dev/oracleoci/oraclevdb within 10 minutes of creating it, and @@DATA_DEVICE@@ = /dev/oracleoci/oraclevdb.
+     Or none, to keep the data on the boot volume on purpose (make it 100 GB or more then).
+  3. The instance's subnet → Security list (or the network security group) → add ingress rules for TCP 80 and 443
+     from 0.0.0.0/0. Oracle's Ubuntu also rejects them in its own firewall (iptables): the cloud-init file opens those
+     two ports there and keeps them, and nothing else.
+  4. Point the name at the instance's public IP (an A record), then open https://<name>/. The first administrator's
+     sign-in (and, with the gate on, its setup code): ssh ubuntu@<ip> "sudo journalctl -u hawk-ai | grep -B2 -A8 '======'"
 
 Not supported, and why:
   - Serverless containers (Azure Container Apps / Container Instances, AWS Fargate / App Runner, Google Cloud Run):

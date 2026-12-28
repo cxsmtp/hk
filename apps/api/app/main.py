@@ -39,6 +39,8 @@ from app.services.https_proxy import PERMISSIONS_POLICY
 from app.core.config import configured_secret_sources, settings
 from app.core.input_guard import INVALID_INPUT_MESSAGE, NUL_DETAIL, is_input_data_error, nul_refusal
 from app.core.licence_gate import licence_gate
+from app.api.routers import private_gate as private_gate_router
+from app.services import private_gate as private_gate_service
 from app.core.module_gate import module_gate
 from app.core.app_key_fence import app_key_route_fence
 from app.core.extension_device_fence import extension_device_route_fence
@@ -201,6 +203,15 @@ def _prepare_access_at_start() -> None:
             db.commit()
     if settings.first_run_access:
         first_run_service.prepare_access(SessionLocal)
+    # The private access gate's one-time setup code (app/services/private_gate.py), next to the first sign-in.
+    if private_gate_service.enabled():
+        try:
+            private_gate_service.announce(
+                lambda line: print(line, flush=True),
+                command=first_run_service.reset_command().replace("app.cli.reset_admin", "app.cli.private_gate new-setup-code"),
+            )
+        except OSError as error:
+            print(f"! [access] Private access: the setup code could not be prepared: {error}", flush=True)
     # RESET_TWO_STEP=<email>: two-step sign-in taken off once for that person (https://docs.cyquake.com/t/people-and-access).
     reset_two_step = os.environ.get("RESET_TWO_STEP")
     try:
@@ -907,6 +918,7 @@ def health_schema():
     )
 
 
+app.include_router(private_gate_router.router)
 app.include_router(auth.router)
 app.include_router(sign_in.router)
 app.include_router(iam.router)

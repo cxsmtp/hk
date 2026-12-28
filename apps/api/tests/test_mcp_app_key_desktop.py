@@ -25,6 +25,7 @@ from app.core.config import settings
 from app.db.models.audit import AuditLog
 from app.db.models.enforcement import EnforcementEvent
 from app.db.session import Base, get_db
+from app.core.app_key_fence import GATE_CHECK_PATH
 from app.main import app
 from app.services import extension_downloads as ext
 from app.services import gateway_app_key_service
@@ -148,6 +149,8 @@ def test_an_mcp_key_reaches_the_proxys_routes_and_nothing_else(env):
         for method in sorted(methods - {"HEAD", "OPTIONS"}) or ["GET"]:
             if (path, method) in allowed:
                 continue
+            if path == GATE_CHECK_PATH:
+                continue  # the private access gate's yes/no (app/core/app_key_fence.py): acts on nothing
             response = env["client"].request(method, concrete, headers={"Authorization": f"Bearer {secret}"})
             assert response.status_code == 403, (method, concrete, response.status_code)
             assert response.json()["detail"]["code"] == "app_key_route_not_allowed", (method, concrete)

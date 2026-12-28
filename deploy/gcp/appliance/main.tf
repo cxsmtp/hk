@@ -8,8 +8,9 @@
 #   gcloud compute ssh hawk-ai --tunnel-through-iap --zone europe-west1-b -- sudo journalctl -u hawk-ai --no-pager | grep -B2 -A8 '======'
 
 locals {
-  cloud_init = replace(replace(replace(file("${path.module}/../../cloud-init/hawk-appliance.yaml"),
+  cloud_init = replace(replace(replace(replace(file("${path.module}/../../cloud-init/hawk-appliance.yaml"),
     "@@HAWK_HOST@@", var.hawk_host),
+    "@@PRIVATE_GATE@@", var.private_gate ? "on" : "off"),
     "@@HAWK_IMAGE@@", "ghcr.io/cxsmtp/hk-appliance:${var.hawk_version}"),
   "@@DATA_DEVICE@@", "/dev/disk/by-id/google-hawk-data")
 }

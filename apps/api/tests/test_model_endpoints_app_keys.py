@@ -28,6 +28,7 @@ from app.db.models.model_endpoint import AISystemModelEndpoint, GatewayAppKey
 from app.db.models.policy import PolicyVersion
 from app.db.models.user import User, UserTenantRole
 from app.db.session import Base, get_db
+from app.core.app_key_fence import GATE_CHECK_PATH
 from app.main import app
 from app.services import gateway_app_key_service, model_endpoint_service
 from app.services.connector_secret_service import decrypt_connector_secrets
@@ -630,6 +631,8 @@ def test_app_key_cannot_reach_any_other_route(env) -> None:
         for method in sorted(methods - {"HEAD", "OPTIONS"}) or ["GET"]:
             if (path, method) in allowed:
                 continue
+            if path == GATE_CHECK_PATH:
+                continue  # the private access gate's yes/no (app/core/app_key_fence.py): acts on nothing
             for headers in ({"Authorization": f"Bearer {secret}"}, {"X-Hawk-App-Key": secret}):
                 response = env["client"].request(method, concrete, headers=headers)
                 assert response.status_code == 403, (method, concrete, response.status_code)

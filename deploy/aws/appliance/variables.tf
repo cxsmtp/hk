@@ -19,6 +19,12 @@ variable "hawk_host" {
   }
 }
 
+variable "private_gate" {
+  description = "Only devices you approve reach Hawk AI at all (the private access gate, before its own sign-in). For an installation only its administrators should reach."
+  type        = bool
+  default     = false
+}
+
 variable "hawk_version" {
   description = "Hawk AI version (a tag of ghcr.io/cxsmtp/hk-appliance)."
   type        = string

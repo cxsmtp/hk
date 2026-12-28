@@ -131,8 +131,10 @@ def render_caddyfile(
     note: str = "",
     api_upstream: str = DEFAULT_API_UPSTREAM,
     web_upstream: str = DEFAULT_WEB_UPSTREAM,
+    private_gate: bool = False,
 ) -> str:
-    """The proxy's configuration for one HTTPS state. ``hsts`` is the Strict-Transport-Security value ('' for none).
+    """The proxy's configuration for one HTTPS state. ``private_gate``: every request (but Let's Encrypt's checks
+    and the gate page) is first put to the API's approved-device check (app/services/private_gate.py). ``hsts`` is the Strict-Transport-Security value ('' for none).
     ``api_upstream`` and ``web_upstream``: where the API and the console answer (their compose service names, or
     127.0.0.1 in the one-container install)."""
 
@@ -179,6 +181,7 @@ def render_caddyfile(
         "",
         "(hawk) {",
         "\timport acme_challenge",
+        *(_gate_lines(api) if private_gate else []),
         "\t# The public keys evidence is signed with (app/services/evidence_signing.py), for auditors without an account.",
         f"\thandle {EVIDENCE_KEYS_PATH} {{",
         f"\t\treverse_proxy {api}",
@@ -231,6 +234,31 @@ def render_caddyfile(
     return "\n".join(lines)
 
 
+#: Where the gate page is served (the API's /private-gate/ui/), and what the proxy asks before every other request.
+GATE_PAGE_PATH = "/__gate/"
+GATE_CHECK_URI = "/private-gate/check"
+
+
+def _gate_lines(api: str) -> list[str]:
+    """The private access gate (HAWK_PRIVATE_GATE=on): Caddy's forward_auth runs before every handle below, so the
+    console, the API and static files are all behind it. Not behind it: the gate page itself and Let's Encrypt's
+    checks (handled above). The health check is on its own unpublished port (8081) and never passes here. A 2xx from
+    the API's check lets the request through; anything else (a redirect to the gate page, or 401) goes to the client."""
+
+    return [
+        "\t# The private access gate (app/services/private_gate.py): only approved devices get further.",
+        f"\tredir /__gate {GATE_PAGE_PATH} 308",
+        f"\thandle {GATE_PAGE_PATH}* {{",
+        f"\t\turi replace {GATE_PAGE_PATH} /private-gate/ui/ 1",
+        f"\t\treverse_proxy {api}",
+        "\t}",
+        f"\t@hawk_gated not path {GATE_PAGE_PATH}* {CHALLENGE_PREFIX}*",
+        f"\tforward_auth @hawk_gated {api} {{",
+        f"\t\turi {GATE_CHECK_URI}",
+        "\t}",
+    ]
+
+
 def render_stopped(reason: str) -> str:
     """No HTTPS and no plain http either: the certificate cannot be used, so nothing is served (CxMissionZero stops
     rather than fall back to plain http). The health check fails with the reason."""
@@ -265,8 +293,10 @@ class ProxyConfig:
         api_upstream: str = DEFAULT_API_UPSTREAM,
         web_upstream: str = DEFAULT_WEB_UPSTREAM,
         group_readable: bool = False,
+        private_gate: bool = False,
     ) -> None:
         self.directory = Path(directory) if directory else None
+        self.private_gate = private_gate
         self.api_upstream = api_upstream
         self.web_upstream = web_upstream
         # The one-container install: the proxy runs as a user of its own, in the folder's group (setgid, 2750), so the
@@ -280,6 +310,7 @@ class ProxyConfig:
             api_upstream=str(env.get("HAWK_PROXY_API_UPSTREAM") or "").strip() or DEFAULT_API_UPSTREAM,
             web_upstream=str(env.get("HAWK_PROXY_WEB_UPSTREAM") or "").strip() or DEFAULT_WEB_UPSTREAM,
             group_readable=str(env.get("HAWK_PROXY_GROUP_READABLE") or "").strip().lower() in {"1", "true", "yes", "on"},
+            private_gate=str(env.get("HAWK_PRIVATE_GATE") or "").strip().lower() in {"1", "true", "yes", "on"},
         )
 
     @property
@@ -298,6 +329,7 @@ class ProxyConfig:
             write_bytes_atomic(key_file, pem.key, mode=0o640 if self.group_readable else 0o600)
         options.setdefault("api_upstream", self.api_upstream)
         options.setdefault("web_upstream", self.web_upstream)
+        options.setdefault("private_gate", self.private_gate)
         text = render_caddyfile(mode=mode, cert_file=str(cert_file) if cert_file else None, key_file=str(key_file) if key_file else None, **options)
         write_bytes_atomic(self.directory / CADDYFILE, text.encode("utf-8"), mode=0o644)
         self._tidy(keep={p.name for p in (cert_file, key_file) if p})

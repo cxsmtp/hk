@@ -75,6 +75,7 @@ export const SETTINGS_GROUPS = [
       { href: "/settings/email", label: "Email (SMTP)" },
       { href: "/settings/sso", label: "Single sign-on" },
       { href: "/settings/https", label: "HTTPS" },
+      { href: "/settings/private-access", label: "Private access" },
       { href: "/settings/updates", label: "Updates" },
       { href: "/settings/backups", label: "Backups & health" },
       { href: "/settings/hands-off", label: "Hands-off" },
@@ -122,6 +123,8 @@ export const SETTINGS_PERMISSIONS = {
   "/settings/email": ["settings.manage"],
   "/settings/sso": ["security.sso"],
   "/settings/https": ["security.https"],
+  // The private access gate's approved devices (apps/api/app/api/routers/private_gate.py): the installation's admins.
+  "/settings/private-access": ["settings.manage"],
   "/settings/updates": ["system.update"],
   "/settings/backups": ["backup.manage"],
   "/settings/hands-off": ["settings.manage"],
