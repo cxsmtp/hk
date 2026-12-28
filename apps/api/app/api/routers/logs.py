@@ -67,7 +67,7 @@ async def download_logs(
     ctx: TenantContext = Depends(require_permission("logs.download")),
     db: Session = Depends(get_db),
 ):
-    now = dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime.now(dt.UTC)
     if _recent_downloads(db, ctx, now) >= DOWNLOADS_PER_WINDOW:
         raise HTTPException(
             status_code=429,
@@ -82,9 +82,9 @@ async def download_logs(
     spool_dir = journal_dir(settings.hawk_data_dir) / ".export"
     try:
         spool_dir.mkdir(parents=True, exist_ok=True)
-        spool: Any = tempfile.SpooledTemporaryFile(max_size=SPOOL_IN_MEMORY, dir=str(spool_dir))
+        spool: Any = tempfile.SpooledTemporaryFile(max_size=SPOOL_IN_MEMORY, dir=str(spool_dir))  # noqa: SIM115 - closed after streaming
     except OSError:
-        spool = tempfile.SpooledTemporaryFile(max_size=SPOOL_IN_MEMORY)
+        spool = tempfile.SpooledTemporaryFile(max_size=SPOOL_IN_MEMORY)  # noqa: SIM115 - closed after streaming
     manifest: dict[str, Any] = {}
 
     def build() -> None:

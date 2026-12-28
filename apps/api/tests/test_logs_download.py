@@ -17,7 +17,11 @@ from app.core.log_config import ActivityFileHandler, journal_dir, redact_text
 from app.core.permissions import ADMIN_ONLY, default_permissions
 from app.db.models.audit import AuditLog
 from app.services import log_export
-from tests.test_extension_browser_telemetry import _headers, _register_owner, test_env  # noqa: F401
+from tests.test_extension_browser_telemetry import (  # noqa: F401
+    _headers,
+    _register_owner,
+    test_env,
+)
 
 LICENCE = "HK3.eyJpbnN0YWxsYXRpb24iOiJhYmMifQ.c2lnbmF0dXJlLXNpZ25hdHVyZQ"
 
@@ -33,8 +37,7 @@ def _write_day(folder, service: str, day: str, lines: list[dict]) -> None:
     logs = journal_dir(folder)
     logs.mkdir(parents=True, exist_ok=True)
     with open(logs / f"{service}-{day}.jsonl", "w", encoding="utf-8") as out:
-        for line in lines:
-            out.write(json.dumps(line) + "\n")
+        out.writelines(json.dumps(line) + "\n" for line in lines)
 
 
 def _zip(response) -> zipfile.ZipFile:
@@ -78,7 +81,7 @@ def test_redaction_removes_secrets_tokens_cookies_and_licences() -> None:
     assert LICENCE not in redact_text(f"imported {LICENCE}")
 
 
-def test_owner_downloads_a_zip_with_manifest_logs_and_audit(test_env, data_dir) -> None:
+def test_owner_downloads_a_zip_with_manifest_logs_and_audit(test_env, data_dir) -> None:  # noqa: F811 - the shared fixture
     client = test_env["client"]
     owner = _register_owner(client, email="logs-owner@acme.ai")
     headers = _headers(owner["access_token"], owner["tenant_id"])
@@ -118,7 +121,7 @@ def test_owner_downloads_a_zip_with_manifest_logs_and_audit(test_env, data_dir) 
     assert rows[0].payload["from"] and rows[0].payload["to"]
 
 
-def test_a_short_range_leaves_older_days_out(test_env, data_dir) -> None:
+def test_a_short_range_leaves_older_days_out(test_env, data_dir) -> None:  # noqa: F811 - the shared fixture
     client = test_env["client"]
     owner = _register_owner(client, email="logs-range@acme.ai")
     headers = _headers(owner["access_token"], owner["tenant_id"])
@@ -130,7 +133,7 @@ def test_a_short_range_leaves_older_days_out(test_env, data_dir) -> None:
     assert f"api/api-{(today - timedelta(days=5)).isoformat()}.jsonl" not in archive.namelist()
 
 
-def test_nothing_on_disk_still_downloads_with_everything_noted(test_env, data_dir) -> None:
+def test_nothing_on_disk_still_downloads_with_everything_noted(test_env, data_dir) -> None:  # noqa: F811 - the shared fixture
     client = test_env["client"]
     owner = _register_owner(client, email="logs-empty@acme.ai")
     archive = _zip(client.get("/logs/download", headers=_headers(owner["access_token"], owner["tenant_id"])))
@@ -140,7 +143,7 @@ def test_nothing_on_disk_still_downloads_with_everything_noted(test_env, data_di
     assert "audit/audit-log.jsonl" in archive.namelist()
 
 
-def test_another_tenants_admin_gets_only_their_own_lines(test_env, data_dir) -> None:
+def test_another_tenants_admin_gets_only_their_own_lines(test_env, data_dir) -> None:  # noqa: F811 - the shared fixture
     client = test_env["client"]
     first = _register_owner(client, email="installation@acme.ai")
     with test_env["SessionLocal"]() as db:
@@ -163,7 +166,7 @@ def test_another_tenants_admin_gets_only_their_own_lines(test_env, data_dir) -> 
     assert json.loads(full.read("manifest.json"))["scope"] == "installation"
 
 
-def test_people_without_the_permission_are_refused(test_env, data_dir) -> None:
+def test_people_without_the_permission_are_refused(test_env, data_dir) -> None:  # noqa: F811 - the shared fixture
     client = test_env["client"]
     owner = _register_owner(client, email="logs-perm@acme.ai")
     headers = _headers(owner["access_token"], owner["tenant_id"])
@@ -177,7 +180,7 @@ def test_people_without_the_permission_are_refused(test_env, data_dir) -> None:
     assert client.get("/logs/options", headers=viewer).status_code == 403
 
 
-def test_downloads_are_rate_limited(test_env, data_dir) -> None:
+def test_downloads_are_rate_limited(test_env, data_dir) -> None:  # noqa: F811 - the shared fixture
     client = test_env["client"]
     owner = _register_owner(client, email="logs-rate@acme.ai")
     headers = _headers(owner["access_token"], owner["tenant_id"])

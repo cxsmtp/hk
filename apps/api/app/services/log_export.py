@@ -27,7 +27,13 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from app.core.log_config import REDACTED, activity_file_day, journal_dir, redact_text, redact_value
+from app.core.log_config import (
+    REDACTED,
+    activity_file_day,
+    journal_dir,
+    redact_text,
+    redact_value,
+)
 from app.version import APP_VERSION, PACKAGE_VERSION
 
 FORMAT = "hawk-logs/v1"
@@ -80,7 +86,7 @@ def redact_line(text: str) -> str:
 
 
 def _iso(moment: dt.datetime) -> str:
-    return moment.astimezone(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return moment.astimezone(dt.UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 class _Sink:
@@ -169,7 +175,7 @@ def stream_zip(
 
     from app.core.config import settings
 
-    now = now or dt.datetime.now(dt.timezone.utc)
+    now = now or dt.datetime.now(dt.UTC)
     days = clamp_days(days)
     since = now - dt.timedelta(days=days)
     first_day = (now.date() - dt.timedelta(days=days - 1)).isoformat()
@@ -202,7 +208,7 @@ def stream_zip(
 
     def lines_of(path: Path, *, only_tenant: str | None) -> Iterator[bytes]:
         try:
-            handle = open(path, encoding="utf-8", errors="replace")
+            handle = open(path, encoding="utf-8", errors="replace")  # noqa: SIM115 - closed by the with below
         except OSError:
             return
         with handle:
@@ -263,7 +269,7 @@ def stream_zip(
     except Exception as error:  # noqa: BLE001
         try:
             db.rollback()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110 - the note below is what matters
             pass
         manifest["missing"].append({"component": "audit", "reason": f"The audit log could not be read: {redact_text(str(error), max_len=300)}"})
     yield sink.take()
@@ -277,4 +283,4 @@ def stream_zip(
 
 
 def file_name(now: dt.datetime, days: int) -> str:
-    return f"hawk-ai-logs-{now.astimezone(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{clamp_days(days)}d.zip"
+    return f"hawk-ai-logs-{now.astimezone(dt.UTC).strftime('%Y%m%dT%H%M%SZ')}-{clamp_days(days)}d.zip"

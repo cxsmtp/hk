@@ -456,7 +456,7 @@ export default function SimulationsPage() {
     }
   }
 
-  async function useSampleTarget() {
+  async function adoptSampleTarget() {
     setSampleTargetBusy(true);
     try {
       const target = await api.ensureSafeTestTarget();
@@ -473,7 +473,7 @@ export default function SimulationsPage() {
   function applyRemedy(remedy: SafeTestRemedy) {
     if (remedy === "retry") void load(selectedSystemId);
     else if (remedy === "register_system") window.location.assign("/ai-systems");
-    else if (remedy === "use_sample_target") void useSampleTarget();
+    else if (remedy === "use_sample_target") void adoptSampleTarget();
     else if (remedy === "load_catalog") void bootstrapInitialRealSeedPack(false);
     else if (remedy === "clear_filters") {
       setDefSearch("");

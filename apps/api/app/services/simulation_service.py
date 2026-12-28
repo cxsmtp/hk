@@ -3,7 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from math import floor
 from typing import Any
 from urllib.parse import urlparse
@@ -2012,11 +2012,11 @@ def run_simulation(
             )
             # Never leave a run open: an open run holds one of the tenant's parallel slots (the reaper closes any
             # that slip through after 15 minutes).
-            run.finished_at = datetime.now(timezone.utc)
+            run.finished_at = datetime.now(UTC)
             run.results = {**dict(run.results or {}), "result": "error", "final_outcome": "error", "error": type(exc).__name__}
             try:
                 db.flush()
-            except Exception:  # noqa: BLE001 - the original error is the one to raise
+            except Exception:  # noqa: BLE001, S110 - the original error is the one to raise
                 pass
             raise
         iteration_outputs.append(

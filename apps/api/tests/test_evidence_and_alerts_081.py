@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from app.core.module_gate import module_for_path
 from app.db.models.evidence import EvidenceNode
 from app.db.models.finding import Finding
 from app.services.notifications import alerts, events
-from tests.test_extension_browser_telemetry import _headers, _register_owner, test_env  # noqa: F401
+from tests.test_extension_browser_telemetry import (  # noqa: F401
+    _headers,
+    _register_owner,
+    test_env,
+)
 
 
 def _row(action: str, payload: dict) -> SimpleNamespace:
-    return SimpleNamespace(action=action, payload=payload, resource_type="finding", resource_id="f-1", tenant_id="t-1", created_at=datetime.now(timezone.utc), id="a-1")
+    return SimpleNamespace(action=action, payload=payload, resource_type="finding", resource_id="f-1", tenant_id="t-1", created_at=datetime.now(UTC), id="a-1")
 
 
 def test_evidence_reads_are_core_and_the_rest_of_the_trust_center_is_govern() -> None:
@@ -23,7 +27,7 @@ def test_evidence_reads_are_core_and_the_rest_of_the_trust_center_is_govern() ->
     assert module_for_path("/trust-center/summary") == "govern"
 
 
-def _seed(test_env, tenant_id: str):
+def _seed(test_env, tenant_id: str):  # noqa: F811 - the shared fixture
     with test_env["SessionLocal"]() as db:
         nodes = []
         for index in range(3):
@@ -37,7 +41,7 @@ def _seed(test_env, tenant_id: str):
         return [n.id for n in nodes], finding.finding_id
 
 
-def test_evidence_filters_by_finding_ids_and_correlation_and_opens_one(test_env) -> None:
+def test_evidence_filters_by_finding_ids_and_correlation_and_opens_one(test_env) -> None:  # noqa: F811 - the shared fixture
     client = test_env["client"]
     owner = _register_owner(client, email="evidence-081@acme.ai")
     headers = _headers(owner["access_token"], owner["tenant_id"])
@@ -69,7 +73,7 @@ def test_evidence_filters_by_finding_ids_and_correlation_and_opens_one(test_env)
     assert client.get(f"/trust-center/evidence/nodes?finding_id={finding_id}", headers=other_headers).status_code == 404
 
 
-def test_the_findings_evidence_link_opens_the_evidence_page_filtered(test_env) -> None:
+def test_the_findings_evidence_link_opens_the_evidence_page_filtered(test_env) -> None:  # noqa: F811 - the shared fixture
     client = test_env["client"]
     owner = _register_owner(client, email="evidence-link@acme.ai")
     headers = _headers(owner["access_token"], owner["tenant_id"])
@@ -106,7 +110,7 @@ def test_an_email_alert_goes_through_the_mail_server_and_says_when_none_is_set_u
     assert subject and "https://hawk/x" in text
 
 
-def test_an_email_destination_is_created_with_recipients_and_refuses_bad_ones(test_env) -> None:
+def test_an_email_destination_is_created_with_recipients_and_refuses_bad_ones(test_env) -> None:  # noqa: F811 - the shared fixture
     client = test_env["client"]
     owner = _register_owner(client, email="alerts-email@acme.ai")
     headers = _headers(owner["access_token"], owner["tenant_id"])
@@ -119,10 +123,10 @@ def test_an_email_destination_is_created_with_recipients_and_refuses_bad_ones(te
     assert bad.status_code in (400, 422), bad.text
 
 
-def test_the_sender_status_says_when_the_worker_stopped(test_env) -> None:
+def test_the_sender_status_says_when_the_worker_stopped(test_env) -> None:  # noqa: F811 - the shared fixture
     with test_env["SessionLocal"]() as db:
         assert alerts.sender_status(db)["running"] is False
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         alerts._beat(db, now)
         db.commit()
         assert alerts.sender_status(db, at=now + timedelta(seconds=30))["running"] is True

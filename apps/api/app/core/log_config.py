@@ -26,7 +26,7 @@ import sys
 import threading
 from collections import deque
 from contextvars import ContextVar, Token
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 from app.services.privacy_sanitizer import (
@@ -540,7 +540,7 @@ class ActivityFileHandler(logging.Handler):
             return
         try:
             text = self.format(record) + "\n"
-            day = datetime.fromtimestamp(record.created, tz=timezone.utc).strftime("%Y-%m-%d")
+            day = datetime.fromtimestamp(record.created, tz=UTC).strftime("%Y-%m-%d")
             with self._file_lock:
                 self.directory.mkdir(parents=True, exist_ok=True)
                 if day != self._day:
@@ -559,7 +559,7 @@ class ActivityFileHandler(logging.Handler):
                     text = json.dumps({"timestamp": _utc_iso(record.created), "level": "WARNING", "logger": "app.logs", "service": self.service, "message": f"Today's log file is full ({self.day_max_bytes} bytes); later lines today are on stdout only."}) + "\n"
                 with open(target, "a", encoding="utf-8") as out:
                     out.write(text)
-        except Exception:  # noqa: BLE001 - the log file never breaks logging
+        except Exception:  # noqa: BLE001, S110 - the log file never breaks logging
             pass
 
 

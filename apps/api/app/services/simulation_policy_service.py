@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 from sqlalchemy import func, select
@@ -34,7 +34,7 @@ def reap_stale_runs(db: Session, *, tenant_id: str | None = None, now: datetime 
 
     from datetime import timedelta
 
-    moment = now or datetime.now(timezone.utc)
+    moment = now or datetime.now(UTC)
     cutoff = moment - timedelta(seconds=STALE_RUN_SECONDS)
     query = select(SimulationRun).where(SimulationRun.finished_at.is_(None), SimulationRun.started_at < cutoff)
     if tenant_id:

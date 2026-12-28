@@ -54,7 +54,7 @@ export default function LogsPage() {
   return (
     <AppShell>
       <div className="space-y-6">
-        <PageHeader title="Logs" description="Download Hawk AI's logs for troubleshooting: one .zip with every service's log, the audit log and a manifest. Passwords, tokens, cookies and licence keys are removed." />
+        <PageHeader eyebrow="Troubleshooting" title="Logs" description="Download Hawk AI's logs for troubleshooting: one .zip with every service's log, the audit log and a manifest. Passwords, tokens, cookies and licence keys are removed." />
         {permissions === null ? null : !allowed ? (
           <p data-ui="logs-not-allowed" className="rounded-xl border border-white/[0.08] bg-[#0a0f16] px-4 py-3 text-sm text-slate-300">
             You need the “Download logs” permission. Ask an owner or admin of this tenant.

@@ -49,7 +49,7 @@ def say(line: str) -> None:
     print(line, flush=True)
     try:
         _to_file(line)
-    except Exception:  # noqa: BLE001 - the file is a copy; stdout has the line
+    except Exception:  # noqa: BLE001, S110 - the file is a copy; stdout has the line
         pass
 
 
