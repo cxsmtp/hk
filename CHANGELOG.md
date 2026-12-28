@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.82 — pending
+## HK-00.03.82 — 2026-12-28 17:35 UTC
 
 **Hawk AI Deceive, phase 1: decoy MCP tools and decoy AI credentials.** A new, separately licensed module. A decoy is something nobody has a reason to use: a tool no workflow calls, an application key or agent token no system was given. When an AI agent or a person uses one, it is a high-confidence sign of exploring, misuse or a compromised agent, and Hawk AI raises a critical alert with who, what and where. **A decoy never harms whoever touches it:** a decoy tool answers, after a short delay, with a neutral "temporarily unavailable" tool error (or harmless text of your own), a decoy credential is refused exactly like an unknown one, and nothing is ever sent back that could damage the caller's machine, data or session.
 
