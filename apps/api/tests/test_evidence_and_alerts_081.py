@@ -140,3 +140,83 @@ def test_the_sender_status_says_when_the_worker_stopped(test_env) -> None:  # no
         assert alerts.sender_status(db, at=now + timedelta(seconds=30))["running"] is True
         late = alerts.sender_status(db, at=now + timedelta(minutes=10))
         assert late["running"] is False and "worker" in late["message"]
+
+
+def _mail_dir(tmp_path, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "hawk_data_dir", str(tmp_path / "data"))
+    monkeypatch.delenv("ALERT_EMAIL_ALLOWED_DOMAINS", raising=False)
+    monkeypatch.delenv("ALERT_EMAIL_TENANTS", raising=False)
+
+
+def test_the_installation_restricts_alert_email_domains_and_other_workspaces(test_env, tmp_path, monkeypatch) -> None:  # noqa: F811 - the shared fixture
+    from app.db.models.tenant import Tenant
+
+    _mail_dir(tmp_path, monkeypatch)
+    client = test_env["client"]
+    first = _register_owner(client, email="install-admin@acme.ai")
+    with test_env["SessionLocal"]() as db:
+        db.get(Tenant, first["tenant_id"]).created_at = datetime(2020, 1, 1, tzinfo=UTC)
+        db.commit()
+    admin = _headers(first["access_token"], first["tenant_id"])
+    other = _register_owner(client, email="customer@beta.ai")
+    customer = _headers(other["access_token"], other["tenant_id"])
+
+    assert client.put("/settings/alerts/email-policy", headers=customer, json={"allowedDomains": ["beta.ai"]}).status_code == 403
+    saved = client.put("/settings/alerts/email-policy", headers=admin, json={"allowedDomains": ["acme.ai", "beta.ai"], "tenantsMayEmail": True})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["allowedDomains"] == ["acme.ai", "beta.ai"]
+    assert client.put("/settings/alerts/email-policy", headers=admin, json={"allowedDomains": ["not a domain"]}).status_code == 400
+
+    outside = client.post("/settings/alerts/destinations", headers=customer, json={"name": "Out", "kind": "email", "url": "someone@gmail.com"})
+    assert outside.status_code == 400 and "may only go to" in outside.text
+    inside = client.post("/settings/alerts/destinations", headers=customer, json={"name": "In", "kind": "email", "url": "soc@beta.ai"})
+    assert inside.status_code == 201, inside.text
+
+    client.put("/settings/alerts/email-policy", headers=admin, json={"allowedDomains": [], "tenantsMayEmail": False})
+    refused = client.post("/settings/alerts/destinations", headers=customer, json={"name": "Off", "kind": "email", "url": "soc@beta.ai"})
+    assert refused.status_code == 400 and "turned off" in refused.text
+    assert client.post("/settings/alerts/destinations", headers=admin, json={"name": "Ops", "kind": "email", "url": "ops@acme.ai"}).status_code == 201
+
+    # An existing destination of a workspace is refused at sending time too.
+    with test_env["SessionLocal"]() as db:
+        row = alerts.get_destination(db, other["tenant_id"], inside.json()["destination"]["id"])
+        delivery = alerts.enqueue(db, row, events.test_alert(row.name))
+        assert alerts.deliver_one(db, delivery, sender=lambda *a: (250, "")) == "failed"
+        assert "turned off" in delivery.last_error
+
+
+def test_test_emails_are_queued_and_limited_per_workspace(test_env, tmp_path, monkeypatch) -> None:  # noqa: F811 - the shared fixture
+    _mail_dir(tmp_path, monkeypatch)
+    client = test_env["client"]
+    owner = _register_owner(client, email="mail-limit@acme.ai")
+    headers = _headers(owner["access_token"], owner["tenant_id"])
+    made = client.post("/settings/alerts/destinations", headers=headers, json={"name": "SOC", "kind": "email", "url": "soc@acme.ai"})
+    destination = made.json()["destination"]["id"]
+    for _ in range(alerts.EMAIL_TESTS_PER_HOUR):
+        queued = client.post(f"/settings/alerts/destinations/{destination}/test", headers=headers)
+        assert queued.status_code == 202, queued.text
+        assert queued.json()["queued"] is True
+    limited = client.post(f"/settings/alerts/destinations/{destination}/test", headers=headers)
+    assert limited.status_code == 429 and limited.headers.get("retry-after")
+
+
+def test_alert_emails_are_capped_per_workspace_an_hour(test_env, tmp_path, monkeypatch) -> None:  # noqa: F811 - the shared fixture
+    _mail_dir(tmp_path, monkeypatch)
+    monkeypatch.setattr(alerts, "EMAIL_ALERTS_PER_HOUR", 2)
+    monkeypatch.setattr(alerts, "RATE_LIMIT", 1000)
+    client = test_env["client"]
+    owner = _register_owner(client, email="mail-cap@acme.ai")
+    headers = _headers(owner["access_token"], owner["tenant_id"])
+    made = client.post("/settings/alerts/destinations", headers=headers, json={"name": "SOC", "kind": "email", "url": "soc@acme.ai"})
+    with test_env["SessionLocal"]() as db:
+        row = alerts.get_destination(db, owner["tenant_id"], made.json()["destination"]["id"])
+        outcomes = []
+        for index in range(3):
+            delivery = alerts.enqueue(db, row, events.test_alert(f"{row.name} {index}"))
+            delivery.is_test = False
+            outcomes.append(alerts.deliver_one(db, delivery, sender=lambda *a: (250, "")))
+            db.flush()
+    assert outcomes[:2] == ["delivered", "delivered"]
+    assert outcomes[2] == "pending"

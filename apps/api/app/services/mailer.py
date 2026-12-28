@@ -706,3 +706,67 @@ __all__ = [
     "test_connection",
     "verified",
 ]
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Alert e-mail policy (installation-wide, Settings → Email (SMTP), kept in email.json beside the server's settings):
+# which recipient domains alert e-mails may go to, and whether tenants other than the installation's may send alert
+# e-mail through this server at all. The environment can set both (ALERT_EMAIL_ALLOWED_DOMAINS, a comma list, and
+# ALERT_EMAIL_TENANTS=off); what is saved here wins.
+# ---------------------------------------------------------------------------------------------------------------------
+
+_DOMAIN = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
+def clean_domains(value: Any) -> list[str]:
+    items = value if isinstance(value, (list, tuple)) else str(value or "").replace(";", ",").split(",")
+    out: list[str] = []
+    for item in items:
+        domain = str(item or "").strip().lower().lstrip("@")
+        if not domain:
+            continue
+        if not _DOMAIN.match(domain):
+            raise MailError(f"“{plain(domain, 80)}” is not a domain name (example: acme.com).")
+        if domain not in out:
+            out.append(domain)
+    return out[:100]
+
+
+def alert_email_policy(directory: Path | None = None, env: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """{"allowedDomains": [...] (empty: any), "tenantsMayEmail": bool, "source": "settings" | "environment" | "default"}."""
+
+    import os
+
+    saved = read_saved(directory).get("alertEmail")
+    if isinstance(saved, dict):
+        try:
+            domains = clean_domains(saved.get("allowedDomains") or [])
+        except MailError:
+            domains = []
+        return {"allowedDomains": domains, "tenantsMayEmail": saved.get("tenantsMayEmail") is not False, "source": "settings"}
+    environ = env if env is not None else os.environ
+    raw_domains = str(environ.get("ALERT_EMAIL_ALLOWED_DOMAINS") or "").strip()
+    raw_tenants = str(environ.get("ALERT_EMAIL_TENANTS") or "").strip().lower()
+    try:
+        domains = clean_domains(raw_domains) if raw_domains else []
+    except MailError:
+        domains = []
+    if raw_domains or raw_tenants:
+        return {"allowedDomains": domains, "tenantsMayEmail": raw_tenants not in {"off", "false", "0", "no"}, "source": "environment"}
+    return {"allowedDomains": [], "tenantsMayEmail": True, "source": "default"}
+
+
+def save_alert_email_policy(*, allowed_domains: Any, tenants_may_email: bool, directory: Path | None = None) -> dict[str, Any]:
+    domains = clean_domains(allowed_domains)
+    saved = read_saved(directory)
+    saved["alertEmail"] = {"allowedDomains": domains, "tenantsMayEmail": bool(tenants_may_email)}
+    _write_saved(saved, directory)
+    return alert_email_policy(directory)
+
+
+def recipient_allowed(address: str, policy: Mapping[str, Any]) -> bool:
+    domains = list(policy.get("allowedDomains") or [])
+    if not domains:
+        return True
+    host = str(address or "").rsplit("@", 1)[-1].strip().lower()
+    return any(host == domain or host.endswith("." + domain) for domain in domains)

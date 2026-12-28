@@ -49,6 +49,9 @@ MAX_ATTEMPTS = len(BACKOFF_SECONDS) + 1
 #: Repeats within this window are grouped; no destination gets more than RATE_LIMIT messages in it.
 GROUP_WINDOW_SECONDS = 600
 RATE_LIMIT = 20
+#: E-mail through the installation's mail server, a tenant at a time: test e-mails, and alert e-mails, an hour.
+EMAIL_TESTS_PER_HOUR = 5
+EMAIL_ALERTS_PER_HOUR = 60
 #: A webhook receiver should refuse a timestamp older than this (said in the guide).
 REPLAY_WINDOW_SECONDS = 300
 SCAN_BATCH = 500
@@ -147,6 +150,38 @@ def _start_cursor(db: Session, chain: str) -> None:
         db.flush()
 
 
+def check_email_allowed(recipients: list[str], *, is_installation_tenant: bool) -> None:
+    """The installation's alert e-mail policy (Settings → Email (SMTP)): raises AlertConfigError with the sentence."""
+
+    from app.services import mailer
+
+    policy = mailer.alert_email_policy()
+    if not is_installation_tenant and not policy.get("tenantsMayEmail", True):
+        raise AlertConfigError("Alert e-mail is turned off for workspaces on this installation. Use Slack, Microsoft Teams or a webhook, or ask the installation's administrator.")
+    refused = [address for address in recipients if not mailer.recipient_allowed(address, policy)]
+    if refused:
+        raise AlertConfigError(f"Alert e-mails may only go to {', '.join(policy.get('allowedDomains') or [])} on this installation ({len(refused)} address{'es' if len(refused) != 1 else ''} outside).")
+
+
+def _is_installation(db: Session, tenant_id: str) -> bool:
+    return bool(tenant_id) and tenant_id == _installation_tenant(db)
+
+
+def _email_sent_last_hour(db: Session, tenant_id: str, at: datetime, *, tests: bool) -> int:
+    since = at - timedelta(hours=1)
+    query = (
+        select(func.count())
+        .select_from(AlertDelivery)
+        .join(AlertDestination, AlertDestination.id == AlertDelivery.destination_id)
+        .where(AlertDelivery.tenant_id == tenant_id, AlertDestination.kind == "email", AlertDelivery.is_test.is_(tests))
+    )
+    if tests:
+        query = query.where(AlertDelivery.created_at >= since)
+    else:
+        query = query.where(AlertDelivery.status == "delivered", AlertDelivery.delivered_at >= since)
+    return int(db.scalar(query) or 0)
+
+
 def create_destination(db: Session, *, tenant_id: str, body: Mapping[str, Any], by: str, is_installation_tenant: bool = False) -> tuple[AlertDestination, str]:
     """A new destination; returns it and, for a webhook, its signing secret (shown once)."""
 
@@ -159,6 +194,7 @@ def create_destination(db: Session, *, tenant_id: str, body: Mapping[str, Any], 
     url = str(body.get("url") or "").strip()
     if kind == "email":
         recipients = _clean_recipients(body.get("recipients") if body.get("recipients") is not None else url)
+        check_email_allowed(recipients, is_installation_tenant=is_installation_tenant)
         url = ", ".join(recipients)
     else:
         try:
@@ -189,7 +225,7 @@ def create_destination(db: Session, *, tenant_id: str, body: Mapping[str, Any], 
     return row, signing_secret
 
 
-def update_destination(db: Session, row: AlertDestination, body: Mapping[str, Any]) -> list[str]:
+def update_destination(db: Session, row: AlertDestination, body: Mapping[str, Any], *, is_installation_tenant: bool | None = None) -> list[str]:
     """Changes what was given; a new address replaces the old one (the old one is never shown). Returns what changed."""
 
     changed: list[str] = []
@@ -208,7 +244,10 @@ def update_destination(db: Session, row: AlertDestination, body: Mapping[str, An
     if str(body.get("url") or "").strip() or (row.kind == "email" and body.get("recipients") is not None):
         url = str(body.get("url") or "").strip()
         if row.kind == "email":
-            url = ", ".join(_clean_recipients(body.get("recipients") if body.get("recipients") is not None else url))
+            recipients = _clean_recipients(body.get("recipients") if body.get("recipients") is not None else url)
+            installation = _is_installation(db, row.tenant_id) if is_installation_tenant is None else is_installation_tenant
+            check_email_allowed(recipients, is_installation_tenant=installation)
+            url = ", ".join(recipients)
         else:
             try:
                 outbound.check_url(row.kind, url)
@@ -579,6 +618,24 @@ def deliver_one(db: Session, delivery: AlertDelivery, *, at: datetime | None = N
         if held is not None:
             delivery.next_attempt_at = held
             return delivery.status
+    if row.kind == "email":
+        # The installation's policy is checked again at sending time (it may have changed since the destination was
+        # saved), and a tenant's alert e-mails are capped an hour.
+        try:
+            recipients = [item.strip() for item in str(outbound.unseal(row.encrypted_secrets).get("url") or "").removeprefix("mailto:").split(",") if item.strip()]
+            check_email_allowed(recipients, is_installation_tenant=_is_installation(db, row.tenant_id))
+        except AlertConfigError as refusal:
+            delivery.attempts = int(delivery.attempts or 0) + 1
+            delivery.status = "failed"
+            delivery.next_attempt_at = None
+            delivery.last_error = events.safe_text(str(refusal), 300)
+            row.last_status, row.last_error, row.last_delivery_at = "failed", delivery.last_error, moment
+            return delivery.status
+        except Exception:  # noqa: BLE001, S110 - an unreadable address is reported by build_request below
+            pass
+        if not delivery.is_test and _email_sent_last_hour(db, row.tenant_id, moment, tests=False) >= EMAIL_ALERTS_PER_HOUR:
+            delivery.next_attempt_at = moment + timedelta(minutes=10)
+            return delivery.status
     try:
         url, body, headers = build_request(row, delivery.alert or {}, delivery_id=delivery.id, occurrences=int(delivery.occurrences or 1), at=moment)
     except Exception as error:  # noqa: BLE001 - an unreadable secret: said, never shown
@@ -635,9 +692,21 @@ def deliver_due(db: Session, *, at: datetime | None = None, sender: Sender | Non
     return outcome
 
 
-def send_test(db: Session, row: AlertDestination, *, sender: Sender | None = None) -> AlertDelivery:
-    """Send a test alert now (in the request: the person is waiting for it), recorded as a delivery."""
+class EmailTestLimit(AlertConfigError):
+    """Too many test e-mails from this workspace in the last hour."""
 
+
+def send_test(db: Session, row: AlertDestination, *, sender: Sender | None = None) -> AlertDelivery:
+    """Send a test alert, recorded as a delivery. Slack, Teams and webhooks now (the person is waiting for it); an
+    e-mail is queued for the alert worker (it goes out within a minute: SMTP can be slow), at most
+    EMAIL_TESTS_PER_HOUR a workspace an hour."""
+
+    if row.kind == "email":
+        if _email_sent_last_hour(db, row.tenant_id, events.now(), tests=True) >= EMAIL_TESTS_PER_HOUR:
+            raise EmailTestLimit(f"This workspace has sent {EMAIL_TESTS_PER_HOUR} test e-mails in the last hour. Try again later.")
+        delivery = enqueue(db, row, events.test_alert(row.name))
+        db.flush()
+        return delivery
     delivery = enqueue(db, row, events.test_alert(row.name))
     deliver_one(db, delivery, sender=sender)
     db.flush()
