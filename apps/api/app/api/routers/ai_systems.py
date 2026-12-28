@@ -204,12 +204,18 @@ def _to_ai_system_response(row: AISystem) -> AISystemResponse:
 def list_ai_systems(
     page: int = Query(1, ge=1, le=MAX_PAGE),
     page_size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
+    include_samples: bool = Query(False, description="Also list the built-in sample test target (the red team page asks for it)."),
     ctx: TenantContext = Depends(require_permission("discovery.view")),
     db: Session = Depends(get_db),
 ):
+    from app.services.sample_target import without_samples
+
+    query = select(AISystem).where(AISystem.tenant_id == ctx.tenant.id)
+    if not include_samples:
+        query = without_samples(query, AISystem)
     page_items, total, safe_page, safe_page_size = paginate_query(
         db,
-        select(AISystem).where(AISystem.tenant_id == ctx.tenant.id),
+        query,
         page=page,
         page_size=page_size,
         transform=lambda row: _to_ai_system_response(row),

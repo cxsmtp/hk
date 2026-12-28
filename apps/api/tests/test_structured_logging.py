@@ -247,7 +247,8 @@ def test_the_access_line_has_the_route_template_not_the_ids(client, caplog):
     record = records[0]
     assert record.route == "/ai-systems/{ai_system_id}"
     assert record.status == 401
-    assert record.tenant_id == "tenant-1"
+    # Unauthenticated: the X-Tenant-ID header as sent is never logged as the tenant (only the server-resolved one is).
+    assert getattr(record, "tenant_id", None) is None
     line = JsonFormatter().format(record)
     assert "9b7e4f0a-secret-looking-id" not in line
     assert "abcdefghijklmnopqrstuvwxyz" not in line

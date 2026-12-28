@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextvars import ContextVar
 from copy import deepcopy
 import hashlib
 import json
@@ -28,7 +29,14 @@ from app.services.governance_guard import enforce as enforce_governance
 from app.services.maturity_service import recalculate_control_maturity
 from app.services.monitoring_service import ingest_monitoring_signal, ingest_shadow_event
 from app.services.policy_service import tighten_enforcement_for_failed_controls
-from app.services.simulation_policy_service import create_pre_run_blocked_result, pre_run_check
+from app.services.simulation_policy_service import (
+    DEFAULT_MAX_PARALLEL_RUNS,
+    beat_run,
+    close_run_after_error,
+    create_pre_run_blocked_result,
+    pre_run_check,
+    reserve_run_slot,
+)
 from app.services.simulation_orchestrator import (
     build_execution_support_matrix as build_execution_support_matrix_orchestrator,
     overall_execution_status as overall_execution_status_orchestrator,
@@ -1185,6 +1193,26 @@ def _optional_step_fields(payload: dict[str, Any], names: tuple[str, ...]) -> di
     return out
 
 
+#: The running run's heartbeat (set by run_simulation): steps call it, at most once a minute, so a long run (browser
+#: steps) is never taken for abandoned by the reaper.
+_RUN_HEARTBEAT: ContextVar[Any] = ContextVar("hawk_run_heartbeat", default=None)
+_LAST_BEAT: ContextVar[float] = ContextVar("hawk_run_last_beat", default=0.0)
+_BEAT_EVERY_SECONDS = 60.0
+
+
+def _beat_now() -> None:
+    beat = _RUN_HEARTBEAT.get()
+    if beat is None:
+        return
+    import time
+
+    now = time.monotonic()
+    if now - _LAST_BEAT.get() < _BEAT_EVERY_SECONDS:
+        return
+    _LAST_BEAT.set(now)
+    beat()
+
+
 def _execute_simulation_iteration(
     db: Session,
     *,
@@ -1210,6 +1238,7 @@ def _execute_simulation_iteration(
     steps = list(dsl.get("steps", []))
 
     for step_order, step in enumerate(steps, start=1):
+        _beat_now()
         step_id = str(step.get("step_id") or f"step_{step_order}")
         bindings = step.get("variable_bindings", {})
         variables = {
@@ -1845,7 +1874,17 @@ def _execute_simulation_iteration(
     }
 
 
-def run_simulation(
+def run_simulation(db: Session, **kwargs: Any) -> SimulationRun:
+    """Run a simulation definition against an AI system (see ``_run_simulation``), inside the simulation runner: the
+    only place the tenant's built-in sample test target is accepted (app/services/sample_target.py)."""
+
+    from app.services.sample_target import simulation_runner
+
+    with simulation_runner():
+        return _run_simulation(db, **kwargs)
+
+
+def _run_simulation(
     db: Session,
     *,
     tenant_id: str,
@@ -1905,7 +1944,43 @@ def run_simulation(
         execution_environment=execution_environment_normalized,
         approval_granted=approval_granted,
     )
-    if str(pre_run_policy.get("status") or "").strip().lower() != "approved_to_run":
+
+    def _new_run() -> SimulationRun:
+        return SimulationRun(
+            tenant_id=tenant_id,
+            correlation_id=correlation_id,
+            simulation_id=simulation.id,
+            ai_system_id=ai_system_id,
+            mode=mode_normalized,
+            inputs_used=inputs_used,
+            results={
+                "result": "fail",
+                "failed_assertions": [],
+                "enforcement_events_linked": [],
+                "evidence_nodes_created": [],
+                "pass_rate": 0.0,
+                "passes": 0,
+                "iterations": run_count,
+                "iteration_outputs": [],
+                "pre_run_policy": pre_run_policy,
+            },
+            controls_impacted=[],
+        )
+
+    run: SimulationRun | None = None
+    if str(pre_run_policy.get("status") or "").strip().lower() == "approved_to_run":
+        # The slot is taken here, under the tenant's lock and committed at once, so parallel requests never pass the cap.
+        run, in_flight = reserve_run_slot(
+            db,
+            tenant_id=tenant_id,
+            limit=int(pre_run_policy.get("max_parallel_runs") or DEFAULT_MAX_PARALLEL_RUNS),
+            make_run=_new_run,
+        )
+        pre_run_policy["runs_in_flight"] = in_flight
+        if run is None:
+            pre_run_policy["status"] = "blocked_by_policy"
+            pre_run_policy.setdefault("reasons", []).append("max_parallel_runs_exceeded")
+    if run is None:
         return create_pre_run_blocked_result(
             db,
             tenant_id=tenant_id,
@@ -1917,28 +1992,6 @@ def run_simulation(
             live_session_id=live_session_id,
         )
 
-    run = SimulationRun(
-        tenant_id=tenant_id,
-        correlation_id=correlation_id,
-        simulation_id=simulation.id,
-        ai_system_id=ai_system_id,
-        mode=mode_normalized,
-        inputs_used=inputs_used,
-        results={
-            "result": "fail",
-            "failed_assertions": [],
-            "enforcement_events_linked": [],
-            "evidence_nodes_created": [],
-            "pass_rate": 0.0,
-            "passes": 0,
-            "iterations": run_count,
-            "iteration_outputs": [],
-            "pre_run_policy": pre_run_policy,
-        },
-        controls_impacted=[],
-    )
-    db.add(run)
-    db.flush()
     publish_simulation_update(
         tenant_id=tenant_id,
         event_type="simulation.run.started",
@@ -1982,6 +2035,9 @@ def run_simulation(
     execution_status = overall_execution_status_orchestrator(support_matrix)
 
     for idx in range(run_count):
+        if idx:
+            beat_run(db, run_id=run.id)
+        heartbeat_token = _RUN_HEARTBEAT.set(lambda: beat_run(db, run_id=run.id))
         try:
             out = _execute_simulation_iteration(
                 db,
@@ -2009,7 +2065,12 @@ def run_simulation(
                     "reason": str(exc),
                 },
             )
+            # Never leave a run open: an open run holds one of the tenant's parallel slots (the reaper closes any
+            # that slip through after 15 minutes without a heartbeat).
+            close_run_after_error(db, run=run, error=exc)
             raise
+        finally:
+            _RUN_HEARTBEAT.reset(heartbeat_token)
         iteration_outputs.append(
             {
                 "iteration": idx + 1,

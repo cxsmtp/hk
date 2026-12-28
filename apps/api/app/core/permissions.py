@@ -105,6 +105,9 @@ PERMISSIONS: tuple[Permission, ...] = (
     _p("integrations.operate", "Gateway & integrations", "Use Checkmarx One", "Enforce policy and generate reports with Checkmarx One.", OPERATE),
     _p("integrations.review", "Gateway & integrations", "Review the Checkmarx One trail", "The Checkmarx One audit trail (owners, admins and auditors).", REVIEW),
     _p("integrations.manage", "Gateway & integrations", "Manage Checkmarx One", "Trigger scans, remediate and pull all data.", MANAGE),
+    # ---- Deceive (HK-00.03.82) --------------------------------------------------------------------------------------
+    _p("deception.view", "Deceive", "See decoys and their hits", "Decoy MCP tools and credentials, every touch with the identities it was tied to, and the allowlist.", INSPECT),
+    _p("deception.manage", "Deceive", "Manage decoys", "Create, change, place, rotate and retire decoys, and change the allowlist of authorised testers.", MANAGE),
     # ---- Evidence ---------------------------------------------------------------------------------------------------
     _p("evidence.view", "Evidence", "See evidence", "Evidence overview, the trust center and continuous assurance.", VIEW),
     _p("evidence.export", "Evidence", "Verify and export evidence", "The automated auditor: snapshots, exports, conflicts and challenges; the trust center's maturity and audit logs.", REVIEW),
@@ -119,6 +122,7 @@ PERMISSIONS: tuple[Permission, ...] = (
     _p("teams.manage", "Administration", "Manage teams", "Create, rename, move and remove teams and choose their leaders.", MANAGE),
     _p("scope.all", "Administration", "See every team", "Every team and the people in it, whatever team they are in.", MANAGE),
     _p("audit.view", "Administration", "See the audit log", "Who signed in, who changed what, the user activity log and the connector API activity.", REVIEW),
+    _p("logs.download", "Administration", "Download logs", "Download the last 1 to 15 days of Hawk AI's logs (API, worker, migrations, errors, updater, watchdog) and the audit log as one .zip, for troubleshooting. Secrets are removed. Owners, admins and any role given it.", MANAGE),
     _p("audit.export", "Administration", "Export the audit log", "Download the audit log, the activity log and the connector API activity (CSV, JSON Lines).", REVIEW),
     _p("quickscan.run", "Administration", "Run the AI Exposure QuickScan", "Run the QuickScan of the tenant's AI exposure and apply its \"Fix now\" actions (each fix also needs the permission of what it changes: discovery.manage to block an app, policies.manage to enforce a data policy).", MANAGE),
     _p("quickscan.read", "Administration", "Read QuickScan reports", "See QuickScan runs, their scores and findings, compare runs and export the report (owners, admins and auditors).", REVIEW),

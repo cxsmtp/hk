@@ -562,7 +562,9 @@ def _gateway(c: Context) -> Result:
 def _inventory(c: Context) -> Result:
     from app.db.models.ai_system import AISystem
 
-    query = select(AISystem)
+    from app.services.sample_target import without_samples
+
+    query = without_samples(select(AISystem), AISystem)
     if c.tenant_id:
         query = query.where(AISystem.tenant_id == c.tenant_id)
     systems = c.db.scalars(query).all()
@@ -853,7 +855,9 @@ def _output_guardrails(c: Context) -> Result:
     from app.db.models.ai_system import AISystem
     from app.db.models.output_guardrails import OutputCheckResult, OutputGuardrailProfile
 
-    systems = select(AISystem.id)
+    from app.services.sample_target import without_samples
+
+    systems = without_samples(select(AISystem.id), AISystem)
     profiles = select(OutputGuardrailProfile.ai_system_id).where(OutputGuardrailProfile.enabled.is_(True))
     checks = select(func.count()).select_from(OutputCheckResult).where(OutputCheckResult.created_at >= c.now - dt.timedelta(days=OUTPUT_CHECKS_WITHIN_DAYS))
     if c.tenant_id:

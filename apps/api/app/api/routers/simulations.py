@@ -563,6 +563,80 @@ def bootstrap_initial_real_seed_pack(
     return summary
 
 
+#: The built-in sample AI system the "Run first safe test" button can use when no AI system is registered yet. It is
+#: marked as a sample everywhere it is shown and only ever receives the deterministic, in-process safe tests.
+SAFE_TEST_TARGET_NAME = "Hawk AI sample test target (sample)"
+
+
+@router.post("/safe-test-target")
+def ensure_safe_test_target(
+    ctx: TenantContext = Depends(require_permission("simulations.manage")),
+    db: Session = Depends(get_db),
+):
+    """The tenant's sample AI system for safe tests: one per tenant (made under a lock on the tenant's row, so parallel
+    clicks never make two), in the SAMPLE state (never approved, never compliant), left out of the inventory, the
+    compliance checks and the dashboard, and refused by governance and the gateway outside the simulation runner
+    (app/services/sample_target.py). Its creation is in the audit log."""
+
+    from app.services import sample_target
+
+    with sample_target.creation_lock(db, ctx.tenant.id):
+        return _ensure_sample_target(db, ctx)
+
+
+def _ensure_sample_target(db: Session, ctx: TenantContext) -> dict:
+    from app.db.models.ai_system import AISystem
+    from app.services import sample_target
+
+    existing = next(
+        (
+            row
+            for row in db.scalars(select(AISystem).where(AISystem.tenant_id == ctx.tenant.id, AISystem.name == SAFE_TEST_TARGET_NAME).order_by(AISystem.created_at.asc()))
+            if sample_target.is_sample_target(row)
+        ),
+        None,
+    )
+    if existing is not None:
+        db.rollback()
+        return {"id": existing.id, "name": existing.name, "created": False, "sample": True}
+    row = AISystem(
+        tenant_id=ctx.tenant.id,
+        name=SAFE_TEST_TARGET_NAME,
+        description="A built-in sample AI system for Hawk AI's deterministic safe tests. It is not a real system and serves no traffic: only the red team's safe tests use it.",
+        risk_tier="low",
+        status=sample_target.SAMPLE_STATUS,
+        metadata_json={
+            "sample_target": True,
+            "asset_type": "sample",
+            "governance_state": sample_target.SAMPLE_GOVERNANCE_STATE,
+            "lifecycle_state": sample_target.SAMPLE_GOVERNANCE_STATE,
+            "compliance_state": "NOT_APPLICABLE",
+            "ownership_state": "UNASSIGNED",
+        },
+    )
+    db.add(row)
+    db.flush()
+    write_audit_log(
+        db,
+        tenant_id=ctx.tenant.id,
+        actor_user_id=ctx.user.id if ctx.user else None,
+        actor_type="human",
+        action="simulation.safe_test_target.created",
+        resource_type="ai_system",
+        resource_id=row.id,
+        payload={
+            "outcome": "changed",
+            "reason": "The built-in sample test target was added for the red team's safe tests (state SAMPLE: not approved, not in the inventory, refused outside simulations).",
+            "name": row.name,
+            "sample": True,
+            "governance_state": sample_target.SAMPLE_GOVERNANCE_STATE,
+            "status": sample_target.SAMPLE_STATUS,
+        },
+    )
+    db.commit()
+    return {"id": row.id, "name": row.name, "created": True, "sample": True}
+
+
 @router.get("/packs", response_model=ListEnvelope[SimulationPackResponse])
 def list_simulation_packs(
     page: int = Query(1, ge=1, le=MAX_PAGE),

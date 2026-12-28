@@ -14,7 +14,8 @@ async function loadLicence() {
 
 test("each module owns its console pages; other pages are always open", async () => {
   const { moduleForConsolePath, moduleLicensed, LICENCE_MODULES } = await loadLicence();
-  assert.deepEqual(LICENCE_MODULES.map((m) => m.id), ["discover", "browser", "govern", "gateway", "redteam"]);
+  assert.deepEqual(LICENCE_MODULES.map((m) => m.id), ["discover", "browser", "govern", "gateway", "redteam", "deceive"]);
+  assert.equal(moduleForConsolePath("/deception"), "deceive");
   assert.equal(moduleForConsolePath("/discovery/assets"), "discover");
   assert.equal(moduleForConsolePath("/quickscan"), "discover");
   assert.equal(moduleForConsolePath("/interaction-security"), "browser");
@@ -45,7 +46,7 @@ test("the licensed users' banner: near, in grace, over", async () => {
   assert.equal(usageLine({ ...base, cap: null, used: 12 }), "12 people used AI through Hawk AI in the last 30 days · no cap on licensed users");
   assert.equal(graceLine(base), "");
   assert.match(graceLine({ ...grace, extra: 5 }), /^In the grace period since 1 Jan 2027, 10:00 UTC, until 8 Jan 2027, 10:00 UTC: 3 over the licence/);
-  assert.equal(modulesLine({ discover: true, browser: false, govern: true, gateway: false, redteam: true }), "Discover, Govern, Red team & assurance on · Browser protection, AI gateway off");
+  assert.equal(modulesLine({ discover: true, browser: false, govern: true, gateway: false, redteam: true, deceive: false }), "Discover, Govern, Red team & assurance on · Browser protection, AI gateway, Deceive off");
 });
 
 test("the console greys modules not licensed, explains their pages, and Settings → Licence shows modules and licensed users", () => {

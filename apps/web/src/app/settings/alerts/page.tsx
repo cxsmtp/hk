@@ -19,6 +19,7 @@ const ADDRESS_HELP: Record<string, string> = {
   slack: "The incoming webhook address from your Slack app (https://hooks.slack.com/services/…).",
   teams: "The address of a Teams workflow that posts an Adaptive Card to a channel (Workflows → “Post to a channel when a webhook request is received”).",
   webhook: "Any HTTPS address you run. Each request is signed with HMAC-SHA256; the signing secret is shown once.",
+  email: "One or more email addresses, separated by commas. Sent through Settings → Email (SMTP): set it up and send its test email first.",
 };
 
 /**
@@ -74,6 +75,14 @@ export default function AlertDestinationsPage() {
                 <button type="button" className="sm" onClick={() => setSecret(null)}>
                   I have copied it
                 </button>
+              </div>
+            </div>
+          ) : null}
+          {view?.sender && !view.sender.running && view.destinations.length ? (
+            <div className="panel" data-ui="alert-sender-stopped">
+              <div className="empty">
+                <b>Alerts are not being sent.</b> {view.sender.message}
+                {view.sender.lastRunAt ? <span className="muted"> Last run: {when(view.sender.lastRunAt)}.</span> : null}
               </div>
             </div>
           ) : null}
@@ -349,8 +358,8 @@ function AddDestination({ view, reload, onSecret }: { view: AlertsView; reload: 
           <SeverityPicker view={view} value={severity} setValue={setSeverity} />
         </div>
         <label className="f">
-          Address
-          <input value={url} onChange={(e) => setUrl(e.target.value)} type="url" required autoComplete="off" placeholder="https://" />
+          {kind === "email" ? "Recipients" : "Address"}
+          <input value={url} onChange={(e) => setUrl(e.target.value)} type={kind === "email" ? "text" : "url"} required autoComplete="off" placeholder={kind === "email" ? "security@example.com, soc@example.com" : "https://"} />
         </label>
         <p className="muted small">
           {ADDRESS_HELP[kind]} The address is kept encrypted and shown shortened. Step by step: the <a href="https://docs.cyquake.com/t/alerts-and-siem" target="_blank" rel="noopener noreferrer">Knowledge Center</a>.

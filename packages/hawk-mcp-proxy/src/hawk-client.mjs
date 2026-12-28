@@ -72,6 +72,19 @@ export class HawkGatewayClient {
     return this.#post("/gateway/mcp/tools/scan", payload, options);
   }
 
+  /**
+   * Hawk AI Deceive: POST /deception/mcp/decoys, the decoy tools to add for this MCP server ({decoys: [...]}).
+   * Empty without the Deceive licence (403 module_not_licensed): the proxy then adds none.
+   */
+  decoyTools({ mcpServerId } = {}, options = {}) {
+    return this.#post("/deception/mcp/decoys", { mcp_server_id: String(mcpServerId || "").slice(0, 256) }, options);
+  }
+
+  /** Hawk AI Deceive: POST /deception/mcp/hits, an agent called a decoy tool (its arguments only as a digest). */
+  reportDecoyHit(payload, options = {}) {
+    return this.#post("/deception/mcp/hits", payload, options);
+  }
+
   /** POST /gateway/mcp/sessions/open: a persisted MCP session bound to the agent and its capability token. */
   openSession(payload) {
     return this.#post("/gateway/mcp/sessions/open", payload);

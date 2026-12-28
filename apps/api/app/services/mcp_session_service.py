@@ -215,6 +215,7 @@ def open_mcp_session(
     expires_minutes: int,
     session_context: dict[str, Any] | None = None,
     now: datetime | None = None,
+    app_key_prefix: str = "",
 ) -> AISession:
     issued_at = _utc(now or datetime.now(timezone.utc))
     governance = enforce_governance(
@@ -243,6 +244,14 @@ def open_mcp_session(
         )
     )
     if token is None:
+        # A decoy capability token (Hawk AI Deceive) is refused like any unknown token; its use is recorded.
+        from app.services import deception_service
+
+        # The caller's own authenticated identity only: the agent id it sent is not verified here, so it is not kept.
+        deception_service.note_credential_attempt(
+            db, kind="capability_token", raw_secret=raw_capability_token, channel="capability_token.mcp_session",
+            tenant_id=tenant_id, user_id=user_id, caller_key_prefix=app_key_prefix,
+        )
         raise MCPSessionAuthorityError("mcp_session_token_not_found")
     if token.revoked_at is not None:
         raise MCPSessionAuthorityError("mcp_session_token_revoked")

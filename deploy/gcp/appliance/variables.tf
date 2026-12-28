@@ -35,7 +35,7 @@ variable "private_gate" {
 
 variable "hawk_version" {
   type    = string
-  default = "0.3.80"
+  default = "0.3.83"
 }
 
 variable "machine_type" {

@@ -107,7 +107,10 @@ export function mapEvidenceRiverEvents(items: ActivityItem[] = [], limit = 12): 
         evidenceState: proof,
         summary: `${application} · ${action}`,
         traceHref: item.action_trace_url || item.trace_url || null,
-        evidenceHref: proof === "verified" ? (item.finding_traceability_url || item.action_trace_url || item.trace_url || null) : null,
+        // "Open evidence" opens the Evidence page on this event's finding, so what the Overview calls linked evidence is listed there.
+        evidenceHref: proof === "verified"
+          ? (item.finding_id ? `/evidence?finding_id=${encodeURIComponent(item.finding_id)}` : (item.finding_traceability_url || item.action_trace_url || item.trace_url || null))
+          : null,
         findingHref: item.finding_url || (item.finding_id ? `/discovery/findings/${encodeURIComponent(item.finding_id)}` : null),
       } satisfies EvidenceRiverEvent;
     });

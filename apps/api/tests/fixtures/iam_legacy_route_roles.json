@@ -621,5 +621,7 @@
 {"method":"GET","path":"/users/{user_id}","checks":[{"min_role":"viewer","allow_list":null}],"endpoint":"app.api.routers.activity_audit.get_user_registry"},
 {"method":"POST","path":"/users/{user_id}/block","checks":[{"min_role":"operator","allow_list":null}],"endpoint":"app.api.routers.activity_audit.block_user_registry"},
 {"method":"POST","path":"/users/{user_id}/enforce-policy","checks":[{"min_role":"operator","allow_list":null}],"endpoint":"app.api.routers.activity_audit.enforce_policy_for_user"},
-{"method":"GET","path":"/users/{user_id}/timeline","checks":[{"min_role":"viewer","allow_list":null}],"endpoint":"app.api.routers.activity_audit.user_timeline"}
+{"method":"GET","path":"/users/{user_id}/timeline","checks":[{"min_role":"viewer","allow_list":null}],"endpoint":"app.api.routers.activity_audit.user_timeline"},
+{"method":"GET","path":"/logs/download","checks":[{"min_role":"admin","allow_list":null}],"endpoint":"app.api.routers.logs.download_logs"},
+{"method":"GET","path":"/logs/options","checks":[{"min_role":"admin","allow_list":null}],"endpoint":"app.api.routers.logs.log_options"}
 ]

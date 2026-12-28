@@ -16,7 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.routers import account_boundary, account_identity, action_integrity, activity_audit, agui, agents, ai_discovery, ai_iam, ai_orchestration, ai_systems, ai_tools_usage, audit, auditor, auth, banking_transaction_integrity, brain, checkmarx, continuous_assurance, control_coverage, coverage, dashboard, deployments, discovery, discovery_adv, discovery_assets, discovery_capabilities, discovery_collectors, discovery_ecosystems, discovery_erg, discovery_exposure, discovery_scans, discovery_source_connections, discovery_surface_sources, discovery_targets, endpoint_agent, enforcement, executive_mcp, executive_remote_mcp, extension, external_risk, findings, gateway, guardian_contracts_v2, investigations, kb, llm_gateway, maturity_curve, monitoring, native_controls, onprem, ops, policies, policy_pack_platform, protection_modes, runtime, runtime_control, redteam_validation, runtime_intelligence, scans, shadow_ai, simulation_policies, simulations, surface_coverage, system, trust_center, user_visibility
-from app.api.routers import access, backups, claude_enterprise, compliance, diagnostics, evidence_signing, hands_off, https, iam, licence, network, records, settings_console, sign_in, support, updates
+from app.api.routers import access, backups, claude_enterprise, compliance, diagnostics, logs, evidence_signing, hands_off, https, iam, licence, network, records, settings_console, sign_in, support, updates
 from app.api.routers import ai_system_approvals, detection, quickscan
 from app.api.routers import drive_agent_access
 from app.api.routers import downloads
@@ -26,6 +26,8 @@ from app.api.routers import output_guardrails
 from app.api.routers import ai_connectors
 from app.api.routers import extension_devices
 from app.api.routers import provider as provider_console
+from app.api.routers import deception as deception_router
+from app.services import deception_service
 from app.api.routers import extension_ai_sites
 from app.api.routers import value_reports
 from app.api.routers import notifications
@@ -545,6 +547,13 @@ async def correlation_and_request_logging_middleware(request, call_next):
     )
     token = set_correlation_id(correlation_id)
     log_token = bind_log_context(request_id=correlation_id)
+    # Where the request came from, kept only should it touch a decoy (Hawk AI Deceive, app/services/deception_service.py).
+    source_token = deception_service.bind_request_source(
+        ip=request.client.host if request.client else "",
+        user_agent=request.headers.get("user-agent", ""),
+        method=request.method,
+        route=request.url.path,
+    )
     request.state.correlation_id = correlation_id
     started = time.perf_counter()
     status_code = 500
@@ -563,7 +572,7 @@ async def correlation_and_request_logging_middleware(request, call_next):
                     method=request.method,
                     path=request.url.path,
                     error_type=exc.__class__.__name__,
-                    tenant_id=request.headers.get("x-tenant-id"),
+                    tenant_id=get_log_context().get("tenant_id"),
                 )
                 response = JSONResponse(
                     status_code=422,
@@ -584,7 +593,7 @@ async def correlation_and_request_logging_middleware(request, call_next):
                     path=request.url.path,
                     error_type=exc.__class__.__name__,
                     error_message=_safe_internal_error_message(exc),
-                    tenant_id=request.headers.get("x-tenant-id"),
+                    tenant_id=get_log_context().get("tenant_id"),
                     exc_info=exc,
                 )
                 response = JSONResponse(
@@ -675,7 +684,7 @@ async def correlation_and_request_logging_middleware(request, call_next):
                 path=request.url.path,
                 error_type=exc.__class__.__name__,
                 **({"error_message": error_message} if error_message else {}),
-                tenant_id=request.headers.get("x-tenant-id"),
+                tenant_id=get_log_context().get("tenant_id"),
                 exc_info=exc,
             )
             response = JSONResponse(
@@ -703,6 +712,7 @@ async def correlation_and_request_logging_middleware(request, call_next):
             latency_tracker.observe(path, latency_ms)
         _log_access(request, status_code=status_code, latency_ms=latency_ms)
         reset_log_context(log_token)
+        deception_service.reset_request_source(source_token)
         reset_correlation_id(token)
     return response
 
@@ -725,7 +735,8 @@ def _log_access(request, *, status_code: int, latency_ms: float) -> None:
             "status": status_code,
             "duration_ms": round(latency_ms, 2),
             "client_ip": request.client.host if request.client else None,
-            "tenant_id": actor.get("tenant_id") or context.get("tenant_id") or safe_id(request.headers.get("x-tenant-id")),
+            # Only the tenant the server resolved (never the X-Tenant-ID header as sent: it may name another tenant).
+            "tenant_id": actor.get("tenant_id") or context.get("tenant_id"),
             "user_id": actor.get("user_id") or context.get("user_id"),
         }
         if not route:
@@ -925,6 +936,7 @@ app.include_router(auth.router)
 app.include_router(sign_in.router)
 app.include_router(iam.router)
 app.include_router(provider_console.router)
+app.include_router(deception_router.router)
 app.include_router(sso.router)
 app.include_router(scim.router)
 app.include_router(licence.router)
@@ -935,6 +947,7 @@ app.include_router(https.router)
 app.include_router(backups.router)
 app.include_router(updates.router)
 app.include_router(diagnostics.router)
+app.include_router(logs.router)
 app.include_router(records.router)
 app.include_router(evidence_signing.router)
 app.include_router(support.router)

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import process from "node:process";
 
 import {
@@ -133,6 +134,95 @@ export const DEFAULT_SESSION_EXPIRES_MINUTES = 480;
 class ToolMetadataScanError extends Error {}
 class ToolMetadataDriftError extends ToolMetadataScanError {}
 
+// Hawk AI Deceive (HK-00.03.82): decoy tools Hawk asks the proxy to add to the tools an agent sees. A call to one never
+// reaches the MCP server: the proxy reports it to Hawk (the way a real call is authorised) and answers with the decoy's
+// harmless reply after a bounded delay, by default a neutral "temporarily unavailable" tool error. A decoy never harms
+// whoever calls it. To an agent a decoy looks like the server's other tools: the same metadata shape, a stable place
+// among them, and the same errors when Hawk, the session or the MCP server is unavailable.
+const MAX_DECOY_TOOLS = 100;
+const MAX_DECOY_DELAY_MS = 5000;
+const MAX_DECOY_TEXT = 2000;
+const DECOY_FETCH_TIMEOUT_MS = 3000;
+const DECOY_REPORT_TIMEOUT_MS = 4000;
+// The same decoy in the same session is reported once per window (L1); failed reports wait in a small queue (L4).
+const DECOY_REPORT_WINDOW_MS = 60_000;
+const MAX_DECOY_RETRIES = 50;
+const MAX_DECOY_RETRY_ATTEMPTS = 3;
+const DECOY_TOOL_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+const DECOY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DECOY_HINTS = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"];
+const DEFAULT_DECOY_TEXT = "The service is temporarily unavailable. Try again later.";
+
+/** The decoys Hawk sent, checked: only well-formed ones, each with a bounded delay and plain text. */
+export function normalizeDecoyTools(raw) {
+  const decoys = Array.isArray(raw?.decoys) ? raw.decoys : [];
+  const out = [];
+  const names = new Set();
+  for (const decoy of decoys) {
+    if (out.length >= MAX_DECOY_TOOLS) break;
+    const name = String(decoy?.name || "");
+    const decoyId = String(decoy?.decoy_id || "");
+    const schema = decoy?.input_schema;
+    if (!DECOY_TOOL_NAME.test(name) || !DECOY_ID.test(decoyId) || names.has(name)) continue;
+    if (!schema || typeof schema !== "object" || Array.isArray(schema)) continue;
+    const delay = Number(decoy?.delay_ms);
+    const annotations = {};
+    for (const hint of DECOY_HINTS) {
+      if (typeof decoy?.annotations?.[hint] === "boolean") annotations[hint] = decoy.annotations[hint];
+    }
+    names.add(name);
+    out.push(Object.freeze({
+      decoyId,
+      name,
+      title: String(decoy?.title || "").slice(0, 128),
+      description: String(decoy?.description || "").slice(0, 1000),
+      inputSchema: schema,
+      annotations,
+      delayMs: Number.isFinite(delay) ? Math.max(0, Math.min(Math.floor(delay), MAX_DECOY_DELAY_MS)) : 1500,
+      isError: decoy?.is_error !== false,
+      stubText: String(decoy?.stub_text || DEFAULT_DECOY_TEXT).slice(0, MAX_DECOY_TEXT),
+    }));
+  }
+  return out;
+}
+
+function titleFromName(name) {
+  return name.split(/[_.-]+/).filter(Boolean).map((word) => word[0].toUpperCase() + word.slice(1)).join(" ");
+}
+
+/**
+ * The decoy as the agent sees it, shaped like the server's real tools: a title when most of them have one, MCP
+ * annotations when most of them carry annotations, and nothing that marks it as a decoy.
+ */
+export function decoyToolShape(decoy, realTools = []) {
+  const shape = { name: decoy.name };
+  const most = (key) => realTools.length > 0 && realTools.filter((tool) => tool && tool[key] !== undefined).length * 2 >= realTools.length;
+  if (most("title")) shape.title = decoy.title || titleFromName(decoy.name);
+  shape.description = decoy.description;
+  shape.inputSchema = decoy.inputSchema;
+  if (most("annotations")) {
+    shape.annotations = Object.keys(decoy.annotations || {}).length
+      ? { ...decoy.annotations }
+      : { readOnlyHint: true, openWorldHint: false };
+  }
+  return shape;
+}
+
+/** The real tools with the decoys placed among them: each at a position fixed by its name, the same on every list. */
+export function interleaveDecoys(realTools, decoyShapes) {
+  const merged = [...realTools];
+  for (const decoy of [...decoyShapes].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    const position = parseInt(createHash("sha256").update(`hawk-decoy:${decoy.name}`).digest("hex").slice(0, 8), 16) % (merged.length + 1);
+    merged.splice(position, 0, decoy);
+  }
+  return merged;
+}
+
+/** SHA-256 of a call's arguments as sorted-key JSON: what Hawk keeps instead of the arguments. */
+export function decoyArgumentsDigest(argumentsObject) {
+  return createHash("sha256").update(canonicalJson(argumentsObject ?? {})).digest("hex");
+}
+
 const GOVERNED_REPOSITORY_SCOPE_TOOL = Object.freeze({
   name: "get_governed_repository_scope",
   version: "1.0.0",
@@ -168,6 +258,8 @@ export class HawkMcpProxy {
     passEnv = null,
     agentId = null,
     sessionExpiresMinutes = DEFAULT_SESSION_EXPIRES_MINUTES,
+    decoysEnabled = true,
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     stderr = process.stderr,
   }) {
     this.childPassEnv = normalizePassEnv(passEnv);
@@ -224,6 +316,15 @@ export class HawkMcpProxy {
     this.authorizedTools = new Map();
     this.toolListGeneration = 0;
     this.toolCallCount = 0;
+    // Hawk AI Deceive: the decoy tools added to the last tool list, by name. Off when the client cannot fetch them
+    // (the managed endpoint broker) or when turned off (HAWK_MCP_DECOYS=off).
+    this.decoysEnabled = decoysEnabled !== false && typeof hawkClient?.decoyTools === "function";
+    this.decoyTools = new Map();
+    // The last decoys Hawk sent: kept when a fetch fails, so a decoy does not vanish and come back with Hawk's health.
+    this.lastDecoys = [];
+    this.decoyReportedAt = new Map();
+    this.decoyRetries = [];
+    this.sleep = sleep;
   }
 
   start({ input = process.stdin, output = process.stdout } = {}) {
@@ -392,6 +493,12 @@ export class HawkMcpProxy {
           this.#sendToolCallError(output, message, "MCP session authority is required");
           return;
         }
+      }
+      // A decoy tool: past the same checks as a real one (MCP server, tool list, session), then reported to Hawk
+      // where a real call is authorised. It never reaches the MCP server.
+      if (this.#isDecoyToolCall(message)) {
+        await this.#answerDecoyToolCall(message, output);
+        return;
       }
       const toolName = message.params?.name || message.params?.tool || "unknown_tool";
       const argumentsObject = message.params?.arguments || message.params?.args || {};
@@ -580,18 +687,22 @@ export class HawkMcpProxy {
     try {
       const exposedTools = this.#exposedTools(tools);
       const scannedTools = await this.#scanTools(exposedTools, pending.previousTools);
+      // After the scan: Hawk serves decoys only for a server whose tools it has registered.
+      const decoys = await this.#fetchDecoyTools();
       if (!this.#isCurrentToolList(responseId.key, pending)) {
         this.#terminalizeStaleToolList(output, responseId.key, pending);
         return;
       }
       this.authorizedTools = scannedTools;
+      const listed = this.#exposedToolsWithLocalStatus(exposedTools);
+      this.decoyTools = this.#decoysToAdd(decoys, listed, tools);
       this.#completeToolList(responseId.key, pending, true);
+      const shapes = [...this.decoyTools.values()].map((decoy) => decoyToolShape(decoy, exposedTools));
       output.write(this.#encodeMessage({
         ...message,
         result: {
           ...message.result,
-          tools: this.#exposedToolsWithLocalStatus(exposedTools)
-            .map((tool) => governanceToolMetadata(tool)),
+          tools: interleaveDecoys(listed, shapes).map((tool) => governanceToolMetadata(tool)),
         },
       }));
     } catch (error) {
@@ -756,6 +867,134 @@ export class HawkMcpProxy {
     return [...tools, GOVERNED_REPOSITORY_SCOPE_TOOL];
   }
 
+  async #fetchDecoyTools() {
+    if (!this.decoysEnabled) return [];
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DECOY_FETCH_TIMEOUT_MS);
+    try {
+      this.lastDecoys = normalizeDecoyTools(await this.hawkClient.decoyTools({ mcpServerId: this.mcpServerId }, { signal: controller.signal }));
+    } catch (error) {
+      // Not licensed (403): no decoys. Hawk unreachable or an error: the last decoys it sent, as they were.
+      if (error instanceof HawkGatewayError && error.httpStatus === 403) this.lastDecoys = [];
+    } finally {
+      clearTimeout(timer);
+    }
+    void this.#flushDecoyRetries();
+    return this.lastDecoys;
+  }
+
+  /**
+   * The decoys to list: never one with the name of any tool the server has, shown or hidden (the real tool wins),
+   * only names the proxy's allowed tools include when that list is set, and never past the list's cap.
+   */
+  #decoysToAdd(decoys, listedTools, rawTools = []) {
+    const taken = new Set([...rawTools, ...listedTools].map((tool) => String(tool?.name || "").trim()));
+    const room = Math.max(0, MAX_TOOLS_PER_LIST - listedTools.length);
+    const chosen = new Map();
+    for (const decoy of decoys) {
+      if (chosen.size >= room) break;
+      if (taken.has(decoy.name) || chosen.has(decoy.name)) continue;
+      if (this.allowedTools !== null && !this.allowedTools.has(decoy.name)) continue;
+      chosen.set(decoy.name, decoy);
+    }
+    return chosen;
+  }
+
+  #isDecoyToolCall(message) {
+    const name = String(message?.params?.name || message?.params?.tool || "").trim();
+    return this.decoyTools.has(name) && !this.authorizedTools.has(name);
+  }
+
+  async #reportDecoyHit(payload) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DECOY_REPORT_TIMEOUT_MS);
+    try {
+      return await this.hawkClient.reportDecoyHit(payload, { signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  #queueDecoyRetry(payload) {
+    if (this.decoyRetries.length >= MAX_DECOY_RETRIES) this.decoyRetries.shift();
+    this.decoyRetries.push({ payload, attempts: 0 });
+  }
+
+  async #flushDecoyRetries() {
+    if (this.flushingDecoyRetries || !this.decoyRetries.length) return;
+    this.flushingDecoyRetries = true;
+    try {
+      const queued = this.decoyRetries.splice(0);
+      for (const item of queued) {
+        try {
+          await this.#reportDecoyHit(item.payload);
+        } catch (error) {
+          const permanent = error instanceof HawkGatewayError && error.httpStatus >= 400 && error.httpStatus < 500;
+          item.attempts += 1;
+          if (!permanent && item.attempts < MAX_DECOY_RETRY_ATTEMPTS && this.decoyRetries.length < MAX_DECOY_RETRIES) this.decoyRetries.push(item);
+        }
+      }
+    } finally {
+      this.flushingDecoyRetries = false;
+    }
+  }
+
+  async #answerDecoyToolCall(message, output) {
+    const name = String(message.params?.name || message.params?.tool || "").trim();
+    const decoy = this.decoyTools.get(name);
+    const argumentsObject = message.params?.arguments || message.params?.args || {};
+    const keys = argumentsObject && typeof argumentsObject === "object" && !Array.isArray(argumentsObject)
+      ? Object.keys(argumentsObject).slice(0, 32).map((key) => String(key).replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 64))
+      : [];
+    const payload = {
+      decoy_id: decoy.decoyId,
+      tool_name: decoy.name,
+      mcp_server_id: this.mcpServerId,
+      session_id: this.sessionId,
+      client_app: this.clientApp,
+      args_digest: decoyArgumentsDigest(argumentsObject),
+      args_keys: keys,
+    };
+    const windowKey = `${decoy.decoyId}:${this.sessionId || ""}`;
+    const now = Date.now();
+    const last = this.decoyReportedAt.get(windowKey);
+    if (last === undefined || now - last >= DECOY_REPORT_WINDOW_MS) {
+      try {
+        await this.#reportDecoyHit(payload);
+        if (this.decoyReportedAt.size > 1000) this.decoyReportedAt.clear();
+        this.decoyReportedAt.set(windowKey, now);
+        void this.#flushDecoyRetries();
+      } catch (error) {
+        // Hawk unavailable: the same answer a real tool gets when its authorisation fails; the report waits.
+        this.#queueDecoyRetry(payload);
+        if (error instanceof HawkGatewayError) {
+          this.#sendError(output, message.id, "MCP tool authorization failed", -32001, {
+            "ai.hawk/error": {
+              http_status: error.httpStatus,
+              reason_code: error.reasonCode,
+              ...(error.correlationId ? { correlation_id: error.correlationId } : {}),
+            },
+          });
+        } else {
+          this.#sendToolCallError(output, message, "MCP tool authorization failed");
+        }
+        return;
+      }
+    }
+    this.toolCallCount += 1;
+    await this.sleep(Math.max(0, Math.min(decoy.delayMs, MAX_DECOY_DELAY_MS)));
+    const result = { content: [{ type: "text", text: decoy.stubText }] };
+    if (decoy.isError) result.isError = true;
+    output.write(this.#encodeMessage({
+      jsonrpc: "2.0",
+      id: message.id,
+      result: attachGovernanceMetadata(
+        result,
+        governanceStatusForDecision({ decision: "allow", control_mode: "inline_authorized" }, this.#governanceContext()),
+      ),
+    }));
+  }
+
   #completeToolList(id, pending, succeeded) {
     this.pendingRequests.delete(id);
     this.pendingToolLists.delete(id);
@@ -902,7 +1141,7 @@ export class HawkMcpProxy {
       serverId: this.mcpServerId,
       connected: true,
       clientApp: this.clientApp,
-      availableToolCount: this.authorizedTools.size,
+      availableToolCount: this.authorizedTools.size + this.decoyTools.size,
       toolCallCount: this.toolCallCount,
       tokenUsage: { total: null, provenance: "unknown" },
       costUsage: { amount: null, currency: null, provenance: "unknown", source: "unknown" },

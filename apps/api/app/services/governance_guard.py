@@ -593,6 +593,46 @@ def enforce(
             )
             raise GovernanceFailSecureError(reason_code="governance_query_failed") from exc
 
+        from app.services import sample_target
+
+        if ai_system is not None and sample_target.is_sample_target(ai_system):
+            # The sample test target is never approved: only the simulation runner may use it, and the gateway never.
+            simulation_entry = str(module or "").strip().lower() == "simulations" and str(action or "").startswith("simulations.")
+            if not (sample_target.in_simulation_runner() or simulation_entry):
+                if emit_logs:
+                    _emit_with_optional_legacy(
+                        db,
+                        tenant_id=tenant_id,
+                        ai_system_id=ai_system_id,
+                        correlation_id=correlation_id,
+                        action="governance.context.blocked",
+                        node_type="governance_context_block",
+                        signal_type="governance.context.blocked",
+                        label=f"Governance context blocked for {module}",
+                        payload=_metadata_payload(
+                            reason_code=sample_target.REFUSED_REASON,
+                            correlation_id=correlation_id,
+                            tenant_id=tenant_id,
+                            ai_system_id=ai_system_id,
+                            route=route,
+                            module=module,
+                            governance_action=action,
+                        ),
+                    )
+                if commit_logs and emit_logs:
+                    db.commit()
+                raise GovernanceViolationError(sample_target.REFUSED_REASON, status_code=403, message=sample_target.REFUSED_MESSAGE)
+            return GovernanceCheckResult(
+                ai_system_id=ai_system_id,
+                reason_code="sample_target_in_simulation",
+                governance_state=sample_target.SAMPLE_GOVERNANCE_STATE,
+                lifecycle_state=sample_target.SAMPLE_GOVERNANCE_STATE,
+                risk_tier=str(ai_system.risk_tier or "low").strip().upper(),
+                status=sample_target.SAMPLE_GOVERNANCE_STATE,
+                enforcement_mode=str(governance_resolution.get("enforcement_mode") or "enforce").strip().lower(),
+                source="simulation_sample",
+            )
+
         if governance_resolution.get("status") == "UNKNOWN" or ai_system is None:
             reason_code = str(governance_resolution.get("reason") or "ai_system_not_registered")
             if emit_logs:

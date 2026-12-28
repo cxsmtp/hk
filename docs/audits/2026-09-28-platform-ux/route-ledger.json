@@ -2612,6 +2612,25 @@
     "mobile": "not-observed"
   },
   {
+    "route": "/deception",
+    "file": "apps/web/src/app/deception/page.tsx",
+    "owner": "W3",
+    "local_views": [],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-observed",
+      "unavailable": "not-observed",
+      "stale": "not-applicable"
+    },
+    "notes": "Deceive (HK-00.03.82): decoy MCP tools and decoy AI credentials (application keys, agent tokens) made, shown once, rotated and retired, placements, the touches with who and where, and the allowlist (app/api/routers/deception.py). Its sidebar entry is shown only when the licence includes Deceive. Covered by apps/web/tests/deception.test.mjs and apps/api/tests/test_deception.py; not yet observed in a browser.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
+  },
+  {
     "route": "/settings/provider-access",
     "file": "apps/web/src/app/settings/provider-access/page.tsx",
     "owner": "W3",
@@ -2627,6 +2646,25 @@
       "stale": "not-applicable"
     },
     "notes": "Settings → Provider access (People, HK-00.03.78): always, require approval or never; approve or deny requests, end sessions in force, recent sessions (app/api/routers/provider.py). Owners and admins (settings.manage); read-only to a provider operator in a delegated session. Covered by apps/web/tests/provider-console.test.mjs and apps/api/tests/test_provider_console.py; not yet observed in a browser.",
+    "desktop": "not-observed",
+    "mobile": "not-observed"
+  },
+  {
+    "route": "/logs",
+    "file": "apps/web/src/app/logs/page.tsx",
+    "owner": "W3",
+    "local_views": [],
+    "implementation": "updated",
+    "automated": "passed",
+    "browser": "not-observed",
+    "states": {
+      "loading": "not-observed",
+      "ready-populated": "not-observed",
+      "ready-empty": "not-applicable",
+      "unavailable": "not-observed",
+      "stale": "not-applicable"
+    },
+    "notes": "Logs download (HK-00.03.81): the last 1, 3, 7 or 15 days of logs and the audit log as one redacted .zip with a manifest (app/api/routers/logs.py). Shown at the bottom of the left menu to those who hold logs.download. Covered by apps/web/tests/logs-download.test.mjs and apps/api/tests/test_logs_download.py; not yet observed in a browser.",
     "desktop": "not-observed",
     "mobile": "not-observed"
   },

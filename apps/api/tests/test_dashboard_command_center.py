@@ -784,7 +784,7 @@ def test_command_center_dashboard_aggregates_cross_module_state(test_env) -> Non
     assert violation_drilldowns["action_graph"] == "/runtime-intelligence/action-graph/action-dashboard-1"
     assert violation_drilldowns["action_trace"] == "/runtime-intelligence/action-trace/action-dashboard-1"
     assert violation_drilldowns["chain_graph"] == "/runtime-intelligence/chains/chain_dashboard_1/graph"
-    assert violation_drilldowns["evidence"].endswith("#evidence")
+    assert violation_drilldowns["evidence"].startswith("/evidence?finding_id=")
     assert violation["primary_drilldown_type"] == "chain_graph"
     assert violation["investigation_link"] == "/runtime-intelligence/chains/chain_dashboard_1/graph"
     assert "agentic_browser_activity" in payload
@@ -957,7 +957,7 @@ def test_command_center_dashboard_exposes_unified_operations_sections(test_env) 
     alert_drilldowns = {item["type"]: item["href"] for item in finding_alert["drilldowns"]}
     assert alert_drilldowns["finding_detail"] == "/discovery/findings/finding-ops"
     assert alert_drilldowns["traceability"].endswith("#traceability")
-    assert alert_drilldowns["evidence"].endswith("#evidence")
+    assert alert_drilldowns["evidence"].startswith("/evidence?finding_id=")
     assert alert_drilldowns["agent_touchpoints"] == f"/ai-iam/agents/{agent_id}"
     assert finding_alert["primary_drilldown_type"] == "evidence"
     assert finding_alert["investigation_link"] == alert_drilldowns["evidence"]
@@ -1612,7 +1612,7 @@ def test_dashboard_notifications_surface_activity_alert_with_user_and_device(tes
     assert first["investigation_link"] == drilldowns["chain_graph"]["href"]
     if first.get("finding_id"):
         assert drilldowns["traceability"]["href"].endswith("#traceability")
-        assert drilldowns["evidence"]["href"].endswith("#evidence")
+        assert drilldowns["evidence"]["href"].startswith("/evidence?finding_id=")
 
 
 def test_dashboard_notifications_dedupe_duplicate_activity_alerts(test_env) -> None:
@@ -2072,7 +2072,7 @@ def test_dashboard_notifications_finding_summary_includes_tool_hint(test_env) ->
     drilldowns = {item["type"]: item for item in finding_items[0].get("drilldowns") or []}
     assert drilldowns["finding_detail"]["href"].startswith("/discovery/findings/")
     assert drilldowns["traceability"]["href"].endswith("#traceability")
-    assert drilldowns["evidence"]["href"].endswith("#evidence")
+    assert drilldowns["evidence"]["href"].startswith("/evidence?finding_id=")
 
 
 def test_dashboard_notifications_default_lookback_excludes_stale_findings(test_env) -> None:

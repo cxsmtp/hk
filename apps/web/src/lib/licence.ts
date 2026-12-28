@@ -49,7 +49,7 @@ export type AdminLicence = {
   warn: boolean;
   installationId?: string;
   activation: LicenceActivation | null;
-  /** The modules in force (every one with a v2 licence; none without a licence in force). */
+  /** The modules in force (with a v2 licence, every one but Deceive, which came later; none without a licence in force). */
   modules?: LicenceModules | null;
   /** The licensed users the licence allows (null: no cap). */
   licensedUsers?: number | null;
@@ -236,15 +236,16 @@ export function activatedText(until: string): string {
   return `Licensed until ${String(until).slice(0, 10)}. Opening Hawk AI…`;
 }
 
-// ---- Licence v3: the five modules and the licensed users ----------------------------------------------------------
+// ---- Licence v3: the modules and the licensed users ----------------------------------------------------------
 
-/** The five modules a licence turns on or off (apps/api/app/core/module_gate.py), in the order the console lists them. */
+/** The modules a licence turns on or off (apps/api/app/core/module_gate.py), in the order the console lists them. */
 export const LICENCE_MODULES = [
   { id: "discover", label: "Discover", description: "Shadow AI discovery and inventory, QuickScan, AI tools usage" },
   { id: "browser", label: "Browser protection", description: "The browser extension: monitor, mask and block, account policies, connector blocking, topic policies" },
   { id: "govern", label: "Govern", description: "Policies, compliance packs, evidence export and reports" },
   { id: "gateway", label: "AI gateway", description: "LLM gateway, output guardrails, MCP proxy and agent controls, application keys" },
   { id: "redteam", label: "Red team & assurance", description: "Red team, simulations and continuous assurance" },
+  { id: "deceive", label: "Deceive", description: "Decoy MCP tools and decoy AI credentials that reveal agents exploring where they should not" },
 ] as const;
 
 export type LicenceModuleId = (typeof LICENCE_MODULES)[number]["id"];
@@ -267,11 +268,12 @@ export const CONSOLE_MODULE_ROUTES: ReadonlyArray<readonly [string, LicenceModul
   ["/maturity", "govern"],
   ["/governance", "govern"],
   ["/policies", "govern"],
-  ["/evidence", "govern"],
+  // "/evidence" is core: the notifications and the Overview (core) link to the evidence they announce.
   ["/auditor", "govern"],
   ["/settings/compliance", "govern"],
   ["/settings/approvals", "govern"],
   ["/simulations", "redteam"],
+  ["/deception", "deceive"],
   ["/validation", "redteam"],
 ];
 

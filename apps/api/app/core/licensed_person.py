@@ -117,7 +117,7 @@ def extension_licence(db: Session, user: Any) -> dict[str, Any]:
     try:
         modules = activation_service.licensed_modules()
     except Exception:  # noqa: BLE001
-        modules = dict(activation_service.ALL_MODULES)
+        modules = dict(activation_service.V2_MODULES)
     decision = licence_usage_service.LICENSED
     if licence_usage_service.is_person(user):
         try:

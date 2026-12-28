@@ -138,10 +138,22 @@ DELEGATION_REFUSED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/user-visibility/access-grants"),
         ("POST", "/user-visibility/prompts/{action_id}/reveal-grants"),
         ("PUT", "/user-visibility/privacy-settings"),
+        # The installation's and the tenant's logs leave the server as a file: never in a delegated session.
+        ("GET", "/logs/download"),
         ("PUT", "/settings/provider-access"),
         ("POST", "/settings/provider-access/requests/{delegation_id}/approve"),
         ("POST", "/settings/provider-access/requests/{delegation_id}/deny"),
         ("POST", "/settings/provider-access/sessions/{delegation_id}/end"),
+        # Hawk AI Deceive (HK-00.03.82): a provider operator reads decoys and their hits, and changes none of them (a
+        # decoy credential is a credential, the allowlist decides who raises no alert).
+        ("POST", "/deception/decoys"),
+        ("PATCH", "/deception/decoys/{decoy_id}"),
+        ("POST", "/deception/decoys/{decoy_id}/retire"),
+        ("POST", "/deception/decoys/{decoy_id}/rotate"),
+        ("POST", "/deception/decoys/{decoy_id}/placements"),
+        ("POST", "/deception/allowlist"),
+        ("DELETE", "/deception/allowlist/{entry_id}"),
+        ("POST", "/deception/mcp/hits"),
     }
 )
 DELEGATION_REFUSED_MESSAGE = "A provider operator cannot do this in a customer tenant. Ask the tenant's own owners or admins."
@@ -193,9 +205,19 @@ def _tenant_context_for_app_key(*, request: Request, raw_key: str, tenant_id: st
 
     from app.services import gateway_app_key_service as app_keys
 
-    principal, _row = app_keys.authenticate(
-        db, raw_key=raw_key, method=request.method, path=request.url.path, x_tenant_id=tenant_id
-    )
+    try:
+        principal, _row = app_keys.authenticate(
+            db, raw_key=raw_key, method=request.method, path=request.url.path, x_tenant_id=tenant_id
+        )
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        if detail.get("code") == "invalid_app_key":
+            # A decoy application key (Hawk AI Deceive) is refused exactly like any unknown key; its use is recorded
+            # in the background (app/services/deception_service.py).
+            from app.services import deception_service
+
+            deception_service.note_credential_attempt(db, kind="gateway_app_key", raw_secret=raw_key, channel="gateway_app_key")
+        raise
     tenant = db.scalar(select(Tenant).where(Tenant.id == principal.tenant_id))
     if not tenant or not tenant.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tenant is inactive")
