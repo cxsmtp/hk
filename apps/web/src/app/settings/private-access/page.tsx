@@ -9,7 +9,7 @@ import { askConfirm } from "@/components/confirm-dialog";
 import { request } from "@/lib/api";
 import { errorBody } from "@/lib/api-error";
 import { errorMessageFrom } from "@/lib/licence";
-import { ENROLMENT_CHOICES, enrolmentOpen, gateTime, type PrivateAccessDevice, type PrivateAccessRequest, type PrivateAccessView } from "@/lib/private-access";
+import { ENROLMENT_CHOICES, enrolmentOpen, gateStatusText, gateTime, type PrivateAccessDevice, type PrivateAccessRequest, type PrivateAccessView } from "@/lib/private-access";
 
 const message = (error: unknown) => errorMessageFrom(errorBody(error), "Something went wrong.");
 
@@ -100,12 +100,10 @@ export default function PrivateAccessSettingsPage() {
             <>
               <div className="panel">
                 <h2>
-                  Private access <small>{view.enabled ? "on" : "off"}</small>
+                  Private access <small>{gateStatusText(view.status).label}</small>
                 </h2>
-                <p className="muted">
-                  {view.enabled
-                    ? "Every request to this server is checked first: a browser that is not approved sees only a page asking for approval, before Hawk AI's own sign-in. Approved devices stay approved for 180 days."
-                    : "Private access is off on this server. It is turned on where Hawk AI is installed (HAWK_PRIVATE_GATE=on), for an installation only its administrators should reach."}
+                <p className={view.status === "on" || view.status === "off" ? "muted" : "err"}>
+                  {gateStatusText(view.status).text}
                 </p>
               </div>
               <div className="panel">

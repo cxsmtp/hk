@@ -132,6 +132,7 @@ def render_caddyfile(
     api_upstream: str = DEFAULT_API_UPSTREAM,
     web_upstream: str = DEFAULT_WEB_UPSTREAM,
     private_gate: bool = False,
+    hosts: list[str] | None = None,
 ) -> str:
     """The proxy's configuration for one HTTPS state. ``private_gate``: every request (but Let's Encrypt's checks
     and the gate page) is first put to the API's approved-device check (app/services/private_gate.py). ``hsts`` is the Strict-Transport-Security value ('' for none).
@@ -140,6 +141,10 @@ def render_caddyfile(
 
     api = _upstream(api_upstream, DEFAULT_API_UPSTREAM)
     web = _upstream(web_upstream, DEFAULT_WEB_UPSTREAM)
+    # With the gate on, Hawk AI answers only to its own name (HAWK_HOST / PUBLIC_URL): any other Host header (or none,
+    # or an address typed instead of the name) gets nothing but Let's Encrypt's check. The health check is its own
+    # server (8081) and unaffected.
+    names = [h for h in (hosts or []) if _HOST.fullmatch(h)] if private_gate else []
 
     secure = mode in ("https", "both") and bool(cert_file and key_file)
     trusted = trusted or []
@@ -205,22 +210,24 @@ def render_caddyfile(
         "}",
         "",
     ]
+    def address(scheme: str, listen: str) -> str:
+        return ", ".join(f"{scheme}://{name}{listen}" for name in names) if names else f"{scheme}://{listen}"
+
+    tls_lines = [
+        f"\ttls {_quote(str(cert_file))} {_quote(str(key_file))} {{",
+        f"\t\tprotocols {protocols}",
+        "\t}",
+    ]
     if secure:
-        lines += [
-            "https://:8443 {",
-            f"\ttls {_quote(str(cert_file))} {_quote(str(key_file))} {{",
-            f"\t\tprotocols {protocols}",
-            "\t}",
-            "\timport hawk",
-        ]
+        lines += [f"{address('https', ':8443')} {{", *tls_lines, "\timport hawk"]
         if hsts:
             lines.append(f"\theader Strict-Transport-Security {_quote(hsts)}")
         lines += ["}", ""]
     else:
-        lines += ["http://:8443 {", "\timport hawk", "}", ""]
+        lines += [f"{address('http', ':8443')} {{", "\timport hawk", "}", ""]
     if mode == "https" and secure:
         lines += [
-            "http://:8080 {",
+            f"{address('http', ':8080')} {{",
             "\timport acme_challenge",
             "\thandle {",
             f"\t\tredir https://{{host}}{port}{{uri}} 308",
@@ -229,7 +236,13 @@ def render_caddyfile(
             "",
         ]
     else:
-        lines += ["http://:8080 {", "\timport hawk", "}", ""]
+        lines += [f"{address('http', ':8080')} {{", "\timport hawk", "}", ""]
+    if names:
+        # Every other Host header: refused (the connection is closed), but Let's Encrypt's check still answers.
+        lines += ["# Any other name (a forged Host header, a bare address): nothing is served.", "https://:8443 {" if secure else "http://:8443 {"]
+        lines += tls_lines if secure else []
+        lines += ["\timport acme_challenge", "\thandle {", "\t\tabort", "\t}", "}", ""]
+        lines += ["http://:8080 {", "\timport acme_challenge", "\thandle {", "\t\tabort", "\t}", "}", ""]
     lines += ["# The container's health check only (not published).", "http://:8081 {", '\trespond "ok" 200', "}", ""]
     return "\n".join(lines)
 
@@ -237,6 +250,40 @@ def render_caddyfile(
 #: Where the gate page is served (the API's /private-gate/ui/), and what the proxy asks before every other request.
 GATE_PAGE_PATH = "/__gate/"
 GATE_CHECK_URI = "/private-gate/check"
+#: The gate's pages, exactly (the API's /private-gate/ui/, /setup and /email).
+GATE_PAGES = (GATE_PAGE_PATH, f"{GATE_PAGE_PATH}setup", f"{GATE_PAGE_PATH}email")
+
+
+_HOST = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+
+
+def _gate_setting(env: Mapping[str, str]) -> bool:
+    from app.services import private_gate
+
+    return private_gate.setting(env)
+
+
+def _site_hosts(env: Mapping[str, str]) -> list[str]:
+    """The names Hawk AI answers to: HAWK_HOST and PUBLIC_URL's host (not localhost or an address: those cannot be
+    told apart from a forged Host header, so with them the Host header is not restricted)."""
+
+    from urllib.parse import urlsplit
+
+    names = [str(env.get("HAWK_HOST") or "").strip().lower()]
+    public = str(env.get("PUBLIC_URL") or "").strip()
+    if public:
+        names.append((urlsplit(public).hostname or "").lower())
+    out = []
+    for name in names:
+        if not name or name == "localhost" or not _HOST.fullmatch(name):
+            continue
+        try:
+            ipaddress.ip_address(name)
+            continue
+        except ValueError:
+            pass
+        out.append(name)
+    return list(dict.fromkeys(out))
 
 
 def _gate_lines(api: str) -> list[str]:
@@ -245,14 +292,17 @@ def _gate_lines(api: str) -> list[str]:
     checks (handled above). The health check is on its own unpublished port (8081) and never passes here. A 2xx from
     the API's check lets the request through; anything else (a redirect to the gate page, or 401) goes to the client."""
 
+    pages = " ".join(GATE_PAGES)
     return [
         "\t# The private access gate (app/services/private_gate.py): only approved devices get further.",
         f"\tredir /__gate {GATE_PAGE_PATH} 308",
-        f"\thandle {GATE_PAGE_PATH}* {{",
+        # Its pages by exact path only (no wildcard a crafted path could ride on).
+        f"\t@hawk_gate_page path {pages}",
+        "\thandle @hawk_gate_page {",
         f"\t\turi replace {GATE_PAGE_PATH} /private-gate/ui/ 1",
         f"\t\treverse_proxy {api}",
         "\t}",
-        f"\t@hawk_gated not path {GATE_PAGE_PATH}* {CHALLENGE_PREFIX}*",
+        f"\t@hawk_gated not path {pages} {CHALLENGE_PREFIX}*",
         f"\tforward_auth @hawk_gated {api} {{",
         f"\t\turi {GATE_CHECK_URI}",
         "\t}",
@@ -294,9 +344,11 @@ class ProxyConfig:
         web_upstream: str = DEFAULT_WEB_UPSTREAM,
         group_readable: bool = False,
         private_gate: bool = False,
+        hosts: list[str] | None = None,
     ) -> None:
         self.directory = Path(directory) if directory else None
         self.private_gate = private_gate
+        self.hosts = list(hosts or [])
         self.api_upstream = api_upstream
         self.web_upstream = web_upstream
         # The one-container install: the proxy runs as a user of its own, in the folder's group (setgid, 2750), so the
@@ -310,7 +362,8 @@ class ProxyConfig:
             api_upstream=str(env.get("HAWK_PROXY_API_UPSTREAM") or "").strip() or DEFAULT_API_UPSTREAM,
             web_upstream=str(env.get("HAWK_PROXY_WEB_UPSTREAM") or "").strip() or DEFAULT_WEB_UPSTREAM,
             group_readable=str(env.get("HAWK_PROXY_GROUP_READABLE") or "").strip().lower() in {"1", "true", "yes", "on"},
-            private_gate=str(env.get("HAWK_PRIVATE_GATE") or "").strip().lower() in {"1", "true", "yes", "on"},
+            private_gate=_gate_setting(env),
+            hosts=_site_hosts(env),
         )
 
     @property
@@ -330,6 +383,7 @@ class ProxyConfig:
         options.setdefault("api_upstream", self.api_upstream)
         options.setdefault("web_upstream", self.web_upstream)
         options.setdefault("private_gate", self.private_gate)
+        options.setdefault("hosts", self.hosts)
         text = render_caddyfile(mode=mode, cert_file=str(cert_file) if cert_file else None, key_file=str(key_file) if key_file else None, **options)
         write_bytes_atomic(self.directory / CADDYFILE, text.encode("utf-8"), mode=0o644)
         self._tidy(keep={p.name for p in (cert_file, key_file) if p})

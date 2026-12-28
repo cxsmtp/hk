@@ -103,18 +103,25 @@ write_files:
       # when the cloud's own firewall allows more. Hawk AI answers on 80 (Let's Encrypt and the redirect) and 443: let
       # those two in, ahead of the reject rule, and keep the rules across restarts (those images already save them
       # with netfilter-persistent). Images without such a rule are left exactly as they are. Nothing else is opened.
-      set -euo pipefail
-      command -v iptables >/dev/null 2>&1 || exit 0
-      iptables -S INPUT 2>/dev/null | grep -q -- '-j REJECT' || exit 0
-      for port in 80 443; do
-        iptables -C INPUT -p tcp -m state --state NEW --dport "$port" -j ACCEPT 2>/dev/null \
-          || iptables -I INPUT 1 -p tcp -m state --state NEW --dport "$port" -j ACCEPT
-        if command -v ip6tables >/dev/null 2>&1; then
-          ip6tables -C INPUT -p tcp -m state --state NEW --dport "$port" -j ACCEPT 2>/dev/null \
-            || ip6tables -I INPUT 1 -p tcp -m state --state NEW --dport "$port" -j ACCEPT || true
-        fi
+      set -eu
+      # Whether a family's INPUT chain has a reject rule. The rules are read into a variable first: no pipe, so no
+      # SIGPIPE from grep -q stopping early.
+      rejects() {
+        local rules
+        rules="$("$1" -S INPUT 2>/dev/null || true)"
+        case "$rules" in *"-j REJECT"*) return 0 ;; *) return 1 ;; esac
+      }
+      opened=0
+      for family in iptables ip6tables; do
+        command -v "$family" >/dev/null 2>&1 || continue
+        rejects "$family" || continue
+        for port in 80 443; do
+          "$family" -C INPUT -p tcp -m state --state NEW --dport "$port" -j ACCEPT 2>/dev/null \
+            || "$family" -I INPUT 1 -p tcp -m state --state NEW --dport "$port" -j ACCEPT
+        done
+        opened=1
       done
-      if command -v netfilter-persistent >/dev/null 2>&1; then netfilter-persistent save || true; fi
+      if [ "$opened" = 1 ] && command -v netfilter-persistent >/dev/null 2>&1; then netfilter-persistent save || true; fi
 runcmd:
   - [/usr/local/sbin/hawk-open-web-ports]
   - [/usr/local/sbin/hawk-prepare-disk]

@@ -8,28 +8,46 @@ sees a minimal page with no product name or version (``/__gate/``); Hawk AI's ow
 How a device is approved:
 - The first one, with the one-time setup code printed in the server log at start-up next to the first administrator's
   sign-in (and kept in ``<HAWK_DATA_DIR>/private-gate-setup-code.txt``, 0600). Single use, valid for 24 hours, a new
-  one with ``python -m app.cli.private_gate new-setup-code``. Five wrong codes in a row lock the code for 15 minutes;
-  twenty burn it (a new one is then needed from the command line).
+  one with ``python -m app.cli.private_gate new-setup-code``. Five wrong codes from one network address (an IPv6 /64
+  counts as one) lock that address out for 15 minutes; nobody else is locked out, and the code's 60 bits of chance
+  (12 characters of 31) do the rest.
 - Every other one, from a device that is already approved: the new browser shows a request code, and an administrator
-  approves or denies it in Settings → Private access. If a mail server is set, the request page can also email the
-  administrators a single-use approval link (valid 30 minutes).
+  of the installation approves or denies it in Settings → Private access, from an approved device. If a mail server
+  is set, the request page can also email the installation's administrators the request code and a link to that
+  page (the email approves nothing by itself).
 
 An approved device holds a cookie (``__Host-hk_gate``: Secure, HttpOnly, SameSite=Lax, 180 days) signed with a key kept
 in ``<HAWK_DATA_DIR>/private-gate/key`` (0600, rotatable). The cookie names a device in the gate's state, so a device
 can be renamed, revoked, or all of them revoked at once; a revoked device's cookie stops working at its next request.
 
 Machines that are not browsers (the browser extension, the endpoint agent, the MCP proxy, applications calling the
-gateway) keep working behind the gate, by this rule: a request to the API (``/api/...``) passes the gate only when it
-carries a credential the API recognises as valid here and now — an enrolled extension device's credential on one of
-the extension's own routes, an application key on a gateway route, an endpoint agent's access token, or a signed-in
-user's access token. That is checked again, fully, by the route itself. Enrolment requests carry their one-time
-token in the body, which the gate cannot see; for those, an administrator opens an enrolment window (at most 24 hours,
-from Settings → Private access) during which the enrolment routes alone pass the gate.
+gateway) keep working behind the gate, by this rule (a deliberate choice, HK-00.03.83): a request to the API
+(``/api/...``) passes the gate only when its path is in canonical form (no ``..``, no ``//``, no backslash, no
+percent-escapes: the path the gate judges is exactly the path the API will route) and it carries a credential the API
+checks there and then, on the routes that credential is for:
+- an enrolled extension device's credential, on the extension's own routes (extension_device_service);
+- an application key, on the gateway routes it may use (gateway_app_key_service);
+- an endpoint agent's access token with a valid proof of possession (DPoP, signed by the agent's key, for this
+  method and path, at most 60 seconds old), on the endpoint agent's routes only;
+- a remote MCP connector token or a signed-in person's access token, for an active person who has not been signed
+  out since, on the remote MCP server's two JSON-RPC routes only. A person's token opens nothing else: the console
+  in a browser is reached with the device cookie, never with a header.
+The route checks the credential again, fully. Enrolment requests carry their one-time token in the body, which the
+gate cannot see; for those, an administrator opens an enrolment window (at most 24 hours, from Settings → Private
+access) during which the exact enrolment routes in ENROLMENT_ROUTES alone pass the gate. A few documents are public by
+design and pass without anything (PUBLIC_ROUTES: the evidence-signing keys and the MCP discovery documents).
+
+A device cookie is a bearer secret: someone who copies it from the browser (malware, a shared computer) can use it
+until the device is revoked. Each device's network address and browser are recorded when they change, and the change is
+audited, so Settings → Private access shows a cookie in use somewhere unexpected; revoke the device there.
 
 The gate never harms or misleads anyone: an unapproved visitor gets the gate page (or a plain 401 for non-pages).
 
 State is one JSON file (``<HAWK_DATA_DIR>/private-gate/state.json``), read and written under an exclusive file lock,
 because several API processes share it. No database table: the gate works the same before the database is reachable.
+If the file cannot be read, nothing passes and nothing is written over it. The gate's folder and the setup code are
+never part of a backup, and a restore leaves them as they are (app/services/backup_archive.py KEEP_OUT): a restore
+cannot bring back a revoked device or an old key.
 """
 
 from __future__ import annotations
@@ -39,6 +57,7 @@ import contextlib
 import fcntl
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import secrets
@@ -57,27 +76,54 @@ REQUEST_COOKIE = "__Host-hk_gate_req"
 DEVICE_LIFETIME_SECONDS = 180 * 24 * 3600
 REQUEST_LIFETIME_SECONDS = 3600
 SETUP_CODE_LIFETIME_SECONDS = 24 * 3600
-EMAIL_LINK_LIFETIME_SECONDS = 30 * 60
 MAX_ENROLMENT_WINDOW_SECONDS = 24 * 3600
 LOCK_AFTER_FAILURES = 5
 LOCK_SECONDS = 15 * 60
-BURN_AFTER_FAILURES = 20
-MAX_PENDING = 20
+#: Addresses whose wrong setup codes are remembered (the oldest are forgotten first).
+MAX_FAILURE_ADDRESSES = 1000
+MAX_PENDING = 50
+#: Waiting requests from one network address (an IPv6 /64 counts as one): a new one replaces that address's oldest.
+MAX_PENDING_PER_ADDRESS = 3
 MAX_DEVICES = 50
 LAST_SEEN_EVERY_SECONDS = 300
 SETUP_CODE_FILE = "private-gate-setup-code.txt"
 #: Request codes and setup codes avoid letters people confuse (0/O, 1/I/L).
 _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-#: The enrolment routes an open enrolment window lets through (their own one-time token is checked by the route).
+#: The API routes (method, path as the API sees it) an open enrolment window lets through: their one-time token or
+#: signed challenge is in the body, checked by the route. Exact paths only. The remote MCP server's sign-in forms
+#: (/mcp/executive/authorize, /mcp/executive/device) are deliberately not here: they take a password.
 ENROLMENT_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
         ("POST", "/extension/enroll"),
         ("POST", "/endpoint-agent/enroll"),
+        ("POST", "/endpoint-agent/auth/challenge"),
         ("POST", "/endpoint-agent/auth/token"),
+        ("POST", "/mcp/executive/register"),
+        ("POST", "/mcp/executive/token"),
+        ("POST", "/mcp/executive/device_authorization"),
     }
 )
-#: The remote MCP server's own OAuth endpoints (client registration, device flow, token), during an enrolment window.
-ENROLMENT_PREFIXES: tuple[str, ...] = ("/mcp/executive/",)
+#: Public by design (GET and HEAD only, exact paths as the browser sends them): the keys evidence is signed with, for
+#: auditors without an account, and the remote MCP server's discovery documents, which MCP clients read before any
+#: sign-in. They say nothing a visitor could not learn from the evidence or the MCP client itself.
+PUBLIC_ROUTES: frozenset[str] = frozenset(
+    {
+        "/.well-known/hawk-evidence-keys.json",
+        "/.well-known/mcp",
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-authorization-server",
+        "/.well-known/oauth-authorization-server/mcp/executive",
+        "/api/.well-known/mcp",
+        "/api/.well-known/oauth-protected-resource",
+        "/api/.well-known/oauth-authorization-server",
+        "/api/.well-known/oauth-authorization-server/mcp/executive",
+        "/api/mcp/executive/.well-known/oauth-protected-resource",
+        "/api/mcp/executive/.well-known/oauth-authorization-server",
+    }
+)
+#: What a canonical path never contains (compared in lower case): a path with any of these could mean one thing to
+#: the gate and another to the proxy or the API, so it passes nothing but a device cookie.
+_NOT_CANONICAL = ("..", "//", "\\", "%", "\x00")
 
 _process_lock = threading.Lock()
 _cache: dict[str, Any] = {"mtime": None, "state": None}
@@ -91,9 +137,63 @@ class GateError(ValueError):
         self.message = message
 
 
-def enabled(env: Mapping[str, str] | None = None) -> bool:
+class GateConfigError(RuntimeError):
+    pass
+
+
+_ON = {"on", "1", "true", "yes"}
+_OFF = {"", "off", "0", "false", "no"}
+
+
+def setting(env: Mapping[str, str] | None = None) -> bool:
+    """HAWK_PRIVATE_GATE as on/off. Anything else (a typo, an unreplaced ``@@PRIVATE_GATE@@``) is an error: Hawk AI
+    refuses to start rather than run open when its owner meant it to be private."""
+
     env = os.environ if env is None else env
-    return str(env.get("HAWK_PRIVATE_GATE") or "").strip().lower() in {"on", "1", "true", "yes"}
+    value = str(env.get("HAWK_PRIVATE_GATE") or "").strip().lower()
+    if value in _ON:
+        return True
+    if value in _OFF:
+        return False
+    raise GateConfigError(f"HAWK_PRIVATE_GATE must be on or off, not {value[:40]!r}: Hawk AI does not start with it.")
+
+
+def enabled(env: Mapping[str, str] | None = None) -> bool:
+    """Whether the gate is on. A bad value counts as on (closed): see setting()."""
+
+    try:
+        return setting(env)
+    except GateConfigError:
+        return True
+
+
+def canonical_path(uri: str) -> str | None:
+    """The path of a request URI as the proxy received it, or None when it is not in canonical form (see
+    _NOT_CANONICAL): then only a device cookie lets the request through."""
+
+    path = str(uri or "").split("?", 1)[0]
+    if not path.startswith("/") or len(path) > 2048:
+        return None
+    lowered = path.lower()
+    if any(part in lowered for part in _NOT_CANONICAL) or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in path):
+        return None
+    if path.endswith("/.") or "/./" in path:
+        return None
+    return path
+
+
+def address_key(ip: str) -> str:
+    """One network address for counting: an IPv6 address counts by its /64 (one household or server)."""
+
+    try:
+        address = ipaddress.ip_address(str(ip or "").strip())
+    except ValueError:
+        return str(ip or "unknown")[:64]
+    if address.version == 6:
+        if address.ipv4_mapped:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return str(address)
 
 
 def gate_dir() -> Path:
@@ -130,7 +230,7 @@ def normalize_code(value: str) -> str:
 
 
 def _empty_state() -> dict[str, Any]:
-    return {"version": 1, "devices": {}, "pending": {}, "setup": {}, "email_links": {}, "enrolment_until": 0}
+    return {"version": 1, "devices": {}, "pending": {}, "setup": {}, "failures": {}, "enrolment_until": 0}
 
 
 def _prepare_dir() -> Path:
@@ -198,13 +298,24 @@ def _state_path() -> Path:
     return gate_dir() / "state.json"
 
 
+class GateStateError(RuntimeError):
+    """The state file is there but cannot be read: nothing passes, and nothing is written over it."""
+
+
 def _read_unlocked() -> dict[str, Any]:
+    path = _state_path()
     try:
-        raw = json.loads(_state_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return _empty_state()
+    except OSError as error:
+        raise GateStateError(f"The private access state cannot be read ({type(error).__name__}).") from error
+    try:
+        raw = json.loads(text)
+    except ValueError as error:
+        raise GateStateError("The private access state is damaged (not JSON).") from error
     if not isinstance(raw, dict):
-        return _empty_state()
+        raise GateStateError("The private access state is damaged.")
     state = _empty_state()
     for key in state:
         if key not in raw:
@@ -225,8 +336,10 @@ def read_state() -> dict[str, Any]:
 
     try:
         mtime = _state_path().stat().st_mtime_ns
-    except OSError:
+    except FileNotFoundError:
         return _empty_state()
+    except OSError as error:
+        raise GateStateError("The private access state cannot be read.") from error
     if _cache["mtime"] == mtime and _cache["state"] is not None:
         return _cache["state"]
     state = _read_unlocked()
@@ -236,20 +349,25 @@ def read_state() -> dict[str, Any]:
 
 @contextlib.contextmanager
 def changing() -> Iterator[dict[str, Any]]:
+    """The state to change, written back at the end. A state that cannot be read raises GateStateError before
+    anything is written (the file is kept as it is, for its owner to look at)."""
+
     with _locked():
         state = _read_unlocked()
         _expire(state)
         try:
             yield state
-        finally:
+        except GateError:
             # Written even when the change ends in a refusal: a wrong setup code is counted, then refused.
             _write_unlocked(state)
+            raise
+        _write_unlocked(state)
 
 
 def _expire(state: dict[str, Any]) -> None:
     now = _now()
     state["pending"] = {k: v for k, v in state["pending"].items() if float(v.get("expires_at", 0)) > now}
-    state["email_links"] = {k: v for k, v in state["email_links"].items() if float(v.get("expires_at", 0)) > now}
+    state["failures"] = {k: v for k, v in state["failures"].items() if float(v.get("until", 0)) > now}
     state["devices"] = {k: v for k, v in state["devices"].items() if float(v.get("expires_at", 0)) > now}
 
 
@@ -293,13 +411,28 @@ def device_from_cookie(value: str | None, *, state: dict[str, Any] | None = None
     return device
 
 
-def touch(device_id: str) -> None:
+def touch(device_id: str, *, ip: str = "", user_agent: str = "") -> dict[str, str] | None:
+    """Record that the device was seen (at most every 5 minutes), and from where. Returns what changed when its
+    network address or browser is not the one last seen (for the audit: a copied cookie shows up here), else None."""
+
     device = read_state()["devices"].get(device_id)
-    if not device or _now() - float(device.get("last_seen_at", 0)) < LAST_SEEN_EVERY_SECONDS:
-        return
+    if not device:
+        return None
+    ip, user_agent = str(ip or "")[:64], str(user_agent or "")[:300]
+    moved = bool(ip and ip != str(device.get("ip") or "")) or bool(user_agent and user_agent != str(device.get("user_agent") or ""))
+    if not moved and _now() - float(device.get("last_seen_at", 0)) < LAST_SEEN_EVERY_SECONDS:
+        return None
+    change: dict[str, str] | None = None
     with changing() as state:
-        if device_id in state["devices"]:
-            state["devices"][device_id]["last_seen_at"] = _now()
+        current = state["devices"].get(device_id)
+        if not current:
+            return None
+        if moved:
+            change = {"from_ip": str(current.get("ip") or ""), "to_ip": ip or str(current.get("ip") or ""), "browser_changed": str(bool(user_agent and user_agent != str(current.get("user_agent") or ""))).lower()}
+            current["ip"] = ip or current.get("ip")
+            current["user_agent"] = user_agent or current.get("user_agent")
+        current["last_seen_at"] = _now()
+    return change
 
 
 def _new_device(state: dict[str, Any], *, name: str, user_agent: str, ip: str, approved_by: str) -> tuple[str, dict[str, Any]]:
@@ -341,7 +474,8 @@ def new_setup_code() -> str:
 
     code = _code(3, 4)
     with changing() as state:
-        state["setup"] = {"hash": _digest(normalize_code(code)), "expires_at": _now() + SETUP_CODE_LIFETIME_SECONDS, "failures": 0, "total_failures": 0, "locked_until": 0}
+        state["setup"] = {"hash": _digest(normalize_code(code)), "expires_at": _now() + SETUP_CODE_LIFETIME_SECONDS}
+        state["failures"] = {}
     Path(settings.hawk_data_dir).mkdir(parents=True, exist_ok=True, mode=0o700)
     _write_private(setup_code_file(), f"{code}\n".encode())
     return code
@@ -356,7 +490,7 @@ def current_setup_code() -> str | None:
     """The setup code still valid (from its file), or None."""
 
     setup = read_state().get("setup") or {}
-    if not setup.get("hash") or float(setup.get("expires_at", 0)) <= _now() or int(setup.get("total_failures", 0)) >= BURN_AFTER_FAILURES:
+    if not setup.get("hash") or float(setup.get("expires_at", 0)) <= _now():
         return None
     try:
         code = setup_code_file().read_text(encoding="utf-8").strip()
@@ -413,24 +547,28 @@ def use_setup_code(code: str, *, user_agent: str, ip: str) -> tuple[str, dict[st
     """Approve this browser with the setup code. Returns (device id, device, outcome for the audit: 'approved')."""
 
     wanted = normalize_code(code)
+    who = address_key(ip)
     with changing() as state:
         setup = state.get("setup") or {}
         now = _now()
+        # Per address only: a stranger's wrong codes never lock out the owner, and never end the code.
+        record = state["failures"].get(who) or {}
+        if float(record.get("locked_until", 0)) > now:
+            raise GateError(429, "Too many wrong codes from this network. Try again in 15 minutes.")
         if not setup.get("hash") or float(setup.get("expires_at", 0)) <= now:
             raise GateError(403, "This setup code is not valid. A new one: python -m app.cli.private_gate new-setup-code")
-        if int(setup.get("total_failures", 0)) >= BURN_AFTER_FAILURES:
-            raise GateError(403, "This setup code was tried too many times and no longer works. A new one: python -m app.cli.private_gate new-setup-code")
-        if float(setup.get("locked_until", 0)) > now:
-            raise GateError(429, "Too many wrong codes. Try again in 15 minutes.")
         if not wanted or not hmac.compare_digest(_digest(wanted), str(setup["hash"])):
-            setup["failures"] = int(setup.get("failures", 0)) + 1
-            setup["total_failures"] = int(setup.get("total_failures", 0)) + 1
-            if setup["failures"] >= LOCK_AFTER_FAILURES:
-                setup["failures"] = 0
-                setup["locked_until"] = now + LOCK_SECONDS
-            state["setup"] = setup
+            count = int(record.get("count", 0)) + 1
+            record = {"count": count, "until": now + LOCK_SECONDS, "locked_until": 0}
+            if count >= LOCK_AFTER_FAILURES:
+                record = {"count": 0, "until": now + LOCK_SECONDS, "locked_until": now + LOCK_SECONDS}
+            state["failures"][who] = record
+            if len(state["failures"]) > MAX_FAILURE_ADDRESSES:
+                for key, _ in sorted(state["failures"].items(), key=lambda kv: float(kv[1].get("until", 0)))[: len(state["failures"]) - MAX_FAILURE_ADDRESSES]:
+                    state["failures"].pop(key, None)
             raise GateError(403, "Wrong setup code.")
         state["setup"] = {}
+        state["failures"].pop(who, None)
         device_id, device = _new_device(state, name="", user_agent=user_agent, ip=ip, approved_by="setup code")
     _forget_setup_file()
     return device_id, device, "approved"
@@ -462,16 +600,23 @@ def open_request(*, user_agent: str, ip: str) -> tuple[str, Pending]:
     """A new request from this browser: (the browser's secret request token, the request)."""
 
     token = secrets.token_urlsafe(32)
+    source = address_key(ip)
     with changing() as state:
+        # One address replaces only its own oldest requests: it can never push out anyone else's.
+        own = sorted(
+            ((key, entry) for key, entry in state["pending"].items() if entry.get("source", address_key(str(entry.get("ip") or ""))) == source and entry.get("status") == "pending"),
+            key=lambda kv: float(kv[1].get("created_at", 0)),
+        )
+        for key, _ in own[: max(0, len(own) - MAX_PENDING_PER_ADDRESS + 1)]:
+            state["pending"].pop(key, None)
         if len(state["pending"]) >= MAX_PENDING:
-            # The oldest go first: a flood of requests cannot keep a real one out for long.
-            for key, _ in sorted(state["pending"].items(), key=lambda kv: float(kv[1].get("created_at", 0)))[: len(state["pending"]) - MAX_PENDING + 1]:
-                state["pending"].pop(key, None)
+            raise GateError(429, "Too many devices are waiting for approval. Try again later.")
         entry = {
             "id": secrets.token_hex(8),
             "code": _code(2, 4),
             "user_agent": user_agent[:300],
             "ip": ip[:64],
+            "source": source,
             "created_at": _now(),
             "expires_at": _now() + REQUEST_LIFETIME_SECONDS,
             "status": "pending",
@@ -518,26 +663,16 @@ def claim(request_token: str) -> tuple[str, dict[str, Any]] | None:
         return str(entry["device_id"]), device
 
 
-def email_link_for(request_id: str) -> str:
-    """A single-use approval token for the email (stored hashed)."""
+def mark_emailed(request_id: str) -> None:
+    """One email per request. The email carries the request code and a link to Settings → Private access; it
+    approves nothing by itself (an administrator approves there, signed in, from an approved device)."""
 
-    token = secrets.token_urlsafe(32)
     with changing() as state:
         key, entry = _find_pending(state, request_id)
         if entry.get("emailed"):
-            raise GateError(429, "An approval email was already sent for this request.")
+            raise GateError(429, "The administrators were already emailed about this request.")
         entry["emailed"] = True
         state["pending"][key] = entry
-        state["email_links"][_digest(token)] = {"request_id": entry["id"], "expires_at": _now() + EMAIL_LINK_LIFETIME_SECONDS}
-    return token
-
-
-def approve_by_email(token: str) -> dict[str, Any]:
-    with changing() as state:
-        link = state["email_links"].pop(_digest(str(token or "")), None)
-    if not link:
-        raise GateError(403, "This approval link is not valid (already used, or older than 30 minutes).")
-    return decide(str(link["request_id"]), approve=True, by="email link")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -604,8 +739,10 @@ def enrolment_open() -> bool:
 
 
 def enrolment_route(method: str, path: str) -> bool:
-    method = str(method or "").upper()
-    path = path.rstrip("/") or "/"
-    if (method, path) in ENROLMENT_ROUTES:
-        return True
-    return any(path.startswith(prefix) or path + "/" == prefix for prefix in ENROLMENT_PREFIXES)
+    """Exactly one of ENROLMENT_ROUTES (the API's path, canonical: see canonical_path)."""
+
+    return (str(method or "").upper(), str(path or "")) in ENROLMENT_ROUTES
+
+
+def public_route(method: str, path: str) -> bool:
+    return str(method or "").upper() in {"GET", "HEAD"} and str(path or "") in PUBLIC_ROUTES

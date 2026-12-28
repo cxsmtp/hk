@@ -32,3 +32,11 @@ test("enrolment windows are at most 24 hours and are read from seconds", async (
   assert.doesNotMatch(lib, /minutes: (14[5-9]\d|1[5-9]\d\d|[2-9]\d{3})/);
   assert.match(lib, /seconds \* 1000/);
 });
+
+test("the page says whether the gate is really enforced, not only whether it is set", () => {
+  const page = source("app/settings/private-access/page.tsx");
+  const lib = source("lib/private-access.ts");
+  assert.match(page, /gateStatusText\(view\.status\)/);
+  for (const status of ['"on"', '"off"', '"not_enforced"', '"not_supported"', '"misconfigured"']) assert.ok(lib.includes(status), status);
+  assert.doesNotMatch(page, /view\.enabled \?/);
+});

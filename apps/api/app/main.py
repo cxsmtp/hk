@@ -203,8 +203,10 @@ def _prepare_access_at_start() -> None:
             db.commit()
     if settings.first_run_access:
         first_run_service.prepare_access(SessionLocal)
-    # The private access gate's one-time setup code (app/services/private_gate.py), next to the first sign-in.
-    if private_gate_service.enabled():
+    # The private access gate's one-time setup code (app/services/private_gate.py), next to the first sign-in. A value
+    # of HAWK_PRIVATE_GATE that is neither on nor off (a typo, an unreplaced @@PRIVATE_GATE@@) stops the start here:
+    # Hawk AI never runs open when its owner meant it to be private.
+    if private_gate_service.setting():
         try:
             private_gate_service.announce(
                 lambda line: print(line, flush=True),

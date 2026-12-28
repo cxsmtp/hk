@@ -335,7 +335,10 @@ def test_cloud_init_opens_web_ports_only_where_the_image_rejects_them_and_knows_
     files = {f["path"]: f["content"] for f in data["write_files"]}
     script = files["/usr/local/sbin/hawk-open-web-ports"]
     # Left alone unless a reject rule is there (Oracle Cloud's Ubuntu); then 80 and 443 only, kept across restarts.
-    assert "grep -q -- '-j REJECT' || exit 0" in script
+    # Per family: ip6tables rules only where ip6tables itself rejects. The rules are read into a variable (no pipe into
+    # grep -q, which could kill the writer with SIGPIPE under pipefail).
+    assert "for family in iptables ip6tables; do" in script and 'rejects "$family" || continue' in script
+    assert "| grep" not in script and "pipefail" not in script
     assert set(re.findall(r"for port in ([0-9 ]+);", script)[0].split()) == {"80", "443"}
     assert "netfilter-persistent save" in script
     assert "/usr/local/sbin/hawk-open-web-ports" in [c[0] if isinstance(c, list) else c for c in data["runcmd"]]
@@ -483,3 +486,37 @@ if __name__ == "__main__":
         (out / "hawk-ai.container").write_text(unit, encoding="utf-8")
     else:
         raise SystemExit(__doc__)
+
+
+def test_the_port_script_opens_80_and_443_only_in_the_families_that_reject(tmp_path) -> None:
+    """Run with stand-in iptables / ip6tables: IPv4 rejects (as on Oracle Cloud's Ubuntu), IPv6 does not."""
+
+    data = yaml.safe_load(CLOUD_INIT.read_text(encoding="utf-8"))
+    script = tmp_path / "hawk-open-web-ports"
+    script.write_text({f["path"]: f["content"] for f in data["write_files"]}["/usr/local/sbin/hawk-open-web-ports"])
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    fakes = {
+        "iptables": 'case "$1" in -S) printf -- "-P INPUT ACCEPT\\n-A INPUT -j REJECT --reject-with icmp-host-prohibited\\n";; -C) exit 1;; esac',
+        "ip6tables": 'case "$1" in -S) printf -- "-P INPUT ACCEPT\\n";; -C) exit 1;; esac',
+        "netfilter-persistent": "true",
+    }
+    for name, body in fakes.items():
+        path = bin_dir / name
+        path.write_text(f'#!/bin/bash\necho "{name} $*" >> "$LOG"\n{body}\n')
+        path.chmod(0o755)
+    result = subprocess.run(["bash", str(script)], env={"PATH": f"{bin_dir}:/usr/bin:/bin", "LOG": str(log)}, capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text().splitlines()
+    inserted = [c for c in calls if " -I INPUT 1 " in c]
+    assert inserted == [
+        "iptables -I INPUT 1 -p tcp -m state --state NEW --dport 80 -j ACCEPT",
+        "iptables -I INPUT 1 -p tcp -m state --state NEW --dport 443 -j ACCEPT",
+    ]
+    assert "netfilter-persistent save" in calls
+    # Nothing rejects: nothing is touched, nothing saved.
+    (bin_dir / "iptables").write_text('#!/bin/bash\necho "iptables $*" >> "$LOG"\ncase "$1" in -S) echo "-P INPUT ACCEPT";; esac\n')
+    log.write_text("")
+    subprocess.run(["bash", str(script)], env={"PATH": f"{bin_dir}:/usr/bin:/bin", "LOG": str(log)}, check=True, timeout=30)
+    assert [c for c in log.read_text().splitlines() if "-S" not in c] == []
