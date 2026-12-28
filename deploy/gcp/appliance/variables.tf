@@ -29,7 +29,7 @@ variable "hawk_host" {
 
 variable "hawk_version" {
   type    = string
-  default = "0.3.80"
+  default = "0.3.82"
 }
 
 variable "machine_type" {
