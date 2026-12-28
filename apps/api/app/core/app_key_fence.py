@@ -33,11 +33,10 @@ async def app_key_route_fence(request, call_next):
 
 
 def _note_decoy(raw: str) -> None:
+    # A SHA-256 and a set lookup (deception_service._ActiveHashes): only a decoy key queues any work.
     from app.db.session import SessionLocal
     from app.services import deception_service
 
-    if not deception_service.licensed():
-        return
     db = SessionLocal()
     try:
         deception_service.note_credential_attempt(db, kind="gateway_app_key", raw_secret=raw, channel="gateway_app_key.fence")

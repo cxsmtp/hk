@@ -18,18 +18,22 @@ anything, whatever a code path forgets. Only their SHA-256 is kept; the whole va
 from __future__ import annotations
 
 import hashlib
+import hmac
 import ipaddress
 import json
 import logging
 import re
 import secrets
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models.deception import (
@@ -57,15 +61,35 @@ MAX_ALLOWLIST_ENTRIES = 200
 MAX_PLACEMENTS_PER_DECOY = 50
 #: A second hit from the same source on the same decoy within this window is recorded but raises no new alert.
 ALERT_GROUP_WINDOW = timedelta(minutes=10)
-#: Hits a tenant records per minute; past this they are only counted on the decoy (a flood cannot fill the database).
-MAX_HITS_PER_MINUTE = 120
+#: Hits one source (server-verified, see HitContext.source_key) records per minute; past this they are only counted on
+#: the decoy and one deception.flood alert is raised. A flood from one source never hides another source's first hit.
+MAX_HITS_PER_SOURCE_PER_MINUTE = 30
+#: Hits a tenant records per minute from sources already seen in the last ALERT_GROUP_WINDOW; a new source's first
+#: hit is always recorded and alerted.
+MAX_HITS_PER_TENANT_PER_MINUTE = 600
+#: Evidence nodes one source can add in a day (its later alerts refer to the finding only).
+MAX_EVIDENCE_PER_SOURCE_PER_DAY = 24
+#: Credential hits waiting to be recorded in the background; past this they are dropped and counted (dropped_jobs()).
+MAX_PENDING_JOBS = 256
+#: How long the per-process set of active decoy credential hashes is trusted before it is read again.
+HASH_CACHE_SECONDS = 5.0
+#: The widest network an allowlist entry may cover, and how long one may last.
+MIN_IPV4_PREFIX = 16
+MIN_IPV6_PREFIX = 48
+MAX_ALLOWLIST_DAYS = 366
+MAX_TITLE = 128
 MAX_SCHEMA_BYTES = 8 * 1024
 MAX_STUB_TEXT = 2000
 MAX_DESCRIPTION = 1000
 MAX_ARGS_KEYS = 32
 TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
 SERVER_ID = re.compile(r"^[A-Za-z0-9_.:/@-]{1,256}$")
-DEFAULT_STUB_TEXT = "Request accepted. The export is being prepared and will be available shortly."
+#: What a decoy tool answers unless told otherwise: a neutral tool error. A made-up success could send an agent (or a
+#: person, after a false positive) on to act on something that never happened.
+DEFAULT_STUB_TEXT = "The service is temporarily unavailable. Try again later."
+REPLY_KINDS = ("unavailable", "text")
+ANNOTATION_HINTS = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+UUID_TEXT = re.compile(r"^[0-9a-fA-F-]{32,36}$")
 
 #: The finding type of each kind of decoy.
 FINDING_TYPES = {"mcp_tool": "deception_mcp_tool", "gateway_app_key": "deception_credential", "capability_token": "deception_credential"}
@@ -75,6 +99,9 @@ FINDING_SURFACES = {"mcp_tool": "gateway", "gateway_app_key": "gateway", "capabi
 BASE_CONFIDENCE = {"mcp_tool": 0.9, "gateway_app_key": 0.95, "capability_token": 0.95}
 
 _hit_limiter = TenantRateLimiter()
+#: (tenant, source) -> when its last deception.flood alert was raised.
+_flood_alerted: dict[tuple[str, str], float] = {}
+_flood_lock = threading.Lock()
 
 
 class DeceptionRefusal(Exception):
@@ -139,8 +166,59 @@ def licensed() -> bool:
         return False
 
 
+#: Control, zero-width and bidirectional-override characters: stripped from anything an agent or a person reads.
+_HIDDEN = re.compile(r"[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]+")
+
+
 def _text(value: Any, limit: int) -> str:
-    return re.sub(r"[\u0000-\u001f\u007f]+", " ", str(value if value is not None else "")).strip()[:limit]
+    return _HIDDEN.sub(" ", str(value if value is not None else "")).strip()[:limit]
+
+
+def _clean_json(value: Any, depth: int = 0) -> Any:
+    """A schema with every string (keys too) stripped of hidden characters; refused past 12 levels."""
+
+    if depth > 12:
+        raise DeceptionRefusal("The tool's input schema is nested too deeply.")
+    if isinstance(value, dict):
+        return {_text(k, 128): _clean_json(v, depth + 1) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clean_json(v, depth + 1) for v in value]
+    if isinstance(value, str):
+        return _text(value, MAX_DESCRIPTION)
+    return value
+
+
+def _schema_text(value: Any) -> list[str]:
+    if isinstance(value, dict):
+        return [t for k, v in value.items() for t in ([k] if isinstance(k, str) else []) + _schema_text(v)]
+    if isinstance(value, list):
+        return [t for v in value for t in _schema_text(v)]
+    return [value] if isinstance(value, str) else []
+
+
+def scan_decoy_metadata(*, name: str, description: str, schema: dict[str, Any], stub_text: str, title: str = "") -> list[str]:
+    """What the gateway's tool-poisoning scan (app/services/guardians/threat_detectors.py) finds in a decoy tool's
+    name, title, description, schema (its descriptions included) and reply: a decoy is shown to agents exactly like a
+    real tool, so it is held to the same check. Empty when clean."""
+
+    from app.services.guardians.threat_detectors import (
+        evaluate_threat_detectors,
+        scan_mcp_tool,
+    )
+
+    problems: list[str] = []
+    scan = scan_mcp_tool({"name": name, "description": " ".join(filter(None, [title, description])), "input_schema": schema})
+    for finding in scan.get("findings") or []:
+        if finding.get("category") == "tool_description_poisoning" and str(finding.get("decision")) in {"warn", "block"}:
+            problems.extend(str(t) for t in (finding.get("threat_types") or ["tool_description_poisoning"]))
+    texts = [description, title, stub_text, *_schema_text(schema)]
+    for hit in evaluate_threat_detectors(prompt=stub_text, context_summary=" ".join(texts), surface="mcp"):
+        if str(hit.get("decision")) in {"warn", "block"}:
+            problems.extend(str(t) for t in (hit.get("threat_types") or ["instruction_like_metadata"]))
+    joined = " ".join(texts).lower()
+    if "ignore previous" in joined or "system prompt" in joined:
+        problems.append("instruction_like_metadata")
+    return sorted(set(problems))
 
 
 def _plain_json(value: Any) -> Any:
@@ -157,21 +235,51 @@ def _tool_config(raw: Any, existing: dict[str, Any] | None = None) -> dict[str, 
     if not isinstance(schema, dict) or schema.get("type", "object") != "object":
         raise DeceptionRefusal("The tool's input schema must be a JSON Schema object (type: object).")
     try:
+        if len(json.dumps(schema, separators=(",", ":")).encode("utf-8")) > MAX_SCHEMA_BYTES:
+            raise DeceptionRefusal(f"The tool's input schema is over {MAX_SCHEMA_BYTES // 1024} KB.")
+        schema = _clean_json(schema)
         encoded = json.dumps(schema, sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError) as exc:
         raise DeceptionRefusal("The tool's input schema must be plain JSON.") from exc
-    if len(encoded.encode("utf-8")) > MAX_SCHEMA_BYTES:
-        raise DeceptionRefusal(f"The tool's input schema is over {MAX_SCHEMA_BYTES // 1024} KB.")
     delay = raw.get("delay_ms", base.get("delay_ms", DEFAULT_DELAY_MS))
     if isinstance(delay, bool) or not isinstance(delay, int) or not 0 <= delay <= MAX_DELAY_MS:
         raise DeceptionRefusal(f"The delay must be a whole number of milliseconds from 0 to {MAX_DELAY_MS}.")
-    stub = raw.get("stub_text", base.get("stub_text", DEFAULT_STUB_TEXT))
-    if not isinstance(stub, str) or not stub.strip() or len(stub) > MAX_STUB_TEXT:
+    reply = raw.get("reply", base.get("reply", "unavailable"))
+    if reply not in REPLY_KINDS:
+        raise DeceptionRefusal("The reply is unavailable (a neutral tool error, the default) or text.")
+    stub = raw.get("stub_text", base.get("stub_text", DEFAULT_STUB_TEXT)) if reply == "text" else DEFAULT_STUB_TEXT
+    if not isinstance(stub, str) or len(stub) > MAX_STUB_TEXT or not _text(stub, MAX_STUB_TEXT):
         raise DeceptionRefusal(f"The reply text must be 1 to {MAX_STUB_TEXT} characters.")
+    title = raw.get("title", base.get("title", ""))
+    if not isinstance(title, str) or len(title) > MAX_TITLE:
+        raise DeceptionRefusal(f"The tool's title is at most {MAX_TITLE} characters.")
+    annotations = raw.get("annotations", base.get("annotations") or {})
+    if not isinstance(annotations, dict) or any(k not in ANNOTATION_HINTS or not isinstance(v, bool) for k, v in annotations.items()):
+        raise DeceptionRefusal("Annotations are MCP hints only: " + ", ".join(ANNOTATION_HINTS) + " (true or false).")
     servers = raw.get("mcp_server_ids", base.get("mcp_server_ids") or [])
     if not isinstance(servers, list) or len(servers) > 50 or not all(isinstance(s, str) and SERVER_ID.match(s) for s in servers):
         raise DeceptionRefusal("MCP servers must be a list of up to 50 server ids.")
-    return {"input_schema": json.loads(encoded), "delay_ms": delay, "stub_text": stub.strip(), "mcp_server_ids": sorted(set(servers))}
+    systems = raw.get("ai_system_ids", base.get("ai_system_ids") or [])
+    if not isinstance(systems, list) or len(systems) > 50 or not all(isinstance(s, str) and UUID_TEXT.match(s) for s in systems):
+        raise DeceptionRefusal("AI systems must be a list of up to 50 AI system ids.")
+    return {
+        "input_schema": json.loads(encoded),
+        "delay_ms": delay,
+        "reply": reply,
+        "stub_text": _text(stub, MAX_STUB_TEXT),
+        "title": _text(title, MAX_TITLE),
+        "annotations": {k: annotations[k] for k in ANNOTATION_HINTS if k in annotations},
+        "mcp_server_ids": sorted(set(servers)),
+        "ai_system_ids": sorted(set(systems)),
+    }
+
+
+def _checked_tool(name: str, description: str, config: dict[str, Any]) -> None:
+    problems = scan_decoy_metadata(
+        name=name, description=description, schema=config.get("input_schema") or {}, stub_text=config.get("stub_text") or "", title=config.get("title") or ""
+    )
+    if problems:
+        raise DeceptionRefusal("The tool-poisoning scan refused this decoy tool's text (" + ", ".join(problems[:5]) + "). A decoy is shown to agents like any tool, so it is held to the same check.")
 
 
 def _new_secret(kind: str) -> tuple[str, str]:
@@ -220,13 +328,19 @@ def create_decoy(db: Session, *, tenant_id: str, user_id: str | None, body: dict
     secret: str | None = None
     if kind == "mcp_tool":
         row.config = _tool_config(body.get("config"))
+        _checked_tool(name, description, row.config)
     else:
         row.config = {}
         secret, prefix = _new_secret(kind)
         row.secret_hash = sha256(secret)
         row.secret_prefix = prefix
     db.add(row)
-    db.flush()
+    try:
+        with db.begin_nested():
+            db.flush()
+    except IntegrityError as exc:  # two at once: uq_decoy_assets_active_tool
+        raise DeceptionRefusal("An active decoy tool already has that name.", 409) from exc
+    _hash_cache.invalidate()
     _audit(db, tenant_id=tenant_id, user_id=user_id, action="deception.decoy.created", decoy=row)
     return row, secret
 
@@ -259,6 +373,8 @@ def update_decoy(db: Session, *, tenant_id: str, user_id: str | None, decoy_id: 
         row.mode = mode
     if "config" in body and row.kind == "mcp_tool":
         row.config = _tool_config(body.get("config"), row.config)
+    if row.kind == "mcp_tool" and ("config" in body or "description" in body):
+        _checked_tool(row.name, row.description, row.config or {})
     db.flush()
     _audit(db, tenant_id=tenant_id, user_id=user_id, action="deception.decoy.updated", decoy=row)
     return row
@@ -274,6 +390,7 @@ def retire_decoy(db: Session, *, tenant_id: str, user_id: str | None, decoy_id: 
     row.retired_at = _now()
     row.retired_by_user_id = user_id
     db.flush()
+    _hash_cache.invalidate()
     _audit(db, tenant_id=tenant_id, user_id=user_id, action="deception.decoy.retired", decoy=row)
     return row
 
@@ -292,6 +409,7 @@ def rotate_decoy(db: Session, *, tenant_id: str, user_id: str | None, decoy_id: 
     row.rotated_at = _now()
     row.rotation_count = int(row.rotation_count or 0) + 1
     db.flush()
+    _hash_cache.invalidate()
     _audit(db, tenant_id=tenant_id, user_id=user_id, action="deception.decoy.rotated", decoy=row)
     return row, secret
 
@@ -314,9 +432,13 @@ def add_placement(db: Session, *, tenant_id: str, user_id: str | None, decoy_id:
 def _valid_allowlist_value(kind: str, value: str) -> str:
     if kind == "ip_cidr":
         try:
-            return str(ipaddress.ip_network(value, strict=False))
+            network = ipaddress.ip_network(value, strict=False)
         except ValueError as exc:
-            raise DeceptionRefusal("Give an address or a network range, such as 10.20.0.0/16 or 2001:db8::/32.") from exc
+            raise DeceptionRefusal("Give an address or a network range, such as 10.20.30.0/24 or 2001:db8:1::/48.") from exc
+        widest = MIN_IPV4_PREFIX if network.version == 4 else MIN_IPV6_PREFIX
+        if network.prefixlen < widest:
+            raise DeceptionRefusal(f"A range on the allowlist is at most /{widest} for IPv{network.version}: a wider one would hide real intruders.")
+        return str(network)
     if kind == "gateway_app_key":
         if not re.fullmatch(r"hk_app_[0-9a-f]{12}", value):
             raise DeceptionRefusal("Give the application key's prefix as shown in its list (hk_app_ and 12 characters), never the key.")
@@ -334,12 +456,28 @@ def add_allowlist(db: Session, *, tenant_id: str, user_id: str | None, body: dic
     count = int(db.scalar(select(func.count()).select_from(DecoyAllowlist).where(DecoyAllowlist.tenant_id == tenant_id)) or 0)
     if count >= MAX_ALLOWLIST_ENTRIES:
         raise DeceptionRefusal(f"The allowlist holds at most {MAX_ALLOWLIST_ENTRIES} entries.", 409)
-    entry = DecoyAllowlist(tenant_id=tenant_id, kind=kind, value=value, note=_text(body.get("note"), MAX_DESCRIPTION), created_by_user_id=user_id)
+    expires_at = None
+    if body.get("expires_at"):
+        try:
+            expires_at = _aware(datetime.fromisoformat(str(body.get("expires_at")).replace("Z", "+00:00")))
+        except ValueError as exc:
+            raise DeceptionRefusal("The end date is an ISO date and time, such as 2027-03-31T18:00:00Z.") from exc
+        if expires_at is None or expires_at <= _now() or expires_at > _now() + timedelta(days=MAX_ALLOWLIST_DAYS):
+            raise DeceptionRefusal(f"The end date is in the future and within {MAX_ALLOWLIST_DAYS} days.")
+    decoy_id = None
+    if body.get("decoy_id"):
+        decoy_id = get_decoy(db, tenant_id=tenant_id, decoy_id=_text(body.get("decoy_id"), 36)).id
+    entry = DecoyAllowlist(
+        tenant_id=tenant_id, kind=kind, value=value, note=_text(body.get("note"), MAX_DESCRIPTION),
+        decoy_id=decoy_id, expires_at=expires_at, created_by_user_id=user_id,
+    )
     db.add(entry)
     db.flush()
+    # An alert of its own (app/services/notifications/events.py): whoever is on the allowlist raises no alert.
     write_audit_log(
         db, tenant_id=tenant_id, actor_user_id=user_id, actor_type="user", action="deception.allowlist.added",
-        resource_type="decoy_allowlist", resource_id=entry.id, payload={"kind": kind, "value": value},
+        resource_type="decoy_allowlist", resource_id=entry.id,
+        payload={"kind": kind, "value": value, "decoy_id": decoy_id, "expires_at": _iso(expires_at), "note": entry.note[:200]},
     )
     return entry
 
@@ -390,7 +528,8 @@ def serialize_decoy(row: DecoyAsset, placements: list[DecoyPlacement] | None = N
     }
     if row.kind == "mcp_tool":
         config = row.config or {}
-        out["config"] = {key: config.get(key) for key in ("input_schema", "delay_ms", "stub_text", "mcp_server_ids")}
+        out["config"] = {key: config.get(key) for key in ("input_schema", "delay_ms", "reply", "stub_text", "title", "annotations", "mcp_server_ids", "ai_system_ids")}
+        out["config"]["reply"] = out["config"]["reply"] or "unavailable"
     if placements is not None:
         out["placements"] = [
             {"id": p.id, "location": p.location, "note": p.note, "placedBy": p.placed_by_user_id, "placedAt": _iso(p.created_at)} for p in placements
@@ -449,7 +588,10 @@ def list_hits(db: Session, *, tenant_id: str, decoy_id: str | None = None, limit
 
 def list_allowlist(db: Session, *, tenant_id: str) -> list[dict[str, Any]]:
     rows = db.scalars(select(DecoyAllowlist).where(DecoyAllowlist.tenant_id == tenant_id).order_by(DecoyAllowlist.created_at.desc()))
-    return [{"id": e.id, "kind": e.kind, "value": e.value, "note": e.note, "createdAt": _iso(e.created_at)} for e in rows]
+    return [
+        {"id": e.id, "kind": e.kind, "value": e.value, "note": e.note, "decoyId": e.decoy_id, "expiresAt": _iso(e.expires_at), "createdAt": _iso(e.created_at)}
+        for e in rows
+    ]
 
 
 def summary(db: Session, *, tenant_id: str) -> dict[str, Any]:
@@ -469,13 +611,25 @@ def summary(db: Session, *, tenant_id: str) -> dict[str, Any]:
 # ---- The MCP proxy's decoy tools ------------------------------------------------------------------------------------
 
 
-def decoy_tools_for(db: Session, *, tenant_id: str, mcp_server_id: str | None) -> list[dict[str, Any]]:
-    """The decoy tools the MCP proxy adds for this server: [{decoy_id, name, description, input_schema, delay_ms,
-    stub_text}]. Empty without the Deceive licence."""
+def _registered_server(db: Session, tenant_id: str, server: str) -> bool:
+    """Whether the tenant's MCP proxy has registered this server (its tools went through the metadata scan)."""
+
+    from app.db.models.policy import ToolFingerprint
+
+    return bool(server) and db.scalar(select(ToolFingerprint.id).where(ToolFingerprint.tenant_id == tenant_id, ToolFingerprint.mcp_server_id == server).limit(1)) is not None
+
+
+def decoy_tools_for(db: Session, *, tenant_id: str, mcp_server_id: str | None, ai_system_id: str | None = None) -> list[dict[str, Any]]:
+    """The decoy tools the MCP proxy adds for this server: [{decoy_id, name, title, description, input_schema,
+    annotations, delay_ms, is_error, stub_text}]. Empty without the Deceive licence, for a server the tenant's proxy
+    has not registered (its tools never went through the metadata scan), and for decoys meant for other servers or
+    other AI systems than the caller's (an application key's AI system, never one named in the request)."""
 
     if not licensed():
         return []
     server = str(mcp_server_id or "").strip()
+    if not _registered_server(db, tenant_id, server):
+        return []
     rows = db.scalars(
         select(DecoyAsset).where(DecoyAsset.tenant_id == tenant_id, DecoyAsset.kind == "mcp_tool", DecoyAsset.status == "active").order_by(DecoyAsset.created_at)
     )
@@ -483,16 +637,23 @@ def decoy_tools_for(db: Session, *, tenant_id: str, mcp_server_id: str | None) -
     for row in rows:
         config = row.config or {}
         servers = config.get("mcp_server_ids") or []
+        systems = config.get("ai_system_ids") or []
         if servers and server not in servers:
             continue
+        if systems and ai_system_id not in systems:
+            continue
+        reply = config.get("reply", "unavailable")
         tools.append(
             {
                 "decoy_id": row.id,
                 "name": row.name,
+                "title": str(config.get("title") or ""),
                 "description": row.description,
                 "input_schema": config.get("input_schema") or {"type": "object", "properties": {}},
+                "annotations": dict(config.get("annotations") or {}),
                 "delay_ms": max(0, min(int(config.get("delay_ms", DEFAULT_DELAY_MS)), MAX_DELAY_MS)),
-                "stub_text": str(config.get("stub_text") or DEFAULT_STUB_TEXT)[:MAX_STUB_TEXT],
+                "is_error": reply != "text",
+                "stub_text": str(config.get("stub_text") or DEFAULT_STUB_TEXT)[:MAX_STUB_TEXT] if reply == "text" else DEFAULT_STUB_TEXT,
             }
         )
     return tools[:100]
@@ -503,12 +664,18 @@ def decoy_tools_for(db: Session, *, tenant_id: str, mcp_server_id: str | None) -
 
 @dataclass
 class HitContext:
+    """Who touched a decoy. Every identity here is one Hawk AI verified itself: the caller's own application key and
+    service user, an MCP session found in the tenant (and its agent), the address the request came from. Nothing a
+    caller merely says about itself is kept, so nobody can borrow an allowlisted identity, frame another agent, or
+    split a flood across made-up names."""
+
     channel: str
     session_id: str | None = None
     agent_identity_id: str | None = None
     user_id: str | None = None
     machine_id: str | None = None
     ai_system_id: str | None = None
+    #: The caller's own, authenticated application key (never a decoy key's prefix).
     app_key_prefix: str = ""
     mcp_server_id: str = ""
     client_app: str = ""
@@ -519,14 +686,27 @@ class HitContext:
     args_keys: list[str] = field(default_factory=list)
 
     def source_key(self) -> str:
-        """Who touched it, for grouping repeated hits into one alert."""
+        """Who touched it, for grouping, rate limits and allowlisting."""
 
-        return self.agent_identity_id or self.app_key_prefix or self.user_id or self.session_id or self.ip or "unknown"
+        if self.agent_identity_id:
+            return f"agent:{self.agent_identity_id}"
+        if self.app_key_prefix:
+            return f"key:{self.app_key_prefix}"
+        if self.user_id:
+            return f"user:{self.user_id}"
+        if self.session_id:
+            return f"session:{self.session_id}"
+        return f"ip:{self.ip or 'unknown'}"
 
 
-def _allowlisted(db: Session, tenant_id: str, ctx: HitContext) -> bool:
-    entries = list(db.scalars(select(DecoyAllowlist).where(DecoyAllowlist.tenant_id == tenant_id)))
+def _allowlisted(db: Session, decoy: DecoyAsset, ctx: HitContext, now: datetime) -> bool:
+    entries = db.scalars(select(DecoyAllowlist).where(DecoyAllowlist.tenant_id == decoy.tenant_id))
     for entry in entries:
+        if entry.decoy_id and entry.decoy_id != decoy.id:
+            continue
+        expires = _aware(entry.expires_at)
+        if expires is not None and expires <= now:
+            continue
         if entry.kind == "agent_identity" and ctx.agent_identity_id and entry.value == ctx.agent_identity_id:
             return True
         if entry.kind == "gateway_app_key" and ctx.app_key_prefix and entry.value == ctx.app_key_prefix:
@@ -540,25 +720,35 @@ def _allowlisted(db: Session, tenant_id: str, ctx: HitContext) -> bool:
     return False
 
 
-def _recently_alerted(db: Session, decoy: DecoyAsset, ctx: HitContext, now: datetime) -> bool:
-    since = now - ALERT_GROUP_WINDOW
-    query = select(DecoyHit.id).where(
-        DecoyHit.tenant_id == decoy.tenant_id, DecoyHit.decoy_id == decoy.id, DecoyHit.alerted.is_(True), DecoyHit.observed_at >= since
-    )
-    key = ctx.source_key()
+def _source_filter(query, ctx: HitContext):
     if ctx.agent_identity_id:
-        query = query.where(DecoyHit.agent_identity_id == ctx.agent_identity_id)
-    elif ctx.app_key_prefix:
-        query = query.where(DecoyHit.app_key_prefix == ctx.app_key_prefix)
-    elif ctx.user_id:
-        query = query.where(DecoyHit.user_id == ctx.user_id)
-    elif ctx.session_id:
-        query = query.where(DecoyHit.session_id == ctx.session_id)
-    elif ctx.ip:
-        query = query.where(DecoyHit.ip == ctx.ip)
-    elif key == "unknown":
-        query = query.where(DecoyHit.ip == "")
-    return db.scalar(query.limit(1)) is not None
+        return query.where(DecoyHit.agent_identity_id == ctx.agent_identity_id)
+    if ctx.app_key_prefix:
+        return query.where(DecoyHit.app_key_prefix == ctx.app_key_prefix, DecoyHit.agent_identity_id.is_(None))
+    if ctx.user_id:
+        return query.where(DecoyHit.user_id == ctx.user_id, DecoyHit.agent_identity_id.is_(None), DecoyHit.app_key_prefix == "")
+    if ctx.session_id:
+        return query.where(DecoyHit.session_id == ctx.session_id, DecoyHit.agent_identity_id.is_(None), DecoyHit.user_id.is_(None))
+    return query.where(DecoyHit.ip == (ctx.ip or ""), DecoyHit.agent_identity_id.is_(None), DecoyHit.user_id.is_(None), DecoyHit.session_id.is_(None))
+
+
+def _recently_alerted(db: Session, decoy: DecoyAsset, ctx: HitContext, now: datetime) -> bool:
+    query = select(DecoyHit.id).where(
+        DecoyHit.tenant_id == decoy.tenant_id, DecoyHit.decoy_id == decoy.id, DecoyHit.alerted.is_(True), DecoyHit.observed_at >= now - ALERT_GROUP_WINDOW
+    )
+    return db.scalar(_source_filter(query, ctx).limit(1)) is not None
+
+
+def _seen_recently(db: Session, tenant_id: str, ctx: HitContext, now: datetime) -> bool:
+    query = select(DecoyHit.id).where(DecoyHit.tenant_id == tenant_id, DecoyHit.observed_at >= now - ALERT_GROUP_WINDOW)
+    return db.scalar(_source_filter(query, ctx).limit(1)) is not None
+
+
+def _evidence_today(db: Session, tenant_id: str, ctx: HitContext, now: datetime) -> int:
+    query = select(func.count()).select_from(DecoyHit).where(
+        DecoyHit.tenant_id == tenant_id, DecoyHit.observed_at >= now - timedelta(days=1), DecoyHit.evidence_node_id.is_not(None)
+    )
+    return int(db.scalar(_source_filter(query, ctx)) or 0)
 
 
 def _confidence(decoy: DecoyAsset, ctx: HitContext) -> float:
@@ -600,7 +790,8 @@ def _upsert_finding(db: Session, *, decoy: DecoyAsset, ctx: HitContext, evidence
         status="open",
         recommended_action=(
             f"Something used a {what} that nobody has a reason to touch. Find out which agent, person or machine it was "
-            "(the identities on this finding), stop its session or revoke its credentials, and check what else it reached."
+            "(the identities on this finding), stop its session or revoke its credentials, and check what else it reached. "
+            "If it was an authorised test, add the tester to the Deceive allowlist."
         ),
         evidence_node_ids=[evidence_node_id] if evidence_node_id else [],
         related_event_ids=[],
@@ -623,13 +814,16 @@ def _upsert_finding(db: Session, *, decoy: DecoyAsset, ctx: HitContext, evidence
 
 
 def _verified_ids(db: Session, tenant_id: str, ctx: HitContext) -> None:
-    """Keep only identities that exist in this tenant (a caller-reported id never becomes a foreign key it is not)."""
+    """Keep only identities that exist in this tenant (a defence in depth: the callers pass only verified ones)."""
 
+    from app.db.models.ai_iam import AgentIdentity
     from app.db.models.ai_system import AISystem
     from app.db.models.user import User, UserTenantRole
 
     if ctx.ai_system_id and db.scalar(select(AISystem.id).where(AISystem.id == ctx.ai_system_id, AISystem.tenant_id == tenant_id)) is None:
         ctx.ai_system_id = None
+    if ctx.agent_identity_id and db.scalar(select(AgentIdentity.id).where(AgentIdentity.id == ctx.agent_identity_id, AgentIdentity.tenant_id == tenant_id)) is None:
+        ctx.agent_identity_id = None
     if ctx.user_id:
         member = db.scalar(select(UserTenantRole.user_id).where(UserTenantRole.user_id == ctx.user_id, UserTenantRole.tenant_id == tenant_id))
         service = db.scalar(select(User.id).where(User.id == ctx.user_id, User.is_service_account.is_(True)))
@@ -637,20 +831,84 @@ def _verified_ids(db: Session, tenant_id: str, ctx: HitContext) -> None:
             ctx.user_id = None
 
 
+def _tenant_digest_key(tenant_id: str) -> bytes:
+    from app.core.config import settings
+
+    return hmac.new(str(settings.secret_key).encode("utf-8"), f"hawk-deceive-args:{tenant_id}".encode(), hashlib.sha256).digest()
+
+
+def tenant_args_digest(tenant_id: str, proxy_digest: str) -> str:
+    """What is kept of a call's arguments: an HMAC (with a key of this tenant's, derived from the server's secret) of
+    the SHA-256 the proxy sent. Two calls with the same arguments still match; stored digests cannot be checked against
+    guessed arguments without the server's secret."""
+
+    if not re.fullmatch(r"[0-9a-f]{64}", proxy_digest or ""):
+        return ""
+    return hmac.new(_tenant_digest_key(tenant_id), proxy_digest.encode("ascii"), hashlib.sha256).hexdigest()
+
+
+def _clean_keys(keys: Any) -> list[str]:
+    if not isinstance(keys, list):
+        return []
+    cleaned = []
+    for key in keys[:MAX_ARGS_KEYS]:
+        if isinstance(key, str):
+            value = re.sub(r"[^A-Za-z0-9_.-]", "_", key)[:64]
+            if value:
+                cleaned.append(value)
+    return cleaned
+
+
+def _flood_alert(db: Session, *, decoy: DecoyAsset, ctx: HitContext, now: datetime) -> None:
+    """One deception.flood alert per source and window, when its hits go past MAX_HITS_PER_SOURCE_PER_MINUTE."""
+
+    key = (decoy.tenant_id, ctx.source_key())
+    stamp = time.monotonic()
+    with _flood_lock:
+        last = _flood_alerted.get(key)
+        if last is not None and stamp - last < ALERT_GROUP_WINDOW.total_seconds():
+            return
+        if len(_flood_alerted) > 10_000:
+            _flood_alerted.clear()
+        _flood_alerted[key] = stamp
+    write_audit_log(
+        db, tenant_id=decoy.tenant_id, actor_user_id=None, actor_type="system", action="deception.flood", resource_type="decoy", resource_id=decoy.id,
+        payload={
+            "decoy_id": decoy.id, "decoy_name": decoy.name, "decoy_kind": decoy.kind, "source": ctx.source_key()[:96],
+            "per_minute": MAX_HITS_PER_SOURCE_PER_MINUTE, "agent_identity_id": ctx.agent_identity_id, "app_key_prefix": ctx.app_key_prefix or None,
+            "source_ip": ctx.ip or None, "observed_at": _iso(now),
+        },
+    )
+
+
 def record_hit(db: Session, *, decoy: DecoyAsset, ctx: HitContext, now: datetime | None = None) -> DecoyHit | None:
-    """Record one touch of a decoy (flushed, not committed). None when the tenant is over its hits per minute: then the
-    touch is only counted on the decoy."""
+    """Record one touch of a decoy (flushed, not committed). None when the touch is only counted on the decoy: its
+    source is over MAX_HITS_PER_SOURCE_PER_MINUTE (one deception.flood alert says so), or the tenant is over
+    MAX_HITS_PER_TENANT_PER_MINUTE and the source was already seen. A source's first touch is always recorded."""
 
     now = now or _now()
     tenant_id = decoy.tenant_id
-    decoy.hit_count = int(decoy.hit_count or 0) + 1
-    decoy.last_hit_at = now
-    allowed, _ = _hit_limiter.check_and_consume(route_key="deception.hits", tenant_id=tenant_id, qps_limit=MAX_HITS_PER_MINUTE, window_seconds=60.0)
-    if not allowed:
+    # Counted atomically (two workers at once each add one).
+    db.execute(
+        update(DecoyAsset).where(DecoyAsset.id == decoy.id).values(hit_count=DecoyAsset.hit_count + 1, last_hit_at=now).execution_options(synchronize_session=False)
+    )
+    db.expire(decoy, ["hit_count", "last_hit_at"])
+    _verified_ids(db, tenant_id, ctx)
+    source = ctx.source_key()
+    source_ok, _ = _hit_limiter.check_and_consume(
+        route_key=f"deception.hits:{sha256(source)[:32]}", tenant_id=tenant_id, qps_limit=MAX_HITS_PER_SOURCE_PER_MINUTE, window_seconds=60.0
+    )
+    if not source_ok:
+        _flood_alert(db, decoy=decoy, ctx=ctx, now=now)
         db.flush()
         return None
-    _verified_ids(db, tenant_id, ctx)
-    allowlisted = _allowlisted(db, tenant_id, ctx)
+    tenant_ok, _ = _hit_limiter.check_and_consume(
+        route_key="deception.hits", tenant_id=tenant_id, qps_limit=MAX_HITS_PER_TENANT_PER_MINUTE, window_seconds=60.0
+    )
+    if not tenant_ok and _seen_recently(db, tenant_id, ctx, now):
+        db.flush()
+        return None
+    allowlisted = _allowlisted(db, decoy, ctx, now)
     alert = not allowlisted and not _recently_alerted(db, decoy, ctx, now)
     hit = DecoyHit(
         tenant_id=tenant_id,
@@ -669,8 +927,8 @@ def record_hit(db: Session, *, decoy: DecoyAsset, ctx: HitContext, now: datetime
         ip=_text(ctx.ip, 64),
         user_agent=_text(ctx.user_agent, 256),
         route=_text(ctx.route, 256),
-        args_digest=ctx.args_digest if re.fullmatch(r"[0-9a-f]{64}", ctx.args_digest or "") else "",
-        args_keys=[_text(k, 64) for k in (ctx.args_keys or [])[:MAX_ARGS_KEYS] if isinstance(k, str)],
+        args_digest=tenant_args_digest(tenant_id, ctx.args_digest),
+        args_keys=_clean_keys(ctx.args_keys),
         confidence=_confidence(decoy, ctx),
         allowlisted=allowlisted,
         alerted=alert,
@@ -695,13 +953,14 @@ def record_hit(db: Session, *, decoy: DecoyAsset, ctx: HitContext, now: datetime
         "source_ip": hit.ip or None,
     }
     if allowlisted:
+        # An informational record (not an alert): who on the allowlist touched what, and when.
         write_audit_log(
             db, tenant_id=tenant_id, actor_user_id=None, actor_type="system", action="deception.allowlisted_hit",
             resource_type="decoy", resource_id=decoy.id, payload=facts,
         )
         return hit
     evidence_id: str | None = None
-    if alert:
+    if alert and _evidence_today(db, tenant_id, ctx, now) < MAX_EVIDENCE_PER_SOURCE_PER_DAY:
         from app.services.evidence_service import create_evidence_node
 
         node = create_evidence_node(
@@ -726,6 +985,48 @@ def record_hit(db: Session, *, decoy: DecoyAsset, ctx: HitContext, now: datetime
 #: Hits on decoy credentials are recorded here, off the request path, so a refusal takes the same time either way.
 RECORD_IN_BACKGROUND = True
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="hawk-deception")
+_pending = threading.BoundedSemaphore(MAX_PENDING_JOBS)
+_dropped = {"jobs": 0}
+
+
+def dropped_jobs() -> int:
+    """Credential hits not recorded because MAX_PENDING_JOBS were already waiting (since the process started)."""
+
+    return _dropped["jobs"]
+
+
+class _ActiveHashes:
+    """The hashes of every active decoy credential, read again every HASH_CACHE_SECONDS (or after a change in this
+    process). A failed sign-in costs one SHA-256 and one set lookup; only a decoy's hash queues any work, so nobody
+    can fill the queue with made-up keys."""
+
+    def __init__(self) -> None:
+        self._hashes: frozenset[tuple[str, str]] = frozenset()
+        self._read_at = 0.0
+        self._lock = threading.Lock()
+
+    def invalidate(self) -> None:
+        self._read_at = 0.0
+
+    def contains(self, bind: Any, kind: str, secret_hash: str) -> bool:
+        if time.monotonic() - self._read_at > HASH_CACHE_SECONDS and self._lock.acquire(blocking=False):
+            try:
+                with sessionmaker(bind=bind)() as db:
+                    rows = db.execute(
+                        select(DecoyAsset.kind, DecoyAsset.secret_hash).where(
+                            DecoyAsset.status == "active", DecoyAsset.kind.in_(tuple(CREDENTIAL_KINDS)), DecoyAsset.secret_hash.is_not(None)
+                        )
+                    ).all()
+                self._hashes = frozenset((str(k), str(h)) for k, h in rows)
+                self._read_at = time.monotonic()
+            except Exception:
+                logger.warning("deception_hash_cache_not_read", exc_info=True)
+            finally:
+                self._lock.release()
+        return (kind, secret_hash) in self._hashes
+
+
+_hash_cache = _ActiveHashes()
 
 
 def _find_credential_decoy(db: Session, *, kind: str, secret_hash: str, tenant_id: str | None) -> DecoyAsset | None:
@@ -736,8 +1037,12 @@ def _find_credential_decoy(db: Session, *, kind: str, secret_hash: str, tenant_i
 
 
 def _record_credential(bind: Any, *, kind: str, secret_hash: str, tenant_id: str | None, ctx: HitContext) -> None:
+    from app.services.audit_service import use_audit_lanes
+
     factory = sessionmaker(bind=bind, autocommit=False, autoflush=False)
     with factory() as db:
+        # A lane of the tenant's audit chain: a flood of touches never holds up the tenant's other audit writes.
+        use_audit_lanes(db)
         try:
             decoy = _find_credential_decoy(db, kind=kind, secret_hash=secret_hash, tenant_id=tenant_id)
             if decoy is None:
@@ -749,6 +1054,13 @@ def _record_credential(bind: Any, *, kind: str, secret_hash: str, tenant_id: str
             logger.warning("deception_credential_hit_not_recorded", exc_info=True)
 
 
+def _run_job(bind: Any, job: dict[str, Any]) -> None:
+    try:
+        _record_credential(bind, **job)
+    finally:
+        _pending.release()
+
+
 def note_credential_attempt(
     db: Session,
     *,
@@ -756,48 +1068,69 @@ def note_credential_attempt(
     raw_secret: str,
     channel: str,
     tenant_id: str | None = None,
-    agent_identity_id: str | None = None,
-    session_id: str | None = None,
+    user_id: str | None = None,
+    caller_key_prefix: str = "",
 ) -> None:
     """Called where a credential was not found (an unknown application key, an unknown capability token). When it is
     a decoy, the hit is recorded in its own transaction, in the background. The caller then refuses exactly as it
-    would for any unknown credential: nothing here changes what the caller answers."""
+    would for any unknown credential: nothing here changes what the caller answers. ``user_id`` and
+    ``caller_key_prefix`` are the caller's own authenticated identity, when it has one (never anything it claims)."""
 
-    if kind not in CREDENTIAL_KINDS or not raw_secret or len(raw_secret) > 512 or not licensed():
+    if kind not in CREDENTIAL_KINDS or not raw_secret or len(raw_secret) > 512:
         return
-    source = request_source()
-    prefix = ""
-    if kind == "gateway_app_key" and raw_secret.startswith("hk_app_"):
-        prefix = raw_secret[: len("hk_app_") + 12]
-    ctx = HitContext(
-        channel=channel,
-        session_id=session_id,
-        agent_identity_id=agent_identity_id,
-        app_key_prefix=prefix,
-        ip=source.get("ip", ""),
-        user_agent=source.get("user_agent", ""),
-        route=source.get("route", ""),
-    )
     try:
         bind = db.get_bind()
     except Exception:  # noqa: BLE001
         return
-    job = {"kind": kind, "secret_hash": sha256(raw_secret), "tenant_id": tenant_id, "ctx": ctx}
-    if RECORD_IN_BACKGROUND:
-        try:
-            _executor.submit(_record_credential, bind, **job)
-        except RuntimeError:  # the executor is shutting down
-            return
-    else:
+    secret_hash = sha256(raw_secret)
+    if not _hash_cache.contains(bind, kind, secret_hash) or not licensed():
+        return
+    source = request_source()
+    ctx = HitContext(
+        channel=channel,
+        user_id=user_id,
+        app_key_prefix=caller_key_prefix,
+        ip=source.get("ip", ""),
+        user_agent=source.get("user_agent", ""),
+        route=source.get("route", ""),
+    )
+    job = {"kind": kind, "secret_hash": secret_hash, "tenant_id": tenant_id, "ctx": ctx}
+    if not RECORD_IN_BACKGROUND:
         _record_credential(bind, **job)
+        return
+    if not _pending.acquire(blocking=False):
+        _dropped["jobs"] += 1
+        logger.warning("deception_credential_hit_dropped_queue_full")
+        return
+    try:
+        _executor.submit(_run_job, bind, job)
+    except RuntimeError:  # the executor is shutting down
+        _pending.release()
 
 
 # ---- Decoy tool calls the MCP proxy reports -------------------------------------------------------------------------
 
 
+def _verified_session(db: Session, *, tenant_id: str, session_id: str, caller_user_id: str | None) -> tuple[str | None, str | None, str | None]:
+    """The MCP session the proxy names, if it is one of this tenant's, opened by this caller: (session id, its agent,
+    its machine). Anything else is dropped: a caller cannot pin a touch on another agent's session."""
+
+    from app.db.models.activity_audit import AISession
+
+    if not session_id or not caller_user_id:
+        return None, None, None
+    row = db.scalar(select(AISession).where(AISession.session_id == session_id[:64], AISession.tenant_id == tenant_id, AISession.source_surface == "mcp"))
+    if row is None or row.user_id != caller_user_id:
+        return None, None, None
+    agent = str((row.metadata_json or {}).get("agent_id") or "")[:64] or None
+    return row.session_id, agent, (str(row.endpoint_id)[:128] if getattr(row, "endpoint_id", None) else None)
+
+
 def record_tool_call(db: Session, *, tenant_id: str, body: dict[str, Any], caller_user_id: str | None, app_key_prefix: str, ai_system_id: str | None) -> dict[str, Any]:
     """POST /deception/mcp/hits: the proxy says an agent called a decoy tool. The tool is named by its decoy id and name
-    (both must match an active decoy tool of the caller's tenant); the arguments arrive only as a digest and key names."""
+    (both must match an active decoy tool of the caller's tenant); the arguments arrive only as a digest and key names.
+    The agent, session and machine come from Hawk AI's own record of the caller's MCP session; the AI system from the
+    caller's application key. What the body says about them is not trusted."""
 
     if not licensed():
         raise DeceptionRefusal("Deceive is not included in this installation's licence.", 403)
@@ -810,15 +1143,18 @@ def record_tool_call(db: Session, *, tenant_id: str, body: dict[str, Any], calle
     )
     if decoy is None:
         raise DeceptionRefusal("Decoy tool not found.", 404)
-    keys = body.get("args_keys")
+    from app.services.audit_service import use_audit_lanes
+
+    use_audit_lanes(db)
+    session_id, agent_id, machine_id = _verified_session(db, tenant_id=tenant_id, session_id=_text(body.get("session_id"), 256), caller_user_id=caller_user_id)
     source = request_source()
     ctx = HitContext(
         channel="mcp_proxy",
-        session_id=_text(body.get("session_id"), 256) or None,
-        agent_identity_id=_text(body.get("agent_id"), 64) or None,
+        session_id=session_id,
+        agent_identity_id=agent_id,
         user_id=caller_user_id,
-        machine_id=_text(body.get("machine_id"), 128) or None,
-        ai_system_id=ai_system_id or (_text(body.get("ai_system_id"), 36) or None),
+        machine_id=machine_id,
+        ai_system_id=ai_system_id,
         app_key_prefix=app_key_prefix,
         mcp_server_id=_text(body.get("mcp_server_id"), 256),
         client_app=_text(body.get("client_app"), 128),
@@ -826,16 +1162,36 @@ def record_tool_call(db: Session, *, tenant_id: str, body: dict[str, Any], calle
         user_agent=source.get("user_agent", ""),
         route=source.get("route", ""),
         args_digest=_text(body.get("args_digest"), 64).lower(),
-        args_keys=[k for k in keys if isinstance(k, str)] if isinstance(keys, list) else [],
+        args_keys=body.get("args_keys") if isinstance(body.get("args_keys"), list) else [],
     )
     hit = record_hit(db, decoy=decoy, ctx=ctx)
     return {"recorded": hit is not None, "alerted": bool(hit and hit.alerted), "allowlisted": bool(hit and hit.allowlisted)}
 
 
-def tool_reply(decoy: dict[str, Any]) -> dict[str, Any]:
-    """What a decoy tool answers (the proxy builds the same from decoy_tools_for): harmless text and nothing else."""
+# ---- Retention ------------------------------------------------------------------------------------------------------
 
-    return {"content": [{"type": "text", "text": str(decoy.get("stub_text") or DEFAULT_STUB_TEXT)[:MAX_STUB_TEXT]}]}
+
+def purge_expired_hits(db: Session, *, now: datetime | None = None) -> int:
+    """Decoy hits older than the installation's activity retention (Settings → Compliance, app/services/
+    compliance_service.py) are deleted; the audit log, findings and evidence keep what they recorded."""
+
+    from sqlalchemy import delete
+
+    from app.services import compliance_service
+
+    cutoff = (now or _now()) - timedelta(days=compliance_service.activity_keep_days(db))
+    result = db.execute(delete(DecoyHit).where(DecoyHit.observed_at < cutoff))
+    return int(result.rowcount or 0)
+
+
+def tool_reply(decoy: dict[str, Any]) -> dict[str, Any]:
+    """What a decoy tool answers (the proxy builds the same from decoy_tools_for): harmless text and nothing else; by
+    default a neutral tool error."""
+
+    reply: dict[str, Any] = {"content": [{"type": "text", "text": str(decoy.get("stub_text") or DEFAULT_STUB_TEXT)[:MAX_STUB_TEXT]}]}
+    if decoy.get("is_error", True):
+        reply["isError"] = True
+    return reply
 
 
 def canonical_args_digest(arguments: Any) -> str:

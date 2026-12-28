@@ -2,6 +2,10 @@
 (app/db/models/deception.py).
 
 Idempotent: each table is made only when missing. The downgrade drops them (decoy credentials were never usable).
+
+``uq_decoy_assets_active_tool`` is a partial unique index: one active decoy tool per name in a tenant, while retired
+decoys keep their names. PostgreSQL and SQLite both support ``CREATE UNIQUE INDEX ... WHERE``; NULLs never collide in
+either, and the WHERE clause names only plain columns and string literals, so it means the same on both.
 """
 
 from __future__ import annotations
@@ -13,6 +17,10 @@ revision = "0139_deception"
 down_revision = "0138_provider_console"
 branch_labels = None
 depends_on = None
+
+
+#: The rows the partial unique index covers (app/db/models/deception.py has the same).
+ACTIVE_TOOL = "kind = 'mcp_tool' AND status = 'active'"
 
 
 def _timestamps() -> list[sa.Column]:
@@ -48,6 +56,15 @@ def upgrade() -> None:
         )
         op.create_index("idx_decoy_assets_tenant_kind_status", "decoy_assets", ["tenant_id", "kind", "status"])
         op.create_index("uq_decoy_assets_secret_hash", "decoy_assets", ["secret_hash"], unique=True)
+    if not any(index.get("name") == "uq_decoy_assets_active_tool" for index in sa.inspect(op.get_bind()).get_indexes("decoy_assets")):
+        op.create_index(
+            "uq_decoy_assets_active_tool",
+            "decoy_assets",
+            ["tenant_id", "name"],
+            unique=True,
+            postgresql_where=sa.text(ACTIVE_TOOL),
+            sqlite_where=sa.text(ACTIVE_TOOL),
+        )
     if not inspector.has_table("decoy_placements"):
         op.create_table(
             "decoy_placements",
@@ -99,6 +116,8 @@ def upgrade() -> None:
             sa.Column("kind", sa.String(length=32), nullable=False),
             sa.Column("value", sa.String(length=128), nullable=False),
             sa.Column("note", sa.Text(), nullable=False, server_default=""),
+            sa.Column("decoy_id", sa.String(length=36), sa.ForeignKey("decoy_assets.id", ondelete="CASCADE"), nullable=True),
+            sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
             sa.Column("created_by_user_id", sa.String(length=36), sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True),
             *_timestamps(),
         )
@@ -111,7 +130,7 @@ def downgrade() -> None:
         ("decoy_allowlist", ("idx_decoy_allowlist_tenant_kind",)),
         ("decoy_hits", ("idx_decoy_hits_tenant_decoy", "idx_decoy_hits_tenant_observed")),
         ("decoy_placements", ("idx_decoy_placements_tenant_decoy",)),
-        ("decoy_assets", ("uq_decoy_assets_secret_hash", "idx_decoy_assets_tenant_kind_status")),
+        ("decoy_assets", ("uq_decoy_assets_active_tool", "uq_decoy_assets_secret_hash", "idx_decoy_assets_tenant_kind_status")),
     ):
         if inspector.has_table(table):
             for index in indexes:

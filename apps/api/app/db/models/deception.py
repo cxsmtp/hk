@@ -8,7 +8,7 @@
 - ``DecoyHit``: one touch, with what the caller could be identified by. Never a secret value or a tool's arguments:
   only a SHA-256 digest of the arguments and the names of their top-level keys.
 - ``DecoyAllowlist``: authorised testers and the red team (an agent identity, an application key, a network range):
-  their hits are recorded but raise no alert.
+  their hits are recorded but raise no alert. Matched only on identities Hawk AI verified itself.
 
 The principle (https://docs.cyquake.com/t/deceive): a decoy never harms whoever touches it. It slows them only with a
 bounded delay and harmless, made-up content, on systems the customer owns.
@@ -28,6 +28,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -39,6 +40,9 @@ CREDENTIAL_KINDS: frozenset[str] = frozenset({"gateway_app_key", "capability_tok
 DECOY_STATUSES: tuple[str, ...] = ("active", "retired")
 DECOY_MODES: tuple[str, ...] = ("monitor", "contain")
 ALLOWLIST_KINDS: tuple[str, ...] = ("agent_identity", "gateway_app_key", "ip_cidr")
+#: The rows of uq_decoy_assets_active_tool (migration 0139 has the same): plain columns and literals, so the partial
+#: index means the same on PostgreSQL and SQLite.
+ACTIVE_TOOL = "kind = 'mcp_tool' AND status = 'active'"
 
 
 class DecoyAsset(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -48,6 +52,11 @@ class DecoyAsset(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         # Credentials: looked up by their hash on a failed sign-in, across tenants for application keys (the key names
         # its tenant), within the tenant for capability tokens.
         Index("uq_decoy_assets_secret_hash", "secret_hash", unique=True),
+        # One active decoy tool per name in a tenant (two at once would race the check in create_decoy).
+        Index(
+            "uq_decoy_assets_active_tool", "tenant_id", "name", unique=True,
+            postgresql_where=text(ACTIVE_TOOL), sqlite_where=text(ACTIVE_TOOL),
+        ),
     )
 
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
@@ -127,4 +136,8 @@ class DecoyAllowlist(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     #: An agent identity id, an application key prefix (hk_app_<12 hex>), or a CIDR (10.0.0.0/8, 2001:db8::/32).
     value: Mapped[str] = mapped_column(String(128), nullable=False)
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Only this decoy (None: every decoy of the tenant).
+    decoy_id: Mapped[str | None] = mapped_column(ForeignKey("decoy_assets.id", ondelete="CASCADE"), nullable=True)
+    #: The entry stops applying then (None: until removed).
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

@@ -524,6 +524,7 @@ def gateway_open_mcp_session(
             raw_capability_token=payload.capability_token,
             expires_minutes=payload.expires_minutes,
             session_context=payload.session_context,
+            app_key_prefix=getattr(getattr(ctx, "app_key", None), "key_prefix", "") or "",
         )
         db.commit()
         db.refresh(session)
