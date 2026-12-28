@@ -550,7 +550,7 @@ async def correlation_and_request_logging_middleware(request, call_next):
                     method=request.method,
                     path=request.url.path,
                     error_type=exc.__class__.__name__,
-                    tenant_id=request.headers.get("x-tenant-id"),
+                    tenant_id=get_log_context().get("tenant_id"),
                 )
                 response = JSONResponse(
                     status_code=422,
@@ -571,7 +571,7 @@ async def correlation_and_request_logging_middleware(request, call_next):
                     path=request.url.path,
                     error_type=exc.__class__.__name__,
                     error_message=_safe_internal_error_message(exc),
-                    tenant_id=request.headers.get("x-tenant-id"),
+                    tenant_id=get_log_context().get("tenant_id"),
                     exc_info=exc,
                 )
                 response = JSONResponse(
@@ -662,7 +662,7 @@ async def correlation_and_request_logging_middleware(request, call_next):
                 path=request.url.path,
                 error_type=exc.__class__.__name__,
                 **({"error_message": error_message} if error_message else {}),
-                tenant_id=request.headers.get("x-tenant-id"),
+                tenant_id=get_log_context().get("tenant_id"),
                 exc_info=exc,
             )
             response = JSONResponse(
@@ -712,7 +712,8 @@ def _log_access(request, *, status_code: int, latency_ms: float) -> None:
             "status": status_code,
             "duration_ms": round(latency_ms, 2),
             "client_ip": request.client.host if request.client else None,
-            "tenant_id": actor.get("tenant_id") or context.get("tenant_id") or safe_id(request.headers.get("x-tenant-id")),
+            # Only the tenant the server resolved (never the X-Tenant-ID header as sent: it may name another tenant).
+            "tenant_id": actor.get("tenant_id") or context.get("tenant_id"),
             "user_id": actor.get("user_id") or context.get("user_id"),
         }
         if not route:

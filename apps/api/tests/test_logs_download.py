@@ -191,31 +191,228 @@ def test_downloads_are_rate_limited(test_env, data_dir) -> None:  # noqa: F811 -
     assert limited.headers.get("retry-after")
 
 
-def test_the_activity_file_rotates_daily_keeps_fifteen_days_and_caps_size(tmp_path) -> None:
-    handler = ActivityFileHandler(service="api", data_dir=tmp_path, keep_days=15, day_max_bytes=600)
+def _logger_with(handler, name="hawk.test.activity"):
+    logger = logging.getLogger(name)
+    logger.propagate = False
+    for old in list(logger.handlers):
+        logger.removeHandler(old)
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    return logger
+
+
+def test_the_activity_files_rotate_daily_keep_fifteen_days_and_prune_stopped_services(tmp_path) -> None:
+    handler = ActivityFileHandler(service="api", data_dir=tmp_path, keep_days=15)
     logs = journal_dir(tmp_path)
     logs.mkdir(parents=True)
     old = (datetime.now(UTC).date() - timedelta(days=20)).isoformat()
     recent = (datetime.now(UTC).date() - timedelta(days=3)).isoformat()
     (logs / f"api-{old}.jsonl").write_text("{}\n")
     (logs / f"api-{recent}.jsonl").write_text("{}\n")
-    (logs / f"worker-{old}.jsonl").write_text("{}\n")
-    logger = logging.getLogger("hawk.test.activity")
-    logger.propagate = False
-    logger.addHandler(handler)
-    logger.setLevel(logging.INFO)
+    (logs / f"worker-{old}.jsonl").write_text("{}\n")  # a service that stopped writing
+    logger = _logger_with(handler)
     try:
         for index in range(40):
             logger.info("line %s Authorization: Bearer secret-token-%s", index, index)
     finally:
         logger.removeHandler(handler)
+        handler.close()
     today = datetime.now(UTC).date().isoformat()
     body = (logs / f"api-{today}.jsonl").read_text()
     assert not (logs / f"api-{old}.jsonl").exists()
     assert (logs / f"api-{recent}.jsonl").exists()
-    assert (logs / f"worker-{old}.jsonl").exists()  # another service's files are its own handler's to prune
+    assert not (logs / f"worker-{old}.jsonl").exists()
     assert "secret-token" not in body
-    assert "full" in body.splitlines()[-1]
-    assert len(body.encode()) < 600 + 400
+    assert len(body.splitlines()) == 40
     for line in body.splitlines():
         json.loads(line)
+
+
+def test_segments_rotate_and_the_stream_cap_drops_the_oldest(tmp_path) -> None:
+    handler = ActivityFileHandler(service="api", data_dir=tmp_path, segment_bytes=1024, stream_caps={"main": 3000, "access": 3000}, info_day_bytes=10**9)
+    logger = _logger_with(handler)
+    try:
+        for index in range(200):
+            logger.info("segment line %04d %s", index, "x" * 40)
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
+    logs = journal_dir(tmp_path)
+    files = sorted(p.name for p in logs.iterdir())
+    assert len(files) > 1 and all(name.startswith("api-") for name in files)
+    assert sum((logs / name).stat().st_size for name in files) <= 3000 + 1024 + 400
+    # the newest lines are the ones kept
+    newest = "".join((logs / name).read_text() for name in files)
+    assert "segment line 0199" in newest and "segment line 0000" not in newest
+
+
+def test_junk_access_lines_never_push_out_the_services_warnings(tmp_path) -> None:
+    handler = ActivityFileHandler(service="api", data_dir=tmp_path, segment_bytes=2048, stream_caps={"main": 10**6, "access": 4096}, info_day_bytes=1500)
+    access = _logger_with(handler, "app.access")
+    own = _logger_with(handler, "hawk.test.own")
+    try:
+        for index in range(300):
+            access.info("GET /junk-%s 404", index)
+        for index in range(60):
+            own.info("own info %s %s", index, "y" * 30)
+        own.warning("an important warning")
+        own.error("an important error")
+    finally:
+        for logger in (access, own):
+            logger.removeHandler(handler)
+        handler.close()
+    logs = journal_dir(tmp_path)
+    today = datetime.now(UTC).date().isoformat()
+    access_bytes = sum(p.stat().st_size for p in logs.iterdir() if p.name.startswith("api-access-"))
+    assert 0 < access_bytes <= 4096 + 2048 + 400
+    main = "".join(p.read_text() for p in sorted(logs.iterdir()) if p.name.startswith(f"api-{today}"))
+    assert "an important warning" in main and "an important error" in main
+    lines = [json.loads(line) for line in main.splitlines()]
+    budget = [line for line in lines if "budget" in line["message"]]
+    assert len(budget) == 1 and budget[0]["level"] == "ERROR"
+    assert "own info 59" not in main  # INFO stopped once the day's budget was used
+
+
+def test_the_total_cap_prunes_across_services(tmp_path) -> None:
+    logs = journal_dir(tmp_path)
+    logs.mkdir(parents=True)
+    yesterday = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+    (logs / f"worker-{yesterday}.jsonl").write_text("w" * 5000)
+    handler = ActivityFileHandler(service="api", data_dir=tmp_path, segment_bytes=1024, total_bytes=3000)
+    logger = _logger_with(handler)
+    try:
+        for index in range(60):
+            logger.info("total cap line %s %s", index, "z" * 30)
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
+    assert not (logs / f"worker-{yesterday}.jsonl").exists()
+
+
+def test_a_symlink_in_the_logs_folder_is_never_written_or_exported(tmp_path, monkeypatch) -> None:
+    logs = journal_dir(tmp_path)
+    logs.mkdir(parents=True)
+    target = tmp_path / "outside.txt"
+    target.write_text("SECRET-OUTSIDE\n")
+    today = datetime.now(UTC).date().isoformat()
+    (logs / f"api-{today}.jsonl").symlink_to(target)
+    handler = ActivityFileHandler(service="api", data_dir=tmp_path)
+    logger = _logger_with(handler)
+    try:
+        logger.info("must not land in the outside file")
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
+    assert target.read_text() == "SECRET-OUTSIDE\n"
+    archive = zipfile.ZipFile(io.BytesIO(b"".join(log_export.stream_zip(None, days=1, tenant_id="t", installation=True, data_dir=tmp_path, include_audit=False))))
+    assert not any("SECRET-OUTSIDE" in archive.read(name).decode() for name in archive.namelist())
+
+
+_MULTI_SCRIPT = """
+import logging, sys
+from app.core.log_config import ActivityFileHandler
+handler = ActivityFileHandler(service="api", data_dir=sys.argv[1], segment_bytes=10**8)
+logger = logging.getLogger("multi")
+logger.propagate = False
+logger.addHandler(handler)
+logger.setLevel(logging.INFO)
+for index in range(400):
+    logger.info("proc %s line %s %s", sys.argv[2], index, "p" * 200)
+handler.close()
+"""
+
+
+def test_several_processes_write_whole_lines(tmp_path) -> None:
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    api_root = Path(__file__).resolve().parents[1]
+    procs = [subprocess.Popen([sys.executable, "-c", _MULTI_SCRIPT, str(tmp_path), str(n)], cwd=api_root) for n in range(4)]
+    for proc in procs:
+        assert proc.wait(timeout=120) == 0
+    logs = journal_dir(tmp_path)
+    lines = "".join(p.read_text() for p in logs.iterdir()).splitlines()
+    assert len(lines) == 1600
+    for line in lines:
+        json.loads(line)
+
+
+def test_one_day_is_the_last_24_hours_including_yesterdays_file(test_env, data_dir) -> None:  # noqa: F811 - the shared fixture
+    client = test_env["client"]
+    owner = _register_owner(client, email="logs-window@acme.ai")
+    now = datetime.now(UTC)
+    yesterday = (now - timedelta(days=1)).date().isoformat()
+    def stamp(moment):
+        return moment.isoformat(timespec="seconds").replace("+00:00", "Z")
+    _write_day(data_dir, "api", yesterday, [
+        {"timestamp": stamp(now - timedelta(hours=30)), "message": "thirty hours ago"},
+        {"timestamp": stamp(now - timedelta(hours=23)), "message": "twenty-three hours ago"},
+    ])
+    archive = _zip(client.get("/logs/download?days=1", headers=_headers(owner["access_token"], owner["tenant_id"])))
+    text = "".join(archive.read(name).decode() for name in archive.namelist() if name.startswith("api/"))
+    assert "twenty-three hours ago" in text and "thirty hours ago" not in text
+
+
+def test_the_audit_log_needs_audit_permission_too(test_env, data_dir, monkeypatch) -> None:  # noqa: F811 - the shared fixture
+    from app.api.routers import logs as logs_router
+
+    client = test_env["client"]
+    owner = _register_owner(client, email="logs-audit-perm@acme.ai")
+    monkeypatch.setattr(logs_router, "_may_read_audit", lambda ctx: False)
+    archive = _zip(client.get("/logs/download?days=1", headers=_headers(owner["access_token"], owner["tenant_id"])))
+    assert "audit/audit-log.jsonl" not in archive.namelist()
+    missing = {item["component"]: item["reason"] for item in json.loads(archive.read("manifest.json"))["missing"]}
+    assert "audit.view" in missing["audit"]
+
+
+def test_audit_entries_keep_their_content_and_lose_their_secrets(test_env, data_dir) -> None:  # noqa: F811 - the shared fixture
+    from app.services.audit_service import write_audit_log
+
+    client = test_env["client"]
+    owner = _register_owner(client, email="logs-audit-content@acme.ai")
+    with test_env["SessionLocal"]() as db:
+        write_audit_log(db, tenant_id=owner["tenant_id"], actor_user_id=None, actor_type="system", action="policy.updated", resource_type="policy", resource_id="p1",
+                        payload={"reason": "Mode changed to Block", "mode": "block", "client_secret": "cs-very-secret-1", "nested": {"db_password": "pw-nested-1", "note": "kept note"}})
+        db.commit()
+    archive = _zip(client.get("/logs/download?days=1", headers=_headers(owner["access_token"], owner["tenant_id"])))
+    text = archive.read("audit/audit-log.jsonl").decode()
+    entry = next(json.loads(line) for line in text.splitlines() if json.loads(line)["action"] == "policy.updated")
+    assert entry["payload"]["reason"] == "Mode changed to Block" and entry["payload"]["mode"] == "block"
+    assert entry["payload"]["nested"]["note"] == "kept note"
+    assert "cs-very-secret-1" not in text and "pw-nested-1" not in text
+
+
+def test_traces_keep_their_length_in_the_export() -> None:
+    trace = "Traceback (most recent call last):\n" + ("  File \"x.py\", line 1, in f\n" * 200)
+    line = log_export.redact_line(json.dumps({"message": "boom", "exc_info": trace}))
+    assert len(json.loads(line)["exc_info"]) > 4000
+
+
+def test_a_second_download_while_one_runs_is_refused(test_env, data_dir) -> None:  # noqa: F811 - the shared fixture
+    from app.api.routers import logs as logs_router
+
+    client = test_env["client"]
+    owner = _register_owner(client, email="logs-busy@acme.ai")
+    holder = logs_router._ExportLock(journal_dir(data_dir))
+    assert holder.acquire()
+    try:
+        busy = client.get("/logs/download?days=1", headers=_headers(owner["access_token"], owner["tenant_id"]))
+        assert busy.status_code == 409 and busy.headers.get("retry-after")
+    finally:
+        holder.release()
+    assert client.get("/logs/download?days=1", headers=_headers(owner["access_token"], owner["tenant_id"])).status_code == 200
+
+
+def test_parallel_downloads_never_pass_the_limit(test_env, data_dir) -> None:  # noqa: F811 - the shared fixture
+    from concurrent.futures import ThreadPoolExecutor
+
+    client = test_env["client"]
+    owner = _register_owner(client, email="logs-parallel@acme.ai")
+    headers = _headers(owner["access_token"], owner["tenant_id"])
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        codes = list(pool.map(lambda _: client.get("/logs/download?days=1", headers=headers).status_code, range(8)))
+    assert codes.count(200) <= 3
+    assert set(codes) <= {200, 409, 429}
+    with test_env["SessionLocal"]() as db:
+        assert len(db.scalars(select(AuditLog).where(AuditLog.action == "logs.downloaded", AuditLog.tenant_id == owner["tenant_id"])).all()) <= 3

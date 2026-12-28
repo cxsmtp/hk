@@ -2,11 +2,17 @@
 
 What is in it (``manifest.json`` lists every file with its size and SHA-256, and every part that was not there):
 
-  api/, worker/, beat/, migrations/   the services' own log lines, one JSON object a line (app/core/log_config.py
-                                      ActivityFileHandler writes them to <data>/logs, one file a day, kept 15 days);
+  api/, worker/, beat/, migrations/   the services' own log lines and their access lines, one JSON object a line
+                                      (app/core/log_config.py ActivityFileHandler writes them to <data>/logs in daily
+                                      numbered segments, kept 15 days); only lines of the chosen window (1 day = the
+                                      last 24 hours, so yesterday's file too);
   errors/                             the error journal of the API, the worker and beat;
   updater/                            the updater's events and the installer's log; watchdog/ the self-check's state;
-  audit/audit-log.jsonl               the tenant's audit log for the same days.
+  audit/audit-log.jsonl               the tenant's audit log for the same days, only for those who may also read or
+                                      export the audit log (audit.view / audit.export); else the manifest says so.
+
+Who it is about: lines and audit entries carry people's e-mail addresses and client IP addresses (the installation's
+export carries every tenant's); a secret never.
 
 Who gets what: the installation's admins (app/core/installation.py) get every service's lines; another tenant's
 admins get only the lines that carry their own tenant id, and their own audit log. The web console and the proxy log
@@ -29,7 +35,7 @@ from typing import Any
 
 from app.core.log_config import (
     REDACTED,
-    activity_file_day,
+    activity_file_parts,
     journal_dir,
     redact_text,
     redact_value,
@@ -52,6 +58,10 @@ LICENCE_RE = re.compile(r"\bHK\d\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 #: Cookie values that a line may carry outside a header (``hawk_session=…``).
 COOKIE_RE = re.compile(r"(?i)\b(hawk_[a-z_]*session[a-z_]*|hawk_csrf|session|csrftoken)=([^;\s\"']+)")
 AUDIT_LIMIT = 200_000
+#: Traces keep their length (the trace is what a support engineer reads); every other field is cut at 2000 characters.
+LONG_FIELDS = {"exc_info": 16_000, "stack_info": 16_000, "trace": 16_000}
+#: The zip is handed out in pieces of about this size while a file is still being added.
+FLUSH_BYTES = 256 * 1024
 
 
 def clamp_days(value: Any) -> int:
@@ -77,8 +87,29 @@ def redact_line(text: str) -> str:
     except ValueError:
         value = None
     if isinstance(value, dict):
-        cleaned = {key: redact_value(str(key), item) for key, item in value.items()}
+        cleaned = {key: _redact_field(str(key), item) for key, item in value.items()}
         raw = json.dumps(cleaned, ensure_ascii=False, default=str)
+    return _finish(raw)
+
+
+def _redact_field(key: str, item: Any) -> Any:
+    if key in LONG_FIELDS and isinstance(item, str):
+        return redact_text(item, max_len=LONG_FIELDS[key])
+    return redact_value(key, item)
+
+
+def redact_payload(payload: Any) -> Any:
+    """An audit entry's payload with each value redacted by its own key: a secret goes, the rest of what happened stays
+    (``redact_value("payload", …)`` would drop the whole entry as raw material)."""
+
+    if isinstance(payload, dict):
+        return {str(key): redact_value(str(key), item) for key, item in list(payload.items())[:200]}
+    if isinstance(payload, list):
+        return [redact_payload(item) for item in payload[:200]]
+    return redact_value("value", payload)
+
+
+def _finish(raw: str) -> str:
     raw = redact_text(raw, max_len=64_000)
     raw = LICENCE_RE.sub("[licence]", raw)
     raw = COOKIE_RE.sub(lambda m: f"{m.group(1)}={REDACTED}", raw)
@@ -95,6 +126,7 @@ class _Sink:
     def __init__(self) -> None:
         self.parts: list[bytes] = []
         self.offset = 0
+        self.handed = 0
 
     def write(self, data: bytes) -> int:
         if data:
@@ -111,6 +143,7 @@ class _Sink:
     def take(self) -> bytes:
         out = b"".join(self.parts)
         self.parts = []
+        self.handed = self.offset
         return out
 
 
@@ -122,17 +155,53 @@ def _line_tenant(text: str) -> str:
     return str(value.get("tenant_id") or "") if isinstance(value, dict) else ""
 
 
-def _activity_files(directory: Path, first_day: str) -> list[tuple[str, str, Path]]:
-    found: list[tuple[str, str, Path]] = []
+def _line_time(text: str) -> str:
+    """The line's timestamp (ISO 8601, UTC, as JsonFormatter writes it), "" when it has none."""
+
     try:
-        entries = sorted(directory.iterdir())
+        value = json.loads(text)
+    except ValueError:
+        return ""
+    return str(value.get("timestamp") or value.get("at") or "") if isinstance(value, dict) else ""
+
+
+def _activity_files(directory: Path, first_day: str) -> list[tuple[str, str, int, Path]]:
+    """(stream, day, segment, path) of every activity file from first_day on, in order; never a link or a non-file."""
+
+    found: list[tuple[str, str, int, Path]] = []
+    try:
+        entries = list(directory.iterdir())
     except OSError:
         return found
     for path in entries:
-        parsed = activity_file_day(path.name)
-        if parsed and parsed[1] >= first_day:
-            found.append((parsed[0], parsed[1], path))
+        parsed = activity_file_parts(path.name)
+        if not parsed or parsed[1] < first_day:
+            continue
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+        except OSError:
+            continue
+        found.append((parsed[0], parsed[1], parsed[2], path))
+    found.sort(key=lambda item: (item[0], item[1], item[2]))
     return found
+
+
+def _open_regular(path: Path) -> Any:
+    """A text handle on a regular file, opened without following a symbolic link (a link put in the logs folder could
+    otherwise point the export at any file the API can read)."""
+
+    import os
+    import stat
+
+    fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"not a regular file: {path.name}")
+    except Exception:
+        os.close(fd)
+        raise
+    return os.fdopen(fd, encoding="utf-8", errors="replace")
 
 
 def _audit_rows(db: Any, *, tenant_id: str, since: dt.datetime) -> Iterator[bytes]:
@@ -154,9 +223,9 @@ def _audit_rows(db: Any, *, tenant_id: str, since: dt.datetime) -> Iterator[byte
             "actor_user_id": getattr(row, "actor_user_id", None),
             "resource_type": getattr(row, "resource_type", None),
             "resource_id": getattr(row, "resource_id", None),
-            "payload": redact_value("payload", getattr(row, "payload", None) or {}),
+            "payload": redact_payload(getattr(row, "payload", None) or {}),
         }
-        yield (redact_line(json.dumps(line, ensure_ascii=False, default=str)) + "\n").encode("utf-8")
+        yield (_finish(json.dumps(line, ensure_ascii=False, default=str)) + "\n").encode("utf-8")
 
 
 def stream_zip(
@@ -170,15 +239,21 @@ def stream_zip(
     requested_by: str = "",
     now: dt.datetime | None = None,
     manifest_out: dict[str, Any] | None = None,
+    include_audit: bool = True,
+    session_factory: Any = None,
 ) -> Iterator[bytes]:
-    """The zip, piece by piece. ``manifest_out`` (when given) is filled with the manifest once the zip is done."""
+    """The zip, piece by piece, as it is built (never all of it in memory or on disk). ``manifest_out`` (when given) is
+    filled with the manifest once the zip is done. The audit log is read with a session of its own from
+    ``session_factory`` (opened and closed around that part) when given, else with ``db``."""
 
     from app.core.config import settings
 
     now = now or dt.datetime.now(dt.UTC)
     days = clamp_days(days)
     since = now - dt.timedelta(days=days)
-    first_day = (now.date() - dt.timedelta(days=days - 1)).isoformat()
+    # A rolling window: 1 day is the last 24 hours (yesterday's file too, its lines from this time yesterday on).
+    first_day = since.astimezone(dt.UTC).date().isoformat()
+    since_iso = _iso(since)
     data_dir = Path(data_dir or settings.hawk_data_dir)
     manifest: dict[str, Any] = {
         "format": FORMAT,
@@ -196,7 +271,7 @@ def stream_zip(
     sink = _Sink()
     archive = zipfile.ZipFile(sink, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6)
 
-    def add_stream(name: str, component: str, chunks: Iterator[bytes]) -> None:
+    def add_stream(name: str, component: str, chunks: Iterator[bytes]) -> Iterator[bytes]:
         digest = hashlib.sha256()
         size = 0
         with archive.open(name, mode="w", force_zip64=True) as out:
@@ -204,17 +279,24 @@ def stream_zip(
                 digest.update(chunk)
                 size += len(chunk)
                 out.write(chunk)
+                if sink.offset - sink.handed >= FLUSH_BYTES:
+                    yield sink.take()
         manifest["files"].append({"name": name, "component": component, "bytes": size, "sha256": digest.hexdigest()})
+        yield sink.take()
 
-    def lines_of(path: Path, *, only_tenant: str | None) -> Iterator[bytes]:
+    def lines_of(path: Path, *, only_tenant: str | None, windowed: bool = True) -> Iterator[bytes]:
         try:
-            handle = open(path, encoding="utf-8", errors="replace")  # noqa: SIM115 - closed by the with below
+            handle = _open_regular(path)
         except OSError:
             return
         with handle:
             for text in handle:
                 if not text.strip():
                     continue
+                if windowed:
+                    stamp = _line_time(text)
+                    if stamp and stamp < since_iso:
+                        continue
                 if only_tenant is not None and _line_tenant(text) != only_tenant:
                     continue
                 yield (redact_line(text) + "\n").encode("utf-8")
@@ -223,20 +305,21 @@ def stream_zip(
     logs = journal_dir(data_dir)
     files = _activity_files(logs, first_day)
     for service in SERVICES:
-        mine = [(day, path) for name, day, path in files if name == service]
+        mine = [path for name, _day, _seg, path in files if name in (service, f"{service}-access")]
         if not mine:
             manifest["missing"].append({"component": service, "reason": f"No {service} log files for these days in {logs} (the service has not written any, or LOG_FILES=off)."})
             continue
-        for day, path in mine:
-            add_stream(f"{service}/{service}-{day}.jsonl", service, lines_of(path, only_tenant=only_tenant))
-        yield sink.take()
+        for path in mine:
+            yield from add_stream(f"{service}/{path.name}", service, lines_of(path, only_tenant=only_tenant))
 
     # The error journal (ERROR lines, kept small): the installation's admins only, like the diagnostics bundle.
     if installation:
         journals = sorted(logs.glob("errors-*.jsonl*")) if logs.exists() else []
         if journals:
             for path in journals:
-                add_stream(f"errors/{path.name}", "errors", lines_of(path, only_tenant=None))
+                if path.is_symlink():
+                    continue
+                yield from add_stream(f"errors/{path.name}", "errors", lines_of(path, only_tenant=None))
         else:
             manifest["missing"].append({"component": "errors", "reason": "The error journal is empty: no errors were recorded."})
         yield sink.take()
@@ -256,7 +339,7 @@ def stream_zip(
             except Exception as error:  # noqa: BLE001 - a part that cannot be read is noted, never fatal
                 manifest["missing"].append({"component": component, "reason": f"{name} could not be read: {redact_text(str(error), max_len=300)}"})
                 continue
-            add_stream(name, component, iter([(redact_line(json.dumps(value, ensure_ascii=False, default=str, indent=2)) + "\n").encode("utf-8")]))
+            yield from add_stream(name, component, iter([(redact_line(json.dumps(value, ensure_ascii=False, default=str, indent=2)) + "\n").encode("utf-8")]))
         yield sink.take()
     else:
         manifest["missing"].append({"component": "errors, updater, watchdog", "reason": "Installation-wide; only the owners and admins of the installation's first tenant download them."})
@@ -264,15 +347,21 @@ def stream_zip(
     for component, reason in STDOUT_ONLY.items():
         manifest["missing"].append({"component": component, "reason": reason})
 
-    try:
-        add_stream("audit/audit-log.jsonl", "audit", _audit_rows(db, tenant_id=tenant_id, since=since))
-    except Exception as error:  # noqa: BLE001
+    if not include_audit:
+        manifest["missing"].append({"component": "audit", "reason": "The audit log is left out: it needs the audit.view or audit.export permission as well."})
+    else:
+        audit_db = session_factory() if session_factory is not None else db
         try:
-            db.rollback()
-        except Exception:  # noqa: BLE001, S110 - the note below is what matters
-            pass
-        manifest["missing"].append({"component": "audit", "reason": f"The audit log could not be read: {redact_text(str(error), max_len=300)}"})
-    yield sink.take()
+            yield from add_stream("audit/audit-log.jsonl", "audit", _audit_rows(audit_db, tenant_id=tenant_id, since=since))
+        except Exception as error:  # noqa: BLE001
+            try:
+                audit_db.rollback()
+            except Exception:  # noqa: BLE001, S110 - the note below is what matters
+                pass
+            manifest["missing"].append({"component": "audit", "reason": f"The audit log could not be read: {redact_text(str(error), max_len=300)}"})
+        finally:
+            if session_factory is not None:
+                audit_db.close()
 
     manifest_bytes = (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     archive.writestr("manifest.json", manifest_bytes)
