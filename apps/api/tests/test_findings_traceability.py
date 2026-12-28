@@ -122,7 +122,7 @@ def test_findings_actions_and_traceability_chain(test_env) -> None:
     drilldowns = {item["type"]: item for item in detail_payload["drilldowns"]}
     assert drilldowns["finding_detail"]["href"] == f"/discovery/findings/{finding_id}"
     assert drilldowns["traceability"]["href"] == f"/discovery/findings/{finding_id}#traceability"
-    assert drilldowns["evidence"]["href"] == f"/discovery/findings/{finding_id}#evidence"
+    assert drilldowns["evidence"]["href"] == f"/evidence?finding_id={finding_id}"
     if detail_payload.get("ai_action_id"):
         assert drilldowns["action_trace"]["href"].endswith(detail_payload["ai_action_id"])
         assert drilldowns["action_graph"]["href"].endswith(detail_payload["ai_action_id"])

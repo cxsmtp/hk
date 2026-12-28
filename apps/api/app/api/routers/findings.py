@@ -673,7 +673,7 @@ def _drilldowns_for_finding(
         {
             "type": "evidence",
             "label": "Evidence",
-            "href": f"/discovery/findings/{finding_id}#evidence",
+            "href": f"/evidence?finding_id={finding_id}",
             "enabled": True,
         },
     ]
@@ -866,7 +866,7 @@ def _chain_replay_for_finding(
                 "bundle_hash": evidence_bundle.get("bundle_hash"),
                 "integrity_status": evidence_bundle.get("integrity_status"),
             },
-            href=f"/discovery/findings/{finding_id}#evidence",
+            href=f"/evidence?finding_id={finding_id}",
             control_mode=control_mode,
             decision=decision,
         ),

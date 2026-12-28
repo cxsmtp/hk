@@ -65,6 +65,8 @@ export type AlertsView = {
   failed: AlertDelivery[];
   limits: { destinations: number; groupWindowMinutes: number; rateLimit: number; attempts: number; replayWindowSeconds: number };
   installationEvents: boolean;
+  /** Whether the worker is sending alerts (it runs every minute). */
+  sender?: { lastRunAt: string; running: boolean; message: string };
 };
 
 export type SiemStream = {

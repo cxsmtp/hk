@@ -93,6 +93,7 @@ def alerts_view(ctx: ManageContext, db: Session = Depends(get_db)):
                 "replayWindowSeconds": alerts.REPLAY_WINDOW_SECONDS,
             },
             "installationEvents": is_installation_admin(db, ctx),
+            "sender": alerts.sender_status(db),
         }
     )
 

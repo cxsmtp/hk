@@ -1,4 +1,5 @@
 import { clearSession, getSession, sessionHeaders } from "@/lib/auth";
+import { evidenceQuery, type EvidenceFilter } from "@/lib/evidence-filter";
 import { API_BASE_URL } from "@/lib/api-url";
 import { ApiError } from "@/lib/api-error";
 import { createVisibilityGate, VISIBILITY_REFUSAL } from "@/lib/visibility-access.mjs";
@@ -2182,6 +2183,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload || {}),
     }),
+  ensureSafeTestTarget: () =>
+    request<{ id: string; name: string; created: boolean; sample: boolean }>("/simulations/safe-test-target", { method: "POST" }),
   listSimulationPacks: () => request<ListEnvelope<SimulationPack>>("/simulations/packs"),
   runSimulationPack: (
     packId: string,
@@ -2388,7 +2391,9 @@ export const api = {
   listMaturity: () => request<ListEnvelope<MaturityRow>>("/trust-center/maturity"),
   maturityScoreExplanation: (aiSystemId: string, controlId: string) =>
     request(`/trust-center/maturity/${encodeURIComponent(aiSystemId)}/controls/${encodeURIComponent(controlId)}/explanation`),
-  listEvidenceNodes: () => request<ListEnvelope<EvidenceNode>>("/trust-center/evidence/nodes"),
+  listEvidenceNodes: (filter: EvidenceFilter = {}, page = 1, pageSize = 50) =>
+    request<ListEnvelope<EvidenceNode>>(`/trust-center/evidence/nodes?${evidenceQuery(filter, page, pageSize)}`),
+  getEvidenceNode: (nodeId: string) => request<EvidenceNode>(`/trust-center/evidence/nodes/${encodeURIComponent(nodeId)}`),
   listJobStatus: (limitPerJob = 5) =>
     request<ListEnvelope<JobStatusItem>>(`/ops/jobs/status?limit_per_job=${encodeURIComponent(String(limitPerJob))}`),
   dashboard: () => request("/auditor/dashboard"),

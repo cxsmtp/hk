@@ -2891,7 +2891,7 @@ def _notification_drilldowns(
         quoted = finding_id.replace("/", "%2F")
         add("finding_detail", "Finding Detail", f"/discovery/findings/{quoted}")
         add("traceability", "Traceability", f"/discovery/findings/{quoted}#traceability")
-        add("evidence", "Evidence", f"/discovery/findings/{quoted}#evidence")
+        add("evidence", "Evidence", f"/evidence?finding_id={quoted}")
     if link:
         add("default", "Open Alert", link)
     return drilldowns

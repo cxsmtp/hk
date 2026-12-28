@@ -267,7 +267,7 @@ export const CONSOLE_MODULE_ROUTES: ReadonlyArray<readonly [string, LicenceModul
   ["/maturity", "govern"],
   ["/governance", "govern"],
   ["/policies", "govern"],
-  ["/evidence", "govern"],
+  // "/evidence" is core: the notifications and the Overview (core) link to the evidence they announce.
   ["/auditor", "govern"],
   ["/settings/compliance", "govern"],
   ["/settings/approvals", "govern"],

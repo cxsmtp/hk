@@ -38,6 +38,7 @@ EVENT_TYPES: dict[str, dict[str, str]] = {
     "governance.fail_secure": {"label": "Fail-secure mode", "severity": "critical", "help": "Governance went to fail-secure: AI requests are refused until it recovers."},
     "protection.lost": {"label": "Browser protection lost", "severity": "critical", "help": "The browser extension was turned off or removed on a device without an administrator's authorisation."},
     "ai_app.first_seen": {"label": "New AI app seen", "severity": "medium", "help": "An AI application was seen in use in this organisation for the first time."},
+    "finding.created": {"label": "New finding", "severity": "high", "help": "Hawk AI opened a finding (the bell in the console shows the same ones). Sent at the finding's own severity."},
     "account.personal_used": {"label": "Personal AI account used", "severity": "medium", "help": "Someone used a personal (not company) account on an AI app, the first time for that account and app."},
 }
 
@@ -265,6 +266,16 @@ def classify(row: Any) -> Alert | None:
         return make("system.problem", title, summary=_system_reason(payload), group=action)
     if action == "integrity.checked" and str(payload.get("outcome") or "") in {"failure", "failed"}:
         return make("system.problem", "The software integrity check found a change", severity="high", summary=_system_reason(payload), group=action)
+    if action == "findings.created":
+        kind = safe_code(payload.get("finding_type"))
+        label = kind.replace("_", " ") if kind else "finding"
+        return make(
+            "finding.created",
+            f"New finding: {label}",
+            severity=normal_severity(payload.get("severity"), "medium"),
+            facts=[("Finding", label), ("Severity", normal_severity(payload.get("severity"), "medium")), ("Finding id", safe_code(resource_id))],
+            group=f"finding:{kind}",
+        )
     if action == "governance.fail_secure.activated":
         return make("governance.fail_secure", "Governance went to fail-secure", facts=[("Reasons", _reasons(payload))], group=action)
     return None
@@ -288,6 +299,28 @@ def licence_alert(product: Mapping[str, Any], *, at: datetime | None = None) -> 
 
 def group_key(destination_id: str, alert: Alert) -> str:
     return hashlib.sha256(f"{destination_id}\x00{alert.type}\x00{alert.group}".encode("utf-8")).hexdigest()[:32]
+
+
+def email_text(alert: Mapping[str, Any], *, occurrences: int = 1, link: str = "") -> tuple[str, str]:
+    """The subject and plain text of an email alert: the same allowlisted, redacted fields as every other kind."""
+
+    title = safe_text(alert.get("title") or "Hawk AI alert", 160)
+    severity = str(alert.get("severity") or "")
+    count = f" (× {occurrences})" if occurrences > 1 else ""
+    subject = f"Hawk AI [{severity}] {title}{count}"
+    lines = [title + count, ""]
+    summary = safe_text(alert.get("summary") or "", 400)
+    if summary:
+        lines += [summary, ""]
+    for pair in list(alert.get("facts") or [])[:MAX_FACTS]:
+        if isinstance(pair, (list, tuple)) and len(pair) == 2 and pair[1]:
+            lines.append(f"{safe_text(pair[0], 40)}: {safe_text(pair[1], 160)}")
+    lines += ["", f"Severity: {severity}", f"Event: {safe_text(alert.get('typeLabel') or alert.get('type') or '', 80)}"]
+    if alert.get("occurredAt"):
+        lines.append(f"When: {alert.get('occurredAt')}")
+    if link:
+        lines += ["", f"Open Hawk AI: {link}"]
+    return subject, "\n".join(lines)
 
 
 def test_alert(destination_name: str) -> Alert:

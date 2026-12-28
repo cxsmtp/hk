@@ -87,6 +87,13 @@ MODULE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^/ai-systems/[^/]+/app-keys(?:/.*)?$"), "gateway"),
 )
 
+#: Paths under a module's prefix that are core all the same, by pattern. Reading the evidence nodes is core: the
+#: notifications and the Overview (core) link to them, so a licence without Govern must not turn those links into a
+#: refusal. Exporting, signing and auditing evidence stay Govern.
+CORE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^/trust-center/evidence/(?:nodes|edges)(?:/[^/]+)?$"),
+)
+
 #: Paths under a module's prefix that stay open whatever the licence.
 ALWAYS_OPEN: frozenset[str] = frozenset(
     {
@@ -100,7 +107,7 @@ ALWAYS_OPEN: frozenset[str] = frozenset(
 #: The paths that are never a module's (documentation for people reading this file; anything unmatched is core).
 CORE: tuple[str, ...] = (
     "/auth", "/iam", "/licence", "/health", "/setup", "/terms", "/settings", "/branding", "/backups", "/updates",
-    "/integrity", "/diagnostics", "/support", "/hands-off", "/https", "/network", "/trust", "/downloads", "/system",
+    "/integrity", "/diagnostics", "/logs", "/support", "/hands-off", "/https", "/network", "/trust", "/downloads", "/system",
     "/ops", "/monitoring", "/dashboard", "/audit", "/activity", "/activity-audit", "/connector-activity", "/ai-systems",
     "/findings", "/deployments", "/endpoints", "/users", "/kb", "/brain", "/investigations", "/detection", "/records",
     "/integrations", "/onprem", "/runtime", "/runtime-control", "/runtime-intelligence", "/enforcement",
@@ -125,6 +132,8 @@ def module_for_path(path: str) -> str | None:
     """The module that owns an API path, or None for a core path (always open)."""
     clean = "/" + str(path or "").strip("/") if path and path != "/" else "/"
     if clean in ALWAYS_OPEN:
+        return None
+    if any(pattern.match(clean) for pattern in CORE_PATTERNS):
         return None
     for pattern, module in MODULE_PATTERNS:
         if pattern.match(clean):

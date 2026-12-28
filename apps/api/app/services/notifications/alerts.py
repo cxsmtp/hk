@@ -37,7 +37,11 @@ from app.db.models.notifications import AlertCursor, AlertDelivery, AlertDestina
 from app.services.notifications import events, outbound
 from app.services.notifications.events import EVENT_TYPES, SEVERITIES, Alert
 
-KINDS = {"slack": "Slack", "teams": "Microsoft Teams", "webhook": "Webhook (HTTPS, signed)"}
+KINDS = {"slack": "Slack", "teams": "Microsoft Teams", "webhook": "Webhook (HTTPS, signed)", "email": "Email (through Settings → Email (SMTP))"}
+#: When the worker last ran the alerts (AlertCursor row, seq unused): the console says when alerts are not being sent.
+HEARTBEAT_CURSOR = "alerts-heartbeat"
+#: The worker runs every minute; longer than this without a run means the worker or beat is not running.
+HEARTBEAT_STALE_SECONDS = 300
 MAX_DESTINATIONS_PER_TENANT = 20
 #: Tries before a delivery is kept as failed, and the wait before each next try.
 BACKOFF_SECONDS = (30, 120, 600, 1800, 7200, 21600)
@@ -80,6 +84,15 @@ def _clean_events(value: Any) -> list[str]:
     if not chosen:
         raise AlertConfigError("Choose at least one event to send.")
     return [key for key in EVENT_TYPES if key in chosen]
+
+
+def _clean_recipients(value: Any) -> list[str]:
+    from app.services.notifications.report_emails import ScheduleError, clean_recipients
+
+    try:
+        return clean_recipients(value)
+    except ScheduleError as error:
+        raise AlertConfigError(str(error)) from None
 
 
 def _clean_severity(value: Any) -> str:
@@ -144,10 +157,14 @@ def create_destination(db: Session, *, tenant_id: str, body: Mapping[str, Any], 
     if count >= MAX_DESTINATIONS_PER_TENANT:
         raise AlertConfigError(f"A workspace has at most {MAX_DESTINATIONS_PER_TENANT} alert destinations.")
     url = str(body.get("url") or "").strip()
-    try:
-        outbound.check_url(kind, url)
-    except outbound.DestinationError as error:
-        raise AlertConfigError(str(error)) from None
+    if kind == "email":
+        recipients = _clean_recipients(body.get("recipients") if body.get("recipients") is not None else url)
+        url = ", ".join(recipients)
+    else:
+        try:
+            outbound.check_url(kind, url)
+        except outbound.DestinationError as error:
+            raise AlertConfigError(str(error)) from None
     signing_secret = pysecrets.token_urlsafe(32) if kind == "webhook" else ""
     at = events.now()
     row = AlertDestination(
@@ -156,7 +173,7 @@ def create_destination(db: Session, *, tenant_id: str, body: Mapping[str, Any], 
         kind=kind,
         name=_clean_name(body.get("name") or KINDS[kind]),
         enabled=body.get("enabled") is not False,
-        config={"display": url if kind == "webhook" else outbound.display_url(url)},
+        config={"display": url if kind in {"webhook", "email"} else outbound.display_url(url)},
         encrypted_secrets=outbound.seal({"url": url, "signing_secret": signing_secret}),
         event_types=_clean_events(body.get("eventTypes")),
         min_severity=_clean_severity(body.get("minSeverity")),
@@ -188,16 +205,19 @@ def update_destination(db: Session, row: AlertDestination, body: Mapping[str, An
     if "minSeverity" in body:
         row.min_severity = _clean_severity(body.get("minSeverity"))
         changed.append("minSeverity")
-    if str(body.get("url") or "").strip():
-        url = str(body["url"]).strip()
-        try:
-            outbound.check_url(row.kind, url)
-        except outbound.DestinationError as error:
-            raise AlertConfigError(str(error)) from None
+    if str(body.get("url") or "").strip() or (row.kind == "email" and body.get("recipients") is not None):
+        url = str(body.get("url") or "").strip()
+        if row.kind == "email":
+            url = ", ".join(_clean_recipients(body.get("recipients") if body.get("recipients") is not None else url))
+        else:
+            try:
+                outbound.check_url(row.kind, url)
+            except outbound.DestinationError as error:
+                raise AlertConfigError(str(error)) from None
         sealed = outbound.unseal(row.encrypted_secrets)
         sealed["url"] = url
         row.encrypted_secrets = outbound.seal(sealed)
-        row.config = {**(row.config or {}), "display": url if row.kind == "webhook" else outbound.display_url(url)}
+        row.config = {**(row.config or {}), "display": url if row.kind in {"webhook", "email"} else outbound.display_url(url)}
         changed.append("url")
     row.updated_at = events.now()
     return changed
@@ -333,6 +353,9 @@ def build_request(row: AlertDestination, alert: Mapping[str, Any], *, delivery_i
     sealed = outbound.unseal(row.encrypted_secrets)
     url = str(sealed.get("url") or "")
     link = _console_link()
+    if row.kind == "email":
+        subject, text = events.email_text(alert, occurrences=occurrences, link=link)
+        return f"mailto:{url}", text.encode("utf-8"), {"Subject": subject}
     if row.kind == "slack":
         payload = slack_payload(alert, occurrences=occurrences, link=link)
     elif row.kind == "teams":
@@ -358,8 +381,30 @@ def build_request(row: AlertDestination, alert: Mapping[str, Any], *, delivery_i
 Sender = Callable[[str, str, bytes, dict[str, str]], tuple[int, str]]
 
 
+def email_send(url: str, body: bytes, headers: dict[str, str]) -> tuple[int, str]:
+    """An email alert through the server's mail settings. 250 stands for "accepted" (the SMTP code), so a delivery is
+    recorded the same way as an HTTP one; the reason is said when the mail server is not set up or refuses."""
+
+    from app.services import mailer
+
+    recipients = [item.strip() for item in url.removeprefix("mailto:").split(",") if item.strip()]
+    try:
+        if not mailer.configured(mailer.current()):
+            return 0, "No email server is set up: fill in Settings → Email (SMTP) and send its test email."
+        outcome = mailer.send_mail(recipients, subject=str(headers.get("Subject") or "Hawk AI alert"), text=body.decode("utf-8", "replace"))
+    except Exception as error:  # noqa: BLE001 - MailError never carries the password
+        return 0, events.safe_text(str(error) or type(error).__name__, 200)
+    rejected = list((outcome or {}).get("rejected") or [])
+    if rejected and len(rejected) >= len(recipients):
+        return 550, "The mail server refused every recipient."
+    return 250, ""
+
+
 def http_send(kind: str, url: str, body: bytes, headers: dict[str, str]) -> tuple[int, str]:
     from app.services.outbound_destination_policy import OutboundDestinationPolicyError
+
+    if kind == "email":
+        return email_send(url, body, headers)
 
     try:
         with outbound.http_client(kind, url) as client:
@@ -542,7 +587,7 @@ def deliver_one(db: Session, delivery: AlertDelivery, *, at: datetime | None = N
         status, error_text = (sender or http_send)(row.kind, url, body, headers)
     delivery.attempts = int(delivery.attempts or 0) + 1
     delivery.last_http_status = status or None
-    if 200 <= status < 300:
+    if 200 <= status < 300 or (row.kind == "email" and status == 250):
         delivery.status = "delivered"
         delivery.delivered_at = moment
         delivery.last_error = ""
@@ -633,7 +678,33 @@ def recent_deliveries(db: Session, tenant_id: str, *, status: str | None = None,
     return list(db.scalars(query.order_by(AlertDelivery.created_at.desc()).limit(limit)))
 
 
+def _beat(db: Session, at: datetime) -> None:
+    row = db.get(AlertCursor, HEARTBEAT_CURSOR)
+    if row is None:
+        db.add(AlertCursor(chain=HEARTBEAT_CURSOR, seq=0, updated_at=at))
+    else:
+        row.updated_at = at
+    db.flush()
+
+
+def sender_status(db: Session, *, at: datetime | None = None) -> dict[str, Any]:
+    """Whether the worker is sending alerts: when it last ran, and what to do when it has stopped."""
+
+    moment = at or events.now()
+    row = db.get(AlertCursor, HEARTBEAT_CURSOR)
+    last = events.aware(row.updated_at) if row is not None else None
+    if last is None:
+        return {"lastRunAt": "", "running": False, "message": "Alerts have not been sent by this server yet: the worker and beat services send them every minute. Check that both are running (Settings → Diagnostics, or the worker and beat logs in Logs)."}
+    stale = (moment - last).total_seconds() > HEARTBEAT_STALE_SECONDS
+    return {
+        "lastRunAt": events.iso(last),
+        "running": not stale,
+        "message": "The worker last sent alerts more than 5 minutes ago: check that the worker and beat services are running (Settings → Diagnostics, or download the logs)." if stale else "",
+    }
+
+
 def run(db: Session, *, at: datetime | None = None, sender: Sender | None = None) -> dict[str, Any]:
+    _beat(db, at or events.now())
     scanned = scan(db, at=at)
     delivered = deliver_due(db, at=at, sender=sender)
     return {**scanned, **delivered}
