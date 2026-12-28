@@ -140,7 +140,7 @@ test("the simulations page wires the reasons, remedies and auto-seed", () => {
 });
 
 test("a run with skipped steps is reported as partial, never as executed", async () => {
-  const { runOutcomeMessage, explainPreRunPolicy } = await load("lib/simulation-readiness.ts");
+  const { runOutcomeMessage, explainPreRunPolicy } = await loadReadiness();
   assert.equal(runOutcomeMessage({ non_executable_steps: [] , execution_status: "executable_now" }, "deterministic").tone, "success");
   const partial = runOutcomeMessage({ non_executable_steps: [{ step_id: "s1" }, { step_id: "s2" }] }, "deterministic");
   assert.equal(partial.tone, "warning");
