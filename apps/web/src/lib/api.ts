@@ -1090,7 +1090,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  listAISystems: () => request<ListEnvelope<AISystem>>("/ai-systems"),
+  listAISystems: (options: { includeSamples?: boolean } = {}) => request<ListEnvelope<AISystem>>(options.includeSamples ? "/ai-systems?include_samples=true" : "/ai-systems"),
   createAISystem: (payload: Record<string, unknown>) => request("/ai-systems", { method: "POST", body: JSON.stringify(payload) }),
   updateAISystem: (aiSystemId: string, payload: Record<string, unknown>) =>
     request(`/ai-systems/${aiSystemId}`, { method: "PATCH", body: JSON.stringify(payload) }),

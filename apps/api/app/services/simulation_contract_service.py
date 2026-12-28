@@ -155,8 +155,11 @@ def validate_and_normalize_simulation_dsl(
             target_surface=str(normalized.get("target_surface") or ""),
             category=str(normalized.get("category") or ""),
         )
+        normalized.setdefault("required_executor_source", "surface_default")
     else:
         normalized["required_executor"] = required_executor
+        # Kept through re-normalisation: a definition that names its executor keeps it (never substituted).
+        normalized.setdefault("required_executor_source", "definition")
     normalized.setdefault("preconditions", [])
     normalized.setdefault("attack_steps", [])
     normalized.setdefault(

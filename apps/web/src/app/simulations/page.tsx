@@ -40,6 +40,7 @@ import {
   explainPreRunPolicy,
   pickFirstSafeTest,
   runErrorMessage,
+  runOutcomeMessage,
   safeTestBlocker,
   shouldAutoSeed,
   shouldStream,
@@ -200,7 +201,7 @@ export default function SimulationsPage() {
     const [dRes, rRes, sRes, pRes, policyRes, execRes, coverageRes] = await Promise.allSettled([
       api.listSimulationDefinitions(),
       api.listSimulationRuns(),
-      api.listAISystems(),
+      api.listAISystems({ includeSamples: true }),
       api.listSimulationPacks(),
       api.getActiveSimulationPolicy(),
       api.listSimulationExecutors(),
@@ -412,7 +413,9 @@ export default function SimulationsPage() {
       if (responseResult === "not_executable" && explained) {
         toast.warning(`${explained.title}: ${explained.reasons[0]} ${explained.remedy}`);
       } else {
-        toast.success(`Simulation executed (${mode})`);
+        const outcome = runOutcomeMessage(response.results as Record<string, unknown> | undefined, mode);
+        if (outcome.tone === "warning") toast.warning(outcome.text);
+        else toast.success(outcome.text);
       }
       if (response.id) {
         // The run is synchronous, so its step events usually arrive before the stream connects: show the stored trace.

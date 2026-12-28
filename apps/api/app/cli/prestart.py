@@ -57,7 +57,20 @@ def run_migrations() -> None:
     runpy.run_path(str(MIGRATIONS), run_name="__main__")
 
 
-def main(argv: list[str] | None = None, *, cfg: backup_service.BackupConfig | None = None, migrate=run_migrations, lock_factory=pg_tools.RestoreLock, audit=backup_service.audit_to_database, **restore_options) -> int:
+def run_upgrade_steps() -> None:
+    """One-off data steps of an upgrade, after the migrations, each audited and safe to run at every start."""
+
+    from app.db.session import SessionLocal
+    from app.services.simulation_policy_service import DEFAULT_MAX_PARALLEL_RUNS, lift_old_default_limits
+
+    with SessionLocal() as db:
+        lifted = lift_old_default_limits(db)
+        db.commit()
+    if lifted:
+        say(f"[upgrade] {lifted} built-in simulation polic{'y' if lifted == 1 else 'ies'} now allow{'s' if lifted == 1 else ''} {DEFAULT_MAX_PARALLEL_RUNS} parallel runs.")
+
+
+def main(argv: list[str] | None = None, *, cfg: backup_service.BackupConfig | None = None, migrate=run_migrations, lock_factory=pg_tools.RestoreLock, audit=backup_service.audit_to_database, upgrade=None, **restore_options) -> int:
     del argv
     cfg = cfg or backup_service.config()
     cfg.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -89,6 +102,12 @@ def main(argv: list[str] | None = None, *, cfg: backup_service.BackupConfig | No
         for line in backup_service.secrets_instructions(restored):
             say(line)
     migrate()
+    upgrade = upgrade or (run_upgrade_steps if migrate is run_migrations else None)
+    if upgrade is not None:
+        try:
+            upgrade()
+        except Exception as error:  # noqa: BLE001 - an upgrade step never stops Hawk AI from starting
+            say(f"! [upgrade] A data step of the upgrade did not run: {type(error).__name__}. It runs again at the next start.")
     if restored:
         via = f", found by itself in the backup mailbox {from_mailbox['mailbox']} ({from_mailbox['name']})" if from_mailbox else ""
         audit(

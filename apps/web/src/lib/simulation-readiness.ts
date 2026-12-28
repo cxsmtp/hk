@@ -115,6 +115,7 @@ const REASON_TEXT: Record<string, (ctx: Record<string, unknown>) => string> = {
   execution_mode_not_allowed: () => "Your policy doesn't allow this way of running tests.",
   environment_not_allowed: () => "Your policy doesn't allow tests in this environment.",
   policy_requires_approval: () => "Your policy needs an approval before this test runs.",
+  no_step_can_run_here: () => "Every step of this test needs the browser runner (Playwright), which isn't set up here.",
 };
 
 const REMEDY_TEXT: Record<string, string> = {
@@ -130,6 +131,7 @@ const REMEDY_TEXT: Record<string, string> = {
   execution_mode_not_allowed: "Add “manual” to the policy's allowed execution modes.",
   environment_not_allowed: "Add the environment to the policy's environment scope.",
   policy_requires_approval: "Tick “Approval granted” when you run it, or change the policy's approval rules.",
+  no_step_can_run_here: "Pick a gateway or API test, or set up the browser runner (Playwright).",
 };
 
 function reasonKey(raw: string): string {
@@ -177,4 +179,15 @@ export function runErrorMessage(message: string): string {
     return "This AI system isn't approved yet, so Hawk won't test it. Approve it on its AI system page, or use the built-in sample test target.";
   }
   return message;
+}
+
+/** What the toast says once a run is back: "executed" only when every step ran; "partial" when some were skipped. */
+export function runOutcomeMessage(results: Record<string, unknown> | null | undefined, mode: string): { tone: "success" | "warning"; text: string } {
+  const skipped = Array.isArray(results?.non_executable_steps) ? (results?.non_executable_steps as unknown[]).length : 0;
+  const status = String(results?.execution_status || "").toLowerCase();
+  if (skipped > 0 || status === "partially_executable" || status === "not_yet_executable") {
+    const what = skipped ? `${skipped} step${skipped === 1 ? " was" : "s were"} skipped (no runner here)` : "some steps could not run here";
+    return { tone: "warning", text: `Simulation ran partially (${mode}): ${what}.` };
+  }
+  return { tone: "success", text: `Simulation executed (${mode})` };
 }

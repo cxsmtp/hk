@@ -573,37 +573,45 @@ def ensure_safe_test_target(
     ctx: TenantContext = Depends(require_permission("simulations.manage")),
     db: Session = Depends(get_db),
 ):
-    """The tenant's sample AI system for safe tests: made once (idempotent), audited, and clearly a sample."""
+    """The tenant's sample AI system for safe tests: one per tenant (made under a lock on the tenant's row, so parallel
+    clicks never make two), in the SAMPLE state (never approved, never compliant), left out of the inventory, the
+    compliance checks and the dashboard, and refused by governance and the gateway outside the simulation runner
+    (app/services/sample_target.py). Its creation is in the audit log."""
 
+    from app.services import sample_target
+
+    with sample_target.creation_lock(db, ctx.tenant.id):
+        return _ensure_sample_target(db, ctx)
+
+
+def _ensure_sample_target(db: Session, ctx: TenantContext) -> dict:
     from app.db.models.ai_system import AISystem
+    from app.services import sample_target
 
     existing = next(
         (
             row
-            for row in db.scalars(select(AISystem).where(AISystem.tenant_id == ctx.tenant.id, AISystem.name == SAFE_TEST_TARGET_NAME))
-            if (row.metadata_json or {}).get("sample_target") is True
+            for row in db.scalars(select(AISystem).where(AISystem.tenant_id == ctx.tenant.id, AISystem.name == SAFE_TEST_TARGET_NAME).order_by(AISystem.created_at.asc()))
+            if sample_target.is_sample_target(row)
         ),
         None,
     )
     if existing is not None:
+        db.rollback()
         return {"id": existing.id, "name": existing.name, "created": False, "sample": True}
-    owner = str(ctx.user.id) if ctx.user else "system"
     row = AISystem(
         tenant_id=ctx.tenant.id,
         name=SAFE_TEST_TARGET_NAME,
-        description="A built-in sample AI system for Hawk AI's deterministic safe tests. It is not a real system: delete it once you register your own.",
+        description="A built-in sample AI system for Hawk AI's deterministic safe tests. It is not a real system and serves no traffic: only the red team's safe tests use it.",
         risk_tier="low",
-        status="active",
+        status=sample_target.SAMPLE_STATUS,
         metadata_json={
             "sample_target": True,
             "asset_type": "sample",
-            "governance_state": "APPROVED",
-            "lifecycle_state": "ACTIVE",
-            "ownership_state": "ASSIGNED",
-            "owner_user_id": owner,
-            "business_owner_user_id": owner,
-            "technical_owner_user_id": owner,
-            "compliance_state": "COMPLIANT",
+            "governance_state": sample_target.SAMPLE_GOVERNANCE_STATE,
+            "lifecycle_state": sample_target.SAMPLE_GOVERNANCE_STATE,
+            "compliance_state": "NOT_APPLICABLE",
+            "ownership_state": "UNASSIGNED",
         },
     )
     db.add(row)
@@ -616,7 +624,14 @@ def ensure_safe_test_target(
         action="simulation.safe_test_target.created",
         resource_type="ai_system",
         resource_id=row.id,
-        payload={"name": row.name, "sample": True},
+        payload={
+            "outcome": "changed",
+            "reason": "The built-in sample test target was added for the red team's safe tests (state SAMPLE: not approved, not in the inventory, refused outside simulations).",
+            "name": row.name,
+            "sample": True,
+            "governance_state": sample_target.SAMPLE_GOVERNANCE_STATE,
+            "status": sample_target.SAMPLE_STATUS,
+        },
     )
     db.commit()
     return {"id": row.id, "name": row.name, "created": True, "sample": True}

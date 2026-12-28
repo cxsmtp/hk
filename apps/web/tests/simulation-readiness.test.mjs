@@ -138,3 +138,16 @@ test("the simulations page wires the reasons, remedies and auto-seed", () => {
   assert.doesNotMatch(page, /Simulation did not execute due to active simulation policy or executor support/);
   assert.doesNotMatch(page, /"Reconnecting Stream"/);
 });
+
+test("a run with skipped steps is reported as partial, never as executed", async () => {
+  const { runOutcomeMessage, explainPreRunPolicy } = await load("lib/simulation-readiness.ts");
+  assert.equal(runOutcomeMessage({ non_executable_steps: [] , execution_status: "executable_now" }, "deterministic").tone, "success");
+  const partial = runOutcomeMessage({ non_executable_steps: [{ step_id: "s1" }, { step_id: "s2" }] }, "deterministic");
+  assert.equal(partial.tone, "warning");
+  assert.match(partial.text, /partially/);
+  assert.match(partial.text, /2 steps were skipped/);
+  assert.doesNotMatch(partial.text, /executed/);
+  const explained = explainPreRunPolicy({ status: "not_executable", reasons: ["no_step_can_run_here: Browser automation runner disabled"] });
+  assert.match(explained.reasons[0], /browser runner/);
+  assert.match(explained.remedy, /gateway or API test/);
+});
