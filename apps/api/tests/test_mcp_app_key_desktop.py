@@ -41,6 +41,8 @@ MCP_ROUTES = {
     # Hawk AI Deceive (HK-00.03.82): the proxy fetches decoy tools and reports calls to them.
     "/deception/mcp/decoys",
     "/deception/mcp/hits",
+    # HK-00.03.85: canary fingerprints from tool calls.
+    "/deception/mcp/canaries",
 }
 
 

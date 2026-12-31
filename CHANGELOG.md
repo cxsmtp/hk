@@ -2,6 +2,19 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.85 — pending
+
+**Hawk AI Deceive: context canaries in MCP tool calls.** One of the items HK-00.03.84 listed under "Not yet".
+
+- **The Hawk MCP proxy now looks for context canaries** in what an agent passes to a tool (its arguments) and in what the tool answers (its result). It sends Hawk AI only the SHA-256 of each canary-shaped value it finds (a document reference, `sk_live_…`, `AKIA…`): never the value, the arguments or the result. Hawk AI records the ones that are the tenant's active canaries as touches (critical alert **Decoy touched**, finding `deception_context_canary`, evidence; grouped, rate-limited and allowlisted like every other touch) and forgets the rest.
+- **Only when it is needed.** `POST /deception/mcp/decoys` now says whether the tenant has an active canary (`canaries: true`); without one, or without the Deceive licence, the proxy looks for nothing and sends nothing.
+- **Beside the call, never in its way.** The check runs alongside the tool call: the call is never delayed, changed or failed by it, and a report that fails is dropped. At most 256 KB of a call or result is looked at and 64 fingerprints are sent.
+- **Nothing to learn from the answer.** `POST /deception/mcp/canaries` answers the same (`{"received": n}`, 202) whether or not a fingerprint matched, so an application key cannot be used to find out which value is a canary. The session, agent and machine of a touch come from Hawk AI's own record of the caller's MCP session (as for a decoy tool call); a session the caller did not open is ignored. The tool's name is kept with the touch.
+- **Containment works on these touches too**: a touch through an MCP session offers ending the session, revoking the application key and isolating the agent (HK-00.03.84).
+- Console: a touch says where the canary was seen ("In what an MCP tool answered an agent (Hawk MCP proxy) · MCP server … · session …").
+- The route needs the `gateway.operate` permission or an application key with the `mcp` scope (like the proxy's other routes), and is refused in a provider operator's delegated session.
+- **Still not yet:** canaries are not removed from answers or results; they are not looked for in files uploaded to AI apps; a touch does not reach Defender or CrowdStrike.
+
 ## HK-00.03.84 — 2026-12-31 07:58 UTC
 
 **Hawk AI Deceive, phase 1b: context canaries, and containment after a touch.** Two things phase 1 left open (HK-00.03.82, "Not yet").

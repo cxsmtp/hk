@@ -150,6 +150,8 @@ export const CHANNEL_LABELS: Record<string, string> = {
   "gateway.response": "In an AI's answer, through the AI gateway",
   "browser.prompt": "In a prompt typed into an AI app (browser extension)",
   "desktop.prompt": "In a prompt typed into a desktop AI app",
+  "mcp.arguments": "In what an agent passed to an MCP tool (Hawk MCP proxy)",
+  "mcp.result": "In what an MCP tool answered an agent (Hawk MCP proxy)",
   mcp_proxy: "Hawk MCP proxy",
 };
 
@@ -157,7 +159,7 @@ export const DECOY_KINDS: ReadonlyArray<{ id: DecoyKind; label: string; help: st
   { id: "mcp_tool", label: "Decoy MCP tool", help: "Added to the tools agents see through the Hawk MCP proxy, for servers the proxy has registered. A call never reaches the MCP server: by default it gets a \"temporarily unavailable\" error after a short delay." },
   { id: "gateway_app_key", label: "Decoy application key", help: "Looks like a Hawk application key. Refused like any unknown key; its use is recorded. Place it where only an intruder would look." },
   { id: "capability_token", label: "Decoy agent token", help: "Looks like an agent capability token. Refused like any unknown token; its use is recorded." },
-  { id: "context_canary", label: "Context canary", help: "A made-up value you plant in an AI's own context: a system prompt, a retrieval document, an agent's memory. Hawk looks for it in prompts and answers (AI gateway, browser extension, desktop agent). Seen in a prompt, someone copied that context out; seen in an answer, an AI was made to reveal it." },
+  { id: "context_canary", label: "Context canary", help: "A made-up value you plant in an AI's own context: a system prompt, a retrieval document, an agent's memory. Hawk looks for it in prompts and answers (AI gateway, browser extension, desktop agent) and in MCP tool calls and their results (Hawk MCP proxy). Seen in a prompt, someone copied that context out; seen in an answer, an AI was made to reveal it." },
 ];
 
 export const ALLOWLIST_KINDS: ReadonlyArray<{ id: AllowlistEntry["kind"]; label: string; placeholder: string }> = [
@@ -204,7 +206,9 @@ export function hitWho(hit: DecoyHit): string {
 
 /** Where the decoy was touched: the MCP server or the route. */
 export function hitWhere(hit: DecoyHit): string {
+  if (hit.decoyKind === "context_canary" && CHANNEL_LABELS[hit.channel]) {
+    return `${CHANNEL_LABELS[hit.channel]}${hit.mcpServerId ? ` · MCP server ${hit.mcpServerId}` : ""}${hit.sessionId ? ` · session ${hit.sessionId}` : ""}`;
+  }
   if (hit.mcpServerId) return `MCP server ${hit.mcpServerId}${hit.sessionId ? ` · session ${hit.sessionId}` : ""}`;
-  if (hit.decoyKind === "context_canary") return CHANNEL_LABELS[hit.channel] ?? hit.channel;
   return hit.route || hit.channel;
 }
