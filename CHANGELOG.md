@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.84 — pending
+## HK-00.03.84 — 2026-12-31 07:58 UTC
 
 **Hawk AI Deceive, phase 1b: context canaries, and containment after a touch.** Two things phase 1 left open (HK-00.03.82, "Not yet").
 
