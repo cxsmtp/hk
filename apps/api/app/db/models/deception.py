@@ -35,8 +35,17 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.models.base import TimestampMixin, UUIDPrimaryKeyMixin
 from app.db.session import Base
 
-DECOY_KINDS: tuple[str, ...] = ("mcp_tool", "gateway_app_key", "capability_token")
+DECOY_KINDS: tuple[str, ...] = ("mcp_tool", "gateway_app_key", "capability_token", "context_canary")
 CREDENTIAL_KINDS: frozenset[str] = frozenset({"gateway_app_key", "capability_token"})
+#: Decoys with a value made by Hawk AI, shown once, of which only the SHA-256 is kept (credentials and canaries).
+SECRET_KINDS: frozenset[str] = CREDENTIAL_KINDS | {"context_canary"}
+#: What a context canary looks like (HK-00.03.84): a document reference, an API key or a cloud access key id.
+CANARY_FORMATS: tuple[str, ...] = ("document_id", "api_key", "cloud_key")
+#: Containment on Hawk AI's own systems, proposed from a touch and run only when approved (HK-00.03.84).
+CONTAINMENT_ACTIONS: tuple[str, ...] = ("end_mcp_session", "revoke_app_key", "isolate_agent", "release_agent")
+CONTAINMENT_STATES: tuple[str, ...] = ("pending_approval", "approving", "succeeded", "failed", "rejected")
+#: The rows of uq_decoy_containment_open (migration 0140 has the same).
+OPEN_CONTAINMENT = "status = 'pending_approval'"
 DECOY_STATUSES: tuple[str, ...] = ("active", "retired")
 DECOY_MODES: tuple[str, ...] = ("monitor", "contain")
 ALLOWLIST_KINDS: tuple[str, ...] = ("agent_identity", "gateway_app_key", "ip_cidr")
@@ -63,10 +72,11 @@ class DecoyAsset(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    #: mcp_tool: {input_schema, delay_ms, stub_text, mcp_server_ids}; credentials: {}.
+    #: mcp_tool: {input_schema, delay_ms, stub_text, mcp_server_ids}; credentials: {}; context_canary: {format}.
     config: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
-    #: monitor: record and alert. contain: also propose containment (0.3.83); for now the same as monitor.
+    #: monitor: record and alert. contain: also propose containment on Hawk AI's own systems for each alerted touch,
+    #: which runs only when an administrator approves it (HK-00.03.84).
     mode: Mapped[str] = mapped_column(String(16), nullable=False, default="monitor")
     #: Credentials only: SHA-256 (hex) of the whole decoy value, and the part shown in lists (e.g. hk_app_3f9c2a1b7d4e).
     secret_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -103,7 +113,8 @@ class DecoyHit(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     decoy_id: Mapped[str] = mapped_column(ForeignKey("decoy_assets.id", ondelete="CASCADE"), nullable=False)
     decoy_kind: Mapped[str] = mapped_column(String(32), nullable=False)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    #: Where it was touched: mcp_proxy, gateway_app_key, capability_token.mcp_session, capability_token.ai_iam.
+    #: Where it was touched: mcp_proxy, gateway_app_key, capability_token.mcp_session, capability_token.ai_iam, and for a
+    #: canary gateway.prompt, gateway.response, browser.prompt, desktop.prompt.
     channel: Mapped[str] = mapped_column(String(48), nullable=False, default="")
     session_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
     agent_identity_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -141,3 +152,49 @@ class DecoyAllowlist(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     #: The entry stops applying then (None: until removed).
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+
+class DecoyContainmentAction(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """A containment action on Hawk AI's own systems after a decoy touch (HK-00.03.84): end the MCP session, revoke the
+    application key or isolate the agent that touched it (and release an isolated agent). Proposed by an administrator,
+    or by Hawk AI for a decoy in "contain" mode; it runs only when an administrator approves it (another administrator
+    than the one who asked, unless the tenant allows otherwise). Its target is copied from the touch, never chosen."""
+
+    __tablename__ = "decoy_containment_actions"
+    __table_args__ = (
+        Index("idx_decoy_containment_tenant_status", "tenant_id", "status"),
+        # One open request per action and target in a tenant.
+        Index(
+            "uq_decoy_containment_open", "tenant_id", "action", "target", unique=True,
+            postgresql_where=text(OPEN_CONTAINMENT), sqlite_where=text(OPEN_CONTAINMENT),
+        ),
+    )
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    hit_id: Mapped[str | None] = mapped_column(ForeignKey("decoy_hits.id", ondelete="SET NULL"), nullable=True)
+    decoy_id: Mapped[str | None] = mapped_column(ForeignKey("decoy_assets.id", ondelete="SET NULL"), nullable=True)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: What it acts on: an MCP session id, an application key prefix or an agent identity id.
+    target: Mapped[str] = mapped_column(String(256), nullable=False)
+    #: The MCP session's owner (end_mcp_session only), from the touch.
+    target_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending_approval")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: None: proposed by Hawk AI (a decoy in "contain" mode).
+    requested_by_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    decided_by_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    result: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    evidence_node_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+
+
+class DeceptionSettings(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """A tenant's Deceive settings (HK-00.03.84). One row per tenant, made when first changed."""
+
+    __tablename__ = "deception_settings"
+    __table_args__ = (Index("uq_deception_settings_tenant", "tenant_id", unique=True),)
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    #: Whether the administrator who asked for a containment action may approve it too (default: another must).
+    allow_self_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_by_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)

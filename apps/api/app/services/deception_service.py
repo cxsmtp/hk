@@ -38,11 +38,16 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.db.models.deception import (
     ALLOWLIST_KINDS,
+    CANARY_FORMATS,
+    CONTAINMENT_ACTIONS,
     CREDENTIAL_KINDS,
     DECOY_KINDS,
     DECOY_MODES,
+    SECRET_KINDS,
+    DeceptionSettings,
     DecoyAllowlist,
     DecoyAsset,
+    DecoyContainmentAction,
     DecoyHit,
     DecoyPlacement,
 )
@@ -92,11 +97,37 @@ ANNOTATION_HINTS = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWo
 UUID_TEXT = re.compile(r"^[0-9a-fA-F-]{32,36}$")
 
 #: The finding type of each kind of decoy.
-FINDING_TYPES = {"mcp_tool": "deception_mcp_tool", "gateway_app_key": "deception_credential", "capability_token": "deception_credential"}
+FINDING_TYPES = {
+    "mcp_tool": "deception_mcp_tool",
+    "gateway_app_key": "deception_credential",
+    "capability_token": "deception_credential",
+    "context_canary": "deception_context_canary",
+}
 #: Where a finding says it came from (findings_service.ALLOWED_SOURCE_SURFACES).
-FINDING_SURFACES = {"mcp_tool": "gateway", "gateway_app_key": "gateway", "capability_token": "aiiam"}
+FINDING_SURFACES = {"mcp_tool": "gateway", "gateway_app_key": "gateway", "capability_token": "aiiam", "context_canary": "gateway"}
 #: How sure a hit is that something is exploring: a decoy credential is never handed out to anyone with a reason to use it.
-BASE_CONFIDENCE = {"mcp_tool": 0.9, "gateway_app_key": 0.95, "capability_token": 0.95}
+BASE_CONFIDENCE = {"mcp_tool": 0.9, "gateway_app_key": 0.95, "capability_token": 0.95, "context_canary": 0.9}
+#: Where a context canary is looked for (HK-00.03.84): what a person or an agent sends to an AI, and what an AI answers.
+CANARY_CHANNELS = ("gateway.prompt", "gateway.response", "browser.prompt", "desktop.prompt")
+#: How much of one text is searched for canaries, and how many candidates in it are looked up.
+MAX_CANARY_SCAN_CHARS = 256 * 1024
+MAX_CANARY_CANDIDATES = 64
+#: Every canary format, as one pattern: a candidate is then hashed and looked up, so a real key or reference of the
+#: same shape costs a hash and is forgotten (never stored, never logged).
+CANARY_PATTERN = re.compile(r"(?<![A-Za-z0-9_])(?:DOC-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}|sk_live_[A-Za-z0-9]{32}|AKIA[A-Z2-7]{16})(?![A-Za-z0-9_])")
+_CANARY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+_BASE62 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+_BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+#: Containment: what each action needs from the touch, and its label.
+CONTAINMENT_LABELS = {
+    "end_mcp_session": "End the MCP session",
+    "revoke_app_key": "Revoke the application key",
+    "isolate_agent": "Isolate the agent",
+    "release_agent": "Release the isolated agent",
+}
+#: Proposed by Hawk AI for a decoy in "contain" mode (releasing an agent is only ever asked for by a person).
+AUTO_PROPOSED = ("end_mcp_session", "revoke_app_key", "isolate_agent")
+MAX_REASON = 500
 
 _hit_limiter = TenantRateLimiter()
 #: (tenant, source) -> when its last deception.flood alert was raised.
@@ -282,9 +313,29 @@ def _checked_tool(name: str, description: str, config: dict[str, Any]) -> None:
         raise DeceptionRefusal("The tool-poisoning scan refused this decoy tool's text (" + ", ".join(problems[:5]) + "). A decoy is shown to agents like any tool, so it is held to the same check.")
 
 
-def _new_secret(kind: str) -> tuple[str, str]:
+def _pick(alphabet: str, count: int) -> str:
+    return "".join(secrets.choice(alphabet) for _ in range(count))
+
+
+def _new_canary(canary_format: str) -> tuple[str, str]:
+    """A context canary: a document reference, an API key or a cloud access key id, made of random characters so no
+    two are alike and none is a real one (CANARY_PATTERN finds each format)."""
+
+    if canary_format == "api_key":
+        raw = "sk_live_" + _pick(_BASE62, 32)
+        return raw, raw[:12] + "…"
+    if canary_format == "cloud_key":
+        raw = "AKIA" + _pick(_BASE32, 16)
+        return raw, raw[:8] + "…"
+    raw = "DOC-" + "-".join(_pick(_CANARY_ALPHABET, 4) for _ in range(3))
+    return raw, raw[:8] + "…"
+
+
+def _new_secret(kind: str, config: dict[str, Any] | None = None) -> tuple[str, str]:
     """A decoy value that looks exactly like a real one of its kind, and the part shown in lists."""
 
+    if kind == "context_canary":
+        return _new_canary(str((config or {}).get("format") or "document_id"))
     if kind == "gateway_app_key":
         from app.services.gateway_app_key_service import new_key
 
@@ -302,7 +353,7 @@ def create_decoy(db: Session, *, tenant_id: str, user_id: str | None, body: dict
 
     kind = str(body.get("kind") or "").strip()
     if kind not in DECOY_KINDS:
-        raise DeceptionRefusal("Choose the kind of decoy: an MCP tool, an application key or an agent capability token.")
+        raise DeceptionRefusal("Choose the kind of decoy: an MCP tool, an application key, an agent capability token or a context canary.")
     name = _text(body.get("name"), 128)
     if kind == "mcp_tool":
         if not TOOL_NAME.match(name):
@@ -331,7 +382,13 @@ def create_decoy(db: Session, *, tenant_id: str, user_id: str | None, body: dict
         _checked_tool(name, description, row.config)
     else:
         row.config = {}
-        secret, prefix = _new_secret(kind)
+        if kind == "context_canary":
+            raw_config = body.get("config") if isinstance(body.get("config"), dict) else {}
+            canary_format = str(raw_config.get("format") or "document_id").strip()
+            if canary_format not in CANARY_FORMATS:
+                raise DeceptionRefusal("A canary looks like a document reference, an API key or a cloud access key id.")
+            row.config = {"format": canary_format}
+        secret, prefix = _new_secret(kind, row.config)
         row.secret_hash = sha256(secret)
         row.secret_prefix = prefix
     db.add(row)
@@ -399,11 +456,11 @@ def rotate_decoy(db: Session, *, tenant_id: str, user_id: str | None, decoy_id: 
     """A new value for a decoy credential (the old one is no longer recognised), shown once."""
 
     row = get_decoy(db, tenant_id=tenant_id, decoy_id=decoy_id)
-    if row.kind not in CREDENTIAL_KINDS:
-        raise DeceptionRefusal("Only a decoy credential has a value to rotate.", 409)
+    if row.kind not in SECRET_KINDS:
+        raise DeceptionRefusal("Only a decoy credential or a canary has a value to rotate.", 409)
     if row.status != "active":
         raise DeceptionRefusal("A retired decoy cannot be rotated.", 409)
-    secret, prefix = _new_secret(row.kind)
+    secret, prefix = _new_secret(row.kind, row.config)
     row.secret_hash = sha256(secret)
     row.secret_prefix = prefix
     row.rotated_at = _now()
@@ -530,6 +587,8 @@ def serialize_decoy(row: DecoyAsset, placements: list[DecoyPlacement] | None = N
         config = row.config or {}
         out["config"] = {key: config.get(key) for key in ("input_schema", "delay_ms", "reply", "stub_text", "title", "annotations", "mcp_server_ids", "ai_system_ids")}
         out["config"]["reply"] = out["config"]["reply"] or "unavailable"
+    elif row.kind == "context_canary":
+        out["config"] = {"format": (row.config or {}).get("format") or "document_id"}
     if placements is not None:
         out["placements"] = [
             {"id": p.id, "location": p.location, "note": p.note, "placedBy": p.placed_by_user_id, "placedAt": _iso(p.created_at)} for p in placements
@@ -602,6 +661,14 @@ def summary(db: Session, *, tenant_id: str) -> dict[str, Any]:
         "alerts7d": int(
             db.scalar(
                 select(func.count()).select_from(DecoyHit).where(DecoyHit.tenant_id == tenant_id, DecoyHit.observed_at >= since, DecoyHit.alerted.is_(True))
+            )
+            or 0
+        ),
+        "pendingContainment": int(
+            db.scalar(
+                select(func.count()).select_from(DecoyContainmentAction).where(
+                    DecoyContainmentAction.tenant_id == tenant_id, DecoyContainmentAction.status == "pending_approval"
+                )
             )
             or 0
         ),
@@ -773,7 +840,12 @@ def _upsert_finding(db: Session, *, decoy: DecoyAsset, ctx: HitContext, evidence
             existing.evidence_node_ids = [*list(existing.evidence_node_ids or [])[-49:], evidence_node_id]
         db.flush()
         return existing
-    what = "decoy MCP tool" if decoy.kind == "mcp_tool" else ("decoy application key" if decoy.kind == "gateway_app_key" else "decoy agent capability token")
+    what = {
+        "mcp_tool": "decoy MCP tool",
+        "gateway_app_key": "decoy application key",
+        "capability_token": "decoy agent capability token",
+        "context_canary": "canary planted in an AI's context",
+    }.get(decoy.kind, "decoy")
     finding = Finding(
         tenant_id=decoy.tenant_id,
         source_surface=FINDING_SURFACES.get(decoy.kind, "gateway"),
@@ -976,6 +1048,8 @@ def record_hit(db: Session, *, decoy: DecoyAsset, ctx: HitContext, now: datetime
             db, tenant_id=tenant_id, actor_user_id=None, actor_type="system", action="deception.triggered",
             resource_type="decoy", resource_id=decoy.id, payload={**facts, "finding_id": finding.finding_id, "evidence_node_id": evidence_id},
         )
+        if decoy.mode == "contain":
+            _propose_containment(db, hit=hit)
     db.flush()
     return hit
 
@@ -1002,34 +1076,49 @@ class _ActiveHashes:
 
     def __init__(self) -> None:
         self._hashes: frozenset[tuple[str, str]] = frozenset()
+        #: (tenant, hash) of every active context canary, and the tenants that have any.
+        self._canaries: frozenset[tuple[str, str]] = frozenset()
+        self._canary_tenants: frozenset[str] = frozenset()
         self._read_at = 0.0
         self._lock = threading.Lock()
 
     def invalidate(self) -> None:
         self._read_at = 0.0
 
-    def contains(self, bind: Any, kind: str, secret_hash: str) -> bool:
+    def _refresh(self, bind: Any) -> None:
         if time.monotonic() - self._read_at > HASH_CACHE_SECONDS and self._lock.acquire(blocking=False):
             try:
                 with sessionmaker(bind=bind)() as db:
                     rows = db.execute(
-                        select(DecoyAsset.kind, DecoyAsset.secret_hash).where(
-                            DecoyAsset.status == "active", DecoyAsset.kind.in_(tuple(CREDENTIAL_KINDS)), DecoyAsset.secret_hash.is_not(None)
+                        select(DecoyAsset.kind, DecoyAsset.secret_hash, DecoyAsset.tenant_id).where(
+                            DecoyAsset.status == "active", DecoyAsset.kind.in_(tuple(SECRET_KINDS)), DecoyAsset.secret_hash.is_not(None)
                         )
                     ).all()
-                self._hashes = frozenset((str(k), str(h)) for k, h in rows)
+                self._hashes = frozenset((str(k), str(h)) for k, h, _t in rows if k in CREDENTIAL_KINDS)
+                self._canaries = frozenset((str(t), str(h)) for k, h, t in rows if k == "context_canary")
+                self._canary_tenants = frozenset(t for t, _h in self._canaries)
                 self._read_at = time.monotonic()
             except Exception:
                 logger.warning("deception_hash_cache_not_read", exc_info=True)
             finally:
                 self._lock.release()
+
+    def contains(self, bind: Any, kind: str, secret_hash: str) -> bool:
+        self._refresh(bind)
         return (kind, secret_hash) in self._hashes
+
+    def tenant_has_canaries(self, bind: Any, tenant_id: str) -> bool:
+        self._refresh(bind)
+        return tenant_id in self._canary_tenants
+
+    def canary(self, tenant_id: str, secret_hash: str) -> bool:
+        return (tenant_id, secret_hash) in self._canaries
 
 
 _hash_cache = _ActiveHashes()
 
 
-def _find_credential_decoy(db: Session, *, kind: str, secret_hash: str, tenant_id: str | None) -> DecoyAsset | None:
+def _find_secret_decoy(db: Session, *, kind: str, secret_hash: str, tenant_id: str | None) -> DecoyAsset | None:
     query = select(DecoyAsset).where(DecoyAsset.secret_hash == secret_hash, DecoyAsset.kind == kind, DecoyAsset.status == "active")
     if tenant_id:
         query = query.where(DecoyAsset.tenant_id == tenant_id)
@@ -1044,7 +1133,7 @@ def _record_credential(bind: Any, *, kind: str, secret_hash: str, tenant_id: str
         # A lane of the tenant's audit chain: a flood of touches never holds up the tenant's other audit writes.
         use_audit_lanes(db)
         try:
-            decoy = _find_credential_decoy(db, kind=kind, secret_hash=secret_hash, tenant_id=tenant_id)
+            decoy = _find_secret_decoy(db, kind=kind, secret_hash=secret_hash, tenant_id=tenant_id)
             if decoy is None:
                 return
             record_hit(db, decoy=decoy, ctx=ctx)
@@ -1058,6 +1147,20 @@ def _run_job(bind: Any, job: dict[str, Any]) -> None:
     try:
         _record_credential(bind, **job)
     finally:
+        _pending.release()
+
+
+def _queue(bind: Any, job: dict[str, Any]) -> None:
+    if not RECORD_IN_BACKGROUND:
+        _record_credential(bind, **job)
+        return
+    if not _pending.acquire(blocking=False):
+        _dropped["jobs"] += 1
+        logger.warning("deception_credential_hit_dropped_queue_full")
+        return
+    try:
+        _executor.submit(_run_job, bind, job)
+    except RuntimeError:  # the executor is shutting down
         _pending.release()
 
 
@@ -1094,18 +1197,78 @@ def note_credential_attempt(
         user_agent=source.get("user_agent", ""),
         route=source.get("route", ""),
     )
-    job = {"kind": kind, "secret_hash": secret_hash, "tenant_id": tenant_id, "ctx": ctx}
-    if not RECORD_IN_BACKGROUND:
-        _record_credential(bind, **job)
-        return
-    if not _pending.acquire(blocking=False):
-        _dropped["jobs"] += 1
-        logger.warning("deception_credential_hit_dropped_queue_full")
-        return
+    _queue(bind, {"kind": kind, "secret_hash": secret_hash, "tenant_id": tenant_id, "ctx": ctx})
+
+
+# ---- Context canaries (HK-00.03.84) -----------------------------------------------------------------------------------
+
+
+def find_canaries(texts: list[str]) -> list[str]:
+    """The distinct candidates of CANARY_PATTERN in some texts (each searched up to MAX_CANARY_SCAN_CHARS), at most
+    MAX_CANARY_CANDIDATES."""
+
+    found: list[str] = []
+    seen: set[str] = set()
+    for value in texts:
+        if not isinstance(value, str) or not value:
+            continue
+        for match in CANARY_PATTERN.finditer(value, 0, MAX_CANARY_SCAN_CHARS):
+            candidate = match.group(0)
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            found.append(candidate)
+            if len(found) >= MAX_CANARY_CANDIDATES:
+                return found
+    return found
+
+
+def scan_for_canaries(
+    db: Session,
+    *,
+    tenant_id: str,
+    texts: list[str],
+    channel: str,
+    user_id: str | None = None,
+    ai_system_id: str | None = None,
+    app_key_prefix: str = "",
+    machine_id: str | None = None,
+    client_app: str = "",
+) -> int:
+    """Look for this tenant's context canaries in what was sent to an AI or what an AI answered, and record each one
+    found as a touch, in the background (the request is never slowed or changed by it). A canary is planted where only
+    an AI's own context holds it (a system prompt, a retrieval document, an agent's memory): seeing it in a prompt
+    means someone copied that context out, seeing it in an answer means an AI was made to reveal it. Only this
+    tenant's canaries count. Returns how many were found (0 also when the tenant has none or Deceive is not
+    licensed). Never raises."""
+
     try:
-        _executor.submit(_run_job, bind, job)
-    except RuntimeError:  # the executor is shutting down
-        _pending.release()
+        if channel not in CANARY_CHANNELS or not tenant_id:
+            return 0
+        bind = db.get_bind()
+        if not _hash_cache.tenant_has_canaries(bind, tenant_id) or not licensed():
+            return 0
+        hashes = [h for h in (sha256(c) for c in find_canaries(texts)) if _hash_cache.canary(tenant_id, h)]
+        if not hashes:
+            return 0
+        source = request_source()
+        for secret_hash in hashes:
+            ctx = HitContext(
+                channel=channel,
+                user_id=user_id,
+                ai_system_id=ai_system_id,
+                app_key_prefix=app_key_prefix,
+                machine_id=machine_id,
+                client_app=client_app,
+                ip=source.get("ip", ""),
+                user_agent=source.get("user_agent", ""),
+                route=source.get("route", ""),
+            )
+            _queue(bind, {"kind": "context_canary", "secret_hash": secret_hash, "tenant_id": tenant_id, "ctx": ctx})
+        return len(hashes)
+    except Exception:  # noqa: BLE001 - a canary check never breaks the request it looks at
+        logger.warning("deception_canary_scan_failed", exc_info=True)
+        return 0
 
 
 # ---- Decoy tool calls the MCP proxy reports -------------------------------------------------------------------------
@@ -1198,3 +1361,285 @@ def canonical_args_digest(arguments: Any) -> str:
     """The digest the proxy sends for a call's arguments (sorted-key JSON, no spaces), for tests and tools."""
 
     return hashlib.sha256(json.dumps(_plain_json(arguments if arguments is not None else {}), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+# ---- Containment (HK-00.03.84) ----------------------------------------------------------------------------------------
+#
+# After a touch, an administrator can ask Hawk AI to contain whoever touched the decoy, on Hawk AI's own systems only:
+# end the MCP session the touch came through, revoke the caller's own application key, or isolate the agent (and later
+# release it). For a decoy in "contain" mode Hawk AI proposes these itself for every alerted touch. Nothing runs until
+# an administrator approves it, another administrator than the one who asked unless the tenant allows otherwise
+# (Deceive settings). The target is copied from the touch, which holds only identities Hawk AI verified: a request never
+# names its own target. Approving moves the request to "approving" with a conditional update before anything is done,
+# so two approvals at once run it once; a partial unique index keeps one open request per action and target.
+
+
+def get_settings(db: Session, *, tenant_id: str) -> dict[str, Any]:
+    row = db.scalar(select(DeceptionSettings).where(DeceptionSettings.tenant_id == tenant_id))
+    return {"allowSelfApproval": bool(row and row.allow_self_approval)}
+
+
+def update_settings(db: Session, *, tenant_id: str, user_id: str | None, body: dict[str, Any]) -> dict[str, Any]:
+    if "allowSelfApproval" not in body or not isinstance(body.get("allowSelfApproval"), bool):
+        raise DeceptionRefusal("Say whether the administrator who asks for a containment action may approve it too (true or false).")
+    row = db.scalar(select(DeceptionSettings).where(DeceptionSettings.tenant_id == tenant_id))
+    if row is None:
+        row = DeceptionSettings(tenant_id=tenant_id, allow_self_approval=False)
+        db.add(row)
+    before = bool(row.allow_self_approval)
+    row.allow_self_approval = bool(body["allowSelfApproval"])
+    row.updated_by_user_id = user_id
+    db.flush()
+    write_audit_log(
+        db, tenant_id=tenant_id, actor_user_id=user_id, actor_type="user" if user_id else "system", action="deception.settings.updated",
+        resource_type="deception_settings", resource_id=row.id, payload={"allow_self_approval": {"from": before, "to": row.allow_self_approval}},
+    )
+    return get_settings(db, tenant_id=tenant_id)
+
+
+def _target_of(db: Session, hit: DecoyHit, action: str) -> tuple[str, str | None] | None:
+    """What an action would act on, from the touch alone: (target, the MCP session's owner), or None when the touch
+    holds nothing it could act on."""
+
+    from app.db.models.ai_iam import AgentIdentity
+
+    if action == "end_mcp_session":
+        return (hit.session_id, hit.user_id) if hit.session_id and hit.user_id else None
+    if action == "revoke_app_key":
+        return (hit.app_key_prefix, None) if hit.app_key_prefix else None
+    if action in ("isolate_agent", "release_agent"):
+        if not hit.agent_identity_id:
+            return None
+        status = db.scalar(select(AgentIdentity.status).where(AgentIdentity.id == hit.agent_identity_id, AgentIdentity.tenant_id == hit.tenant_id))
+        if status is None:
+            return None
+        if action == "isolate_agent" and status == "isolated":
+            return None
+        if action == "release_agent" and status != "isolated":
+            return None
+        return hit.agent_identity_id, None
+    return None
+
+
+def containment_options(db: Session, *, tenant_id: str, hit_id: str) -> list[dict[str, Any]]:
+    hit = db.scalar(select(DecoyHit).where(DecoyHit.id == hit_id, DecoyHit.tenant_id == tenant_id))
+    if hit is None:
+        raise DeceptionRefusal("Touch not found.", 404)
+    options = []
+    for action in CONTAINMENT_ACTIONS:
+        target = _target_of(db, hit, action)
+        if target is not None:
+            options.append({"action": action, "label": CONTAINMENT_LABELS[action], "target": target[0]})
+    return options
+
+
+def _containment_audit(db: Session, row: DecoyContainmentAction, *, action: str, user_id: str | None, extra: dict[str, Any] | None = None) -> None:
+    write_audit_log(
+        db, tenant_id=row.tenant_id, actor_user_id=user_id, actor_type="user" if user_id else "system", action=action,
+        resource_type="decoy_containment", resource_id=row.id,
+        payload={"action": row.action, "label": CONTAINMENT_LABELS.get(row.action, row.action), "target": row.target, "hit_id": row.hit_id,
+                 "decoy_id": row.decoy_id, "status": row.status, **(extra or {})},
+    )
+
+
+def request_containment(
+    db: Session, *, tenant_id: str, user_id: str | None, hit_id: str, action: str, reason: str = ""
+) -> DecoyContainmentAction:
+    """Ask for one containment action after a touch (user_id None: proposed by Hawk AI). The open request for the same
+    action and target is returned when there is one."""
+
+    if action not in CONTAINMENT_ACTIONS:
+        raise DeceptionRefusal("Choose an action: end the MCP session, revoke the application key, isolate or release the agent.")
+    hit = db.scalar(select(DecoyHit).where(DecoyHit.id == hit_id, DecoyHit.tenant_id == tenant_id))
+    if hit is None:
+        raise DeceptionRefusal("Touch not found.", 404)
+    target = _target_of(db, hit, action)
+    if target is None:
+        raise DeceptionRefusal("This touch has nothing that action could act on (or the agent is already in that state).", 409)
+    open_row = db.scalar(
+        select(DecoyContainmentAction).where(
+            DecoyContainmentAction.tenant_id == tenant_id, DecoyContainmentAction.action == action,
+            DecoyContainmentAction.target == target[0], DecoyContainmentAction.status == "pending_approval",
+        )
+    )
+    if open_row is not None:
+        return open_row
+    row = DecoyContainmentAction(
+        tenant_id=tenant_id, hit_id=hit.id, decoy_id=hit.decoy_id, action=action, target=target[0], target_user_id=target[1],
+        status="pending_approval", reason=_text(reason, MAX_REASON), requested_by_user_id=user_id, result={},
+    )
+    db.add(row)
+    try:
+        with db.begin_nested():
+            db.flush()
+    except IntegrityError:  # asked for twice at once: uq_decoy_containment_open
+        existing = db.scalar(
+            select(DecoyContainmentAction).where(
+                DecoyContainmentAction.tenant_id == tenant_id, DecoyContainmentAction.action == action,
+                DecoyContainmentAction.target == target[0], DecoyContainmentAction.status == "pending_approval",
+            )
+        )
+        if existing is None:
+            raise DeceptionRefusal("That containment action was just decided. Reload and try again.", 409) from None
+        return existing
+    _containment_audit(db, row, action="deception.containment.requested", user_id=user_id, extra={"proposed_by_hawk": user_id is None, "reason": row.reason})
+    return row
+
+
+def _propose_containment(db: Session, *, hit: DecoyHit) -> None:
+    """A decoy in "contain" mode: propose each action the touch allows (never run without an approval)."""
+
+    for action in AUTO_PROPOSED:
+        if _target_of(db, hit, action) is None:
+            continue
+        try:
+            request_containment(db, tenant_id=hit.tenant_id, user_id=None, hit_id=hit.id, action=action, reason="Proposed by Hawk AI: the decoy is in contain mode.")
+        except DeceptionRefusal:
+            continue
+
+
+def _execute(db: Session, row: DecoyContainmentAction, *, user_id: str | None) -> dict[str, Any]:
+    """Run an approved action on Hawk AI's own records. Returns what happened; raises nothing for an action that
+    finds its target already contained (that is reported as done)."""
+
+    if row.action == "end_mcp_session":
+        from app.db.models.activity_audit import AISession
+        from app.services.mcp_session_service import MCP_SESSION_OPEN_STATUS
+
+        session = db.scalar(
+            select(AISession).where(AISession.session_id == row.target, AISession.tenant_id == row.tenant_id, AISession.source_surface == "mcp")
+        )
+        if session is None:
+            raise DeceptionRefusal("The MCP session was not found.", 404)
+        if session.status != MCP_SESSION_OPEN_STATUS:
+            return {"done": True, "note": f"The MCP session had already ended ({session.status})."}
+        ended_at = _now()
+        metadata = dict(session.metadata_json or {})
+        metadata.update({"lifecycle_status": "revoked", "revoked_at": ended_at.isoformat(), "revoked_by": "deception_containment", "containment_action_id": row.id})
+        moved = db.execute(
+            update(AISession)
+            .where(AISession.session_id == session.session_id, AISession.tenant_id == row.tenant_id, AISession.status == MCP_SESSION_OPEN_STATUS)
+            .values(status="revoked", end_time=ended_at, metadata_json=metadata)
+            .execution_options(synchronize_session=False)
+        )
+        if moved.rowcount != 1:
+            return {"done": True, "note": "The MCP session had already ended."}
+        return {"done": True, "note": "The MCP session was ended: the agent must open a new one, which Hawk AI checks again."}
+    if row.action == "revoke_app_key":
+        from app.db.models.model_endpoint import GatewayAppKey
+        from app.services.gateway_app_key_service import revoke_key
+
+        key = db.scalar(select(GatewayAppKey).where(GatewayAppKey.tenant_id == row.tenant_id, GatewayAppKey.key_prefix == row.target))
+        if key is None:
+            raise DeceptionRefusal("The application key was not found.", 404)
+        revoked = revoke_key(db, key, revoked_by_user_id=user_id)
+        return {"done": True, "note": "The application key was revoked." if revoked else "The application key had already been revoked."}
+    from app.db.models.ai_iam import AgentIdentity
+
+    agent = db.scalar(select(AgentIdentity).where(AgentIdentity.id == row.target, AgentIdentity.tenant_id == row.tenant_id))
+    if agent is None:
+        raise DeceptionRefusal("The agent was not found.", 404)
+    if row.action == "isolate_agent":
+        if agent.status == "isolated":
+            return {"done": True, "note": "The agent was already isolated."}
+        before = agent.status
+        agent.status = "isolated"
+        db.flush()
+        return {"done": True, "note": "The agent was isolated: it can no longer open MCP sessions or act.", "previous_status": before}
+    if agent.status != "isolated":
+        return {"done": True, "note": f"The agent was not isolated ({agent.status}); nothing changed."}
+    agent.status = "active"
+    db.flush()
+    return {"done": True, "note": "The agent was released from isolation."}
+
+
+def _decided_row(db: Session, *, tenant_id: str, action_id: str) -> DecoyContainmentAction:
+    row = db.scalar(select(DecoyContainmentAction).where(DecoyContainmentAction.id == action_id, DecoyContainmentAction.tenant_id == tenant_id))
+    if row is None:
+        raise DeceptionRefusal("Containment action not found.", 404)
+    return row
+
+
+def approve_containment(db: Session, *, tenant_id: str, user_id: str | None, action_id: str) -> DecoyContainmentAction:
+    row = _decided_row(db, tenant_id=tenant_id, action_id=action_id)
+    if row.status != "pending_approval":
+        raise DeceptionRefusal("This containment action has already been decided.", 409)
+    if row.requested_by_user_id and row.requested_by_user_id == user_id and not get_settings(db, tenant_id=tenant_id)["allowSelfApproval"]:
+        raise DeceptionRefusal("Another administrator must approve an action you asked for (Deceive settings can allow it).", 403)
+    now = _now()
+    moved = db.execute(
+        update(DecoyContainmentAction)
+        .where(DecoyContainmentAction.id == row.id, DecoyContainmentAction.status == "pending_approval")
+        .values(status="approving", decided_by_user_id=user_id, decided_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if moved.rowcount != 1:
+        raise DeceptionRefusal("This containment action has already been decided.", 409)
+    db.refresh(row)
+    _containment_audit(db, row, action="deception.containment.approved", user_id=user_id)
+    try:
+        with db.begin_nested():
+            outcome = _execute(db, row, user_id=user_id)
+        row.status = "succeeded"
+        row.result = outcome
+    except DeceptionRefusal as refusal:
+        row.status = "failed"
+        row.result = {"done": False, "note": refusal.message}
+    except Exception:  # noqa: BLE001 - recorded as failed, never left "approving"
+        logger.warning("deception_containment_failed", exc_info=True)
+        row.status = "failed"
+        row.result = {"done": False, "note": "The action could not be completed. See the server log."}
+    from app.services.evidence_service import create_evidence_node
+
+    node = create_evidence_node(
+        db, tenant_id=tenant_id, node_type="deception_containment", signal_type=f"deception_containment_{row.action}",
+        label=f"{CONTAINMENT_LABELS.get(row.action, row.action)}: {row.status}"[:255],
+        payload={"action_id": row.id, "action": row.action, "target": row.target, "hit_id": row.hit_id, "decoy_id": row.decoy_id,
+                 "requested_by": row.requested_by_user_id, "approved_by": user_id, "status": row.status, "result": row.result, "decided_at": _iso(now)},
+    )
+    row.evidence_node_id = node.id
+    db.flush()
+    _containment_audit(db, row, action=f"deception.containment.{row.status}", user_id=user_id, extra={"result": row.result, "evidence_node_id": node.id})
+    return row
+
+
+def reject_containment(db: Session, *, tenant_id: str, user_id: str | None, action_id: str, reason: str = "") -> DecoyContainmentAction:
+    row = _decided_row(db, tenant_id=tenant_id, action_id=action_id)
+    moved = db.execute(
+        update(DecoyContainmentAction)
+        .where(DecoyContainmentAction.id == row.id, DecoyContainmentAction.status == "pending_approval")
+        .values(status="rejected", decided_by_user_id=user_id, decided_at=_now(), result={"done": False, "note": _text(reason, MAX_REASON) or "Rejected."})
+        .execution_options(synchronize_session=False)
+    )
+    if moved.rowcount != 1:
+        raise DeceptionRefusal("This containment action has already been decided.", 409)
+    db.refresh(row)
+    _containment_audit(db, row, action="deception.containment.rejected", user_id=user_id, extra={"reason": _text(reason, MAX_REASON)})
+    return row
+
+
+def serialize_containment(row: DecoyContainmentAction) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "hitId": row.hit_id,
+        "decoyId": row.decoy_id,
+        "action": row.action,
+        "label": CONTAINMENT_LABELS.get(row.action, row.action),
+        "target": row.target,
+        "status": row.status,
+        "reason": row.reason,
+        "requestedBy": row.requested_by_user_id,
+        "proposedByHawk": row.requested_by_user_id is None,
+        "decidedBy": row.decided_by_user_id,
+        "decidedAt": _iso(row.decided_at),
+        "requestedAt": _iso(row.created_at),
+        "result": row.result or {},
+        "evidenceNodeId": row.evidence_node_id,
+    }
+
+
+def list_containment(db: Session, *, tenant_id: str, limit: int = 200) -> list[dict[str, Any]]:
+    rows = db.scalars(
+        select(DecoyContainmentAction).where(DecoyContainmentAction.tenant_id == tenant_id).order_by(DecoyContainmentAction.created_at.desc()).limit(limit)
+    )
+    return [serialize_containment(row) for row in rows]

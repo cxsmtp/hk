@@ -40,7 +40,8 @@ EVENT_TYPES: dict[str, dict[str, str]] = {
     "ai_app.first_seen": {"label": "New AI app seen", "severity": "medium", "help": "An AI application was seen in use in this organisation for the first time."},
     "finding.created": {"label": "New finding", "severity": "high", "help": "Hawk AI opened a finding (the bell in the console shows the same ones). Sent at the finding's own severity."},
     "account.personal_used": {"label": "Personal AI account used", "severity": "medium", "help": "Someone used a personal (not company) account on an AI app, the first time for that account and app."},
-    "deception.triggered": {"label": "Decoy touched", "severity": "critical", "help": "Hawk AI Deceive: an agent or a person used a decoy MCP tool or a decoy credential that nobody has a reason to touch."},
+    "deception.triggered": {"label": "Decoy touched", "severity": "critical", "help": "Hawk AI Deceive: an agent or a person used a decoy MCP tool or a decoy credential that nobody has a reason to touch, or a canary planted in an AI's context showed up in a prompt or an answer."},
+    "deception.containment.requested": {"label": "Containment waiting for approval", "severity": "high", "help": "Hawk AI Deceive: ending an MCP session, revoking an application key or isolating an agent after a decoy touch is waiting for an administrator's approval."},
     "deception.flood": {"label": "Decoy flooded", "severity": "high", "help": "Hawk AI Deceive: one source touched decoys faster than Hawk AI records them; further touches from it are only counted for a while."},
     "deception.allowlist.added": {"label": "Decoy allowlist changed", "severity": "medium", "help": "Hawk AI Deceive: someone was added to the allowlist, so their touches of decoys raise no alert."},
 }
@@ -234,11 +235,12 @@ def classify(row: Any) -> Alert | None:
     if action == "deception.triggered":
         kind = safe_code(payload.get("decoy_kind"))
         name = safe_text(payload.get("decoy_name") or "", 80)
-        what = {"mcp_tool": "decoy MCP tool", "gateway_app_key": "decoy application key", "capability_token": "decoy agent token"}.get(kind, "decoy")
-        source = safe_code(payload.get("agent_identity_id")) or safe_code(payload.get("app_key_prefix")) or safe_code(payload.get("source_ip"))
+        what = {"mcp_tool": "decoy MCP tool", "gateway_app_key": "decoy application key", "capability_token": "decoy agent token", "context_canary": "context canary"}.get(kind, "decoy")
+        source = safe_code(payload.get("agent_identity_id")) or safe_code(payload.get("app_key_prefix")) or safe_code(payload.get("user_id")) or safe_code(payload.get("source_ip"))
+        title = (f"A {what} showed up" if kind == "context_canary" else f"A {what} was used") + (f": {name}" if name else "")
         return make(
             "deception.triggered",
-            f"A {what} was used" + (f": {name}" if name else ""),
+            title,
             facts=[
                 ("Decoy", name),
                 ("Kind", kind),
@@ -250,6 +252,14 @@ def classify(row: Any) -> Alert | None:
                 ("Confidence", safe_code(payload.get("confidence"))),
             ],
             group=f"{resource_id}:{source}",
+        )
+    if action == "deception.containment.requested":
+        label = safe_text(payload.get("label") or "", 80)
+        return make(
+            "deception.containment.requested",
+            "Waiting for approval: " + (label or "a containment action"),
+            facts=[("Action", label), ("Target", safe_code(payload.get("target"))), ("Proposed by Hawk AI", "yes" if payload.get("proposed_by_hawk") else "no"), ("Decoy", safe_code(payload.get("decoy_id")))],
+            group=f"containment:{resource_id}",
         )
     if action == "deception.flood":
         name = safe_text(payload.get("decoy_name") or "", 80)

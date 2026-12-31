@@ -9,6 +9,13 @@ only, app/core/tenant.py DELEGATION_REFUSED):
 - POST /deception/decoys/{decoy_id}/retire, /rotate, /placements
 - POST /deception/allowlist, DELETE /deception/allowlist/{entry_id}
 
+Containment (HK-00.03.84), on Hawk AI's own systems, only after an administrator approves it:
+
+- GET  /deception/containment, /deception/hits/{hit_id}/containment-options, /deception/settings
+- POST /deception/hits/{hit_id}/containment {action, reason}
+- POST /deception/containment/{action_id}/approve, /deception/containment/{action_id}/reject {reason}
+- PUT  /deception/settings {allowSelfApproval}
+
 The MCP proxy (gateway.operate, or an application key with the "mcp" scope):
 
 - POST /deception/mcp/decoys: the decoy tools to add for an MCP server.
@@ -96,6 +103,24 @@ def get_allowlist(ctx: Viewer, db: Session = Depends(get_db)):
     return _ok({"entries": deception_service.list_allowlist(db, tenant_id=ctx.tenant.id)})
 
 
+@router.get("/containment")
+def get_containment(ctx: Viewer, limit: int = Query(default=200, ge=1, le=500), db: Session = Depends(get_db)):
+    return _ok({"actions": deception_service.list_containment(db, tenant_id=ctx.tenant.id, limit=limit)})
+
+
+@router.get("/hits/{hit_id}/containment-options")
+def get_containment_options(hit_id: str, ctx: Viewer, db: Session = Depends(get_db)):
+    try:
+        return _ok({"options": deception_service.containment_options(db, tenant_id=ctx.tenant.id, hit_id=hit_id)})
+    except DeceptionRefusal as refusal:
+        return _refused(refusal)
+
+
+@router.get("/settings")
+def get_settings(ctx: Viewer, db: Session = Depends(get_db)):
+    return _ok(deception_service.get_settings(db, tenant_id=ctx.tenant.id))
+
+
 # ---- Changing ----------------------------------------------------------------------------------------------------------
 
 
@@ -149,6 +174,37 @@ def add_allowlist(ctx: Manager, body: Annotated[dict[str, Any] | None, Body()] =
 def remove_allowlist(entry_id: str, ctx: Manager, db: Session = Depends(get_db)):
     _, refused = _change(db, lambda: deception_service.remove_allowlist(db, tenant_id=ctx.tenant.id, user_id=_user_id(ctx), entry_id=entry_id))
     return refused or _ok({"removed": True})
+
+
+@router.post("/hits/{hit_id}/containment")
+def request_containment(hit_id: str, ctx: Manager, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+    payload = _body(body)
+    row, refused = _change(
+        db,
+        lambda: deception_service.request_containment(
+            db, tenant_id=ctx.tenant.id, user_id=_user_id(ctx), hit_id=hit_id, action=str(payload.get("action") or ""), reason=str(payload.get("reason") or "")
+        ),
+    )
+    return refused or _ok({"action": deception_service.serialize_containment(row)}, 201)
+
+
+@router.post("/containment/{action_id}/approve")
+def approve_containment(action_id: str, ctx: Manager, db: Session = Depends(get_db)):
+    row, refused = _change(db, lambda: deception_service.approve_containment(db, tenant_id=ctx.tenant.id, user_id=_user_id(ctx), action_id=action_id))
+    return refused or _ok({"action": deception_service.serialize_containment(row)})
+
+
+@router.post("/containment/{action_id}/reject")
+def reject_containment(action_id: str, ctx: Manager, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+    reason = str(_body(body).get("reason") or "")
+    row, refused = _change(db, lambda: deception_service.reject_containment(db, tenant_id=ctx.tenant.id, user_id=_user_id(ctx), action_id=action_id, reason=reason))
+    return refused or _ok({"action": deception_service.serialize_containment(row)})
+
+
+@router.put("/settings")
+def put_settings(ctx: Manager, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+    result, refused = _change(db, lambda: deception_service.update_settings(db, tenant_id=ctx.tenant.id, user_id=_user_id(ctx), body=_body(body)))
+    return refused or _ok(result)
 
 
 # ---- The MCP proxy -----------------------------------------------------------------------------------------------------

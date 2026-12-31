@@ -5,9 +5,14 @@
  * system was given. Using one is a high-confidence sign of an agent or person exploring where it should not. A decoy
  * never harms whoever uses it: a decoy tool answers with harmless text, a decoy credential is refused like any unknown
  * one. Types and small helpers the page and its tests share.
+ *
+ * HK-00.03.84: context canaries (a value planted in an AI's own context, looked for in prompts and answers) and
+ * containment (end the MCP session, revoke the application key, isolate the agent), run only when approved.
  */
 
-export type DecoyKind = "mcp_tool" | "gateway_app_key" | "capability_token";
+export type DecoyKind = "mcp_tool" | "gateway_app_key" | "capability_token" | "context_canary";
+
+export type CanaryFormat = "document_id" | "api_key" | "cloud_key";
 
 export type Decoy = {
   id: string;
@@ -32,6 +37,7 @@ export type Decoy = {
     annotations?: Record<string, boolean>;
     mcp_server_ids?: string[];
     ai_system_ids?: string[];
+    format?: CanaryFormat;
   };
   placements?: { id: string; location: string; note: string; placedBy: string | null; placedAt: string | null }[];
 };
@@ -96,12 +102,62 @@ export function allowExpiryProblem(value: string, now: Date = new Date()): strin
   return "";
 }
 
-export type DeceptionSummary = { activeDecoys: number; hits7d: number; alerts7d: number };
+export type DeceptionSummary = { activeDecoys: number; hits7d: number; alerts7d: number; pendingContainment?: number };
+
+export type ContainmentKind = "end_mcp_session" | "revoke_app_key" | "isolate_agent" | "release_agent";
+
+export type ContainmentAction = {
+  id: string;
+  hitId: string | null;
+  decoyId: string | null;
+  action: ContainmentKind;
+  label: string;
+  target: string;
+  status: "pending_approval" | "approving" | "succeeded" | "failed" | "rejected";
+  reason: string;
+  requestedBy: string | null;
+  proposedByHawk: boolean;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  requestedAt: string | null;
+  result: { done?: boolean; note?: string };
+  evidenceNodeId: string | null;
+};
+
+export type ContainmentOption = { action: ContainmentKind; label: string; target: string };
+
+/** What each containment action does, in plain words, and whether it can be undone. */
+export const CONTAINMENT_HELP: Record<ContainmentKind, string> = {
+  end_mcp_session: "Ends the MCP session the touch came through. The agent must open a new session, which Hawk AI checks again.",
+  revoke_app_key: "Revokes the application key that made the call. Every system using that key stops working until it gets a new key. Cannot be undone.",
+  isolate_agent: "Isolates the agent: it can no longer open MCP sessions or act. Can be released later.",
+  release_agent: "Releases an isolated agent so it can work again.",
+};
+
+export function containmentStatusLabel(status: ContainmentAction["status"]): string {
+  return { pending_approval: "Waiting for approval", approving: "Running", succeeded: "Done", failed: "Failed", rejected: "Rejected" }[status] ?? status;
+}
+
+export const CANARY_FORMATS: ReadonlyArray<{ id: CanaryFormat; label: string; help: string }> = [
+  { id: "document_id", label: "Document reference (recommended)", help: "Like DOC-7Q4K-M2XD-9RTA. Reads as an internal reference, so it is copied along with the text around it, and the browser extension's masking does not remove it." },
+  { id: "api_key", label: "API key", help: "Like sk_live_… . Tempting to an intruder; the browser extension may mask it before Hawk sees it, so it is found mainly by the AI gateway." },
+  { id: "cloud_key", label: "Cloud access key id", help: "Like AKIA… . Tempting to an intruder; may also be masked by the browser extension." },
+];
+
+/** Where a canary was seen, in plain words. */
+export const CHANNEL_LABELS: Record<string, string> = {
+  "gateway.prompt": "In a prompt sent through the AI gateway",
+  "gateway.response": "In an AI's answer, through the AI gateway",
+  "browser.prompt": "In a prompt typed into an AI app (browser extension)",
+  "desktop.prompt": "In a prompt typed into a desktop AI app",
+  mcp_proxy: "Hawk MCP proxy",
+};
 
 export const DECOY_KINDS: ReadonlyArray<{ id: DecoyKind; label: string; help: string }> = [
   { id: "mcp_tool", label: "Decoy MCP tool", help: "Added to the tools agents see through the Hawk MCP proxy, for servers the proxy has registered. A call never reaches the MCP server: by default it gets a \"temporarily unavailable\" error after a short delay." },
   { id: "gateway_app_key", label: "Decoy application key", help: "Looks like a Hawk application key. Refused like any unknown key; its use is recorded. Place it where only an intruder would look." },
   { id: "capability_token", label: "Decoy agent token", help: "Looks like an agent capability token. Refused like any unknown token; its use is recorded." },
+  { id: "context_canary", label: "Context canary", help: "A made-up value you plant in an AI's own context: a system prompt, a retrieval document, an agent's memory. Hawk looks for it in prompts and answers (AI gateway, browser extension, desktop agent). Seen in a prompt, someone copied that context out; seen in an answer, an AI was made to reveal it." },
 ];
 
 export const ALLOWLIST_KINDS: ReadonlyArray<{ id: AllowlistEntry["kind"]; label: string; placeholder: string }> = [
@@ -149,5 +205,6 @@ export function hitWho(hit: DecoyHit): string {
 /** Where the decoy was touched: the MCP server or the route. */
 export function hitWhere(hit: DecoyHit): string {
   if (hit.mcpServerId) return `MCP server ${hit.mcpServerId}${hit.sessionId ? ` · session ${hit.sessionId}` : ""}`;
+  if (hit.decoyKind === "context_canary") return CHANNEL_LABELS[hit.channel] ?? hit.channel;
   return hit.route || hit.channel;
 }
