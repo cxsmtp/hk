@@ -1242,6 +1242,7 @@ def gateway_request_only(
         tool_context=tool_context,
         strictness_level=strictness_level,
     )
+    _note_canaries(db, tenant_id=tenant_id, texts=[prompt], channel="gateway.prompt", user_id=trusted_actor_user_id, ai_system_id=ai_system_id)
     request_topic_guardian = _topic_policy_guardian(db, tenant_id=tenant_id, ai_system_id=ai_system_id, prompt=prompt)
     if request_topic_guardian is not None:
         pre_results.append(request_topic_guardian)
@@ -1569,6 +1570,7 @@ def gateway_response_only(
         response_text=response_text,
         strictness_level=strictness_level,
     )
+    _note_canaries(db, tenant_id=tenant_id, texts=[response_text], channel="gateway.response", user_id=trusted_actor_user_id, ai_system_id=ai_system_id)
     output_guardrails = _inline_output_guardrails(
         db,
         tenant_id=tenant_id,
@@ -1730,6 +1732,15 @@ def gateway_response_only(
     }
 
 
+def _note_canaries(db: Session, *, tenant_id: str, texts: list[str], channel: str, user_id: str | None, ai_system_id: str | None) -> None:
+    """Hawk AI Deceive (HK-00.03.84): a context canary in a prompt or an answer is recorded as a decoy touch, in the
+    background. It never changes or slows the request, and never raises."""
+
+    from app.services import deception_service
+
+    deception_service.scan_for_canaries(db, tenant_id=tenant_id, texts=texts, channel=channel, user_id=user_id, ai_system_id=ai_system_id)
+
+
 def _build_user_prompt(messages: list[dict[str, str]], *, masking_safe_headers: bool = False) -> str:
     parts: list[str] = []
     for message in messages:
@@ -1829,6 +1840,12 @@ def _gateway_chat_complete_impl(
     user_prompt = _build_user_prompt(messages)
     if not user_prompt:
         raise ValueError("At least one non-system message with content is required")
+    # Only what the person or agent wrote: a canary planted in the system prompt is always there, and an earlier answer
+    # that revealed one was looked at when it was given.
+    _note_canaries(
+        db, tenant_id=tenant_id, texts=[str(m.get("content") or "") for m in messages if str(m.get("role") or "user").strip().lower() == "user"],
+        channel="gateway.prompt", user_id=authenticated_user_id, ai_system_id=ai_system_id,
+    )
 
     sector_profile = db.scalar(
         select(TenantSectorProfile)
@@ -2310,6 +2327,7 @@ def _gateway_chat_complete_impl(
         else:
             provider_executed = True
             raw_response = str(secure_result.output_text or "")
+            _note_canaries(db, tenant_id=tenant_id, texts=[raw_response], channel="gateway.response", user_id=authenticated_user_id, ai_system_id=ai_system_id)
             post_results, post_controls = evaluate_post_response_guardian(
                 response_text=raw_response,
                 strictness_level=strictness_level,

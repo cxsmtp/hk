@@ -69,3 +69,34 @@ test("an allowlist entry's expiry is checked: optional, in the future, at most a
   assert.match(page, /expires_at/);
   assert.match(page, /decoy_id/);
 });
+
+// HK-00.03.84: context canaries and containment.
+test("a context canary is a decoy kind with three looks, and a touch says where it was seen", async () => {
+  const { DECOY_KINDS, CANARY_FORMATS, decoyKindLabel, hitWhere, CHANNEL_LABELS } = await loadLib();
+  assert.ok(DECOY_KINDS.some((k) => k.id === "context_canary"));
+  assert.equal(decoyKindLabel("context_canary"), "Context canary");
+  assert.deepEqual(CANARY_FORMATS.map((f) => f.id), ["document_id", "api_key", "cloud_key"]);
+  assert.match(CANARY_FORMATS[0].label, /recommended/);
+  const hit = { decoyKind: "context_canary", channel: "gateway.response", mcpServerId: null, route: "POST /llm-gateway/chat" };
+  assert.equal(hitWhere(hit), CHANNEL_LABELS["gateway.response"]);
+  assert.match(hitWhere({ ...hit, channel: "browser.prompt" }), /browser extension/);
+});
+
+test("containment says plainly what each action does and its states read as words", async () => {
+  const { CONTAINMENT_HELP, containmentStatusLabel } = await loadLib();
+  assert.deepEqual(Object.keys(CONTAINMENT_HELP).sort(), ["end_mcp_session", "isolate_agent", "release_agent", "revoke_app_key"]);
+  assert.match(CONTAINMENT_HELP.revoke_app_key, /Cannot be undone/);
+  assert.equal(containmentStatusLabel("pending_approval"), "Waiting for approval");
+  assert.equal(containmentStatusLabel("succeeded"), "Done");
+});
+
+test("the page asks for containment from a touch and runs it only on approval", () => {
+  const page = source("app/deception/page.tsx");
+  assert.match(page, /\/containment-options/);
+  assert.match(page, /\/containment`, \{ method: "POST"/);
+  assert.match(page, /\$\{approve \? "approve" : "reject"\}/);
+  assert.match(page, /"\/deception\/settings"/);
+  assert.match(page, /Approve and run/);
+  assert.match(page, /Nothing\s+runs until an administrator approves it/);
+  assert.match(page, /Plant this value in the AI&apos;s own context/);
+});

@@ -325,7 +325,7 @@ from app.db.models.simulation import (
 from app.db.models.snapshot import AuditorSnapshot
 from app.db.models.tenant import Tenant
 from app.db.models.provider import ProviderDelegation
-from app.db.models.deception import DecoyAllowlist, DecoyAsset, DecoyHit, DecoyPlacement
+from app.db.models.deception import DeceptionSettings, DecoyAllowlist, DecoyAsset, DecoyContainmentAction, DecoyHit, DecoyPlacement
 from app.db.models.user import RefreshToken, User, UserTenantRole
 from app.db.models.iam import IamJoinSettings, IamRole, IamTeam
 from app.db.models.sso import IdpGroupMapping, SamlPending, SamlSeenAssertion, ScimGroup, ScimGroupMember, ScimIdentity, ScimToken, TenantSso
@@ -344,8 +344,10 @@ __all__ = [
     "GatewayAppKey",
     "Tenant",
     "ProviderDelegation",
+    "DeceptionSettings",
     "DecoyAllowlist",
     "DecoyAsset",
+    "DecoyContainmentAction",
     "DecoyHit",
     "DecoyPlacement",
     "User",

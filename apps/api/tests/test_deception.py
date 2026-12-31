@@ -511,7 +511,7 @@ def test_retired_and_rotated_decoys(env):
     detail = env.client.get(f"/deception/decoys/{token['decoy']['id']}", headers=env.h["owner"]).json()
     assert detail["decoy"]["placements"][0]["location"] == "Vault kv/prod/payments" and len(detail["hits"]) == 1
     summary = env.client.get("/deception/summary", headers=env.h["owner"]).json()
-    assert summary == {"activeDecoys": 1, "hits7d": 1, "alerts7d": 1}
+    assert summary == {"activeDecoys": 1, "hits7d": 1, "alerts7d": 1, "pendingContainment": 0}
 
 
 def test_with_the_background_recorder_on_the_refusal_does_not_wait_and_the_hit_arrives(env, monkeypatch):

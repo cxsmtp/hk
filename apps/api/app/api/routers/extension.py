@@ -1240,6 +1240,20 @@ def _schedule_interaction_enrichment(background_tasks: BackgroundTasks, db: Sess
         background_tasks.add_task(schedule_deferred_interaction_enrichment, enrichment, bind=bind)
 
 
+def _note_canaries(db: Session, *, tenant_id: str, user_id: str, data: dict[str, Any], channel: str) -> None:
+    """Hawk AI Deceive (HK-00.03.84): a context canary in what someone typed into an AI app is recorded as a decoy
+    touch, in the background. Only the prompt text the extension sent (the whole prompt when its storage mode sends it,
+    else the redacted preview) is looked at; the answer is unchanged."""
+
+    from app.services import deception_service
+
+    texts = [str(data.get("raw_prompt") or ""), str(data.get("prompt_preview_redacted") or "")]
+    deception_service.scan_for_canaries(
+        db, tenant_id=tenant_id, texts=texts, channel=channel, user_id=user_id,
+        machine_id=(str(data.get("machine_id") or "")[:128] or None), client_app=str(data.get("application") or data.get("domain") or "")[:128],
+    )
+
+
 @router.post("/telemetry/browser/interaction-eval", response_model=BrowserInteractionEvalResponse, dependencies=[Depends(browser_ai_use("browser"))])
 def browser_interaction_eval(
     request: Request,
@@ -1251,6 +1265,8 @@ def browser_interaction_eval(
 ):
     if payload.tenant_id and payload.tenant_id != ctx.tenant.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="tenant_id mismatch")
+    # Read now: the evaluation below commits, and the request's tenant and user are not refreshed after it.
+    canary_tenant_id, canary_user_id = ctx.tenant.id, current_user.id
     data = payload.model_dump(mode="json")
     if not data.get("correlation_id"):
         data["correlation_id"] = getattr(request.state, "correlation_id", None)
@@ -1297,6 +1313,7 @@ def browser_interaction_eval(
             db.rollback()
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     _schedule_interaction_enrichment(background_tasks, db, result)
+    _note_canaries(db, tenant_id=canary_tenant_id, user_id=canary_user_id, data=data, channel="browser.prompt")
     return BrowserInteractionEvalResponse.model_validate(result)
 
 
@@ -1311,6 +1328,8 @@ def desktop_interaction_eval(
 ):
     if payload.tenant_id and payload.tenant_id != ctx.tenant.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="tenant_id mismatch")
+    # Read now: the evaluation below commits, and the request's tenant and user are not refreshed after it.
+    canary_tenant_id, canary_user_id = ctx.tenant.id, current_user.id
     data = payload.model_dump(mode="json")
     if not data.get("correlation_id"):
         data["correlation_id"] = getattr(request.state, "correlation_id", None)
@@ -1373,4 +1392,5 @@ def desktop_interaction_eval(
             db.rollback()
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     _schedule_interaction_enrichment(background_tasks, db, result)
+    _note_canaries(db, tenant_id=canary_tenant_id, user_id=canary_user_id, data=data, channel="desktop.prompt")
     return BrowserInteractionEvalResponse.model_validate(result)
