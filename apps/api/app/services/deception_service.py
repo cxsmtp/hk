@@ -109,6 +109,10 @@ FINDING_SURFACES = {"mcp_tool": "gateway", "gateway_app_key": "gateway", "capabi
 BASE_CONFIDENCE = {"mcp_tool": 0.9, "gateway_app_key": 0.95, "capability_token": 0.95, "context_canary": 0.9}
 #: Where a context canary is looked for (HK-00.03.84): what a person or an agent sends to an AI, and what an AI answers.
 CANARY_CHANNELS = ("gateway.prompt", "gateway.response", "browser.prompt", "desktop.prompt")
+#: HK-00.03.85: where the Hawk MCP proxy looks for canaries itself, sending only the SHA-256 of each canary-shaped value:
+#: the arguments an agent passes to a tool, and what the tool answers.
+MCP_CANARY_CHANNELS = ("mcp.arguments", "mcp.result")
+_FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
 #: How much of one text is searched for canaries, and how many candidates in it are looked up.
 MAX_CANARY_SCAN_CHARS = 256 * 1024
 MAX_CANARY_CANDIDATES = 64
@@ -1329,6 +1333,65 @@ def record_tool_call(db: Session, *, tenant_id: str, body: dict[str, Any], calle
     )
     hit = record_hit(db, decoy=decoy, ctx=ctx)
     return {"recorded": hit is not None, "alerted": bool(hit and hit.alerted), "allowlisted": bool(hit and hit.allowlisted)}
+
+
+def tenant_has_canaries(db: Session, *, tenant_id: str) -> bool:
+    """Whether the tenant has an active context canary and Deceive is licensed: the MCP proxy looks for canaries in
+    tool calls only then (POST /deception/mcp/decoys says so)."""
+
+    try:
+        return bool(tenant_id) and _hash_cache.tenant_has_canaries(db.get_bind(), tenant_id) and licensed()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def record_mcp_canaries(db: Session, *, tenant_id: str, body: dict[str, Any], caller_user_id: str | None, app_key_prefix: str, ai_system_id: str | None) -> dict[str, Any]:
+    """POST /deception/mcp/canaries (HK-00.03.85): the Hawk MCP proxy found canary-shaped values in a tool call's
+    arguments or in what the tool answered, and sends only the SHA-256 of each (never the values, the arguments or
+    the answer). The ones that are this tenant's active canaries are recorded as touches, in the background; the rest
+    are forgotten. The answer is the same whether any matched, so nobody can use it to learn which value is a canary.
+    The session, agent and machine come from Hawk AI's own record of the caller's MCP session, as for a decoy tool."""
+
+    if not licensed():
+        raise DeceptionRefusal("Deceive is not included in this installation's licence.", 403)
+    channel = _text(body.get("channel"), 32)
+    if channel not in MCP_CANARY_CHANNELS:
+        raise DeceptionRefusal("channel is mcp.arguments or mcp.result.", 422)
+    raw = body.get("fingerprints")
+    if not isinstance(raw, list) or len(raw) > MAX_CANARY_CANDIDATES:
+        raise DeceptionRefusal(f"fingerprints is a list of at most {MAX_CANARY_CANDIDATES} SHA-256 values.", 422)
+    fingerprints = sorted({str(v).lower() for v in raw if isinstance(v, str) and _FINGERPRINT.match(str(v).lower())})
+    received = {"received": len(fingerprints)}
+    try:
+        bind = db.get_bind()
+        if not fingerprints or not _hash_cache.tenant_has_canaries(bind, tenant_id):
+            return received
+        matched = [h for h in fingerprints if _hash_cache.canary(tenant_id, h)]
+        if not matched:
+            return received
+        session_id, agent_id, machine_id = _verified_session(db, tenant_id=tenant_id, session_id=_text(body.get("session_id"), 256), caller_user_id=caller_user_id)
+        source = request_source()
+        tool = _text(body.get("tool_name"), 64)
+        for secret_hash in matched:
+            ctx = HitContext(
+                channel=channel,
+                session_id=session_id,
+                agent_identity_id=agent_id,
+                user_id=caller_user_id,
+                machine_id=machine_id,
+                ai_system_id=ai_system_id,
+                app_key_prefix=app_key_prefix,
+                mcp_server_id=_text(body.get("mcp_server_id"), 256),
+                client_app=_text(body.get("client_app"), 128),
+                ip=source.get("ip", ""),
+                user_agent=source.get("user_agent", ""),
+                route=source.get("route", ""),
+                args_keys=[tool] if tool and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", tool) else [],
+            )
+            _queue(bind, {"kind": "context_canary", "secret_hash": secret_hash, "tenant_id": tenant_id, "ctx": ctx})
+    except Exception:  # noqa: BLE001 - never breaks the proxy's call; the answer stays the same
+        logger.warning("deception_mcp_canaries_not_recorded", exc_info=True)
+    return received
 
 
 # ---- Retention ------------------------------------------------------------------------------------------------------

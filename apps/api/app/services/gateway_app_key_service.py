@@ -56,6 +56,7 @@ APP_KEY_ROUTE_SCOPES: dict[str, str] = {
     # Hawk AI Deceive (HK-00.03.82): the decoy tools the proxy adds, and the calls agents make to them.
     "/deception/mcp/decoys": "mcp",
     "/deception/mcp/hits": "mcp",
+    "/deception/mcp/canaries": "mcp",
 }
 APP_KEY_SCOPES = ("chat_completions", "llm_gateway", "output_guardrails", "mcp")
 #: What a key gets when it is made without scopes: the model routes. "mcp" is given only when asked for.

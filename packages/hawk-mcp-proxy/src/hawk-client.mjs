@@ -85,6 +85,14 @@ export class HawkGatewayClient {
     return this.#post("/deception/mcp/hits", payload, options);
   }
 
+  /**
+   * Hawk AI Deceive (HK-00.03.85): POST /deception/mcp/canaries, the SHA-256 of each canary-shaped value seen in a
+   * tool call's arguments or result. Never the values, the arguments or the result.
+   */
+  reportCanaries(payload, options = {}) {
+    return this.#post("/deception/mcp/canaries", payload, options);
+  }
+
   /** POST /gateway/mcp/sessions/open: a persisted MCP session bound to the agent and its capability token. */
   openSession(payload) {
     return this.#post("/gateway/mcp/sessions/open", payload);

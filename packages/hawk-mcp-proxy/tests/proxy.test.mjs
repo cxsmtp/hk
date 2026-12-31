@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -2213,8 +2214,10 @@ function startMockHawkServer({
   decoys = null,
   decoyStatus = 200,
   hitStatus = 201,
+  canaries = false,
 }) {
   const decoyState = { decoyStatus, hitStatus };
+  const canaryReports = [];
   const events = [];
   const scanRequests = [];
   const authorizeRequests = [];
@@ -2258,8 +2261,13 @@ function startMockHawkServer({
     if (decoys !== null && req.url === "/deception/mcp/decoys" && req.method === "POST") {
       decoyRequests.push(body);
       sendJson(res, decoyState.decoyStatus === 200
-        ? { statusCode: 200, body: { decoys } }
+        ? { statusCode: 200, body: { decoys, ...(canaries ? { canaries: true } : {}) } }
         : { statusCode: decoyState.decoyStatus, body: { module_not_licensed: "deceive" } });
+      return;
+    }
+    if (req.url === "/deception/mcp/canaries" && req.method === "POST") {
+      canaryReports.push(body);
+      sendJson(res, { statusCode: 202, body: { received: body.fingerprints?.length || 0 } });
       return;
     }
     if (decoys !== null && req.url === "/deception/mcp/hits" && req.method === "POST") {
@@ -2286,6 +2294,7 @@ function startMockHawkServer({
         decoyRequests,
         decoyHits,
         decoyState,
+        canaryReports,
         get peakConcurrentScans() {
           return peakConcurrentScans;
         },
@@ -2497,4 +2506,49 @@ test("decoys Hawk sends are checked: bad names, ids and schemas are dropped and 
   assert.equal(decoys[1].stubText.length, 2000);
   assert.deepEqual(normalizeDecoyTools(null), []);
   assert.equal(decoyArgumentsDigest({ b: 1, a: [2, { d: 3, c: 4 }] }), decoyArgumentsDigest({ a: [2, { c: 4, d: 3 }], b: 1 }));
+});
+
+
+// ---- Hawk AI Deceive (HK-00.03.85): context canaries in tool calls --------------------------------------------------
+
+const CANARY = "DOC-7Q4K-M2XD-9RTA";
+const sha = (value) => createHash("sha256").update(value).digest("hex");
+
+test("canary fingerprints: only canary-shaped values, hashed, distinct, never the values", async () => {
+  const { canaryFingerprints } = await import("../src/proxy.mjs");
+  const value = { note: `see ${CANARY} and ${CANARY}`, nested: [{ [`AKIA${"B".repeat(16)}`]: "x" }, `sk_live_${"a".repeat(32)}`], near: `x${CANARY}`, other: "DOC-7Q4K-M2XD" };
+  assert.deepEqual(canaryFingerprints(value).sort(), [sha(CANARY), sha(`AKIA${"B".repeat(16)}`), sha(`sk_live_${"a".repeat(32)}`)].sort());
+  assert.deepEqual(canaryFingerprints({ plain: "nothing here", n: 5 }), []);
+  assert.equal(canaryFingerprints({ big: `${"x".repeat(300 * 1024)} ${CANARY}` }).length, 0);
+});
+
+test("with canaries on, a tool call's arguments and result are reported as fingerprints only, beside the call", async (t) => {
+  const hawkServer = await startMockHawkServer({ decision: "allow", decoys: [], canaries: true });
+  const harness = await startProxyHarness({
+    hawkServer,
+    toolCallResult: { content: [{ type: "text", text: `The reference is ${CANARY}.` }] },
+  });
+  t.after(() => harness.close());
+  await listTools(harness);
+  harness.send({ jsonrpc: "2.0", id: 91, method: "tools/call", params: { name: defaultTool().name, arguments: { path: `/tmp/${CANARY}.txt` } } });
+  const response = await harness.waitForMessage((message) => message.id === 91);
+  assert.match(JSON.stringify(response.result.content), /DOC-7Q4K-M2XD-9RTA/);
+  await waitFor(() => hawkServer.canaryReports.length >= 2);
+  const byChannel = Object.fromEntries(hawkServer.canaryReports.map((report) => [report.channel, report]));
+  assert.deepEqual(byChannel["mcp.arguments"].fingerprints, [sha(CANARY)]);
+  assert.deepEqual(byChannel["mcp.result"].fingerprints, [sha(CANARY)]);
+  assert.equal(byChannel["mcp.result"].tool_name, defaultTool().name);
+  assert.equal(byChannel["mcp.result"].session_id, "session-1");
+  assert.equal(JSON.stringify(hawkServer.canaryReports).includes(CANARY), false);
+});
+
+test("without canaries on (or without Deceive) nothing is reported", async (t) => {
+  const hawkServer = await startMockHawkServer({ decision: "allow", decoys: [] });
+  const harness = await startProxyHarness({ hawkServer, toolCallResult: { content: [{ type: "text", text: CANARY }] } });
+  t.after(() => harness.close());
+  await listTools(harness);
+  harness.send({ jsonrpc: "2.0", id: 92, method: "tools/call", params: { name: defaultTool().name, arguments: { path: CANARY } } });
+  await harness.waitForMessage((message) => message.id === 92);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(hawkServer.canaryReports.length, 0);
 });

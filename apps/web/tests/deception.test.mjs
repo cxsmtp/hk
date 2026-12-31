@@ -100,3 +100,11 @@ test("the page asks for containment from a touch and runs it only on approval", 
   assert.match(page, /Nothing\s+runs until an administrator approves it/);
   assert.match(page, /Plant this value in the AI&apos;s own context/);
 });
+
+test("a canary seen in an MCP tool call says so, with its server and session (HK-00.03.85)", async () => {
+  const { hitWhere } = await loadLib();
+  const hit = { decoyKind: "context_canary", channel: "mcp.result", mcpServerId: "filesystem", sessionId: "s9", route: null };
+  assert.equal(hitWhere(hit), "In what an MCP tool answered an agent (Hawk MCP proxy) · MCP server filesystem · session s9");
+  assert.match(hitWhere({ ...hit, channel: "mcp.arguments", mcpServerId: null, sessionId: null }), /passed to an MCP tool/);
+  assert.equal(hitWhere({ decoyKind: "mcp_tool", channel: "mcp_proxy", mcpServerId: "filesystem", sessionId: null }), "MCP server filesystem");
+});

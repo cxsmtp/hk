@@ -21,7 +21,7 @@ param hawkHost string
 param privateGate bool = false
 
 @description('Hawk AI version to run (a tag of ghcr.io/cxsmtp/hk-appliance).')
-param hawkVersion string = '0.3.84'
+param hawkVersion string = '0.3.85'
 
 @description('Azure region.')
 param location string = resourceGroup().location

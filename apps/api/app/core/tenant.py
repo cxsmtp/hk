@@ -154,6 +154,7 @@ DELEGATION_REFUSED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/deception/allowlist"),
         ("DELETE", "/deception/allowlist/{entry_id}"),
         ("POST", "/deception/mcp/hits"),
+        ("POST", "/deception/mcp/canaries"),
     }
 )
 DELEGATION_REFUSED_MESSAGE = "A provider operator cannot do this in a customer tenant. Ask the tenant's own owners or admins."

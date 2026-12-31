@@ -20,6 +20,7 @@ The MCP proxy (gateway.operate, or an application key with the "mcp" scope):
 
 - POST /deception/mcp/decoys: the decoy tools to add for an MCP server.
 - POST /deception/mcp/hits: an agent called one (never its arguments: a digest and their key names).
+- POST /deception/mcp/canaries: canary-shaped values the proxy saw in a tool call, as SHA-256 only (HK-00.03.85).
 """
 
 from __future__ import annotations
@@ -223,7 +224,25 @@ def _caller(ctx: TenantContext) -> tuple[str | None, str, str | None]:
 def proxy_decoys(ctx: Proxy, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
     server = str(_body(body).get("mcp_server_id") or "")[:256]
     _user, _prefix, ai_system_id = _caller(ctx)
-    return _ok({"decoys": deception_service.decoy_tools_for(db, tenant_id=ctx.tenant.id, mcp_server_id=server, ai_system_id=ai_system_id)})
+    return _ok(
+        {
+            "decoys": deception_service.decoy_tools_for(db, tenant_id=ctx.tenant.id, mcp_server_id=server, ai_system_id=ai_system_id),
+            # HK-00.03.85: whether the proxy should look for context canaries in tool calls (POST /deception/mcp/canaries).
+            "canaries": deception_service.tenant_has_canaries(db, tenant_id=ctx.tenant.id),
+        }
+    )
+
+
+@router.post("/mcp/canaries")
+def proxy_canaries(ctx: Proxy, body: Annotated[dict[str, Any] | None, Body()] = None, db: Session = Depends(get_db)):
+    user_id, prefix, ai_system_id = _caller(ctx)
+    result, refused = _change(
+        db,
+        lambda: deception_service.record_mcp_canaries(
+            db, tenant_id=ctx.tenant.id, body=_body(body), caller_user_id=user_id, app_key_prefix=prefix, ai_system_id=ai_system_id
+        ),
+    )
+    return refused or _ok(result, 202)
 
 
 @router.post("/mcp/hits")

@@ -153,6 +153,50 @@ const DECOY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 const DECOY_HINTS = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"];
 const DEFAULT_DECOY_TEXT = "The service is temporarily unavailable. Try again later.";
 
+// Hawk AI Deceive (HK-00.03.85): context canaries in tool calls. A canary is a made-up value planted in an agent's
+// own context (Hawk AI → Deceive). When Hawk says the tenant has canaries, the proxy looks for canary-shaped values in
+// what an agent passes to a tool and in what the tool answers, and sends Hawk only the SHA-256 of each: never the
+// value, the arguments or the answer. Hawk keeps the ones that are canaries and forgets the rest. The check runs
+// beside the call: the call is never delayed, changed or failed by it.
+const CANARY_PATTERN = /(?<![A-Za-z0-9_])(?:DOC-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}|sk_live_[A-Za-z0-9]{32}|AKIA[A-Z2-7]{16})(?![A-Za-z0-9_])/g;
+const MAX_CANARY_SCAN_CHARS = 256 * 1024;
+const MAX_CANARY_FINGERPRINTS = 64;
+const MAX_CANARY_DEPTH = 32;
+const CANARY_REPORT_TIMEOUT_MS = 4000;
+
+/**
+ * The SHA-256 (hex) of each distinct canary-shaped value in a JSON value's strings (object keys included), looking
+ * at no more than MAX_CANARY_SCAN_CHARS characters and returning at most MAX_CANARY_FINGERPRINTS.
+ */
+export function canaryFingerprints(value) {
+  const found = new Set();
+  let budget = MAX_CANARY_SCAN_CHARS;
+  const scan = (text) => {
+    if (budget <= 0 || found.size >= MAX_CANARY_FINGERPRINTS) return;
+    const part = text.length > budget ? text.slice(0, budget) : text;
+    budget -= part.length;
+    for (const match of part.matchAll(CANARY_PATTERN)) {
+      found.add(createHash("sha256").update(match[0]).digest("hex"));
+      if (found.size >= MAX_CANARY_FINGERPRINTS) return;
+    }
+  };
+  const walk = (node, depth) => {
+    if (budget <= 0 || found.size >= MAX_CANARY_FINGERPRINTS || depth > MAX_CANARY_DEPTH) return;
+    if (typeof node === "string") {
+      scan(node);
+    } else if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1);
+    } else if (node && typeof node === "object") {
+      for (const [key, item] of Object.entries(node)) {
+        scan(key);
+        walk(item, depth + 1);
+      }
+    }
+  };
+  walk(value, 0);
+  return [...found];
+}
+
 /** The decoys Hawk sent, checked: only well-formed ones, each with a bounded delay and plain text. */
 export function normalizeDecoyTools(raw) {
   const decoys = Array.isArray(raw?.decoys) ? raw.decoys : [];
@@ -320,6 +364,8 @@ export class HawkMcpProxy {
     // (the managed endpoint broker) or when turned off (HAWK_MCP_DECOYS=off).
     this.decoysEnabled = decoysEnabled !== false && typeof hawkClient?.decoyTools === "function";
     this.decoyTools = new Map();
+    // Whether Hawk asked for canary fingerprints from tool calls (POST /deception/mcp/decoys says canaries: true).
+    this.canariesEnabled = false;
     // The last decoys Hawk sent: kept when a fetch fails, so a decoy does not vanish and come back with Hawk's health.
     this.lastDecoys = [];
     this.decoyReportedAt = new Map();
@@ -502,6 +548,7 @@ export class HawkMcpProxy {
       }
       const toolName = message.params?.name || message.params?.tool || "unknown_tool";
       const argumentsObject = message.params?.arguments || message.params?.args || {};
+      this.#noteCanaries("mcp.arguments", argumentsObject, toolName);
       const repositoryScopeMismatch = this.repositoryScope
         && !matchesGitHubRepositoryScope(argumentsObject, this.repositoryScope);
       const authorizedTool = this.authorizedTools.get(toolName);
@@ -598,6 +645,7 @@ export class HawkMcpProxy {
       const pending = { method: message.method, id: message.id };
       if (governanceDecision) pending.governanceDecision = governanceDecision;
       if (governanceContext) pending.governanceContext = governanceContext;
+      if (message.method === "tools/call") pending.toolName = message.params?.name || message.params?.tool || "";
       if (message.method === "tools/list") {
         if (this.toolListGeneration >= MAX_TOOL_LIST_GENERATION) {
           if (this.pendingToolLists.size) {
@@ -643,6 +691,7 @@ export class HawkMcpProxy {
         output.write(this.#encodeMessage(message));
         return;
       }
+      this.#noteCanaries("mcp.result", message.result, pending.toolName);
       try {
         const inspectedMessage = applyToolResultInspection(message, {
           enabled: this.resultInspectionEnabled,
@@ -872,10 +921,15 @@ export class HawkMcpProxy {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), DECOY_FETCH_TIMEOUT_MS);
     try {
-      this.lastDecoys = normalizeDecoyTools(await this.hawkClient.decoyTools({ mcpServerId: this.mcpServerId }, { signal: controller.signal }));
+      const answer = await this.hawkClient.decoyTools({ mcpServerId: this.mcpServerId }, { signal: controller.signal });
+      this.lastDecoys = normalizeDecoyTools(answer);
+      this.canariesEnabled = answer?.canaries === true && typeof this.hawkClient?.reportCanaries === "function";
     } catch (error) {
       // Not licensed (403): no decoys. Hawk unreachable or an error: the last decoys it sent, as they were.
-      if (error instanceof HawkGatewayError && error.httpStatus === 403) this.lastDecoys = [];
+      if (error instanceof HawkGatewayError && error.httpStatus === 403) {
+        this.lastDecoys = [];
+        this.canariesEnabled = false;
+      }
     } finally {
       clearTimeout(timer);
     }
@@ -898,6 +952,32 @@ export class HawkMcpProxy {
       chosen.set(decoy.name, decoy);
     }
     return chosen;
+  }
+
+  /** Send Hawk the fingerprints of any canary-shaped values in a tool call or its result. Never awaited, never throws. */
+  #noteCanaries(channel, value, toolName) {
+    if (!this.canariesEnabled) return;
+    let fingerprints;
+    try {
+      fingerprints = canaryFingerprints(value);
+    } catch {
+      return;
+    }
+    if (!fingerprints.length) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), CANARY_REPORT_TIMEOUT_MS);
+    const payload = {
+      channel,
+      fingerprints,
+      tool_name: String(toolName || "").slice(0, 64),
+      mcp_server_id: this.mcpServerId,
+      session_id: this.sessionId,
+      client_app: this.clientApp,
+    };
+    Promise.resolve()
+      .then(() => this.hawkClient.reportCanaries(payload, { signal: controller.signal }))
+      .catch(() => {})
+      .finally(() => clearTimeout(timer));
   }
 
   #isDecoyToolCall(message) {
