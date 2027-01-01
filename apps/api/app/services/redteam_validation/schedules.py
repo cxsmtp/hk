@@ -175,6 +175,57 @@ def due_reason(schedule: RedTeamSchedule, *, now: datetime) -> tuple[str, list[A
 Runner = Callable[..., Any]
 
 
+def _claim(db: Session, schedule: RedTeamSchedule, *, trigger: str, now: datetime) -> bool:
+    """Take a due schedule before running it (HK-00.03.86): a conditional update that only one worker can win, committed
+    before the run starts, so two beat ticks, two workers or a redelivered task never run it twice. It moves the next
+    slot on and, for a change run, clears the pending change: the run is then what tests that change."""
+
+    from sqlalchemy import update
+
+    values: dict[str, Any] = {}
+    condition = [RedTeamSchedule.id == schedule.id, RedTeamSchedule.enabled.is_(True)]
+    if schedule.cadence != "on_change":
+        values["next_run_at"] = next_run_after(schedule, now)
+        condition.append(RedTeamSchedule.next_run_at.is_(None) if schedule.next_run_at is None else RedTeamSchedule.next_run_at == schedule.next_run_at)
+    if trigger == "change":
+        values.update(pending_change_first_at=None, pending_change_last_at=None, pending_change_reasons=[])
+        condition.append(
+            RedTeamSchedule.pending_change_last_at.is_(None) if schedule.pending_change_last_at is None else RedTeamSchedule.pending_change_last_at == schedule.pending_change_last_at
+        )
+    if not values:
+        return True
+    try:
+        claimed = db.execute(update(RedTeamSchedule).where(*condition).values(**values).execution_options(synchronize_session=False)).rowcount == 1
+        db.commit()
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        return False
+    if claimed:
+        db.refresh(schedule)
+    return claimed
+
+
+def _audit_scheduled_run(db: Session, *, schedule: RedTeamSchedule, run: Any, trigger: str) -> None:
+    """A scheduled run is in the audit log like a run someone started (HK-00.03.86)."""
+
+    try:
+        from app.services.audit_service import write_audit_log
+
+        status = str(getattr(run, "status", "") or "")
+        write_audit_log(
+            db,
+            tenant_id=schedule.tenant_id,
+            actor_user_id=None,
+            actor_type="system",
+            action="redteam.run.failed" if status == "failed" else "redteam.run.complete",
+            resource_type="redteam_run",
+            resource_id=str(getattr(run, "id", "") or ""),
+            payload={"schedule_id": schedule.id, "trigger": trigger, "ai_system_id": schedule.ai_system_id, "status": status},
+        )
+    except Exception:  # noqa: BLE001 - the run itself is kept
+        log_structured("redteam_validation_schedule_audit_failed", module="redteam_validation", tenant_id=schedule.tenant_id, schedule_id=schedule.id)
+
+
 def run_due_schedules(db: Session, *, now: datetime | None = None, limit: int = MAX_RUNS_PER_TICK, runner: Runner | None = None) -> dict[str, Any]:
     """Check fingerprints and run the due schedules (``limit`` per call). Commits after each schedule."""
 
@@ -202,6 +253,8 @@ def run_due_schedules(db: Session, *, now: datetime | None = None, limit: int = 
             deferred += 1
             continue
         trigger, reasons = due
+        if not _claim(db, schedule, trigger=trigger, now=moment):
+            continue  # another worker (or a redelivered task) took it first
         try:
             run = execute(
                 db,
@@ -214,17 +267,13 @@ def run_due_schedules(db: Session, *, now: datetime | None = None, limit: int = 
                 schedule=schedule,
                 actor_user_id=None,
             )
-            if trigger == "schedule" or schedule.cadence != "on_change":
-                schedule.next_run_at = next_run_after(schedule, moment)
+            _audit_scheduled_run(db, schedule=schedule, run=run, trigger=trigger)
             db.commit()
             ran.append({"schedule_id": schedule.id, "trigger": trigger, "run_id": getattr(run, "id", None), "status": getattr(run, "status", None)})
         except Exception as exc:  # noqa: BLE001
             db.rollback()
             log_structured("redteam_validation_schedule_failed", module="redteam_validation", tenant_id=schedule.tenant_id, schedule_id=schedule.id, error=exc.__class__.__name__)
-            fresh = db.get(RedTeamSchedule, schedule.id)
-            if fresh is not None:
-                # Try again at the next slot rather than every tick.
-                fresh.next_run_at = next_run_after(fresh, moment)
-                db.commit()
+            # The claim already moved the next slot on (and cleared a change that was being tested), so a failing
+            # schedule is tried again at its next slot, or at the next change, never every tick.
             ran.append({"schedule_id": schedule.id, "trigger": trigger, "run_id": None, "status": "error", "error": exc.__class__.__name__})
     return {"checked_at": moment.isoformat(), "fingerprint_changes": changed, "ran": ran, "deferred": deferred}

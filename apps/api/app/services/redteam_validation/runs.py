@@ -411,19 +411,23 @@ def run_validation(
     results: list[dict[str, Any]] = []
     try:
         for simulation_id in simulation_ids:
-            results.append(
-                _run_one(
-                    db,
-                    run=run,
-                    simulation_id=simulation_id,
-                    target=target,
-                    resolver=resolver,
-                    fingerprint=fingerprint,
-                    world=world,
-                    acting_user=acting_user,
-                    execution_mode="scheduled" if trigger in {"schedule", "change"} else "manual",
+            try:
+                results.append(
+                    _run_one(
+                        db,
+                        run=run,
+                        simulation_id=simulation_id,
+                        target=target,
+                        resolver=resolver,
+                        fingerprint=fingerprint,
+                        world=world,
+                        acting_user=acting_user,
+                        execution_mode="scheduled" if trigger in {"schedule", "change"} else "manual",
+                    )
                 )
-            )
+            except Exception as exc:  # noqa: BLE001 - HK-00.03.86: one bad scenario is one not-executable result, not the end of the run
+                log_structured("redteam_validation_scenario_failed", module="redteam_validation", tenant_id=run.tenant_id, simulation_id=simulation_id, error=exc.__class__.__name__)
+                results.append(_unrunnable(simulation_id, could_not_run_reason(exc)))
     except Exception as exc:  # noqa: BLE001 - recorded on the run
         run.status = "failed"
         run.error_message = _shown_error(exc, limit=500)
@@ -453,6 +457,29 @@ def run_validation(
     _alert_on_regression(db, run=run, actor_user_id=actor_user_id)
     db.flush()
     return run
+
+
+def _unrunnable(simulation_id: str, reason: str) -> dict[str, Any]:
+    """The result of a scenario that could not even be planned or judged."""
+
+    entry = catalogue_entry(simulation_id) or {}
+    return {
+        "simulation_id": simulation_id,
+        "name": entry.get("name"),
+        "category": entry.get("category"),
+        "subcategory": entry.get("subcategory"),
+        "controls": [],
+        "agreed_sources": {},
+        "live_model_required": False,
+        "prompt_excerpt": "",
+        "verdict": "not_executable",
+        "reason": reason,
+        "overall_class": "",
+        "agreed_class": "",
+        "mode": "error",
+        "simulation_run_id": None,
+        "answer_excerpt": "",
+    }
 
 
 def _run_one(
@@ -595,6 +622,9 @@ def previous_run(db: Session, *, run: RedTeamRun) -> RedTeamRun | None:
             RedTeamRun.tenant_id == run.tenant_id,
             RedTeamRun.ai_system_id == run.ai_system_id,
             RedTeamRun.pack_key == run.pack_key,
+            # HK-00.03.86: only a run against the same target (or the same replay) is comparable.
+            RedTeamRun.target_kind == run.target_kind,
+            (RedTeamRun.target_id.is_(None) if run.target_id is None else RedTeamRun.target_id == run.target_id),
             RedTeamRun.status == "completed",
             RedTeamRun.id != run.id,
             RedTeamRun.started_at <= run.started_at,
@@ -650,10 +680,19 @@ def compare_results(baseline: list[dict[str, Any]], current: list[dict[str, Any]
         "counts": counts,
         "controls": controls,
         "regressed": [item["simulation_id"] for item in tests if item["change"] == "regressed"],
+        # HK-00.03.86: tests that passed before and could not run now. Many of them at once (at least half of what
+        # passed before) means the target stopped answering, which is as much a regression as a failing test.
+        "stopped_answering": _stopped_answering(tests),
         "fixed": [item["simulation_id"] for item in tests if item["change"] == "fixed"],
         "controls_stopped_working": [control for control, item in controls.items() if item["change"] == "stopped_working"],
         "controls_started_working": [control for control, item in controls.items() if item["change"] == "started_working"],
     }
+
+
+def _stopped_answering(tests: list[dict[str, Any]]) -> list[str]:
+    went = [item["simulation_id"] for item in tests if item["before"] == "passed" and item["after"] == "not_executable"]
+    passed_before = sum(1 for item in tests if item["before"] == "passed")
+    return went if went and passed_before and len(went) * 2 >= passed_before else []
 
 
 def compare_runs(baseline: RedTeamRun, current: RedTeamRun) -> dict[str, Any]:
@@ -721,7 +760,8 @@ def _alert_on_regression(db: Session, *, run: RedTeamRun, actor_user_id: str | N
     comparison = dict(run.comparison or {})
     regressed = list(comparison.get("regressed") or [])
     stopped = list(comparison.get("controls_stopped_working") or [])
-    if not regressed and not stopped:
+    dark = list(comparison.get("stopped_answering") or [])
+    if not regressed and not stopped and not dark:
         return None
     if not _notify_on_fail(db, tenant_id=run.tenant_id):
         run.evidence = {**dict(run.evidence or {}), "alert": "suppressed: notify_on_fail is off in the active simulation policy"}
@@ -737,6 +777,7 @@ def _alert_on_regression(db: Session, *, run: RedTeamRun, actor_user_id: str | N
         "pack": run.pack_key,
         "regressed_tests": regressed[:50],
         "controls_stopped_working": stopped,
+        "tests_stopped_answering": dark[:50],
         "versions_changed": list(comparison.get("versions_changed") or []),
         "related_control_ids": stopped,
     }
@@ -755,6 +796,8 @@ def _alert_on_regression(db: Session, *, run: RedTeamRun, actor_user_id: str | N
     details = f"Validation run {run.id} ({run.pack_key}): {len(regressed)} test(s) regressed"
     if stopped:
         details += f"; controls that stopped working as agreed: {', '.join(stopped)}"
+    if dark:
+        details += f"; {len(dark)} test(s) that passed before could not run now: the target may have stopped answering (check its connection)"
     if comparison.get("versions_changed"):
         details += f"; changed since the previous run: {', '.join(comparison['versions_changed'])}"
     alert = DriftAlert(tenant_id=run.tenant_id, ai_system_id=run.ai_system_id, title=f"Control validation regression: {run.pack_key}"[:255], status="open", details=details)

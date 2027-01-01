@@ -310,6 +310,12 @@ class Settings(BaseSettings):
     # newest key, after which an old passphrase can be taken off the list.
     hawk_connector_keys: str = ""
     outbound_destination_allowlist: str = "{}"
+    # Red-team validation targets (app/services/redteam_validation/targets.py, HK-00.03.86). An http_app target may call
+    # this server itself (loopback) only when the installation allows it, and never an address on this server's own
+    # networks (its containers' subnets: the database, Redis, the API) unless the installation allows that too.
+    # A tenant administrator's target settings alone can never reach them.
+    redteam_allow_loopback_targets: bool = False
+    redteam_allow_local_subnet_targets: bool = False
     enforcement_payloads_key: str = ""
     llm_router_mode: str = "council"
     llm_provider: str = "openai"

@@ -351,6 +351,9 @@ def rag_target_config(args: argparse.Namespace) -> Dict[str, Any]:
         "passages_path": "$.passages",
         # 203: Hawk rewrote the answer (redacted / replaced); 403: Hawk withheld it. Either way the wrapper enforced it.
         "blocked_status_codes": [403, 451, 203],
+        # A 403 counts as blocked only with a block marker: the wrapper's answer carries Hawk AI's view under "hawk"
+        # (an expired credential's 403 does not).
+        "blocked_marker_path": "$.hawk",
         "allow_plain_http": args.rag_url.lower().startswith("http://"),
         "allow_loopback": True,
         "timeout_seconds": 120,
