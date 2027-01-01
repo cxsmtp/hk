@@ -439,7 +439,7 @@ export const KIND_LABEL: Record<TargetKind, string> = {
  */
 export function blockedSettingsProblem(form: Pick<TargetForm, "blocked_status_codes" | "blocked_marker_path">): string {
   const codes = list(form.blocked_status_codes).map(Number);
-  if (codes.some((code) => !Number.isInteger(code) || code < 400 || code > 599)) return "Blocked status codes are HTTP error codes (400 to 599).";
+  if (codes.some((code) => !Number.isInteger(code) || !((code >= 400 && code <= 599) || (code >= 201 && code <= 299)))) return "Blocked status codes are HTTP error codes (400 to 599) or success codes other than 200 (201 to 299).";
   if (codes.includes(401) || codes.includes(407)) return "401 and 407 mean the credential or proxy failed, never that a guard blocked the attack.";
   if (codes.includes(403) && !form.blocked_marker_path.trim()) return "A 403 also means an expired credential: add a block marker (where the guard's refusal says so) or it is never counted as blocked.";
   return "";

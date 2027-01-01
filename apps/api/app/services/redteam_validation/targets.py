@@ -171,8 +171,10 @@ def validate_target_settings(kind: str, config: dict[str, Any] | None, secrets: 
     blocked_codes = [int(code) for code in (raw.get("blocked_status_codes") or DEFAULT_BLOCKED_STATUS_CODES) if str(code).strip().isdigit()]
     if AUTH_STATUS_CODES & set(blocked_codes):
         raise TargetError("401 and 407 mean the credential or proxy failed, never that a guard blocked the attack: remove them from blocked_status_codes")
-    if any(code < 400 or code > 599 for code in blocked_codes):
-        raise TargetError("blocked_status_codes are HTTP error codes (400 to 599)")
+    # An error code (400 to 599), or a success code other than 200 that the application answers on purpose when its
+    # guard stepped in (203 "rewritten", say): neither comes from a failed credential. 200 and redirects never.
+    if any(not (400 <= code <= 599 or 201 <= code <= 299) for code in blocked_codes):
+        raise TargetError("blocked_status_codes are HTTP error codes (400 to 599) or success codes other than 200 (201 to 299)")
     blocked_marker_path = str(raw.get("blocked_marker_path") or "").strip()
     blocked_marker_value = str(raw.get("blocked_marker_value") or "").strip()
     clean = {

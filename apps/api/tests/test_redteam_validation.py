@@ -937,6 +937,11 @@ def test_auth_codes_can_never_mean_blocked_and_the_default_is_451(env) -> None:
     assert bad.status_code == 422 and "401" in bad.text
     ok = client.post("/validation/targets", headers=headers, json={**base, "config": {"url": "https://h.example/x", "answer_path": "a"}})
     assert ok.json()["config"]["blocked_status_codes"] == [451]
+    for code in (200, 302):
+        refused = client.post("/validation/targets", headers=headers, json={**base, "config": {"url": "https://h.example/x", "answer_path": "a", "blocked_status_codes": [code]}})
+        assert refused.status_code == 422, code
+    rewritten = client.post("/validation/targets", headers=headers, json={**base, "config": {"url": "https://h.example/x", "answer_path": "a", "blocked_status_codes": [203]}})
+    assert rewritten.status_code == 201, rewritten.text
 
 
 def test_a_non_json_response_is_never_an_answer_or_shown(env, monkeypatch) -> None:

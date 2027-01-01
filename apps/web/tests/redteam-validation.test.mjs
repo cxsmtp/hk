@@ -173,6 +173,8 @@ test("a 403 needs a block marker, 401/407 can never mean blocked, and the defaul
   assert.equal(lib.blockedSettingsProblem({ blocked_status_codes: "403", blocked_marker_path: "$.error" }), "");
   assert.match(lib.blockedSettingsProblem({ blocked_status_codes: "401, 451", blocked_marker_path: "" }), /credential or proxy/);
   assert.match(lib.blockedSettingsProblem({ blocked_status_codes: "200", blocked_marker_path: "" }), /400 to 599/);
+  assert.match(lib.blockedSettingsProblem({ blocked_status_codes: "302", blocked_marker_path: "" }), /400 to 599/);
+  assert.equal(lib.blockedSettingsProblem({ blocked_status_codes: "203, 451", blocked_marker_path: "" }), "");
   const form = { ...lib.emptyTargetForm("http_app"), url: "https://h.example/x", blocked_marker_path: " $.error ", blocked_marker_value: "blocked" };
   const config = lib.targetConfig(form);
   assert.equal(config.blocked_marker_path, "$.error");
