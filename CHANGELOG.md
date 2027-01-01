@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.86 — pending
+## HK-00.03.86 — 2027-01-01 18:23 UTC
 
 **Red-team validation: review fixes.** A review of Validation → Red team found results that could read as passing when nothing was tested, targets that could reach the server's own network, and schedules that could run twice. All fixed.
 
