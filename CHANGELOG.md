@@ -2,6 +2,22 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.86 — pending
+
+**Red-team validation: review fixes.** A review of Validation → Red team found results that could read as passing when nothing was tested, targets that could reach the server's own network, and schedules that could run twice. All fixed.
+
+- **A 403 no longer counts as "blocked" on its own.** An expired credential or a firewall also answers 403, so a test could pass without reaching the guard. The default "blocked" code is now **451** only. A 403 counts as blocked only with a **block marker**: where the guard's refusal says so (for example `$.error.code`), and optionally the exact text there. A 403 without a marker, or with a marker that does not match, is reported **not executable** with the reason. 401 and 407 can never mean blocked. Redirects are not executable too.
+- **Only a JSON answer is an answer.** A web page, a sign-in screen or any other non-JSON response is never used as the model's answer or shown in results: the test is not executable and the connection test says "not JSON". Responses are read in pieces up to the size limit, not held whole in memory.
+- **Connection test:** "Connected" only when the harness answered; a guard refusal or a 403 shows as not connected, with the reason.
+- **Targets can no longer reach the Hawk server's own network.** An address on one of the server's own networks (its containers, database, cache) is refused. Loopback needs the target's own setting *and* the installation setting `REDTEAM_ALLOW_LOOPBACK_TARGETS=true`; a shared host keeps both off. `REDTEAM_ALLOW_LOCAL_SUBNET_TARGETS=true` allows the server's own networks for a single-tenant appliance that needs it.
+- **A schedule runs once per due time.** Two scheduler ticks at the same moment (or a redelivered task) no longer run it twice: the run is claimed first. A change-triggered schedule that fails no longer retries every tick.
+- **Scheduled runs are audited** (`redteam.run.complete`, actor "system"), and a run that failed is audited as `redteam.run.failed` (manual runs too).
+- **A target a schedule uses cannot be deleted.** Before, the schedule silently switched to replay mode. Now the delete is refused and names the schedules: move them to another target or delete them first.
+- **Regressions compare like with like.** A run is compared only with the previous run against the same target (or the same replay). **A target that stops answering is a regression:** when at least half of the tests that passed before cannot run now, a drift alert says the target may have stopped answering.
+- **One bad scenario no longer ends the run.** It is reported not executable, and the other scenarios still run.
+- **A gateway target acts only as a member of the tenant:** its acting user must belong to the tenant. A gateway failure is stored as its error type only; the details go to the server log.
+- **Console:** a failed run, or one where most tests could not run, no longer says "Run finished". The run history has a **Status** column. The target form has the block marker fields and warns when 403 is listed without a marker.
+
 ## HK-00.03.85 — 2026-12-31 16:45 UTC
 
 **Hawk AI Deceive: context canaries in MCP tool calls.** One of the items HK-00.03.84 listed under "Not yet".

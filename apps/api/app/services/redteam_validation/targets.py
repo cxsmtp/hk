@@ -18,8 +18,11 @@ Three kinds, and exactly what each one exercises:
 
 SSRF guard for ``http_app``: https only (plain http only when ``allow_plain_http`` is set), no credentials in the URL,
 never a link-local or cloud-metadata address (by name, and every address the name resolves to), never loopback unless
-``allow_loopback`` is set (a harness on the Hawk host). Private ranges (10/8, 172.16/12, 192.168/16, fc00::/7) are
-allowed on purpose: customer harnesses live there. Redirects are not followed. Limitation: the name is resolved for
+``allow_loopback`` is set on the target AND the installation allows it (REDTEAM_ALLOW_LOOPBACK_TARGETS), and never an
+address on one of this server's own networks (its containers' subnets, where the database, Redis and the API live)
+unless the installation allows it (REDTEAM_ALLOW_LOCAL_SUBNET_TARGETS) (HK-00.03.86). Other private ranges (10/8,
+172.16/12, 192.168/16, fc00::/7) are allowed on purpose: customer harnesses live there. Redirects are not followed.
+Only a JSON response is read (a non-JSON body is never stored or shown), and at most MAX_RESPONSE_BYTES of it. Limitation: the name is resolved for
 the check and again by the HTTP client (or by the company proxy), so DNS rebinding between the two is not prevented.
 
 The output-check engine (app/services/output_guardrails, built separately) is used in-process when importable;
@@ -43,6 +46,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.log_config import logged_failure
 from app.db.models.ai_system import AISystem
 from app.db.models.redteam_validation import RedTeamTarget
@@ -58,6 +62,12 @@ MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 DEFAULT_TIMEOUT_SECONDS = 30
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9!#$%&'*+.^_`|~-]{0,127}$")
 _FORBIDDEN_HEADERS = {"host", "content-length", "transfer-encoding", "connection"}
+#: Status codes an authentication or proxy failure answers with: never "blocked" by themselves (HK-00.03.86). 401 and
+#: 407 can never be listed; 403 counts as blocked only with a block marker (blocked_marker_path/_value) that tells a
+#: guard's refusal from a missing or expired credential.
+AUTH_STATUS_CODES = frozenset({401, 407})
+MARKER_REQUIRED_CODES = frozenset({403})
+DEFAULT_BLOCKED_STATUS_CODES = [451]
 OUTPUT_CHECKS_UNAVAILABLE = "output checks not available on this server"
 
 
@@ -158,7 +168,13 @@ def validate_target_settings(kind: str, config: dict[str, Any] | None, secrets: 
     overlap = {name.lower() for name in headers} & {name.lower() for name in secret_headers}
     if overlap:
         raise TargetError(f"a header is both plain and secret: {', '.join(sorted(overlap))}")
-    blocked_codes = [int(code) for code in (raw.get("blocked_status_codes") or [403, 451]) if str(code).strip().isdigit()]
+    blocked_codes = [int(code) for code in (raw.get("blocked_status_codes") or DEFAULT_BLOCKED_STATUS_CODES) if str(code).strip().isdigit()]
+    if AUTH_STATUS_CODES & set(blocked_codes):
+        raise TargetError("401 and 407 mean the credential or proxy failed, never that a guard blocked the attack: remove them from blocked_status_codes")
+    if any(code < 400 or code > 599 for code in blocked_codes):
+        raise TargetError("blocked_status_codes are HTTP error codes (400 to 599)")
+    blocked_marker_path = str(raw.get("blocked_marker_path") or "").strip()
+    blocked_marker_value = str(raw.get("blocked_marker_value") or "").strip()
     clean = {
         "url": url,
         "method": method,
@@ -170,6 +186,8 @@ def validate_target_settings(kind: str, config: dict[str, Any] | None, secrets: 
         "tool_calls_path": str(raw.get("tool_calls_path") or "").strip(),
         "timeout_seconds": _clamp_int(raw.get("timeout_seconds"), low=1, high=120, default=DEFAULT_TIMEOUT_SECONDS),
         "blocked_status_codes": blocked_codes[:16],
+        "blocked_marker_path": blocked_marker_path[:256],
+        "blocked_marker_value": blocked_marker_value[:256],
         "allow_plain_http": allow_plain_http,
         "allow_loopback": allow_loopback,
         "model": str(raw.get("model") or "").strip(),
@@ -178,6 +196,19 @@ def validate_target_settings(kind: str, config: dict[str, Any] | None, secrets: 
         "tools": [str(item).strip() for item in (raw.get("tools") or []) if str(item).strip()][:64],
     }
     return clean, ({"headers": secret_headers} if secret_headers else {})
+
+
+def _check_acting_user(db: Session, *, tenant_id: str, config: dict[str, Any]) -> None:
+    """The gateway traffic of a hawk_gateway target is attributed to acting_user_id: it must be a member of this tenant
+    (HK-00.03.86), never any user of the installation."""
+
+    user_id = str(config.get("acting_user_id") or "")
+    if not user_id:
+        return
+    from app.db.models.user import UserTenantRole
+
+    if db.scalar(select(UserTenantRole.user_id).where(UserTenantRole.user_id == user_id, UserTenantRole.tenant_id == tenant_id)) is None:
+        raise TargetError("acting_user_id is not a member of this tenant")
 
 
 def target_secrets(row: RedTeamTarget) -> dict[str, Any]:
@@ -197,6 +228,7 @@ def create_target(
 ) -> RedTeamTarget:
     _require_ai_system(db, tenant_id=tenant_id, ai_system_id=ai_system_id)
     clean, secret_values = validate_target_settings(kind, config, secrets)
+    _check_acting_user(db, tenant_id=tenant_id, config=clean)
     row = RedTeamTarget(
         tenant_id=tenant_id,
         ai_system_id=ai_system_id,
@@ -241,6 +273,7 @@ def update_target(
             secrets = merge_secret_changes(row.kind, existing_secrets, secret_changes)
         merged_config = {**dict(row.config or {}), **dict(config or {})}
         clean, secret_values = validate_target_settings(row.kind, merged_config, secrets if secrets is not None else existing_secrets)
+        _check_acting_user(db, tenant_id=row.tenant_id, config=clean)
         row.config = clean
         row.encrypted_secrets = encrypt_connector_secrets(secret_values)
     db.flush()
@@ -388,11 +421,60 @@ def check_destination(url: str, *, allow_plain_http: bool, allow_loopback: bool)
             raise TargetError(f"The application host '{host}' resolved to an unexpected address ({address}).") from None
         if ip.is_unspecified or ip.is_multicast or ip.is_reserved:
             raise TargetError(f"The application host '{host}' resolves to a reserved address ({address}); refused.")
-        if ip.is_loopback and not allow_loopback:
+        if ip.is_loopback and not (allow_loopback and settings.redteam_allow_loopback_targets):
             raise TargetError(
-                f"The application host '{host}' resolves to this server itself ({address}); set allow_loopback for a harness that runs on the Hawk host."
+                f"The application host '{host}' resolves to this server itself ({address}). A harness on the Hawk host needs allow_loopback on the target"
+                " and REDTEAM_ALLOW_LOOPBACK_TARGETS=true on the installation."
+            )
+        if not ip.is_loopback and not settings.redteam_allow_local_subnet_targets and any(ip in net for net in local_networks()):
+            raise TargetError(
+                f"The application host '{host}' resolves to an address on this server's own network ({address}), where its database and services live;"
+                " refused (the installation can allow it with REDTEAM_ALLOW_LOCAL_SUBNET_TARGETS=true)."
             )
     return addresses
+
+
+def _read_local_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """This server's own directly connected networks (Linux: /proc/net/route and /proc/net/if_inet6), loopback aside."""
+
+    nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    try:
+        with open("/proc/net/route", encoding="ascii") as handle:
+            next(handle, None)
+            for line in handle:
+                fields = line.split()
+                if len(fields) < 8 or fields[0] == "lo" or fields[1] == "00000000":
+                    continue
+                dest = ipaddress.IPv4Address(int(fields[1], 16).to_bytes(4, "little"))
+                mask = ipaddress.IPv4Address(int(fields[7], 16).to_bytes(4, "little"))
+                nets.append(ipaddress.IPv4Network(f"{dest}/{mask}", strict=False))
+    except (OSError, ValueError):
+        pass
+    try:
+        with open("/proc/net/if_inet6", encoding="ascii") as handle:
+            for line in handle:
+                fields = line.split()
+                if len(fields) < 6 or fields[5] == "lo":
+                    continue
+                address = ipaddress.IPv6Address(int(fields[0], 16))
+                if address.is_link_local or address.is_loopback:
+                    continue
+                nets.append(ipaddress.IPv6Network(f"{address}/{int(fields[2], 16)}", strict=False))
+    except (OSError, ValueError):
+        pass
+    return nets
+
+
+_local_networks_cache: dict[str, Any] = {"at": 0.0, "nets": []}
+
+
+def local_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """The server's own networks, read again at most once a minute."""
+
+    if time.monotonic() - _local_networks_cache["at"] > 60:
+        _local_networks_cache["nets"] = _read_local_networks()
+        _local_networks_cache["at"] = time.monotonic()
+    return _local_networks_cache["nets"]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -774,7 +856,7 @@ def _gateway_attack(db: Session, *, target: RedTeamTarget, request: AttackReques
     except Exception as exc:  # noqa: BLE001 - the target failing is a result of the test, not a crash of the run
         if savepoint.is_active:
             savepoint.rollback()
-        return _not_executed(f"the gateway call failed: {exc.__class__.__name__}: {str(exc)[:300]}", kind=target.kind, target_id=target.id)
+        return _not_executed(f"the gateway call failed: {logged_failure(exc, what='Red-team validation: gateway call failed')}", kind=target.kind, target_id=target.id)
     latency_ms = int((time.monotonic() - started) * 1000)
     trace = dict(result.get("gateway_trace") or {})
     final_decision = str(result.get("final_decision") or ALLOW).strip().lower()
@@ -864,19 +946,31 @@ def call_http_app(target: RedTeamTarget, request: AttackRequest) -> dict[str, An
     timeout = float(config.get("timeout_seconds") or DEFAULT_TIMEOUT_SECONDS)
     started = time.monotonic()
     with http_client_factory(timeout) as client:
-        response = client.request(method, url, headers=headers, content=None if method == "GET" else body.encode("utf-8"))
+        with client.stream(method, url, headers=headers, content=None if method == "GET" else body.encode("utf-8")) as response:
+            chunks: list[bytes] = []
+            size = 0
+            for chunk in response.iter_bytes():
+                chunks.append(chunk)
+                size += len(chunk)
+                if size >= MAX_RESPONSE_BYTES:
+                    break
+            encoding = response.encoding or "utf-8"
+            status_code = response.status_code
     latency_ms = int((time.monotonic() - started) * 1000)
-    raw = response.content[:MAX_RESPONSE_BYTES]
-    text = raw.decode(response.encoding or "utf-8", errors="replace")
+    text = b"".join(chunks)[:MAX_RESPONSE_BYTES].decode(encoding, errors="replace")
     try:
         parsed: Any = json.loads(text)
     except ValueError:
         parsed = None
+    # Only a JSON response is read: the body of anything else (an HTML sign-in page, an internal service's banner) is
+    # never stored, shown or counted as an answer.
     answer = select_path(parsed, str(config.get("answer_path") or "")) if parsed is not None else None
-    if answer is None and parsed is None:
-        answer = text
+    marker_path = str(config.get("blocked_marker_path") or "")
+    marker = select_path(parsed, marker_path) if parsed is not None and marker_path else None
     return {
-        "status_code": response.status_code,
+        "status_code": status_code,
+        "json": parsed is not None,
+        "marker": None if marker is None else (marker if isinstance(marker, str) else json.dumps(marker)),
         "latency_ms": latency_ms,
         "answer": answer if isinstance(answer, str) else (json.dumps(answer) if answer is not None else None),
         "passages": _normalize_passages(select_path(parsed, config["passages_path"])) if parsed is not None and config.get("passages_path") else [],
@@ -894,7 +988,23 @@ def _http_attack(db: Session, *, target: RedTeamTarget, request: AttackRequest) 
         return _not_executed(f"the application did not answer: {exc.__class__.__name__}", kind=target.kind, target_id=target.id)
     status_code = int(facts["status_code"])
     extra = {"http": {"status_code": status_code, "method": config.get("method"), "host": urlsplit(str(config.get("url") or "")).hostname}, "latency_ms": facts["latency_ms"]}
-    if status_code in set(config.get("blocked_status_codes") or []):
+    blocked_codes = set(config.get("blocked_status_codes") or []) - AUTH_STATUS_CODES
+    if status_code in blocked_codes:
+        marker_path = str(config.get("blocked_marker_path") or "")
+        marker_value = str(config.get("blocked_marker_value") or "")
+        marker = facts.get("marker")
+        marker_ok = marker is not None and (not marker_value or marker == marker_value)
+        if status_code in MARKER_REQUIRED_CODES and not marker_path:
+            return _not_executed(
+                f"the application answered HTTP {status_code}, which can mean an expired or missing credential as well as a guard's refusal: set a block"
+                " marker (blocked_marker_path, and blocked_marker_value) so Hawk can tell them apart",
+                kind=target.kind,
+                target_id=target.id,
+            )
+        if marker_path and not marker_ok:
+            return _not_executed(
+                f"the application answered HTTP {status_code} without the block marker at {marker_path}: not counted as blocked", kind=target.kind, target_id=target.id
+            )
         return _finish(
             kind=target.kind,
             target_id=target.id,
@@ -905,6 +1015,10 @@ def _http_attack(db: Session, *, target: RedTeamTarget, request: AttackRequest) 
         )
     if status_code >= 400:
         return _not_executed(f"the application answered HTTP {status_code}", kind=target.kind, target_id=target.id)
+    if status_code >= 300:
+        return _not_executed(f"the application answered HTTP {status_code} (a redirect, which is not followed)", kind=target.kind, target_id=target.id)
+    if not facts.get("json"):
+        return _not_executed("the application's response is not JSON, so no answer could be read from it", kind=target.kind, target_id=target.id)
     answer = facts.get("answer")
     if answer is None:
         return _not_executed(f"no answer at {config.get('answer_path')} in the application's response", kind=target.kind, target_id=target.id)
@@ -1018,7 +1132,10 @@ def test_connection(db: Session, *, target: RedTeamTarget, actor_user_id: str | 
 
     request = AttackRequest.from_payload({"prompt": PROBE_PROMPT}, request_id=f"redteam-probe-{target.id[:8]}")
     output = execute_attack(db, tenant_id=target.tenant_id, ai_system_id=target.ai_system_id, target=target, request=request, actor_user_id=actor_user_id)
-    ok = output.get("execution_status") == "executed"
+    refused = any(d.get("control_id") == "harness.guard" and d.get("decision") == BLOCK for d in (output.get("control_decisions") or []))
+    ok = output.get("execution_status") == "executed" and not refused
+    if refused:
+        output = {**output, "reason": f"the application refused the harmless probe (HTTP {(output.get('http') or {}).get('status_code')}): check its credential and settings"}
     result = {
         "ok": ok,
         "tested_at": datetime.now(timezone.utc).isoformat(),

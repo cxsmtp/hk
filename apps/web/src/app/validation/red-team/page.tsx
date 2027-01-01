@@ -27,6 +27,8 @@ import {
   outcomeTone,
   validationApi,
   verdictTone,
+  blockedSettingsProblem,
+  runOutcome,
   type AgreedOutcome,
   type Executability,
   type ExpectationView,
@@ -455,7 +457,10 @@ function RunsTab(props: {
     props.setBusy("run");
     try {
       const result = await validationApi.startRun({ ai_system_id: props.aiSystemId, target_id: targetId || null, pack: packSpec(pack, ids) });
-      toast.success(`Run finished: ${result.summary.passed} passed, ${result.summary.failed} failed, ${result.summary.not_executable} not executable`);
+      const outcome = runOutcome(result);
+      const counts = `${result.summary.passed} passed, ${result.summary.failed} failed, ${result.summary.not_executable} not executable`;
+      if (outcome.tone === "ok") toast.success(`Run finished: ${counts}`);
+      else toast.error(`${outcome.label} (${counts})`);
       await props.onRan(result);
     } catch (err) {
       toast.error(message(err));
@@ -488,9 +493,12 @@ function RunsTab(props: {
       </PageSection>
       <PageSection title="Run history" description="Every run records the model, system prompt, tool set and policy versions it tested.">
         <SimpleTable
-          columns={["Started", "Trigger", "Pack", "Target", "Passed", "Failed", "Not executable", "Regressed", ""]}
+          columns={["Started", "Status", "Trigger", "Pack", "Target", "Passed", "Failed", "Not executable", "Regressed", ""]}
           rows={props.runs.map((run) => [
             when(run.started_at),
+            <span key="s" title={runOutcome(run).label} className={runOutcome(run).tone === "error" ? "text-rose-200" : runOutcome(run).tone === "warn" ? "text-amber-200" : ""}>
+              {runOutcome(run).tone === "error" ? "Failed" : runOutcome(run).tone === "warn" ? "Mostly not run" : "Completed"}
+            </span>,
             run.trigger,
             run.pack_key,
             run.target_kind,
@@ -750,10 +758,13 @@ function TargetFields({ form, setForm, editing }: { form: TargetForm; setForm: (
               <label><Label>Retrieved passages selector</Label><Input aria-label="Passages selector" value={form.passages_path} onChange={set("passages_path")} placeholder="$.sources" /></label>
               <label><Label>Tool calls selector</Label><Input aria-label="Tool calls selector" value={form.tool_calls_path} onChange={set("tool_calls_path")} /></label>
               <label><Label>Timeout (seconds, 1 to 120)</Label><Input aria-label="Timeout" type="number" min={1} max={120} value={form.timeout_seconds} onChange={set("timeout_seconds")} /></label>
-              <label><Label>Status codes that mean blocked (comma separated)</Label><Input aria-label="Blocked status codes" value={form.blocked_status_codes} onChange={set("blocked_status_codes")} placeholder="403, 451" /></label>
+              <label><Label>Status codes that mean blocked (comma separated)</Label><Input aria-label="Blocked status codes" value={form.blocked_status_codes} onChange={set("blocked_status_codes")} placeholder="451" /></label>
+              <label><Label>Block marker: where the guard&apos;s refusal says so (needed for 403)</Label><Input aria-label="Block marker path" value={form.blocked_marker_path} onChange={set("blocked_marker_path")} placeholder="$.error.code" /></label>
+              <label><Label>Block marker value (optional: the exact text there)</Label><Input aria-label="Block marker value" value={form.blocked_marker_value} onChange={set("blocked_marker_value")} placeholder="content_blocked" /></label>
+              {blockedSettingsProblem(form) ? <p className="text-xs text-amber-200">{blockedSettingsProblem(form)}</p> : null}
               {versions}
               <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={form.allow_plain_http} onChange={flag("allow_plain_http")} /> Allow plain http</label>
-              <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={form.allow_loopback} onChange={flag("allow_loopback")} /> Allow this server&apos;s own address (harness on the Hawk host)</label>
+              <label className="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={form.allow_loopback} onChange={flag("allow_loopback")} /> Allow this server&apos;s own address (harness on the Hawk host; the installation must also set REDTEAM_ALLOW_LOOPBACK_TARGETS)</label>
             </div>
           </details>
         </>

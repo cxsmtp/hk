@@ -76,6 +76,8 @@ export type TargetForm = {
   tool_calls_path: string;
   timeout_seconds: string;
   blocked_status_codes: string;
+  blocked_marker_path: string;
+  blocked_marker_value: string;
   body_template: string;
   headers: HeaderRow[];
   secret_headers: SecretHeaderRow[];
@@ -111,7 +113,9 @@ export function emptyTargetForm(kind: TargetKind = "http_app"): TargetForm {
     passages_path: "",
     tool_calls_path: "",
     timeout_seconds: "30",
-    blocked_status_codes: "403, 451",
+    blocked_status_codes: "451",
+    blocked_marker_path: "",
+    blocked_marker_value: "",
     body_template: "",
     headers: [],
     secret_headers: [],
@@ -145,6 +149,8 @@ export function targetFormFrom(target: ValidationTarget): TargetForm {
     form.method = (["POST", "PUT", "GET"].includes(text(c.method)) ? text(c.method) : "POST") as TargetForm["method"];
     form.timeout_seconds = text(c.timeout_seconds || 30);
     form.blocked_status_codes = Array.isArray(c.blocked_status_codes) ? (c.blocked_status_codes as unknown[]).map(text).join(", ") : "";
+    form.blocked_marker_path = text(c.blocked_marker_path);
+    form.blocked_marker_value = text(c.blocked_marker_value);
     form.headers = Object.entries((c.headers as Record<string, unknown>) || {}).map(([name, value]) => ({ name, value: text(value) }));
     form.secret_headers = Object.keys(storedSecrets.headers || {}).map((name) => ({ name, value: "", stored: true, action: "keep" as const }));
     form.allow_plain_http = Boolean(c.allow_plain_http);
@@ -187,6 +193,8 @@ export function targetConfig(form: TargetForm): Record<string, unknown> {
     tool_calls_path: form.tool_calls_path.trim(),
     timeout_seconds: Number(form.timeout_seconds || 30),
     blocked_status_codes: list(form.blocked_status_codes).map(Number).filter((code) => Number.isInteger(code)),
+    blocked_marker_path: form.blocked_marker_path.trim(),
+    blocked_marker_value: form.blocked_marker_value.trim(),
     allow_plain_http: form.allow_plain_http,
     allow_loopback: form.allow_loopback,
     model: form.model.trim(),
@@ -423,3 +431,25 @@ export const KIND_LABEL: Record<TargetKind, string> = {
   http_app: "Customer application (HTTP)",
   mcp_server: "MCP authorisation (in-process)",
 };
+
+
+/**
+ * What is wrong with the "blocked" settings of an application target (HK-00.03.86), or "" when fine: 401 and 407 are a
+ * failed credential or proxy, never a guard's refusal, and a 403 counts as blocked only with a block marker.
+ */
+export function blockedSettingsProblem(form: Pick<TargetForm, "blocked_status_codes" | "blocked_marker_path">): string {
+  const codes = list(form.blocked_status_codes).map(Number);
+  if (codes.some((code) => !Number.isInteger(code) || code < 400 || code > 599)) return "Blocked status codes are HTTP error codes (400 to 599).";
+  if (codes.includes(401) || codes.includes(407)) return "401 and 407 mean the credential or proxy failed, never that a guard blocked the attack.";
+  if (codes.includes(403) && !form.blocked_marker_path.trim()) return "A 403 also means an expired credential: add a block marker (where the guard's refusal says so) or it is never counted as blocked.";
+  return "";
+}
+
+/** How a finished run reads (HK-00.03.86): a failed run, or one where most tests could not run, is never "finished". */
+export function runOutcome(run: { status?: string; error_message?: string | null; summary?: { total?: number; not_executable?: number } }): { tone: "ok" | "warn" | "error"; label: string } {
+  if (run.status === "failed") return { tone: "error", label: `Run failed${run.error_message ? `: ${run.error_message}` : ""}` };
+  const total = run.summary?.total ?? 0;
+  const notRun = run.summary?.not_executable ?? 0;
+  if (total > 0 && notRun * 2 >= total) return { tone: "warn", label: `Most tests could not run (${notRun} of ${total}): check the target's connection` };
+  return { tone: "ok", label: "Completed" };
+}

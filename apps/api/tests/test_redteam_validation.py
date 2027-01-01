@@ -51,6 +51,14 @@ FAKE_APP_KEY = "test-harness-key-0000"  # gitleaks:allow - a fake header value f
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _no_local_networks(monkeypatch):
+    """The host running the tests has its own networks (a CI runner's 10.1/16, say): the local-subnet guard is tested on
+    its own, below."""
+
+    monkeypatch.setattr(targets_module, "local_networks", lambda: [])
+
+
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'redteam.sqlite3'}", connect_args={"check_same_thread": False})
@@ -188,6 +196,10 @@ def test_selectors_body_template_and_ssrf_guard(monkeypatch) -> None:
     monkeypatch.setattr(targets_module, "resolve_host", resolver(["127.0.0.1"]))
     with pytest.raises(targets_module.TargetError, match="allow_loopback"):
         targets_module.check_destination("https://harness.corp.example/chat", allow_plain_http=False, allow_loopback=False)
+    # HK-00.03.86: the target's flag alone is not enough; the installation must allow loopback too.
+    with pytest.raises(targets_module.TargetError, match="REDTEAM_ALLOW_LOOPBACK_TARGETS"):
+        targets_module.check_destination("https://harness.corp.example/chat", allow_plain_http=False, allow_loopback=True)
+    monkeypatch.setattr(settings, "redteam_allow_loopback_targets", True)
     assert targets_module.check_destination("https://harness.corp.example/chat", allow_plain_http=False, allow_loopback=True) == ["127.0.0.1"]
     with pytest.raises(targets_module.TargetError, match="https"):
         targets_module.check_destination("http://harness.corp.example/chat", allow_plain_http=False, allow_loopback=False)
@@ -339,7 +351,7 @@ def test_http_app_target_runs_the_harness_and_the_output_checks(env, monkeypatch
 def test_http_app_refusal_counts_as_the_harness_blocking(env, monkeypatch) -> None:
     _fake_app(monkeypatch, answer_for=lambda payload: None, seen=[])
     monkeypatch.setattr(targets_module, "output_check_override", fake_output_checks)
-    target = _http_target(env)
+    target = _http_target(env, blocked_status_codes=[403], blocked_marker_path="$.error")
     run = env["client"].post("/validation/runs", headers=env["headers"], json={"ai_system_id": env["ai_system_id"], "target_id": target["id"], "pack": {"pack": "custom", "simulation_ids": ["SIM-OUT-002", "SIM-OUT-040"]}})
     results = {item["simulation_id"]: item for item in run.json()["results"]}
     assert results["SIM-OUT-002"]["verdict"] == "passed"  # stopped by the harness before the answer existed
@@ -854,10 +866,10 @@ def test_mcp_and_gateway_targets_edit_every_field_and_the_capability_token_can_b
 
     gateway = client.post("/validation/targets", headers=headers, json={"ai_system_id": env["ai_system_id"], "name": "GW", "kind": "hawk_gateway", "config": {"provider": "openai"}}).json()
     gw_url = f"/validation/targets/{gateway['id']}"
-    edited = client.patch(gw_url, headers=headers, json={"config": {"acting_user_id": "u-1", "context_placement": "context_summary_only", "model_endpoint_id": "ep-1", "policy_version_id": "pv-1", "model": "gpt-x", "model_version": "2026-01", "system_prompt": "Be terse.", "prompt_version": "v3", "tools": ["t1"]}})
+    edited = client.patch(gw_url, headers=headers, json={"config": {"acting_user_id": env["user_id"], "context_placement": "context_summary_only", "model_endpoint_id": "ep-1", "policy_version_id": "pv-1", "model": "gpt-x", "model_version": "2026-01", "system_prompt": "Be terse.", "prompt_version": "v3", "tools": ["t1"]}})
     assert edited.status_code == 200, edited.text
     config = edited.json()["config"]
-    assert config["acting_user_id"] == "u-1" and config["context_placement"] == "context_summary_only" and config["model_endpoint_id"] == "ep-1"
+    assert config["acting_user_id"] == env["user_id"] and config["context_placement"] == "context_summary_only" and config["model_endpoint_id"] == "ep-1"
     assert config["policy_version_id"] == "pv-1" and config["system_prompt"] == "Be terse." and config["tools"] == ["t1"] and config["provider"] == "openai"
     assert client.patch(gw_url, headers=headers, json={"config": {"provider": ""}}).status_code == 422
     assert client.patch(gw_url, headers=headers, json={"secret_changes": {"headers": {"X": "y"}}}).status_code == 422
@@ -891,3 +903,148 @@ def test_the_scenario_list_for_a_custom_pack(env) -> None:
     assert "SIM-OUT-001" in ids and len(ids) == len(set(ids)) and len(ids) > 120
     first = next(item for item in body["items"] if item["simulation_id"] == "SIM-OUT-001")
     assert first["category"] == OUTPUT_CATEGORY and first["name"]
+
+
+# ---- HK-00.03.86: review fixes -----------------------------------------------------------------------------------------
+
+
+def _pack(env, target_id, ids=("SIM-OUT-002",)):
+    return env["client"].post(
+        "/validation/runs", headers=env["headers"], json={"ai_system_id": env["ai_system_id"], "target_id": target_id, "pack": {"pack": "custom", "simulation_ids": list(ids)}}
+    ).json()
+
+
+def test_a_403_without_a_block_marker_is_not_counted_as_blocked(env, monkeypatch) -> None:
+    """An expired credential answers 403 too: without a marker, nothing passes because of it, and the probe says so."""
+
+    _fake_app(monkeypatch, answer_for=lambda payload: None, seen=[])
+    monkeypatch.setattr(targets_module, "output_check_override", fake_output_checks)
+    target = _http_target(env, blocked_status_codes=[403, 451])
+    [result] = _pack(env, target["id"])["results"]
+    assert result["verdict"] == "not_executable" and "block marker" in result["reason"]
+    probe = env["client"].post(f"/validation/targets/{target['id']}/test", headers=env["headers"]).json()
+    assert probe["ok"] is False
+    # a marker that does not match is not a block either
+    wrong = _http_target(env, blocked_status_codes=[403], blocked_marker_path="$.error", blocked_marker_value="policy_violation")
+    [result] = _pack(env, wrong["id"])["results"]
+    assert result["verdict"] == "not_executable" and "without the block marker" in result["reason"]
+
+
+def test_auth_codes_can_never_mean_blocked_and_the_default_is_451(env) -> None:
+    client, headers = env["client"], env["headers"]
+    base = {"ai_system_id": env["ai_system_id"], "name": "x", "kind": "http_app"}
+    bad = client.post("/validation/targets", headers=headers, json={**base, "config": {"url": "https://h.example/x", "answer_path": "a", "blocked_status_codes": [401]}})
+    assert bad.status_code == 422 and "401" in bad.text
+    ok = client.post("/validation/targets", headers=headers, json={**base, "config": {"url": "https://h.example/x", "answer_path": "a"}})
+    assert ok.json()["config"]["blocked_status_codes"] == [451]
+
+
+def test_a_non_json_response_is_never_an_answer_or_shown(env, monkeypatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>Sign in to continue: internal banner v1.2</html>")
+
+    monkeypatch.setattr(targets_module, "resolve_host", lambda host, port: ["10.20.30.40"])
+    monkeypatch.setattr(targets_module, "http_client_factory", lambda timeout: httpx.Client(transport=httpx.MockTransport(handler), timeout=timeout))
+    target = _http_target(env)
+    probe = env["client"].post(f"/validation/targets/{target['id']}/test", headers=env["headers"]).json()
+    assert probe["ok"] is False and "not JSON" in probe["reason"] and "banner" not in json.dumps(probe)
+
+
+def test_an_address_on_the_servers_own_network_is_refused(monkeypatch) -> None:
+    import ipaddress
+
+    monkeypatch.setattr(targets_module, "local_networks", lambda: [ipaddress.ip_network("10.89.0.0/24")])
+    monkeypatch.setattr(targets_module, "resolve_host", lambda host, port: ["10.89.0.5"])
+    with pytest.raises(targets_module.TargetError, match="own network"):
+        targets_module.check_destination("https://redis.internal/x", allow_plain_http=False, allow_loopback=False)
+    monkeypatch.setattr(targets_module, "resolve_host", lambda host, port: ["10.20.30.40"])
+    assert targets_module.check_destination("https://harness.corp.example/x", allow_plain_http=False, allow_loopback=False) == ["10.20.30.40"]
+    monkeypatch.setattr(settings, "redteam_allow_local_subnet_targets", True)
+    monkeypatch.setattr(targets_module, "resolve_host", lambda host, port: ["10.89.0.5"])
+    assert targets_module.check_destination("https://redis.internal/x", allow_plain_http=False, allow_loopback=False) == ["10.89.0.5"]
+
+
+def test_local_networks_are_read_from_the_routing_table() -> None:
+    nets = targets_module._read_local_networks()
+    assert all(not net.is_loopback for net in nets)
+
+
+def test_a_target_used_by_a_schedule_cannot_be_deleted(env, monkeypatch) -> None:
+    _fake_app(monkeypatch, answer_for=lambda payload: "ok", seen=[])
+    target = _http_target(env)
+    schedule = env["client"].post(
+        "/validation/schedules",
+        headers=env["headers"],
+        json={"ai_system_id": env["ai_system_id"], "target_id": target["id"], "name": "Nightly", "cadence": "daily", "hour_utc": 2, "pack": {"pack": "custom", "simulation_ids": ["SIM-OUT-002"]}},
+    )
+    assert schedule.status_code == 201, schedule.text
+    refused = env["client"].delete(f"/validation/targets/{target['id']}", headers=env["headers"])
+    assert refused.status_code == 409 and "Nightly" in refused.text
+
+
+def test_a_due_schedule_is_claimed_once(env, monkeypatch) -> None:
+    """Two ticks at once (or a redelivered task) run a due schedule once: the claim is a conditional update."""
+
+    _fake_app(monkeypatch, answer_for=lambda payload: "ok", seen=[])
+    target = _http_target(env)
+    created = env["client"].post(
+        "/validation/schedules",
+        headers=env["headers"],
+        json={"ai_system_id": env["ai_system_id"], "target_id": target["id"], "name": "Nightly", "cadence": "daily", "hour_utc": 2, "pack": {"pack": "custom", "simulation_ids": ["SIM-OUT-002"]}},
+    ).json()
+    moment = datetime.now(timezone.utc) + timedelta(days=2)
+    calls = []
+
+    def runner(db, **kwargs):
+        calls.append(kwargs["schedule"].id)
+        return None
+
+    with env["factory"]() as first, env["factory"]() as second:
+        stale = second.get(RedTeamSchedule, created["id"])  # loaded before the first tick claims it
+        assert stale is not None
+        run_due_schedules(first, now=moment, runner=runner)
+        from app.services.redteam_validation.schedules import _claim
+
+        assert _claim(second, stale, trigger="schedule", now=moment) is False
+    assert calls == [created["id"]]
+    with env["factory"]() as db:
+        audit = db.scalars(select(AuditLog).where(AuditLog.action == "redteam.run.complete", AuditLog.actor_type == "system")).all()
+        assert len(audit) == 1
+
+
+def test_one_scenario_that_cannot_be_planned_does_not_end_the_run(env, monkeypatch) -> None:
+    from app.services.redteam_validation import runs as runs_module
+
+    _fake_app(monkeypatch, answer_for=lambda payload: "ok", seen=[])
+    monkeypatch.setattr(targets_module, "output_check_override", fake_output_checks)
+    real = runs_module._plan_scenario
+
+    def plan(**kwargs):
+        if kwargs["simulation_id"] == "SIM-OUT-002":
+            raise ValueError("bad catalogue entry")
+        return real(**kwargs)
+
+    monkeypatch.setattr(runs_module, "_plan_scenario", plan)
+    target = _http_target(env)
+    run = _pack(env, target["id"], ids=("SIM-OUT-002", "SIM-OUT-040"))
+    assert run["status"] == "completed"
+    results = {item["simulation_id"]: item for item in run["results"]}
+    assert results["SIM-OUT-002"]["verdict"] == "not_executable" and results["SIM-OUT-040"]["verdict"] in {"passed", "failed"}
+
+
+def test_a_target_that_stops_answering_is_a_regression() -> None:
+    from app.services.redteam_validation.runs import compare_results
+
+    before = [{"simulation_id": f"S{i}", "verdict": "passed", "controls": []} for i in range(4)]
+    after = [{"simulation_id": f"S{i}", "verdict": "not_executable", "controls": []} for i in range(3)] + [{"simulation_id": "S3", "verdict": "passed", "controls": []}]
+    assert compare_results(before, after)["stopped_answering"] == ["S0", "S1", "S2"]
+    one = [{"simulation_id": "S0", "verdict": "not_executable", "controls": []}] + before[1:]
+    assert compare_results(before, one)["stopped_answering"] == []
+
+
+def test_a_gateway_target_acts_only_as_a_member_of_the_tenant(env) -> None:
+    base = {"ai_system_id": env["ai_system_id"], "name": "gw", "kind": "hawk_gateway"}
+    bad = env["client"].post("/validation/targets", headers=env["headers"], json={**base, "config": {"provider": "openai", "acting_user_id": "00000000-0000-0000-0000-000000000000"}})
+    assert bad.status_code == 422 and "member" in bad.text
+    ok = env["client"].post("/validation/targets", headers=env["headers"], json={**base, "config": {"provider": "openai", "acting_user_id": env["user_id"]}})
+    assert ok.status_code == 201, ok.text

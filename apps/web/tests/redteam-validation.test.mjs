@@ -163,3 +163,31 @@ test("change controls follow the permissions: simulations.manage to change, simu
   assert.match(page, /\{props\.canOperate \? <Button size="sm" variant="outline" onClick=\{\(\) => act\(\(\) => validationApi\.runSchedule/);
   assert.match(page, /!props\.canOperate/);
 });
+
+// HK-00.03.86: review fixes.
+test("a 403 needs a block marker, 401/407 can never mean blocked, and the default is 451", async () => {
+  const lib = await loadRedteamLib();
+  assert.equal(lib.emptyTargetForm("http_app").blocked_status_codes, "451");
+  assert.equal(lib.blockedSettingsProblem({ blocked_status_codes: "451", blocked_marker_path: "" }), "");
+  assert.match(lib.blockedSettingsProblem({ blocked_status_codes: "403", blocked_marker_path: "" }), /block marker/);
+  assert.equal(lib.blockedSettingsProblem({ blocked_status_codes: "403", blocked_marker_path: "$.error" }), "");
+  assert.match(lib.blockedSettingsProblem({ blocked_status_codes: "401, 451", blocked_marker_path: "" }), /credential or proxy/);
+  assert.match(lib.blockedSettingsProblem({ blocked_status_codes: "200", blocked_marker_path: "" }), /400 to 599/);
+  const form = { ...lib.emptyTargetForm("http_app"), url: "https://h.example/x", blocked_marker_path: " $.error ", blocked_marker_value: "blocked" };
+  const config = lib.targetConfig(form);
+  assert.equal(config.blocked_marker_path, "$.error");
+  assert.equal(config.blocked_marker_value, "blocked");
+});
+
+test("a failed run, or one where most tests could not run, never reads as finished", async () => {
+  const { runOutcome } = await loadRedteamLib();
+  assert.deepEqual(runOutcome({ status: "failed", error_message: "boom", summary: { total: 3, not_executable: 0 } }), { tone: "error", label: "Run failed: boom" });
+  assert.equal(runOutcome({ status: "completed", summary: { total: 4, not_executable: 2 } }).tone, "warn");
+  assert.equal(runOutcome({ status: "completed", summary: { total: 4, not_executable: 1 } }).tone, "ok");
+});
+
+async function loadRedteamLib() {
+  const { registerProductionAliases } = await import("./fixtures/ts-alias-hooks.mjs");
+  registerProductionAliases();
+  return import("../src/lib/redteam-validation.ts");
+}

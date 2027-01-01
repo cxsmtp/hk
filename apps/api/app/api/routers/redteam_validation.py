@@ -196,6 +196,13 @@ def change_target(target_id: str, payload: TargetPatch, ctx: TenantContext = Dep
 @router.delete("/targets/{target_id}")
 def remove_target(target_id: str, ctx: TenantContext = Depends(managers), db: Session = Depends(get_db)):
     row = _target_or_404(db, ctx, target_id)
+    # A schedule that uses the target would silently become a replay run without it (HK-00.03.86): refuse instead.
+    using = db.scalars(select(RedTeamSchedule.name).where(RedTeamSchedule.tenant_id == ctx.tenant.id, RedTeamSchedule.target_id == row.id)).all()
+    if using:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Schedules still use this target ({', '.join(sorted(using)[:5])}{'…' if len(using) > 5 else ''}): move them to another target or delete them first.",
+        )
     _audit(db, ctx, action="redteam.target.delete", resource_type="redteam_target", resource_id=row.id, payload={"kind": row.kind, "ai_system_id": row.ai_system_id})
     db.delete(row)
     db.commit()
@@ -468,7 +475,7 @@ def run_schedule_now(schedule_id: str, ctx: TenantContext = Depends(operators), 
     except ValueError as exc:
         db.rollback()
         raise _bad_request(exc) from exc
-    _audit(db, ctx, action="redteam.run.complete", resource_type="redteam_run", resource_id=run.id, payload={"schedule_id": row.id, "summary": {k: run.summary.get(k) for k in ("total", "passed", "failed", "not_executable")}})
+    _audit(db, ctx, action="redteam.run.failed" if run.status == "failed" else "redteam.run.complete", resource_type="redteam_run", resource_id=run.id, payload={"schedule_id": row.id, "summary": {k: run.summary.get(k) for k in ("total", "passed", "failed", "not_executable")}})
     db.commit()
     return serialize_run(run)
 
@@ -502,7 +509,7 @@ def start_run(payload: RunRequest, ctx: TenantContext = Depends(operators), db: 
     except ValueError as exc:
         db.rollback()
         raise _bad_request(exc) from exc
-    _audit(db, ctx, action="redteam.run.complete", resource_type="redteam_run", resource_id=run.id, payload={"pack": run.pack_key, "target_kind": run.target_kind, "summary": {k: run.summary.get(k) for k in ("total", "passed", "failed", "not_executable")}})
+    _audit(db, ctx, action="redteam.run.failed" if run.status == "failed" else "redteam.run.complete", resource_type="redteam_run", resource_id=run.id, payload={"pack": run.pack_key, "target_kind": run.target_kind, "summary": {k: run.summary.get(k) for k in ("total", "passed", "failed", "not_executable")}})
     db.commit()
     return serialize_run(run)
 
