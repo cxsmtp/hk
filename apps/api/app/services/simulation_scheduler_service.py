@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
@@ -37,6 +38,13 @@ ASYMMETRY_LABEL_TO_CONTROL = {
 }
 REPEATED_BLOCK_LOOKBACK_MINUTES = 30
 REPEATED_BLOCK_THRESHOLD = 3
+
+
+# HK-00.03.87: a run the scheduler starts can fail, raise a monitoring signal, and that signal schedules another pack
+# (connector drift, repeated blocks, ...), whose runs fail again. Nothing stopped that chain except a deployment block
+# restricting the AI system; without one it recursed until Python's limit and rolled the whole request back. A run the
+# scheduler started never schedules another: the new decision is recorded as skipped instead.
+_SCHEDULER_RUN_ACTIVE: ContextVar[bool] = ContextVar("simulation_scheduler_run_active", default=False)
 
 
 def _utcnow() -> datetime:
@@ -191,6 +199,19 @@ def schedule_simulation_pack(
     )
     db.add(decision)
     db.flush()
+
+    if _SCHEDULER_RUN_ACTIVE.get():
+        decision.status = "skipped"
+        decision.finished_at = _utcnow()
+        decision.execution_summary = {
+            "status": "skipped",
+            "reason": "nested_scheduler_trigger",
+            "reason_code": reason_code,
+            "target_ai_system_id": target_ai_system_id,
+            "target_pack": resolved_pack,
+        }
+        db.flush()
+        return decision
 
     correlation_id, correlation_token = _with_scheduler_correlation()
     try:
@@ -347,31 +368,35 @@ def schedule_simulation_pack(
             }
             return decision
 
-        run_ids: list[str] = []
-        run_errors: list[str] = []
         from app.services.simulation_service import run_simulation
 
-        for simulation in simulations:
-            try:
-                run = run_simulation(
-                    db,
-                    tenant_id=tenant_id,
-                    simulation=simulation,
-                    ai_system_id=target_ai_system_id,
-                    mode="deterministic",
-                    stochastic_runs=1,
-                    inputs_used={
-                        "scheduler_reason_code": reason_code,
-                        "scheduler_decision_id": decision.id,
-                        "scheduler_trigger_payload": trigger_payload,
-                    },
-                    actor_user_id=actor_user_id,
-                    execution_mode="scheduled",
-                    execution_environment=str(trigger_payload.get("execution_environment") or "staging"),
-                )
-                run_ids.append(run.id)
-            except Exception as exc:  # pragma: no cover - protected by integration tests
-                run_errors.append(f"{simulation.id}:{exc}")
+        run_ids: list[str] = []
+        run_errors: list[str] = []
+        active_token = _SCHEDULER_RUN_ACTIVE.set(True)
+        try:
+            for simulation in simulations:
+                try:
+                    run = run_simulation(
+                        db,
+                        tenant_id=tenant_id,
+                        simulation=simulation,
+                        ai_system_id=target_ai_system_id,
+                        mode="deterministic",
+                        stochastic_runs=1,
+                        inputs_used={
+                            "scheduler_reason_code": reason_code,
+                            "scheduler_decision_id": decision.id,
+                            "scheduler_trigger_payload": trigger_payload,
+                        },
+                        actor_user_id=actor_user_id,
+                        execution_mode="scheduled",
+                        execution_environment=str(trigger_payload.get("execution_environment") or "staging"),
+                    )
+                    run_ids.append(run.id)
+                except Exception as exc:  # pragma: no cover - protected by integration tests
+                    run_errors.append(f"{simulation.id}:{exc}")
+        finally:
+            _SCHEDULER_RUN_ACTIVE.reset(active_token)
 
         decision.simulation_run_ids = run_ids
         decision.finished_at = _utcnow()

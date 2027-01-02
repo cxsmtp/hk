@@ -84,6 +84,7 @@ class CertificateAuthority:
             .not_valid_before(now - datetime.timedelta(days=1))
             .not_valid_after(now + datetime.timedelta(days=1825))
             .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
             .add_extension(
                 x509.KeyUsage(
                     digital_signature=True, key_cert_sign=True, crl_sign=True,
@@ -117,13 +118,27 @@ class CertificateAuthority:
         safe = host.replace("*", "_wildcard_").replace("/", "_")
         cert_path = self._leaf_dir / f"{safe}.crt"
         key_path = self._leaf_dir / f"{safe}.key"
-        if cert_path.exists() and key_path.exists():
+        if cert_path.exists() and key_path.exists() and self._leaf_is_current(cert_path):
             return cert_path, key_path
         with self._lock:
-            if cert_path.exists() and key_path.exists():
+            if cert_path.exists() and key_path.exists() and self._leaf_is_current(cert_path):
                 return cert_path, key_path
             self._mint_leaf(host, cert_path, key_path)
         return cert_path, key_path
+
+    @staticmethod
+    def _leaf_is_current(cert_path: Path) -> bool:
+        """A cached leaf minted before the Authority Key Identifier was added is minted again: strict verifiers
+        (Python 3.13's default context, among others) refuse a certificate without one."""
+
+        from cryptography import x509
+
+        try:
+            cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+            cert.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier)
+        except Exception:  # noqa: BLE001 - unreadable or old: mint again
+            return False
+        return True
 
     def _mint_leaf(self, host: str, cert_path: Path, key_path: Path) -> None:
         from cryptography import x509
@@ -145,6 +160,17 @@ class CertificateAuthority:
             .not_valid_after(now + datetime.timedelta(days=397))
             .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            # Strict verifiers require these on a certificate a CA issued (RFC 5280 §4.2.1.1, CA/B baseline).
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(self._ca_cert.public_key()), critical=False)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(leaf_key.public_key()), critical=False)
+            .add_extension(
+                x509.KeyUsage(
+                    digital_signature=True, key_encipherment=True, key_cert_sign=False, crl_sign=False,
+                    content_commitment=False, data_encipherment=False, key_agreement=False, encipher_only=False, decipher_only=False,
+                ),
+                critical=True,
+            )
+            .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
             .sign(self._ca_key, hashes.SHA256())
         )
         self._leaf_dir.mkdir(parents=True, exist_ok=True)

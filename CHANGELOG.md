@@ -2,6 +2,15 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
+## HK-00.03.87 — 2027-01-02 01:37 UTC
+
+**Functional audit fixes.** A walk through every part of the product (every console page, and the demo kit's live workflows against a running server) found three defects that the tests did not catch. All fixed.
+
+- **Approvals no longer disappear on a new installation.** Approving an AI system runs a baseline simulation pack. In Monitor or Mask mode the gateway lets attacks through by design, so those simulations failed, and after three failures the AI system was restricted and raised to **CRITICAL**. Every approval was undone within a second, the gateway refused the system's calls (403), and red-team runs could not execute. In Monitor and Mask mode, repeated simulation failures are still recorded, alerted and penalised, but no longer restrict the AI system or change its risk tier. Block mode is unchanged.
+- **A failing simulation can no longer start an endless chain of simulations.** A failed run raised a monitoring signal, the signal scheduled another simulation pack, and that pack's runs failed again. Only the deployment block above stopped the chain; without it the request ran until Python's recursion limit and was rolled back (HTTP 500). A run that the scheduler started no longer schedules another: the new decision is recorded as **skipped** (`nested_scheduler_trigger`).
+- **Endpoint agent: inspected HTTPS works with Python 3.13's strict certificate checks.** The certificates the agent makes for inspected sites had no Authority Key Identifier, which strict verification (the default from Python 3.13) refuses. The agent's CA and site certificates now carry the Subject/Authority Key Identifiers, key usage and "server authentication". A site certificate cached by an older agent is made again automatically.
+- **Company sign-in page:** the status line ("Completing company sign in…", "Sign in could not be completed.") is now the page heading, so screen readers announce it.
+
 ## HK-00.03.86 — 2027-01-01 18:23 UTC
 
 **Red-team validation: review fixes.** A review of Validation → Red team found results that could read as passing when nothing was tested, targets that could reach the server's own network, and schedules that could run twice. All fixed.

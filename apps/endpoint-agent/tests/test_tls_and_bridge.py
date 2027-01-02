@@ -354,3 +354,52 @@ class ManifestTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(cryptography_available(), "cryptography not installed")
+class StrictLeafCertificateTests(unittest.TestCase):
+    """Leaf certificates pass strict X.509 verification (Python 3.13's default), and an old cached leaf without an
+    Authority Key Identifier is minted again."""
+
+    def test_leaf_verifies_under_strict_x509(self) -> None:
+        from cryptography import x509
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ca = CertificateAuthority(tmp)
+            cert_path, key_path = ca.leaf_cert("chatgpt.com")
+            leaf = x509.load_pem_x509_certificate(cert_path.read_bytes())
+            leaf.extensions.get_extension_for_class(x509.AuthorityKeyIdentifier)
+            leaf.extensions.get_extension_for_class(x509.SubjectKeyIdentifier)
+            context = ssl.create_default_context(cafile=str(ca.ca_cert_path))
+            context.verify_flags |= getattr(ssl, "VERIFY_X509_STRICT", 0)
+            server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            server.load_cert_chain(str(cert_path), str(key_path))
+            a, b = socket.socketpair()
+            errors: list[BaseException] = []
+
+            def serve() -> None:
+                try:
+                    with server.wrap_socket(b, server_side=True) as tls:
+                        tls.recv(1)
+                except BaseException as exc:  # noqa: BLE001
+                    errors.append(exc)
+
+            thread = threading.Thread(target=serve)
+            thread.start()
+            with context.wrap_socket(a, server_hostname="chatgpt.com") as tls:
+                tls.sendall(b"x")
+            thread.join(5)
+            self.assertEqual(errors, [])
+
+    def test_an_old_cached_leaf_is_minted_again(self) -> None:
+        from cryptography import x509
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ca = CertificateAuthority(tmp)
+            cert_path, key_path = ca.leaf_cert("claude.ai")
+            old = cert_path.read_bytes()
+            cert_path.write_bytes(Path(ca.ca_cert_path).read_bytes())  # stands in for a leaf without the extension
+            again, _ = ca.leaf_cert("claude.ai")
+            self.assertNotEqual(again.read_bytes(), Path(ca.ca_cert_path).read_bytes())
+            x509.load_pem_x509_certificate(again.read_bytes()).extensions.get_extension_for_class(x509.AuthorityKeyIdentifier)
+            self.assertNotEqual(old, b"")

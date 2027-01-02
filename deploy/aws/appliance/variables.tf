@@ -28,7 +28,7 @@ variable "private_gate" {
 variable "hawk_version" {
   description = "Hawk AI version (a tag of ghcr.io/cxsmtp/hk-appliance)."
   type        = string
-  default     = "0.3.86"
+  default     = "0.3.87"
 }
 
 variable "instance_type" {
