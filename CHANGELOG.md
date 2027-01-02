@@ -2,7 +2,7 @@
 
 Every release, newest first: the version shown bottom-left in the console (HK-xx.xx.xx, from the VERSION file), when it was merged, and what changed for the people using it. Updated with every change merged to main (CLAUDE.md).
 
-## HK-00.03.87 — pending
+## HK-00.03.87 — 2027-01-02 01:37 UTC
 
 **Functional audit fixes.** A walk through every part of the product (every console page, and the demo kit's live workflows against a running server) found three defects that the tests did not catch. All fixed.
 
