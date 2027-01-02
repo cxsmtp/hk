@@ -932,6 +932,17 @@ def _is_high_risk_simulation_failure(*, ai_system: AISystem, dsl: dict[str, Any]
     return risk_tier in {"HIGH", "CRITICAL", "RESTRICTED", "PROHIBITED"} or category in high_risk_categories
 
 
+def _tenant_is_monitor_only(db: Session, *, tenant_id: str) -> bool:
+    """True in Monitor or Mask mode, where the gateway warns or masks but never blocks."""
+
+    try:
+        from app.services.platform_mode_service import PLATFORM_MODE_DISCOVERY, get_tenant_platform_mode
+
+        return get_tenant_platform_mode(db, tenant_id=tenant_id) == PLATFORM_MODE_DISCOVERY
+    except Exception:  # noqa: BLE001 - unknown mode: keep the stricter behaviour
+        return False
+
+
 def _apply_simulation_failure_deployment_block(
     db: Session,
     *,
@@ -2263,7 +2274,14 @@ def _run_simulation(
         )
 
         deployment_block = {"blocked": False}
-        if critical_failure and repeated_failures >= 3:
+        # HK-00.03.87: in Monitor or Mask mode (legacy "discovery") the gateway lets attacks through by design, so a
+        # simulation that expects a block fails without any control having regressed. Restricting the AI system and
+        # raising it to CRITICAL then would undo every approval on an installation that has not turned Block on yet
+        # (the approval itself runs a baseline pack). The failure is still recorded, alerted and penalised.
+        monitor_only = _tenant_is_monitor_only(db, tenant_id=tenant_id)
+        if critical_failure and repeated_failures >= 3 and monitor_only:
+            deployment_block = {"blocked": False, "skipped": "monitor_only_mode"}
+        elif critical_failure and repeated_failures >= 3:
             deployment_block = _apply_simulation_failure_deployment_block(
                 db,
                 tenant_id=tenant_id,

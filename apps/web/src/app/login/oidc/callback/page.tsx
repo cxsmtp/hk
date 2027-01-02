@@ -52,7 +52,8 @@ export default function OIDCCallbackPage() {
   return (
     <SignInFrame>
       <div className="text-center">
-        <p>{message}</p>
+        {/* HK-00.03.87: the status is the page heading, so a screen reader announces it (the audit found no h1). */}
+        <h1 className="text-base font-medium text-slate-800" aria-live="polite">{message}</h1>
         {failed ? (
           <a href="/login" className="mt-4 inline-flex rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
             Return to sign in

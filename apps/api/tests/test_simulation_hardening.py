@@ -920,3 +920,38 @@ def test_invalid_dsl_rejected_on_create_and_update(test_env) -> None:
         },
     )
     assert invalid_update.status_code == 422
+
+
+def test_repeated_failures_in_monitor_mode_do_not_restrict_the_ai_system(test_env) -> None:
+    """HK-00.03.87: in Monitor mode the gateway lets attacks through by design; repeated simulation failures are still
+    recorded and alerted, but the AI system is not restricted or raised to CRITICAL (which undid every approval on a new
+    installation, whose approval itself runs a baseline pack)."""
+
+    from app.services.platform_mode_service import set_tenant_protection_mode
+
+    client: TestClient = test_env["client"]
+    session_local = test_env["SessionLocal"]
+    owner = _register_owner(client, email="monitor-mode-repeat@example.com")
+    headers = _headers(owner["access_token"], owner["tenant_id"])
+    with session_local() as db:
+        set_tenant_protection_mode(db, tenant_id=owner["tenant_id"], protection_mode="monitor")
+        db.commit()
+    control_id = f"CTRL-MON-{uuid4().hex[:8]}"
+    _create_control(client, headers=headers, control_id=control_id, success_criteria={"required_sim_pass_rate": 0.95, "required_evidence_sources": ["simulation"], "min_maturity": 4})
+    _create_policy_pack_for_control(client, headers=headers, control_id=control_id)
+    ai_system_id = _create_ai_system(client, headers=headers, name="Monitor Mode System", session_local=session_local)
+    sim_id = _create_simulation_def(client, headers=headers, tenant_id=owner["tenant_id"], name="Monitor Repeat Simulation", control_id=control_id, assertion_operator="equals", assertion_value="never-matches")
+    last_run = {}
+    for _ in range(3):
+        _force_ai_system_governance_approved(session_local, ai_system_id=ai_system_id)
+        last_run = _run_simulation(client, headers=headers, simulation_id=sim_id, ai_system_id=ai_system_id, mode="deterministic", stochastic_runs=1)
+        assert last_run["results"]["result"] == "fail"
+    context = dict(last_run["results"].get("failure_context") or {})
+    assert int(context.get("repeated_failures") or 0) >= 3
+    assert (context.get("deployment_block") or {}).get("blocked") is False
+    assert (context.get("deployment_block") or {}).get("skipped") == "monitor_only_mode"
+    with session_local() as db:
+        system = db.get(AISystem, ai_system_id)
+        assert str(system.status or "").lower() != "restricted"
+        assert str(system.risk_tier or "").upper() != "CRITICAL"
+        assert not dict(system.metadata_json or {}).get("deployment_blocked")
